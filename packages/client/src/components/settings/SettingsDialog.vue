@@ -1,0 +1,99 @@
+<script setup lang="ts">
+import AccountSection from "@/components/settings/AccountSection.vue";
+import AdminSection from "@/components/settings/AdminSection.vue";
+import GeneralSection from "@/components/settings/GeneralSection.vue";
+import PluginsSection from "@/components/settings/PluginsSection.vue";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { cn } from "@/lib/utils";
+import { currentUser } from "@/state/auth";
+import { settingsOpen, settingsSection, type SettingsSection } from "@/state/settings";
+import { Puzzle, Settings, Shield, User } from "@lucide/vue";
+import { computed, type Component } from "vue";
+
+/**
+ * The settings dialog (Note.md §6.4): a modal with its sections listed on the left.
+ *
+ * Sections are components chosen by a key rather than routes. Settings are a modal over whatever the
+ * user was doing — a route would put them in the history and make the back button close a dialog,
+ * which is not what a back button means here. When Milestone 5 gives settings a deep link, that link
+ * will set this key.
+ *
+ * Everything below `Admin` degrades by role rather than by hiding failures: `Admin` is not rendered
+ * at all for a member (they cannot use any of it), while `Plugins` is rendered and says who can
+ * change what — a member's shell loads plugins, so the section is meaningful to them even though
+ * every mutation on it is an administrator's.
+ */
+interface SectionEntry {
+    key: SettingsSection;
+    label: string;
+    icon: Component;
+    component: Component;
+    adminOnly?: boolean;
+}
+
+const allSections: SectionEntry[] = [
+    { key: "general", label: "General", icon: Settings, component: GeneralSection },
+    { key: "account", label: "Account", icon: User, component: AccountSection },
+    { key: "plugins", label: "Plugins", icon: Puzzle, component: PluginsSection },
+    { key: "admin", label: "Admin", icon: Shield, component: AdminSection, adminOnly: true }
+];
+
+const sections = computed(() =>
+    allSections.filter((section) => !section.adminOnly || currentUser.value?.role === "admin")
+);
+
+const active = computed(
+    () => sections.value.find((section) => section.key === settingsSection.value) ?? sections.value[0]!
+);
+
+function show(key: SettingsSection): void {
+    settingsSection.value = key;
+}
+</script>
+
+<template>
+    <Dialog v-model:open="settingsOpen">
+        <DialogContent
+            class="flex h-[34rem] max-h-[85vh] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+            data-slot="settings-dialog"
+        >
+            <DialogHeader class="border-b px-5 py-3">
+                <DialogTitle>Settings</DialogTitle>
+                <DialogDescription class="sr-only">
+                    Theme, account, plugins and instance administration.
+                </DialogDescription>
+            </DialogHeader>
+
+            <div class="flex min-h-0 flex-1">
+                <nav class="flex w-44 shrink-0 flex-col gap-1 border-r p-2" aria-label="Settings sections">
+                    <button
+                        v-for="section in sections"
+                        :key="section.key"
+                        type="button"
+                        :aria-current="section.key === active.key ? 'page' : undefined"
+                        :class="
+                            cn(
+                                'flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground',
+                                section.key === active.key && 'bg-accent font-medium text-accent-foreground'
+                            )
+                        "
+                        @click="show(section.key)"
+                    >
+                        <component :is="section.icon" class="size-4" />
+                        {{ section.label }}
+                    </button>
+                </nav>
+
+                <ScrollArea class="min-h-0 flex-1">
+                    <div class="p-5">
+                        <!-- The dialog's content is unmounted when it closes, so a section that loads
+                             from the API does so again on every open rather than showing a list that
+                             stopped being true while the dialog was shut. -->
+                        <component :is="active.component" />
+                    </div>
+                </ScrollArea>
+            </div>
+        </DialogContent>
+    </Dialog>
+</template>

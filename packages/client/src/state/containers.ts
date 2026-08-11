@@ -2,6 +2,7 @@ import { api } from "@/state/auth";
 import { ApiRequestError } from "@/lib/api";
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
+import { shellEvents } from "@/lib/shell-events";
 import { compareSiblings, wouldCreateCycle } from "@note/container-model";
 import type { Container, ContainerChanged } from "@note/protocol";
 import { computed, reactive, ref, watch, type ComputedRef } from "vue";
@@ -164,6 +165,21 @@ export function toggleExpanded(id: string): void {
 
 export function select(id: string): void {
     selectedId.value = id;
+}
+
+/**
+ * Returns a container, fetching it if the tree has not reached it yet. Plugins and capability calls
+ * name containers the sidebar may never have listed, and a 403 from here is how the server's ACL
+ * answers "you may not touch that" — it is not caught, on purpose.
+ */
+export async function ensureContainer(id: string): Promise<Container> {
+    const known = containersById.get(id);
+    if (known) {
+        return known;
+    }
+    const fetched = await api.getContainer(id);
+    cache(fetched);
+    return fetched;
 }
 
 /**
@@ -352,6 +368,11 @@ function resolve(ids: readonly string[]): Container[] {
  */
 function cache(container: Container): void {
     const existing = containersById.get(container.id);
+    if (existing && existing.title !== container.title) {
+        // Announced from here rather than from `rename` so that a rename in another tab — which
+        // arrives as a `containerChanged` refetch — reaches plugins on the same code path.
+        shellEvents.emit("container.renamed", { containerId: container.id, title: container.title });
+    }
     if (existing?.hasChildren && !container.hasChildren && !loadedChildren.has(container.id)) {
         containersById.set(container.id, { ...container, hasChildren: true });
         return;
@@ -384,6 +405,9 @@ function forget(id: string): void {
         loadedChildren.delete(current);
         loadingChildren.delete(current);
         containersById.delete(current);
+        // "Gone from this user's tree" — a revoked grant looks the same to a plugin as a deletion,
+        // and for a mounted container instance the only correct response is identical either way.
+        shellEvents.emit("container.deleted", { containerId: current });
         if (selectedId.value === current) {
             selectedId.value = undefined;
         }

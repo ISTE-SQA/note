@@ -5,16 +5,9 @@
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <title>Note</title>
-        <script>
-            // Applied before first paint so a reload never flashes the light theme at someone who
-            // chose dark. The real preference lives in the settings dialog; this only mirrors it.
-            (() => {
-                const stored = localStorage.getItem("note.theme");
-                const dark =
-                    stored === "dark" || (stored !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-                document.documentElement.classList.toggle("dark", dark);
-            })();
-        </script>
+        <!-- Blocking on purpose: it must run before the first paint. Not inline, because the CSP has
+             no `'unsafe-inline'` in `script-src` — see `csp.ts` and `public/theme.js`. -->
+        <script src="/theme.js"></script>
     </head>
     <body class="h-full">
         <div id="app" class="h-full"></div>

@@ -52,12 +52,10 @@ async function createDirectory(page: Page, parent: string, name: string): Promis
 
 test.describe("the container tree", () => {
     test("shows the private root and expands it lazily", async ({ page }) => {
-        await signIn(page);
-
-        const home = row(page, "Home");
-        await expect(home).toBeVisible();
-
-        // Children are not fetched until the chevron is used: clicking the row selects, nothing more.
+        // The tree fetches a level only when that level is opened. Measured before any container is
+        // opened: from Milestone 2 on, selecting a row mounts its plugin, and the directory plugin
+        // lists the same children for its own view — a legitimate fetch that says nothing about
+        // whether the *sidebar* is lazy.
         const childRequests: string[] = [];
         page.on("request", (request) => {
             if (request.url().includes("/children")) {
@@ -65,12 +63,16 @@ test.describe("the container tree", () => {
             }
         });
 
-        await home.click();
+        await signIn(page);
+
+        const home = row(page, "Home");
+        await expect(home).toBeVisible();
         await page.waitForTimeout(300);
-        expect(childRequests).toHaveLength(0);
+        expect(childRequests, "the roots are listed without fetching anyone's children").toHaveLength(0);
 
         await home.getByRole("button").first().click();
         await expect.poll(() => childRequests.length).toBeGreaterThan(0);
+        await expect(row(page, "Projects")).toBeVisible();
     });
 
     test("creates, renames and deletes a directory from the context menu", async ({ page }) => {

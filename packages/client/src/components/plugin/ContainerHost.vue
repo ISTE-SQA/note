@@ -1,0 +1,313 @@
+<script lang="ts">
+/**
+ * The platform's base sheet for every plugin shadow root, constructed once for the page.
+ *
+ * It is deliberately almost empty. Everything the plugin needs to look like part of the shell — the
+ * colours, the radii, the font — arrives by *inheritance*: CSS custom properties cross a shadow
+ * boundary, so `--foreground` and friends set on `:root` in `index.css` are readable inside here.
+ * Adopting the shell's own stylesheet instead would hand the plugin every shadcn class we have and
+ * defeat the point of the boundary.
+ *
+ * A note for whoever is tempted to serve plugins through Vite's dev server one day: Vite injects a
+ * component's CSS as `<style>` elements in the *document head*, which is outside every shadow root
+ * and therefore both invisible to the plugin and leaking into the shell. Plugins are built (with
+ * `cssCodeSplit: false`) even in development for exactly that reason — see `scripts/vite-note-plugin.mjs`.
+ */
+const baseSheet = new CSSStyleSheet();
+baseSheet.replaceSync(`
+    :host { display: block; block-size: 100%; min-inline-size: 0; }
+    .note-plugin-root { block-size: 100%; }
+    .note-plugin-root, .note-plugin-root *, .note-plugin-root *::before, .note-plugin-root *::after {
+        box-sizing: border-box;
+    }
+`);
+</script>
+
+<script setup lang="ts">
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { logger } from "@/lib/logger";
+import { theme } from "@/lib/theme";
+import { containersById } from "@/state/containers";
+import {
+    containerTypeFor,
+    createContainerContext,
+    declaringPluginFor,
+    pluginEpoch,
+    pluginFailureFor,
+    pluginRegistryStatus,
+    refreshPluginRegistry,
+    stylesheetsFor,
+    type RegisteredContainerType
+} from "@/state/plugins";
+import type { ContainerContext } from "@note/plugin-api";
+import type { RenderMode } from "@note/protocol";
+import { Puzzle, RotateCcw, TriangleAlert } from "@lucide/vue";
+import {
+    computed,
+    createApp,
+    defineComponent,
+    h,
+    nextTick,
+    onBeforeUnmount,
+    onErrorCaptured,
+    onMounted,
+    ref,
+    useTemplateRef,
+    watch,
+    type App,
+    type Component
+} from "vue";
+
+/**
+ * One container instance, isolated (Note.md §2.4.1).
+ *
+ * Every instance gets its own shadow root, its own Vue application and its own error boundary. The
+ * shadow root is what stops Excalidraw's or MediaWiki's global CSS from repainting the shell; the
+ * separate application is what stops a plugin's render error from unmounting it.
+ */
+const props = defineProps<{ containerId: string; mode: RenderMode }>();
+
+const hostRef = useTemplateRef<HTMLElement>("host");
+const failure = ref<{ pluginId: string; message: string } | undefined>(undefined);
+
+let shadow: ShadowRoot | undefined;
+let mountPoint: HTMLElement | undefined;
+let app: App | undefined;
+let disposeContext: (() => void) | undefined;
+/** Guards the deferred teardown in `fail` against a retry that has already started a new instance. */
+let generation = 0;
+
+const container = computed(() => containersById.get(props.containerId));
+const registration = computed(() => containerTypeFor(container.value?.type));
+const epoch = computed(() => pluginEpoch(registration.value?.pluginId));
+const pending = computed(
+    () => !registration.value && (pluginRegistryStatus.value === "idle" || pluginRegistryStatus.value === "loading")
+);
+
+/**
+ * Everything that can go wrong here, as one thing to render: the registry never arrived, the plugin's
+ * bundle would not load, or its component threw. Three different problems with the same shape — a
+ * name, a message and something to retry — and only the retry actually differs.
+ *
+ * "No plugin provides this type" is deliberately *not* one of them: a container whose plugin has not
+ * been installed is a normal state of the system, not a fault, and it gets its own quiet message.
+ */
+const problem = computed(() => {
+    if (failure.value) {
+        return {
+            title: "This view could not be rendered",
+            pluginId: failure.value.pluginId,
+            message: failure.value.message,
+            retry: () => mountInstance()
+        };
+    }
+    if (registration.value) {
+        return undefined;
+    }
+    const reload = () => void refreshPluginRegistry();
+    // The empty id is the registry request itself failing, as opposed to one plugin failing.
+    const registryFailure = pluginRegistryStatus.value === "error" ? pluginFailureFor("") : undefined;
+    if (registryFailure) {
+        return { title: "Plugins could not be loaded", pluginId: "", message: registryFailure.message, retry: reload };
+    }
+    const loadFailure = pluginFailureFor(declaringPluginFor(container.value?.type)?.pluginId);
+    return loadFailure
+        ? {
+              title: `${loadFailure.name} could not be loaded`,
+              pluginId: loadFailure.pluginId,
+              message: loadFailure.message,
+              retry: reload
+          }
+        : undefined;
+});
+
+function mountInstance(): void {
+    teardown();
+    failure.value = undefined;
+
+    const host = hostRef.value;
+    const active = registration.value;
+    if (!host || !active || !container.value) {
+        return;
+    }
+    const pluginId = active.pluginId;
+    const mine = ++generation;
+
+    // `open`, not `closed`. The boundary the platform is buying is style isolation and a hard stop on
+    // accidental DOM reach-through; it is not a security boundary against a hostile author, who runs
+    // in the same realm and could read a closed root through the element that owns it anyway. Open
+    // roots keep the shell inspectable in devtools and let the e2e suite see inside.
+    shadow ??= host.attachShadow({ mode: "open" });
+
+    // Constructed sheets, adopted — never a `<style>` tag (blocked by `style-src`, and rewritable by
+    // the plugin) and never a `<link>` (a second network round trip per instance).
+    shadow.adoptedStyleSheets = [baseSheet, ...stylesheetsFor(pluginId)];
+
+    const point = document.createElement("div");
+    point.className = "note-plugin-root";
+    point.dataset.plugin = pluginId;
+    point.dataset.containerType = active.type;
+    applyTheme(point);
+    shadow.append(point);
+    mountPoint = point;
+
+    const prepared = prepare(pluginId, mine, active, shadow);
+    if (!prepared) {
+        return;
+    }
+    const { ctx, view } = prepared;
+
+    const boundary = defineComponent({
+        name: "PluginBoundary",
+        setup() {
+            onErrorCaptured((error) => {
+                fail(pluginId, mine, error);
+                // Stop here: the instance is about to be torn down, and letting the error propagate
+                // only produces a second report from a tree that no longer exists.
+                return false;
+            });
+            return () => h(view, { ctx });
+        }
+    });
+
+    const instance = createApp(boundary);
+    // The two handlers genuinely catch different things. `onErrorCaptured` sees errors raised inside
+    // the boundary's descendants — render, lifecycle hooks, watchers. It never sees an error thrown
+    // by the boundary's own setup, nor one raised after the boundary was already unmounted; the
+    // app-level handler does. Error handlers are per application, which is another reason each
+    // instance gets its own rather than sharing the shell's.
+    instance.config.errorHandler = (error, _instance, info) => {
+        fail(pluginId, mine, error, info);
+    };
+    app = instance;
+    try {
+        instance.mount(point);
+    } catch (error) {
+        fail(pluginId, mine, error);
+    }
+}
+
+/**
+ * Builds the context and asks the plugin for its component. Both can throw — `render` is plugin code
+ * running before Vue is anywhere near it — so both are behind the same boundary as everything else.
+ */
+function prepare(
+    pluginId: string,
+    mine: number,
+    active: RegisteredContainerType,
+    root: ShadowRoot
+): { ctx: ContainerContext; view: Component } | undefined {
+    try {
+        const context = createContainerContext({ pluginId, containerId: props.containerId, mode: props.mode, root });
+        // Registered before `render` runs, so a throw from `render` still releases the context.
+        disposeContext = context.dispose;
+        return { ctx: context.ctx, view: active.impl.render(props.mode) };
+    } catch (error) {
+        fail(pluginId, mine, error);
+        return undefined;
+    }
+}
+
+function fail(pluginId: string, mine: number, error: unknown, info?: string): void {
+    if (mine !== generation) {
+        return;
+    }
+    logger.error(`plugin ${pluginId} failed to render ${props.containerId}`, info ?? "", error);
+    failure.value = { pluginId, message: error instanceof Error ? error.message : String(error) };
+    // Deferred: unmounting from inside Vue's own error path re-enters the renderer it is already
+    // unwinding. By the next tick the failure card is what the user is looking at anyway.
+    void nextTick(() => {
+        if (mine === generation) {
+            teardown();
+        }
+    });
+}
+
+function teardown(): void {
+    if (app) {
+        try {
+            app.unmount();
+        } catch (error) {
+            logger.warn("plugin instance threw while unmounting", error);
+        }
+        app = undefined;
+    }
+    // After the components are gone, so a plugin's `onDispose` runs against a settled tree.
+    disposeContext?.();
+    disposeContext = undefined;
+    mountPoint?.remove();
+    mountPoint = undefined;
+    // The root outlives the instance (`attachShadow` is once per element), so its sheets have to be
+    // dropped explicitly — a disabled plugin's CSS lingering in an empty root is a small leak that
+    // becomes a confusing one the day two plugins share a container type.
+    if (shadow) {
+        shadow.adoptedStyleSheets = [];
+    }
+}
+
+/**
+ * Mirrors the theme class into the shadow root. Token *values* inherit across the boundary on their
+ * own, but Tailwind's `dark:` variant compiles to a `.dark` ancestor selector, and a descendant
+ * combinator does not cross a shadow boundary — without this, every `dark:` utility in a plugin's
+ * stylesheet would be dead code.
+ */
+function applyTheme(element: HTMLElement): void {
+    element.classList.toggle("dark", theme.value === "dark");
+}
+
+onMounted(mountInstance);
+onBeforeUnmount(() => {
+    generation += 1;
+    teardown();
+});
+
+watch([() => props.containerId, () => props.mode, registration, epoch], () => {
+    mountInstance();
+});
+
+watch(theme, () => {
+    if (mountPoint) {
+        applyTheme(mountPoint);
+    }
+});
+</script>
+
+<template>
+    <div class="relative h-full min-h-0" data-slot="container-host">
+        <!-- The shadow host stays in the tree while a failure is shown: `attachShadow` may only be
+             called once per element, and re-creating the element would throw away the retry. -->
+        <div v-show="!failure && registration" ref="host" class="h-full" />
+
+        <div v-if="problem" class="flex h-full items-start justify-center overflow-hidden p-6">
+            <div class="w-full max-w-lg rounded-lg border border-destructive/40 bg-card p-4 text-card-foreground">
+                <div class="flex items-center gap-2 text-sm font-medium">
+                    <TriangleAlert class="size-4 text-destructive" />
+                    {{ problem.title }}
+                </div>
+                <p v-if="problem.pluginId" class="mt-2 text-xs text-muted-foreground">{{ problem.pluginId }}</p>
+                <p class="mt-2 break-words text-sm">{{ problem.message }}</p>
+                <Button class="mt-4" size="sm" variant="outline" @click="problem.retry()">
+                    <RotateCcw class="size-4" />
+                    Try again
+                </Button>
+            </div>
+        </div>
+
+        <div v-else-if="pending" class="flex h-full flex-col gap-3 p-6">
+            <Skeleton class="h-6 w-48" />
+            <Skeleton class="h-4 w-full max-w-prose" />
+            <Skeleton class="h-4 w-full max-w-sm" />
+        </div>
+
+        <div v-else-if="!registration" class="flex h-full items-center justify-center p-10">
+            <p class="flex max-w-prose flex-col items-center gap-2 text-center text-sm text-muted-foreground">
+                <Puzzle class="size-5" />
+                <span class="text-base font-medium text-foreground">{{ container?.title }}</span>
+                No installed plugin provides the container type
+                <code class="rounded bg-muted px-1 py-0.5 text-xs">{{ container?.type }}</code
+                >. Install or enable its plugin to see it.
+            </p>
+        </div>
+    </div>
+</template>

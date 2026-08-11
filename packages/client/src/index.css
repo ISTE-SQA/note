@@ -1,7 +1,14 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-@custom-variant dark (&:is(.dark *));
+/*
+ * `.dark` itself, not only its descendants. A plugin's container instance lives in a shadow root, and
+ * `ContainerHost` mirrors the theme class onto the element it mounts the plugin into — the element
+ * that carries the class has to match too, or the outermost node of every plugin view would be the
+ * one node in the page that stayed light. Same specificity as the generated `:is(.dark *)`, so no
+ * existing rule changes which way it resolves.
+ */
+@custom-variant dark (&:is(.dark, .dark *));
 
 @theme inline {
     --font-heading: var(--font-sans);
@@ -42,7 +49,23 @@
     --radius-xl: calc(var(--radius) + 4px);
 }
 
+/*
+ * Design tokens (Note.md §2.4.1). These have to reach *inside* a plugin's shadow root, and they do:
+ * custom properties are inherited properties, and inheritance follows the flattened tree, so anything
+ * declared here on `<html>` is readable from every shadow root nested under it. That is the whole
+ * theming contract with plugins — no stylesheet of ours is ever adopted into their root.
+ *
+ * Two consequences worth stating, because both have already caught someone out:
+ *
+ *  - A token must be *declared*, not merely *used*. Tailwind's `@theme inline` above deliberately does
+ *    not emit `--color-*`; its utilities compile to `var(--background)` and friends, which is why the
+ *    real values live here in plain CSS rather than in the theme block.
+ *  - `color-scheme` is inherited too, and it is the only way native widgets inside a plugin — form
+ *    controls, scrollbars, `<dialog>` backdrops — follow the theme. A plugin cannot set it for itself
+ *    without knowing our theme state, so the platform sets it here once for both trees.
+ */
 :root {
+    color-scheme: light;
     --radius: 0.625rem;
     --background: oklch(1 0 0);
     --foreground: oklch(0.13 0.028 261.692);
@@ -78,6 +101,7 @@
 }
 
 .dark {
+    color-scheme: dark;
     --background: oklch(0.13 0.028 261.692);
     --foreground: oklch(0.985 0.002 247.839);
     --card: oklch(0.21 0.034 264.665);

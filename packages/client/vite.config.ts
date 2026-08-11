@@ -1,10 +1,19 @@
+import { contentSecurityPolicy } from "./csp";
 import tailwindcss from "@tailwindcss/vite";
 import vue from "@vitejs/plugin-vue";
+import { readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vite";
 
+const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
+
 export default defineConfig({
-    plugins: [vue(), tailwindcss()],
+    plugins: [vue(), tailwindcss(), contentSecurityPolicy()],
+    define: {
+        // Published to plugins on `globalThis.__noteRuntime.version` (ADR 0004) and reported as
+        // `PlatformInfo.version`. Read from package.json so the two cannot drift.
+        __NOTE_VERSION__: JSON.stringify(version)
+    },
     resolve: {
         alias: {
             "@": fileURLToPath(new URL("./src", import.meta.url))

@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import ConnectionBadge from "@/components/ConnectionBadge.vue";
+import ContainerHost from "@/components/plugin/ContainerHost.vue";
+import SettingsDialog from "@/components/settings/SettingsDialog.vue";
 import ContainerTree from "@/components/sidebar/ContainerTree.vue";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { connection } from "@/lib/connection";
 import { currentUser, logout } from "@/state/auth";
 import { selectedContainer } from "@/state/containers";
-import { Moon, Sun } from "@lucide/vue";
+import { ensurePluginsLoaded } from "@/state/plugins";
+import { openSettings } from "@/state/settings";
+import { Moon, Settings, Sun } from "@lucide/vue";
 import { useColorMode } from "@vueuse/core";
 import { onBeforeUnmount, onMounted } from "vue";
 import { useRouter } from "vue-router";
@@ -21,6 +25,9 @@ const mode = useColorMode({ storageKey: "note.theme" });
 
 onMounted(() => {
     void connection.connect();
+    // Started here rather than in `main.ts`: the registry endpoint needs a session, and the shell is
+    // the first place we are certain there is one.
+    void ensurePluginsLoaded();
 });
 
 onBeforeUnmount(() => {
@@ -54,6 +61,11 @@ function toggleTheme(): void {
                 <Moon v-if="mode !== 'dark'" class="size-4" />
                 <Sun v-else class="size-4" />
             </Button>
+            <!-- Milestone 5 moves this onto the side rail (§6.1); the header is where it can live
+                 until there is one. -->
+            <Button variant="ghost" size="icon" aria-label="Settings" @click="openSettings()">
+                <Settings class="size-4" />
+            </Button>
             <Button variant="outline" size="sm" @click="signOut"> Sign out </Button>
         </header>
 
@@ -67,19 +79,27 @@ function toggleTheme(): void {
                 <ContainerTree />
             </aside>
 
-            <ScrollArea class="min-h-0 flex-1">
+            <!-- A `full` container view owns its own viewport, including its scrolling: it is inside a
+                 shadow root and the shell cannot lay out what it cannot see. Keying on the id gives
+                 every container a fresh host, so switching containers can never reuse a plugin
+                 instance that is still holding the previous one's state. -->
+            <ContainerHost
+                v-if="selectedContainer"
+                :key="selectedContainer.id"
+                class="min-h-0 flex-1"
+                :container-id="selectedContainer.id"
+                mode="full"
+            />
+
+            <ScrollArea v-else class="min-h-0 flex-1">
                 <div class="flex h-full items-center justify-center p-10">
-                    <p v-if="selectedContainer" class="max-w-prose text-center text-sm text-muted-foreground">
-                        <span class="block text-base font-medium text-foreground">{{ selectedContainer.title }}</span>
-                        {{ selectedContainer.type }} · the view for this container type arrives with its plugin in
-                        Milestone 2.
-                    </p>
-                    <p v-else class="max-w-prose text-center text-sm text-muted-foreground">
-                        Signed in. Pick a container in the sidebar — the editors themselves arrive with the plugin
-                        system.
+                    <p class="max-w-prose text-center text-sm text-muted-foreground">
+                        Signed in. Pick a container in the sidebar.
                     </p>
                 </div>
             </ScrollArea>
         </div>
+
+        <SettingsDialog />
     </div>
 </template>

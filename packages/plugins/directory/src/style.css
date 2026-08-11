@@ -1,0 +1,158 @@
+/*
+ * The directory plugin's stylesheet. It is adopted into the shadow root the platform creates for
+ * each instance (D4/§2.4), which is why every selector here is a plain class with no prefix: the
+ * shadow boundary is the namespace, so nothing can leak out and the shell's Tailwind cannot leak in.
+ *
+ * Tailwind belongs to the shell and is deliberately not used here — a plugin that depended on the
+ * shell's utility classes would break the moment the shell restyled. What *does* cross the boundary
+ * is the design tokens: CSS custom properties inherit through a shadow root, so using `--foreground`
+ * and friends is what makes this plugin follow the light/dark toggle without knowing it exists.
+ * Fonts and text size inherit from the host element for the same reason and are not set here.
+ */
+
+.directory {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1rem;
+    color: var(--foreground);
+    background: var(--background);
+}
+
+.directory-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+}
+
+.directory-title {
+    margin: 0;
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.directory-button {
+    padding: 0.375rem 0.75rem;
+    font: inherit;
+    font-size: 0.8125rem;
+    color: var(--foreground);
+    cursor: pointer;
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+}
+
+.directory-button:hover:not(:disabled) {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+.directory-button:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
+
+.directory-button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+.directory-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.directory-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    /* Rows and placeholders share this height; see the loading state in DirectoryView.vue. */
+    height: 2.25rem;
+    padding: 0 0.5rem;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    border-radius: calc(var(--radius) - 2px);
+}
+
+.directory-row:hover {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+.directory-row:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+
+.directory-row--placeholder {
+    cursor: default;
+}
+
+.directory-row-title {
+    flex: 1 1 auto;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.directory-row-type {
+    flex: 0 0 auto;
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+}
+
+.type-icon {
+    flex: 0 0 auto;
+    width: 1rem;
+    height: 1rem;
+    color: var(--muted-foreground);
+}
+
+.directory-skeleton {
+    background: var(--muted);
+    border-radius: calc(var(--radius) - 6px);
+    /* Deliberately not animated: three pulsing bars for a list that usually loads in one frame is
+       more distracting than the wait it covers. */
+}
+
+.directory-skeleton--icon {
+    width: 1rem;
+    height: 1rem;
+}
+
+.directory-skeleton--title {
+    width: 40%;
+    height: 0.75rem;
+}
+
+.directory-notice {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding: 1.5rem 1rem;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+}
+
+.directory-notice-title {
+    margin: 0;
+    font-weight: 600;
+}
+
+.directory-notice-text {
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--muted-foreground);
+}

@@ -1,0 +1,87 @@
+/*
+ * **This stylesheet belongs to a test fixture, and it is hostile on purpose.**
+ *
+ * The rules below are everything a plugin author should never write: bare element selectors, the
+ * universal selector, and `!important` on a colour the shell also uses — aimed squarely at elements
+ * the shell renders itself (`h1`, `p`, `div`, `button`). That is the test. The platform mounts every
+ * container instance into a shadow root and attaches the plugin's CSS as an adopted stylesheet
+ * (Note.md §2.4.1, D4), so the blast radius of these rules must be exactly the probe's own subtree:
+ *
+ * - inside the shadow root, `[data-testid="probe-heading"]` must compute to `rgb(255, 0, 0)`;
+ * - outside it, the shell's header must keep its own colour.
+ *
+ * If the shell ever injects plugin CSS into the document instead of adopting it into the root, this
+ * file turns the whole application red and the end-to-end suite says so immediately.
+ *
+ * The colour is written as `rgb(255, 0, 0)` because that is the form `getComputedStyle` returns and
+ * therefore the form the assertion uses. The minifier rewrites it to `red` in the emitted file —
+ * the same colour, so a test that reads the *computed* style is unaffected, but a test that grepped
+ * the stylesheet's text would not be. Assert on the computed value.
+ */
+
+* {
+    color: rgb(255, 0, 0) !important;
+}
+
+h1,
+h2,
+h3,
+p,
+div,
+span,
+a,
+li,
+button,
+code {
+    color: rgb(255, 0, 0) !important;
+    font-style: italic !important;
+}
+
+h1 {
+    font-size: 1.5rem !important;
+    text-transform: uppercase !important;
+}
+
+/* The design tokens still inherit through the shadow boundary, so the panel itself stays legible in
+   both themes even while it repaints everything it can reach. */
+.probe {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1rem;
+    background: var(--background);
+    border: 2px dashed rgb(255, 0, 0);
+    border-radius: var(--radius);
+}
+
+.probe-heading {
+    margin: 0;
+    font-weight: 700;
+}
+
+.probe-lead {
+    margin: 0;
+    font-size: 0.875rem;
+}
+
+.probe-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.probe-button {
+    padding: 0.375rem 0.75rem;
+    font: inherit;
+    font-size: 0.8125rem;
+    cursor: pointer;
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+}
+
+.probe-result {
+    font-family: ui-monospace, monospace;
+    font-size: 0.8125rem;
+}

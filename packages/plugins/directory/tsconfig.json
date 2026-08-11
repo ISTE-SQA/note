@@ -1,0 +1,15 @@
+{
+    "extends": "@vue/tsconfig/tsconfig.dom.json",
+    "include": ["src/**/*", "src/**/*.vue", "manifest.ts", "vite.config.ts"],
+    "compilerOptions": {
+        "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+        "types": ["node"],
+        // `vite.config.ts` imports the shared build plugin, which is plain ESM with JSDoc types.
+        // Without this, typechecking the config is an implicit-any error on a file we do not own.
+        "allowJs": true,
+        "baseUrl": ".",
+        "paths": {
+            "@/*": ["./src/*"]
+        }
+    }
+}

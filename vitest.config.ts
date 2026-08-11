@@ -1,6 +1,12 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+    resolve: {
+        // The client's own `@/` alias, repeated here because these tests run from the repo root and
+        // never see `packages/client/vite.config.ts`. No other package uses the prefix.
+        alias: [{ find: /^@\//, replacement: `${fileURLToPath(new URL("./packages/client/src", import.meta.url))}/` }]
+    },
     test: {
         include: ["packages/*/test/**/*.test.ts", "packages/plugins/*/test/**/*.test.ts"],
         environment: "node",

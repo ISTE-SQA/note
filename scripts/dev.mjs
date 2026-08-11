@@ -20,6 +20,7 @@ const processes = [
     // CSP are exercised here rather than only in production. Each plugin rebuilds on change.
     { name: "plugins", color: "[33m", command: "npm", args: ["run", "dev:plugins"] },
     { name: "directory", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-directory", "dev"] },
+    { name: "document", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-document", "dev"] },
     { name: "probe", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-probe", "dev"] }
 ];
 

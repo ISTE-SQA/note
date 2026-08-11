@@ -1,0 +1,76 @@
+import type { CapabilityDeclaration, PermissionLevel, RenderMode } from "@note/protocol";
+import type { Component } from "vue";
+import type { ContainerContext, PluginContext } from "./context.js";
+
+/**
+ * What a frontend plugin exports (Note.md §2.3). The platform imports the plugin's ESM entry through
+ * its own asset proxy and expects the module's default export to be a {@link NotePlugin}.
+ *
+ * Everything the plugin may do arrives through {@link PluginContext} or {@link ContainerContext}.
+ * There is no ambient global, no `window.note`, and no import of the shell's internals — the contract
+ * is this file, and a plugin that compiles against it keeps working when the shell is rewritten.
+ */
+export interface NotePlugin {
+    /** Must equal the manifest's `id`; the loader refuses a mismatch. */
+    id: string;
+    containerTypes: ContainerTypeImpl[];
+    /** Rendered as this plugin's section in the settings dialog, in place of the generated form. */
+    settingsComponent?: Component;
+    /** Called once, after the module loads and before any container of its types is rendered. */
+    activate?(ctx: PluginContext): void | Promise<void>;
+    /** Called when the plugin is disabled or upgraded. Release timers, sockets, observers. */
+    deactivate?(): void | Promise<void>;
+}
+
+export type ExportFormat = "pdf" | "svg" | "png" | "html" | "markdown";
+
+/** An entry in a slash-command list, a context menu, or the agent's tool catalogue. */
+export interface ContainerAction {
+    id: string;
+    label: string;
+    /** Lucide icon name. */
+    icon?: string;
+    /** Minimum permission on the container. Defaults to `edit` for anything that mutates. */
+    requires?: PermissionLevel;
+    /** Hidden rather than disabled when this returns false. */
+    available?(ctx: ContainerContext): boolean | Promise<boolean>;
+    run(ctx: ContainerContext): void | Promise<void>;
+}
+
+/**
+ * A capability this container type provides to other plugins (§2.5). The declaration in the manifest
+ * is what the platform advertises; this is the implementation it routes calls to.
+ */
+export interface Capability extends CapabilityDeclaration {
+    invoke(args: unknown, ctx: ContainerContext): Promise<unknown>;
+}
+
+/** A child a plugin reports for the sidebar. May be a real container or a virtual one (a mail folder). */
+export interface ContainerRef {
+    id: string;
+    type: string;
+    title: string;
+    icon?: string;
+    hasChildren?: boolean;
+}
+
+export interface ContainerTypeImpl {
+    type: string;
+    /**
+     * The component mounted into the shadow root the platform creates for each instance. It receives
+     * a single `ctx` prop of type {@link ContainerContext}; nothing else is injected.
+     */
+    render(mode: RenderMode): Component;
+    /**
+     * Children for the hierarchical sidebar. Async and incremental on purpose: expanding a mail
+     * account must not block on fetching every folder. Omitted when SQL children are the whole story,
+     * which is the case for anything whose children are real containers.
+     */
+    children?(ctx: ContainerContext): AsyncIterable<ContainerRef>;
+    /** Plain-text projection for the AI agent and the search index (Note.md §5). Required. */
+    toText(ctx: ContainerContext): Promise<string>;
+    /** Static, printable projection used by the render service for PDF/SVG/PNG export. */
+    toExportable?(ctx: ContainerContext, format: ExportFormat): Promise<Component>;
+    actions?: ContainerAction[];
+    capabilities?: Capability[];
+}

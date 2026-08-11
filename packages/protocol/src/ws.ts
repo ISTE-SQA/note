@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "./ids.js";
+import { pluginChangedSchema, serviceHelloSchema, serviceWelcomeSchema } from "./plugins.js";
 import {
     containerChangedSchema,
     presenceLeftSchema,
@@ -78,6 +79,7 @@ export const serverPongSchema = z.object({
 
 export const clientMessageSchema = z.discriminatedUnion("type", [
     clientHelloSchema,
+    serviceHelloSchema,
     clientReauthSchema,
     clientPingSchema,
     syncSubscribeSchema,
@@ -87,6 +89,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
 
 export const serverMessageSchema = z.discriminatedUnion("type", [
     serverWelcomeSchema,
+    serviceWelcomeSchema,
     serverReauthRequiredSchema,
     serverErrorSchema,
     serverPongSchema,
@@ -95,11 +98,14 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
     syncErrorSchema,
     presenceStateSchema,
     presenceLeftSchema,
-    containerChangedSchema
+    containerChangedSchema,
+    pluginChangedSchema
 ]);
 
 export type ClientMessage = z.infer<typeof clientMessageSchema>;
 export type ServerMessage = z.infer<typeof serverMessageSchema>;
+export type ClientHello = z.infer<typeof clientHelloSchema>;
+export type ServerWelcome = z.infer<typeof serverWelcomeSchema>;
 
 /** WebSocket close codes Note assigns meaning to, above the reserved 4000 boundary. */
 export const wsCloseCodes = {

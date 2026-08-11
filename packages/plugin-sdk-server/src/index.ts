@@ -1,0 +1,41 @@
+/**
+ * `@note/plugin-sdk-server` — what a plugin's **backend service** uses to talk to the platform (D9).
+ *
+ * Plugins never hold database or object-storage credentials. A service holds a scoped service token,
+ * calls the platform's REST API for every read and write, and subscribes to platform events over one
+ * WebSocket. It is stateless by construction and may be restarted at any moment.
+ *
+ * ```ts
+ * const service = definePluginService({
+ *     baseUrl: process.env.NOTE_URL!,
+ *     token: process.env.NOTE_SERVICE_TOKEN!,
+ *     onContainerChanged: async (event, client) => {
+ *         const container = await client.getContainer(event.containerId);
+ *         logger.info(container.title);
+ *     }
+ * });
+ * await service.start();
+ * ```
+ */
+export { backoffDelay, defaultBackoff, parseRetryAfter, sleep, type BackoffOptions } from "./backoff.js";
+// `PluginIdentity` is deliberately not re-exported: it is protocol, and a second export path for a
+// wire type is how the two copies eventually disagree. Import it from `@note/protocol`.
+export {
+    PluginServiceClient,
+    defaultRetryPolicy,
+    type CreateContainerInput,
+    type FetchLike,
+    type PluginServiceClientOptions,
+    type RetryPolicy
+} from "./client.js";
+export { PluginApiError, isRetryableStatus } from "./errors.js";
+export {
+    PluginEventStream,
+    toWebSocketUrl,
+    type EventStreamState,
+    type PluginEventStreamOptions,
+    type WebSocketFactory,
+    type WebSocketLike
+} from "./events.js";
+export { silentLogger, type Logger } from "./logger.js";
+export { definePluginService, type PluginService, type PluginServiceOptions } from "./service.js";

@@ -1,0 +1,350 @@
+import type {
+    ApiError,
+    Container,
+    ContainerPage,
+    CreateContainerRequest,
+    MoveContainerRequest,
+    PluginIdentity,
+    UpdateContainerRequest
+} from "@note/protocol";
+import { backoffDelay, defaultBackoff, parseRetryAfter, sleep, type BackoffOptions } from "./backoff.js";
+import { PluginApiError, isRetryableStatus } from "./errors.js";
+import { silentLogger, type Logger } from "./logger.js";
+
+/**
+ * The HTTP half of a plugin service (Note.md D9). A plugin never touches Postgres or object storage;
+ * it holds a scoped service token and asks the platform for everything, which is what keeps the
+ * platform the single writer and the single enforcer of ACLs.
+ *
+ * Unlike the browser client this holds a **static** token: there is no refresh, no cookie and no
+ * session to lose. A 401 here is a configuration error, not a stale access token, so it is reported
+ * rather than retried. What this half does have, and the browser does not, is the obligation to
+ * survive a platform restart without human help — hence the retry policy below.
+ */
+
+/** Narrow enough that a test can pass a two-line stub, wide enough that global `fetch` satisfies it. */
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * `CreateContainerRequest` is the *parsed* shape, so zod's defaults make `title`, `icon` and `config`
+ * required in the inferred type even though the wire contract fills them in. Callers send the input
+ * shape, which is what this is.
+ */
+export type CreateContainerInput = Pick<CreateContainerRequest, "type" | "parentId"> &
+    Partial<Omit<CreateContainerRequest, "type" | "parentId">>;
+
+export interface RetryPolicy extends BackoffOptions {
+    /** Total attempts per request, including the first. 1 disables retrying. */
+    attempts: number;
+    /**
+     * Longest `Retry-After` this client is willing to honour. A platform asking for longer is telling
+     * us it is not coming back soon; holding a request open for minutes serves nobody, so the call
+     * fails and the caller (or the service's own scheduler) decides what to do about it.
+     */
+    maxRetryAfterMs: number;
+}
+
+export const defaultRetryPolicy: RetryPolicy = {
+    ...defaultBackoff,
+    attempts: 4,
+    maxRetryAfterMs: 60_000
+};
+
+export interface PluginServiceClientOptions {
+    /** Platform origin, e.g. `https://note.example.com`. A trailing slash is tolerated. */
+    baseUrl: string;
+    /** The scoped service token, shown once at issue time (`pluginServiceTokenSchema`). */
+    token: string;
+    /** Expected plugin id. When set, {@link PluginServiceClient.whoami} asserts the platform agrees. */
+    pluginId?: string;
+    fetch?: FetchLike;
+    logger?: Logger;
+    retry?: Partial<RetryPolicy>;
+    /** Per-attempt deadline. A hung connection must not pin a request forever. */
+    timeoutMs?: number;
+}
+
+interface RequestSpec {
+    method?: string;
+    body?: unknown;
+    /**
+     * Overrides the method's default retry safety. Defaults to `method !== "POST"`. Set true for the
+     * platform's action-shaped POSTs (`/move`, `/restore`) — those are POSTs because they are not
+     * CRUD, not because repeating them creates anything.
+     */
+    idempotent?: boolean;
+    query?: Record<string, string | number | boolean | undefined>;
+    signal?: AbortSignal;
+}
+
+export class PluginServiceClient {
+    private readonly baseUrl: string;
+    private readonly token: string;
+    private readonly fetchImpl: FetchLike;
+    private readonly logger: Logger;
+    private readonly retry: RetryPolicy;
+    private readonly timeoutMs: number;
+
+    readonly pluginId: string | undefined;
+
+    constructor(options: PluginServiceClientOptions) {
+        this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+        this.token = options.token;
+        this.pluginId = options.pluginId;
+        this.fetchImpl = options.fetch ?? ((input, init) => fetch(input, init));
+        this.logger = options.logger ?? silentLogger;
+        this.retry = { ...defaultRetryPolicy, ...options.retry };
+        this.timeoutMs = options.timeoutMs ?? 15_000;
+    }
+
+    // --- identity ---------------------------------------------------------------------------------
+
+    async whoami(signal?: AbortSignal): Promise<PluginIdentity> {
+        const identity = await this.request<PluginIdentity>("/api/plugins/me", { signal });
+        if (this.pluginId && identity.pluginId !== this.pluginId) {
+            // Almost always a token pasted into the wrong deployment. Catching it at startup is the
+            // difference between one clear error and a stream of confusing 403s later.
+            throw new PluginApiError(
+                "forbidden",
+                `Service token belongs to ${identity.pluginId}, not ${this.pluginId}`,
+                403
+            );
+        }
+        return identity;
+    }
+
+    // --- container endpoints ----------------------------------------------------------------------
+
+    async getContainer(id: string, signal?: AbortSignal): Promise<Container> {
+        return this.request<Container>(`/api/containers/${encodeURIComponent(id)}`, { signal });
+    }
+
+    /** One keyset-paged level of children. `after` is the id of the last item of the previous page. */
+    async listChildren(
+        id: string,
+        options: { after?: string; limit?: number; includeDeleted?: boolean; signal?: AbortSignal } = {}
+    ): Promise<ContainerPage> {
+        return this.request<ContainerPage>(`/api/containers/${encodeURIComponent(id)}/children`, {
+            query: { after: options.after, limit: options.limit, includeDeleted: options.includeDeleted },
+            signal: options.signal
+        });
+    }
+
+    /**
+     * Every child, page by page. A service that reconciles a mirror wants the whole level and has no
+     * UI to page for it, so the cursor handling lives here instead of in every plugin.
+     */
+    async *iterateChildren(
+        id: string,
+        options: { limit?: number; includeDeleted?: boolean; signal?: AbortSignal } = {}
+    ): AsyncGenerator<Container> {
+        let after: string | undefined;
+        do {
+            const page: ContainerPage = await this.listChildren(id, { ...options, after });
+            yield* page.items;
+            after = page.nextCursor ?? undefined;
+        } while (after);
+    }
+
+    async createContainer(request: CreateContainerInput, signal?: AbortSignal): Promise<Container> {
+        return this.request<Container>("/api/containers", { method: "POST", body: request, signal });
+    }
+
+    async updateContainer(id: string, patch: UpdateContainerRequest, signal?: AbortSignal): Promise<Container> {
+        return this.request<Container>(`/api/containers/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: patch,
+            signal
+        });
+    }
+
+    async moveContainer(id: string, request: MoveContainerRequest, signal?: AbortSignal): Promise<Container> {
+        return this.request<Container>(`/api/containers/${encodeURIComponent(id)}/move`, {
+            method: "POST",
+            body: request,
+            // Moving twice lands the container in the same place; a retried move cannot duplicate it.
+            idempotent: true,
+            signal
+        });
+    }
+
+    /** Soft delete: the container and its subtree go to the trash. */
+    async deleteContainer(id: string, signal?: AbortSignal): Promise<void> {
+        await this.request<void>(`/api/containers/${encodeURIComponent(id)}`, { method: "DELETE", signal });
+    }
+
+    // --- the retry loop ---------------------------------------------------------------------------
+
+    /**
+     * Escape hatch for endpoints this SDK has not grown a method for yet — plugin settings, blobs,
+     * search. Same auth, same retry policy, so a plugin never hand-rolls either.
+     */
+    async request<T>(path: string, spec: RequestSpec = {}): Promise<T> {
+        const url = this.baseUrl + path + toQueryString(spec.query);
+        const method = spec.method ?? "GET";
+        // One key for the whole logical request, deliberately not regenerated per attempt. The
+        // platform ignores it today; it is sent so that the moment it keeps a store of completed
+        // mutations keyed by it, `mayRetry` can drop its POST exception without a wire change.
+        const idempotencyKey = method === "GET" ? undefined : randomId();
+        const idempotent = spec.idempotent ?? method !== "POST";
+
+        for (let attempt = 1; ; attempt += 1) {
+            const last = attempt >= this.retry.attempts;
+            let response: Response;
+
+            try {
+                response = await this.send(url, method, spec, idempotencyKey);
+            } catch (error) {
+                const failure = this.toTransportError(error, spec.signal);
+                // Status 0: we never learned whether the platform applied it, which is exactly the
+                // case `mayRetry` refuses for POST.
+                if (last || spec.signal?.aborted || !mayRetry(idempotent, 0)) {
+                    throw failure;
+                }
+                this.logger.debug(`${method} ${path} failed (${failure.code}); retrying`, attempt);
+                await this.wait(backoffDelay(attempt, this.retry), spec.signal);
+                continue;
+            }
+
+            if (response.status === 204) {
+                return undefined as T;
+            }
+
+            const payload = await parseJson(response);
+
+            if (response.ok) {
+                return payload as T;
+            }
+
+            const failure = toApiError(response, payload);
+            if (!mayRetry(idempotent, response.status) || last || spec.signal?.aborted) {
+                throw failure;
+            }
+
+            const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
+            if (retryAfter !== undefined && retryAfter > this.retry.maxRetryAfterMs) {
+                this.logger.warn(`${method} ${path} asked to wait ${retryAfter}ms; giving up`);
+                throw failure;
+            }
+
+            // An explicit Retry-After is honoured as given — the platform knows when it will be back
+            // and second-guessing it with our own jitter only makes us early.
+            const delay = retryAfter ?? backoffDelay(attempt, this.retry);
+            this.logger.debug(`${method} ${path} returned ${response.status}; retrying in ${Math.round(delay)}ms`);
+            await this.wait(delay, spec.signal);
+        }
+    }
+
+    private async send(
+        url: string,
+        method: string,
+        spec: RequestSpec,
+        idempotencyKey: string | undefined
+    ): Promise<Response> {
+        const headers: Record<string, string> = {
+            authorization: `Bearer ${this.token}`,
+            accept: "application/json"
+        };
+        if (spec.body !== undefined) {
+            headers["content-type"] = "application/json";
+        }
+        if (idempotencyKey) {
+            headers["idempotency-key"] = idempotencyKey;
+        }
+
+        // A fresh timeout per attempt, combined with the caller's signal so either can end the call.
+        const timeout = AbortSignal.timeout(this.timeoutMs);
+        const signal = spec.signal ? AbortSignal.any([spec.signal, timeout]) : timeout;
+
+        return this.fetchImpl(url, {
+            method,
+            headers,
+            signal,
+            ...(spec.body !== undefined && { body: JSON.stringify(spec.body) })
+        });
+    }
+
+    private toTransportError(error: unknown, callerSignal: AbortSignal | undefined): PluginApiError {
+        const cause = error instanceof Error ? error.message : String(error);
+        if (callerSignal?.aborted) {
+            return new PluginApiError("network", "Request aborted by caller", 0, { cause });
+        }
+        if (error instanceof Error && error.name === "TimeoutError") {
+            return new PluginApiError("timeout", `Request timed out after ${this.timeoutMs}ms`, 0, { cause });
+        }
+        return new PluginApiError("network", "Cannot reach the platform", 0, { cause });
+    }
+
+    private async wait(ms: number, signal: AbortSignal | undefined): Promise<void> {
+        await sleep(ms, signal);
+    }
+}
+
+// --- helpers --------------------------------------------------------------------------------------
+
+/**
+ * Whether this method may be repeated after this status. Retryability is not a property of the
+ * failure alone: it is the failure *and* what repeating the request would do.
+ *
+ * `POST` is the one non-idempotent method the platform exposes — it creates a container — and the
+ * platform does not (yet) dedupe on `Idempotency-Key`. A 5xx or a transport failure leaves us not
+ * knowing whether the create landed, so retrying risks a duplicate container that nothing will ever
+ * clean up; one honest failure the caller can act on is the better trade. The other verbs are
+ * naturally idempotent here: `PATCH` sets fields to given values, `DELETE` is a soft delete, and a
+ * move sets a parent — repeating any of them converges on the same state.
+ *
+ * 408 and 429 are the exception for `POST` too: both say the request was *refused* rather than
+ * possibly applied, so nothing can have been created, and both are what `Retry-After` rides on.
+ *
+ * When the platform grows an idempotency store keyed on the header this client already sends, the
+ * `POST` exception can be deleted outright.
+ */
+function mayRetry(idempotent: boolean, status: number): boolean {
+    if (!isRetryableStatus(status)) {
+        return false;
+    }
+    if (status === 408 || status === 429) {
+        return true;
+    }
+    return idempotent;
+}
+
+function toQueryString(query: RequestSpec["query"]): string {
+    if (!query) {
+        return "";
+    }
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+        if (value !== undefined) {
+            params.set(key, String(value));
+        }
+    }
+    return params.size > 0 ? `?${params.toString()}` : "";
+}
+
+async function parseJson(response: Response): Promise<unknown> {
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.includes("application/json")) {
+        return null;
+    }
+    try {
+        return await response.json();
+    } catch {
+        return null;
+    }
+}
+
+function toApiError(response: Response, payload: unknown): PluginApiError {
+    const error = payload as ApiError | null;
+    return new PluginApiError(
+        error?.error?.code ?? (response.status >= 500 ? "internal" : "bad_request"),
+        error?.error?.message ?? `Request failed with ${response.status}`,
+        response.status,
+        error?.error?.details
+    );
+}
+
+/** `crypto.randomUUID` is global in Node 24; keeping the call in one place documents the assumption. */
+function randomId(): string {
+    return crypto.randomUUID();
+}

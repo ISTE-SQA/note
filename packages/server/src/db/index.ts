@@ -8,6 +8,13 @@ export * as schema from "./schema.js";
 export type Database = ReturnType<typeof createDatabase>["db"];
 
 /**
+ * The handle inside `db.transaction(...)`. It has the same query surface as {@link Database} but not
+ * its connection-management methods, so helpers that must work in both take this union.
+ */
+export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+export type Queryable = Database | Transaction;
+
+/**
  * One pool per process. `onnotice` is silenced because postgres.js otherwise prints every
  * `NOTICE: relation already exists` from migrations straight to stderr, bypassing pino.
  */

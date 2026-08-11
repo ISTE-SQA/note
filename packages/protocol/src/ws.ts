@@ -1,5 +1,16 @@
 import { z } from "zod";
 import { idSchema } from "./ids.js";
+import {
+    containerChangedSchema,
+    presenceLeftSchema,
+    presenceStateSchema,
+    presenceUpdateSchema,
+    syncErrorSchema,
+    syncSubscribeSchema,
+    syncSubscribedSchema,
+    syncUnsubscribeSchema,
+    syncUnsubscribedSchema
+} from "./sync.js";
 
 /**
  * One multiplexed WebSocket carries everything (Note.md D16). Messages are envelopes tagged with a
@@ -68,14 +79,23 @@ export const serverPongSchema = z.object({
 export const clientMessageSchema = z.discriminatedUnion("type", [
     clientHelloSchema,
     clientReauthSchema,
-    clientPingSchema
+    clientPingSchema,
+    syncSubscribeSchema,
+    syncUnsubscribeSchema,
+    presenceUpdateSchema
 ]);
 
 export const serverMessageSchema = z.discriminatedUnion("type", [
     serverWelcomeSchema,
     serverReauthRequiredSchema,
     serverErrorSchema,
-    serverPongSchema
+    serverPongSchema,
+    syncSubscribedSchema,
+    syncUnsubscribedSchema,
+    syncErrorSchema,
+    presenceStateSchema,
+    presenceLeftSchema,
+    containerChangedSchema
 ]);
 
 export type ClientMessage = z.infer<typeof clientMessageSchema>;

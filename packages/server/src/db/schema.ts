@@ -1,9 +1,30 @@
 import { sql } from "drizzle-orm";
-import { boolean, index, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import {
+    bigint,
+    bigserial,
+    boolean,
+    customType,
+    index,
+    integer,
+    jsonb,
+    pgEnum,
+    pgTable,
+    text,
+    timestamp,
+    uniqueIndex,
+    uuid
+} from "drizzle-orm/pg-core";
+
+/** `bytea` as a plain Uint8Array. Drizzle's own bytea helper is newer than the version pinned here. */
+const bytea = customType<{ data: Uint8Array; driverData: Buffer }>({
+    dataType: () => "bytea",
+    toDriver: (value) => Buffer.from(value),
+    fromDriver: (value) => new Uint8Array(value)
+});
 
 /**
- * Milestone 0 schema: identities and sessions only. Containers, ACLs, CRDT storage and blobs arrive
- * in Milestone 1 — see PLAN.md.
+ * Identities and sessions, then containers, ACLs, CRDT storage and blobs. Search, notifications and
+ * the plugin registry arrive with their milestones — see PLAN.md.
  *
  * Conventions:
  * - Primary keys are UUIDv7 generated in the application (`uuidv7()`), not by the database, so an id
@@ -126,3 +147,171 @@ export type NewUserRow = typeof users.$inferInsert;
 export type SessionRow = typeof sessions.$inferSelect;
 export type InviteRow = typeof invites.$inferSelect;
 export type IdentityRow = typeof identities.$inferSelect;
+
+// --- containers ------------------------------------------------------------------------------------
+
+export const subjectType = pgEnum("subject_type", ["user", "group"]);
+export const permissionLevel = pgEnum("permission_level", ["view", "comment", "edit", "admin"]);
+export const blobSafety = pgEnum("blob_safety", ["safe", "unsafe"]);
+/**
+ * A container owns two CRDT documents at most: its own content, and — for a root — the movable tree
+ * describing the hierarchy beneath it (Note.md §3.2). Both live in the same update/snapshot tables,
+ * discriminated by this column, so compaction and loading are written once.
+ */
+export const crdtDocKind = pgEnum("crdt_doc_kind", ["content", "tree"]);
+
+export const containers = pgTable(
+    "container",
+    {
+        id: uuid("id").primaryKey(),
+        type: text("type").notNull(),
+        pluginId: text("plugin_id").notNull(),
+        /**
+         * Denormalised from the tree CRDT, which is authoritative. Kept in SQL because the sidebar,
+         * search and every ACL walk need the structure without loading a document.
+         */
+        parentId: uuid("parent_id"),
+        /** The root this container belongs to; equals `id` for a root. Makes subtree queries cheap. */
+        rootId: uuid("root_id").notNull(),
+        /** Fractional index among siblings, mirrored from the tree CRDT. Compared as text. */
+        sortKey: text("sort_key").notNull(),
+        title: text("title").notNull().default(""),
+        icon: text("icon"),
+        ownerId: uuid("owner_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "restrict" }),
+        /** Type-specific settings for `requiresConfiguration` types (mail account, wiki URL, chat login). */
+        config: jsonb("config"),
+        /** False breaks ACL inheritance: the container's own grants become the complete set. */
+        inheritAcl: boolean("inherit_acl").notNull().default(true),
+        createdAt,
+        updatedAt,
+        /** Soft delete: containers go to the trash, and the trash is a view over this column. */
+        deletedAt: timestamp("deleted_at", { withTimezone: true })
+    },
+    (table) => [
+        index("container_parent_sort_idx").on(table.parentId, table.sortKey),
+        index("container_root_idx").on(table.rootId),
+        index("container_owner_idx").on(table.ownerId),
+        index("container_type_idx").on(table.type),
+        // The sidebar and the trash both filter on it, and almost every row is null.
+        index("container_deleted_idx")
+            .on(table.deletedAt)
+            .where(sql`deleted_at is not null`)
+    ]
+);
+
+/**
+ * Embeds (Note.md §3.3). The edge also lives inside the source's CRDT document — that copy is what
+ * makes undo and copy-paste behave — and this table is the queryable mirror, for backlinks and for
+ * refusing to hard-delete something that is still embedded somewhere.
+ */
+export const containerReferences = pgTable(
+    "container_reference",
+    {
+        id: uuid("id").primaryKey(),
+        sourceContainerId: uuid("source_container_id")
+            .notNull()
+            .references(() => containers.id, { onDelete: "cascade" }),
+        targetContainerId: uuid("target_container_id")
+            .notNull()
+            .references(() => containers.id, { onDelete: "cascade" }),
+        mode: text("mode").notNull().default("embed"),
+        /** Opaque to the platform; the source plugin decides what it addresses. */
+        placement: text("placement"),
+        createdAt
+    },
+    (table) => [
+        index("container_reference_source_idx").on(table.sourceContainerId),
+        index("container_reference_target_idx").on(table.targetContainerId)
+    ]
+);
+
+export const aclGrants = pgTable(
+    "acl_grant",
+    {
+        id: uuid("id").primaryKey(),
+        containerId: uuid("container_id")
+            .notNull()
+            .references(() => containers.id, { onDelete: "cascade" }),
+        subjectType: subjectType("subject_type").notNull(),
+        subjectId: uuid("subject_id").notNull(),
+        level: permissionLevel("level").notNull(),
+        createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+        createdAt
+    },
+    (table) => [
+        uniqueIndex("acl_grant_unique").on(table.containerId, table.subjectType, table.subjectId),
+        index("acl_grant_subject_idx").on(table.subjectType, table.subjectId)
+    ]
+);
+
+// --- CRDT storage ------------------------------------------------------------------------------------
+
+/**
+ * Append-only update log. `seq` is global rather than per-container so that a reader can ask for
+ * "everything after this watermark" with one index scan; per-container ordering falls out of it.
+ */
+export const crdtUpdates = pgTable(
+    "crdt_update",
+    {
+        seq: bigserial("seq", { mode: "bigint" }).primaryKey(),
+        containerId: uuid("container_id")
+            .notNull()
+            .references(() => containers.id, { onDelete: "cascade" }),
+        docKind: crdtDocKind("doc_kind").notNull().default("content"),
+        /** Loro peer id of whoever produced the update, for debugging and for echo suppression. */
+        peer: text("peer"),
+        payload: bytea("payload").notNull(),
+        createdAt
+    },
+    (table) => [index("crdt_update_doc_seq_idx").on(table.containerId, table.docKind, table.seq)]
+);
+
+export const crdtSnapshots = pgTable(
+    "crdt_snapshot",
+    {
+        id: uuid("id").primaryKey(),
+        containerId: uuid("container_id")
+            .notNull()
+            .references(() => containers.id, { onDelete: "cascade" }),
+        docKind: crdtDocKind("doc_kind").notNull().default("content"),
+        payload: bytea("payload").notNull(),
+        /** Encoded Loro version vector this snapshot represents. */
+        version: bytea("version").notNull(),
+        /** Highest `crdt_update.seq` folded into this snapshot; everything above it still replays. */
+        throughSeq: bigint("through_seq", { mode: "bigint" }).notNull(),
+        createdAt
+    },
+    (table) => [index("crdt_snapshot_doc_idx").on(table.containerId, table.docKind, table.createdAt)]
+);
+
+// --- blobs -------------------------------------------------------------------------------------------
+
+export const blobs = pgTable(
+    "blob",
+    {
+        id: uuid("id").primaryKey(),
+        /** Content address. Dedup is free, and two uploads of the same file cost one object. */
+        sha256: text("sha256").notNull(),
+        size: bigint("size", { mode: "number" }).notNull(),
+        contentType: text("content_type").notNull(),
+        /**
+         * `unsafe` for anything ingested from mail or chat: it is not auto-previewed until a human
+         * says otherwise (Note.md §3.4).
+         */
+        safety: blobSafety("safety").notNull().default("safe"),
+        /** Incremented per referencing container; the orphan GC deletes objects that reach zero. */
+        refcount: integer("refcount").notNull().default(0),
+        uploadedBy: uuid("uploaded_by").references(() => users.id, { onDelete: "set null" }),
+        createdAt
+    },
+    (table) => [uniqueIndex("blob_sha256_unique").on(table.sha256), index("blob_refcount_idx").on(table.refcount)]
+);
+
+export type ContainerRow = typeof containers.$inferSelect;
+export type NewContainerRow = typeof containers.$inferInsert;
+export type AclGrantRow = typeof aclGrants.$inferSelect;
+export type CrdtUpdateRow = typeof crdtUpdates.$inferSelect;
+export type CrdtSnapshotRow = typeof crdtSnapshots.$inferSelect;
+export type BlobRow = typeof blobs.$inferSelect;

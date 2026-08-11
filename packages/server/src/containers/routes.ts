@@ -1,0 +1,239 @@
+import {
+    apiErrorSchema,
+    childrenQuerySchema,
+    containerAclSchema,
+    containerPageSchema,
+    containerSchema,
+    createContainerRequestSchema,
+    idSchema,
+    moveContainerRequestSchema,
+    setAclRequestSchema,
+    updateContainerRequestSchema
+} from "@note/protocol";
+import type { FastifyInstance } from "fastify";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { creatableIn, knownTypes } from "./registry.js";
+
+const paramsSchema = z.object({ id: idSchema });
+
+export async function registerContainerRoutes(app: FastifyInstance): Promise<void> {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const containers = app.containerService;
+    const acl = app.aclService;
+
+    routes.get(
+        "/api/containers/roots",
+        {
+            preHandler: app.requireUser,
+            schema: { tags: ["containers"], response: { 200: z.array(containerSchema) } }
+        },
+        async (request) => containers.roots(request.principal!.userId)
+    );
+
+    routes.get(
+        "/api/containers/:id",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                response: { 200: containerSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => containers.get(request.principal!.userId, request.params.id)
+    );
+
+    routes.get(
+        "/api/containers/:id/children",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                querystring: childrenQuerySchema,
+                response: { 200: containerPageSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) =>
+            containers.children(request.principal!.userId, request.params.id, {
+                after: request.query.after,
+                limit: request.query.limit,
+                includeDeleted: request.query.includeDeleted
+            })
+    );
+
+    routes.post(
+        "/api/containers",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                body: createContainerRequestSchema,
+                response: { 201: containerSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            const container = await containers.create(request.principal!.userId, request.body);
+            return reply.status(201).send(container);
+        }
+    );
+
+    routes.patch(
+        "/api/containers/:id",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                body: updateContainerRequestSchema,
+                response: { 200: containerSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => containers.update(request.principal!.userId, request.params.id, request.body)
+    );
+
+    routes.post(
+        "/api/containers/:id/move",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                body: moveContainerRequestSchema,
+                response: { 200: containerSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => containers.move(request.principal!.userId, request.params.id, request.body)
+    );
+
+    routes.delete(
+        "/api/containers/:id",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                response: { 204: z.null(), 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            await containers.remove(request.principal!.userId, request.params.id);
+            return reply.status(204).send(null);
+        }
+    );
+
+    routes.post(
+        "/api/containers/:id/restore",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                response: { 200: containerSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => containers.restore(request.principal!.userId, request.params.id)
+    );
+
+    // --- sharing ------------------------------------------------------------------------------------
+
+    routes.get(
+        "/api/containers/:id/acl",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                response: { 200: containerAclSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            // Seeing who else has access is itself a disclosure, so it needs admin on the container.
+            await acl.require(request.principal!.userId, request.params.id, "admin");
+            const row = await containers.row(request.params.id);
+            const [own, inherited] = await Promise.all([
+                acl.listGrants(request.params.id),
+                row.inheritAcl ? acl.listInheritedGrants(request.params.id) : Promise.resolve([])
+            ]);
+            return {
+                inherit: row.inheritAcl,
+                grants: own.map((grant) => ({
+                    id: grant.id,
+                    containerId: grant.containerId,
+                    subjectType: grant.subjectType,
+                    subjectId: grant.subjectId,
+                    level: grant.level,
+                    createdAt: grant.createdAt.toISOString()
+                })),
+                inherited: inherited.map((grant) => ({
+                    id: grant.id,
+                    containerId: grant.container_id,
+                    subjectType: grant.subject_type,
+                    subjectId: grant.subject_id,
+                    level: grant.level,
+                    createdAt: new Date(grant.created_at).toISOString()
+                }))
+            };
+        }
+    );
+
+    routes.put(
+        "/api/containers/:id/acl",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                body: setAclRequestSchema,
+                response: { 204: z.null(), 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            const userId = request.principal!.userId;
+            await acl.require(userId, request.params.id, "admin");
+            if (request.body.inherit !== undefined) {
+                await acl.setInherit(request.params.id, request.body.inherit);
+            }
+            if (request.body.grants) {
+                await acl.replaceGrants(request.params.id, userId, request.body.grants);
+            }
+            const row = await containers.row(request.params.id);
+            // Anyone subscribed has to re-evaluate: a revoked grant must close their subscription.
+            containers.emit({ containerId: row.id, parentId: row.parentId, change: "aclChanged" });
+            return reply.status(204).send(null);
+        }
+    );
+
+    // --- container types ------------------------------------------------------------------------------
+
+    const typeSchema = z.object({
+        type: z.string(),
+        pluginId: z.string(),
+        label: z.string(),
+        icon: z.string(),
+        requiresConfiguration: z.boolean()
+    });
+
+    routes.get(
+        "/api/container-types",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                querystring: z.object({ parentType: z.string().optional() }),
+                response: { 200: z.array(typeSchema) }
+            }
+        },
+        async (request) => {
+            const descriptors = request.query.parentType ? creatableIn(request.query.parentType) : knownTypes();
+            return descriptors.map((descriptor) => ({
+                type: descriptor.type,
+                pluginId: descriptor.pluginId,
+                label: descriptor.label,
+                icon: descriptor.icon,
+                requiresConfiguration: descriptor.requiresConfiguration
+            }));
+        }
+    );
+}

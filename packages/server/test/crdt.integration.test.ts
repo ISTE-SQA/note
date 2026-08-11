@@ -1,0 +1,367 @@
+import { decodeBinaryFrame, encodeBinaryFrame, encodeVersion } from "@note/protocol";
+import { LoroDoc } from "loro-crdt";
+import { sql } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { hashPassword } from "../src/auth/passwords.js";
+import { loadConfig, type Config } from "../src/config.js";
+import { AclService } from "../src/containers/acl.js";
+import { ContainerService } from "../src/containers/service.js";
+import { CrdtService } from "../src/crdt/service.js";
+import { createDatabase, type Database } from "../src/db/index.js";
+import { crdtSnapshots, crdtUpdates, identities, users } from "../src/db/schema.js";
+import { buildApp, type App } from "../src/http/app.js";
+
+/**
+ * CRDT persistence and live synchronisation. The two properties that matter:
+ *
+ * 1. a document reloaded from the update log and its snapshots is byte-for-byte the same document;
+ * 2. two clients that edit concurrently converge, whatever order their updates arrive in.
+ *
+ * The second is checked both directly against the service and end to end over a real WebSocket, so a
+ * regression in the framing is caught as well as a regression in the merge.
+ */
+const prefix = `crdt-${Date.now()}`;
+const password = "test-password-not-secret";
+
+let config: Config;
+let app: App;
+let db: Database;
+let close: () => Promise<void>;
+let containers: ContainerService;
+let port = 0;
+
+const user = { id: uuidv7(), email: `${prefix}@example.test`, token: "" };
+let rootId = "";
+
+beforeAll(async () => {
+    config = loadConfig({
+        ...process.env,
+        NODE_ENV: "test",
+        LOG_LEVEL: "silent",
+        AUTH_SECRET: "test-secret-that-is-long-enough-for-the-checks",
+        DATABASE_URL: process.env.DATABASE_URL ?? "postgres://note:note@127.0.0.1:5432/note"
+    } as NodeJS.ProcessEnv);
+
+    const owned = createDatabase(config);
+    db = owned.db;
+    close = owned.close;
+    app = await buildApp(config, { db });
+
+    await db.insert(users).values({
+        id: user.id,
+        email: user.email,
+        displayName: "CRDT tester",
+        role: "member",
+        passwordHash: await hashPassword(password)
+    });
+    await db.insert(identities).values({ id: uuidv7(), userId: user.id, provider: "local", subject: user.id });
+
+    containers = new ContainerService(db, new AclService(db), app.server.log);
+    rootId = (await containers.ensureUserRoot(user.id)).id;
+
+    const login = await app.server.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { email: user.email, password }
+    });
+    user.token = login.json().accessToken as string;
+
+    // A real listener, because `inject` cannot upgrade a connection.
+    await app.server.listen({ port: 0, host: "127.0.0.1" });
+    const address = app.server.server.address();
+    port = typeof address === "object" && address ? address.port : 0;
+});
+
+afterAll(async () => {
+    if (db) {
+        const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
+        await db.execute(
+            sql`delete from crdt_update where container_id in (select id from container where owner_id in ${ids})`
+        );
+        await db.execute(
+            sql`delete from crdt_snapshot where container_id in (select id from container where owner_id in ${ids})`
+        );
+        await db.execute(sql`delete from container where owner_id in ${ids}`);
+        await db.execute(sql`delete from session where user_id in ${ids}`);
+        await db.execute(sql`delete from identity where user_id in ${ids}`);
+        await db.execute(sql`delete from "user" where email like ${`${prefix}%`}`);
+    }
+    await app?.close();
+    await close?.();
+});
+
+async function newContainer(title: string): Promise<string> {
+    const container = await containers.create(user.id, {
+        type: "directory",
+        parentId: rootId,
+        title,
+        icon: null,
+        config: null
+    });
+    return container.id;
+}
+
+/** A client-side document that produces updates the way a browser would. */
+function clientDoc(peer: number): { doc: LoroDoc; update: (text: string) => Uint8Array } {
+    const doc = new LoroDoc();
+    doc.setPeerId(peer);
+    return {
+        doc,
+        update(text: string) {
+            const before = doc.oplogVersion();
+            doc.getText("body").insert(doc.getText("body").length, text);
+            doc.commit();
+            return doc.export({ mode: "update", from: before });
+        }
+    };
+}
+
+describe("CRDT persistence", () => {
+    it("reloads a document from its update log", async () => {
+        const containerId = await newContainer("Persisted");
+        const service = new CrdtService(db, app.server.log);
+        const client = clientDoc(1);
+
+        await service.applyUpdate(containerId, "content", client.update("hello "), "peer-1");
+        await service.applyUpdate(containerId, "content", client.update("world"), "peer-1");
+
+        const fresh = new CrdtService(db, app.server.log);
+        const reloaded = await fresh.document(containerId, "content");
+        expect(reloaded.getText("body").toString()).toBe("hello world");
+    });
+
+    it("keeps the content across a snapshot and the compaction that follows it", async () => {
+        const containerId = await newContainer("Snapshotted");
+        const service = new CrdtService(db, app.server.log);
+        const client = clientDoc(2);
+
+        for (let index = 0; index < 20; index += 1) {
+            await service.applyUpdate(containerId, "content", client.update(`${index} `), "peer-2");
+        }
+        // stop() flushes a snapshot for anything still dirty.
+        await service.stop();
+
+        const snapshots = await db
+            .select({ id: crdtSnapshots.id })
+            .from(crdtSnapshots)
+            .where(sql`${crdtSnapshots.containerId} = ${containerId}`);
+        expect(snapshots.length).toBeGreaterThan(0);
+
+        const remaining = await db
+            .select({ seq: crdtUpdates.seq })
+            .from(crdtUpdates)
+            .where(sql`${crdtUpdates.containerId} = ${containerId}`);
+        // Everything folded into the snapshot is dropped; the log does not grow forever.
+        expect(remaining).toHaveLength(0);
+
+        const fresh = new CrdtService(db, app.server.log);
+        const reloaded = await fresh.document(containerId, "content");
+        expect(reloaded.getText("body").toString()).toBe(client.doc.getText("body").toString());
+    });
+
+    it("converges whatever order concurrent updates arrive in", async () => {
+        // The property under test: apply the same set of concurrent updates to two servers in
+        // different orders and the resulting documents must be identical.
+        const containerId = await newContainer("Converging");
+        const service = new CrdtService(db, app.server.log);
+
+        const a = clientDoc(11);
+        const b = clientDoc(12);
+        const updates: Uint8Array[] = [];
+        for (let round = 0; round < 15; round += 1) {
+            updates.push(a.update(`a${round} `));
+            updates.push(b.update(`b${round} `));
+        }
+
+        for (const update of updates) {
+            await service.applyUpdate(containerId, "content", update, "mixed");
+        }
+        const forwards = (await service.document(containerId, "content")).getText("body").toString();
+
+        const shuffled = new LoroDoc();
+        // Reverse order is the harshest simple permutation: every update arrives before its cause.
+        shuffled.importBatch([...updates].reverse());
+        expect(shuffled.getText("body").toString()).toBe(forwards);
+
+        // And a third peer that only ever saw the merged snapshot agrees too.
+        const viaSnapshot = new LoroDoc();
+        viaSnapshot.import(await service.exportFrom(containerId, "content", undefined));
+        expect(viaSnapshot.getText("body").toString()).toBe(forwards);
+    });
+});
+
+describe("live synchronisation", () => {
+    /** Opens a socket, completes the handshake, and resolves once `welcome` has arrived. */
+    async function connect(): Promise<{
+        socket: WebSocket;
+        frames: unknown[];
+        binary: Uint8Array[];
+        waitFor: (predicate: (frame: any) => boolean, label: string) => Promise<any>;
+        waitForBinary: (predicate: (frame: any) => boolean, label: string) => Promise<Uint8Array>;
+        close: () => void;
+    }> {
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/api/ws`);
+        // Without this the runtime hands back a Blob and every binary frame is silently missed.
+        socket.binaryType = "arraybuffer";
+        const frames: any[] = [];
+        const binary: Uint8Array[] = [];
+        const binaryHeaders: any[] = [];
+
+        await new Promise<void>((resolve, reject) => {
+            socket.addEventListener("error", () => reject(new Error("socket error")));
+            socket.addEventListener("open", () => {
+                socket.send(
+                    JSON.stringify({
+                        channel: "system",
+                        type: "hello",
+                        accessToken: user.token,
+                        clientId: `test-${Math.random().toString(36).slice(2, 10)}`
+                    })
+                );
+            });
+            socket.addEventListener("message", (event: MessageEvent) => {
+                if (typeof event.data === "string") {
+                    const frame = JSON.parse(event.data);
+                    frames.push(frame);
+                    if (frame.type === "welcome") {
+                        resolve();
+                    }
+                } else {
+                    const bytes = new Uint8Array(event.data as ArrayBuffer);
+                    const decoded = decodeBinaryFrame(bytes);
+                    binary.push(bytes);
+                    binaryHeaders.push(decoded?.header);
+                }
+            });
+            setTimeout(() => reject(new Error("handshake timed out")), 5000);
+        });
+
+        const poll = async <T>(get: () => T | undefined, label: string): Promise<T> => {
+            const deadline = Date.now() + 5000;
+            for (;;) {
+                const found = get();
+                if (found !== undefined) {
+                    return found;
+                }
+                if (Date.now() > deadline) {
+                    throw new Error(`timed out waiting for ${label}`);
+                }
+                await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+        };
+
+        return {
+            socket: socket as unknown as WebSocket,
+            frames,
+            binary,
+            waitFor: (predicate, label) => poll(() => frames.find(predicate), label),
+            waitForBinary: (predicate, label) =>
+                poll(() => {
+                    const index = binaryHeaders.findIndex((header) => header && predicate(header));
+                    return index >= 0 ? decodeBinaryFrame(binary[index]!)!.payload : undefined;
+                }, label),
+            close: () => socket.close()
+        };
+    }
+
+    it("delivers a snapshot on subscribe and relays updates between two clients", async () => {
+        const containerId = await newContainer("Live");
+        const first = await connect();
+        const second = await connect();
+
+        try {
+            for (const client of [first, second]) {
+                client.socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId }));
+                const subscribed = await client.waitFor(
+                    (frame) => frame.type === "subscribed" && frame.containerId === containerId,
+                    "subscribed"
+                );
+                expect(subscribed.permission).toBe("admin");
+                await client.waitForBinary((header) => header.type === "snapshot", "snapshot");
+            }
+
+            const author = clientDoc(21);
+            first.socket.send(
+                encodeBinaryFrame({ channel: "sync", type: "update", containerId }, author.update("shared text"))
+            );
+
+            const relayed = await second.waitForBinary(
+                (header) => header.type === "update" && header.containerId === containerId,
+                "relayed update"
+            );
+            const receiver = new LoroDoc();
+            receiver.import(relayed);
+            expect(receiver.getText("body").toString()).toBe("shared text");
+
+            // The sender must not get its own bytes back — an echo would be applied twice.
+            const echoes = first.binary
+                .map((bytes) => decodeBinaryFrame(bytes)?.header)
+                .filter((header) => header?.type === "update");
+            expect(echoes).toHaveLength(0);
+        } finally {
+            first.close();
+            second.close();
+        }
+    });
+
+    it("refuses to subscribe to a container the user cannot see", async () => {
+        const otherId = uuidv7();
+        await db.insert(users).values({
+            id: otherId,
+            email: `${prefix}-other@example.test`,
+            displayName: "Someone else",
+            role: "member",
+            passwordHash: await hashPassword(password)
+        });
+        const otherService = new ContainerService(db, new AclService(db), app.server.log);
+        const otherRoot = await otherService.ensureUserRoot(otherId);
+
+        const client = await connect();
+        try {
+            client.socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId: otherRoot.id }));
+            const error = await client.waitFor((frame) => frame.type === "syncError", "syncError");
+            expect(error.code).toBe("forbidden");
+        } finally {
+            client.close();
+        }
+    });
+
+    it("rejects an update for a container that was never subscribed to", async () => {
+        const containerId = await newContainer("Unsubscribed");
+        const client = await connect();
+        try {
+            const author = clientDoc(31);
+            client.socket.send(
+                encodeBinaryFrame({ channel: "sync", type: "update", containerId }, author.update("nope"))
+            );
+            const error = await client.waitFor((frame) => frame.type === "syncError", "syncError");
+            expect(error.code).toBe("rejected");
+        } finally {
+            client.close();
+        }
+    });
+
+    it("sends only the delta when the client presents a version vector", async () => {
+        const containerId = await newContainer("Resuming");
+        const service = new CrdtService(db, app.server.log);
+        const author = clientDoc(41);
+        await service.applyUpdate(containerId, "content", author.update("first half "), "peer-41");
+
+        const client = await connect();
+        try {
+            // Pretend the client already has everything up to this point.
+            const known = encodeVersion(author.doc.oplogVersion().encode());
+            client.socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId, version: known }));
+            const payload = await client.waitForBinary((header) => header.type === "snapshot", "delta");
+
+            // The delta for a document it is already caught up with carries no new content.
+            const mirror = new LoroDoc();
+            mirror.import(author.doc.export({ mode: "snapshot" }));
+            mirror.import(payload);
+            expect(mirror.getText("body").toString()).toBe("first half ");
+        } finally {
+            client.close();
+        }
+    });
+});

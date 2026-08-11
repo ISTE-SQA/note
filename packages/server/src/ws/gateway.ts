@@ -3,13 +3,14 @@ import type { FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
 import type { AuthPrincipal } from "../auth/principal.js";
 import { verifyAccessToken } from "../auth/tokens.js";
+import type { SyncHub } from "./sync.js";
 
 /**
- * The single multiplexed socket (D16). Milestone 0 implements only the handshake and liveness; the
- * `sync`, `presence`, `notify` and `agent` channels are added by later milestones on top of the same
- * connection object, which is why the connection state is modelled properly here rather than inline.
+ * The single multiplexed socket (D16). One authenticated connection carries `system`, `sync`,
+ * `presence`, `notify` and `agent`; JSON frames are the control plane and binary frames carry CRDT
+ * payloads.
  *
- * Authentication is by access token in the first frame, never by cookie: cookies would make the
+ * Authentication is by access token in the first frame, never by cookie: a cookie would make the
  * socket subject to cross-site request forgery, and the upgrade request cannot carry a bearer header.
  */
 
@@ -21,10 +22,14 @@ const heartbeatIntervalMs = 30_000;
 export interface Connection {
     readonly socket: WebSocket;
     readonly clientId: string;
+    readonly displayName: string;
     principal: AuthPrincipal;
-    /** Containers this connection is subscribed to. Populated in Milestone 1. */
+    /** Containers this connection is subscribed to on the `sync` channel. */
     readonly subscriptions: Set<string>;
     send(message: ServerMessage): void;
+    /** Sends an already-serialised frame that the protocol union does not describe (relayed presence). */
+    sendRaw(message: unknown): void;
+    sendBinary(frame: Uint8Array): void;
     close(code: number, reason: string): void;
 }
 
@@ -68,15 +73,24 @@ export class ConnectionRegistry {
     }
 }
 
-export async function registerWebSocketGateway(app: FastifyInstance, registry: ConnectionRegistry): Promise<void> {
+export async function registerWebSocketGateway(
+    app: FastifyInstance,
+    registry: ConnectionRegistry,
+    sync: SyncHub
+): Promise<void> {
     app.get("/api/ws", { websocket: true }, (socket, request) => {
         const log = request.log.child({ scope: "ws" });
         let connection: Connection | undefined;
         let alive = true;
 
-        const sendRaw = (message: ServerMessage) => {
+        const sendRaw = (message: unknown) => {
             if (socket.readyState === socket.OPEN) {
                 socket.send(JSON.stringify(message));
+            }
+        };
+        const sendBinary = (frame: Uint8Array) => {
+            if (socket.readyState === socket.OPEN) {
+                socket.send(frame, { binary: true });
             }
         };
 
@@ -106,7 +120,17 @@ export async function registerWebSocketGateway(app: FastifyInstance, registry: C
             alive = true;
         });
 
-        socket.on("message", (raw) => {
+        socket.on("message", (raw, isBinary) => {
+            if (isBinary) {
+                if (!connection) {
+                    fail(wsCloseCodes.handshakeFailed, "Hello expected first");
+                    return;
+                }
+                const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw as Buffer);
+                void sync.update(connection, bytes);
+                return;
+            }
+
             let parsed: unknown;
             try {
                 parsed = JSON.parse(raw.toString());
@@ -117,72 +141,85 @@ export async function registerWebSocketGateway(app: FastifyInstance, registry: C
 
             const result = clientMessageSchema.safeParse(parsed);
             if (!result.success) {
-                sendRaw({
-                    channel: "system",
-                    type: "error",
-                    code: "bad_frame",
-                    message: "Unrecognised message"
-                });
+                sendRaw({ channel: "system", type: "error", code: "bad_frame", message: "Unrecognised message" });
                 return;
             }
             const message = result.data;
 
             void (async () => {
-                switch (message.type) {
-                    case "hello": {
-                        if (connection) {
-                            sendRaw({
-                                channel: "system",
-                                type: "error",
-                                code: "already_connected",
-                                message: "Hello already received"
-                            });
-                            return;
-                        }
-                        let principal: AuthPrincipal;
-                        try {
-                            principal = await verifyAccessToken(app.config, message.accessToken);
-                        } catch {
-                            fail(wsCloseCodes.unauthorized, "Invalid access token");
-                            return;
-                        }
-                        clearTimeout(handshakeTimer);
-                        connection = {
-                            socket,
-                            clientId: message.clientId,
-                            principal,
-                            subscriptions: new Set(),
-                            send: sendRaw,
-                            close: (code, reason) => socket.close(code, reason)
-                        };
-                        registry.add(connection);
-                        log.debug({ userId: principal.userId, clientId: message.clientId }, "socket authenticated");
+                if (message.type === "hello") {
+                    if (connection) {
                         sendRaw({
                             channel: "system",
-                            type: "welcome",
-                            userId: principal.userId,
-                            serverTime: new Date().toISOString(),
-                            // Bumped by the plugin registry in Milestone 2; constant until then.
-                            pluginRegistryVersion: 0
+                            type: "error",
+                            code: "already_connected",
+                            message: "Hello already received"
                         });
                         return;
                     }
-                    case "reauth": {
-                        if (!connection) {
-                            fail(wsCloseCodes.handshakeFailed, "Hello expected first");
-                            return;
-                        }
+                    let principal: AuthPrincipal;
+                    try {
+                        principal = await verifyAccessToken(app.config, message.accessToken);
+                    } catch {
+                        fail(wsCloseCodes.unauthorized, "Invalid access token");
+                        return;
+                    }
+                    const user = await app.authService.findUser(principal.userId);
+                    if (!user) {
+                        fail(wsCloseCodes.unauthorized, "Account is no longer active");
+                        return;
+                    }
+
+                    clearTimeout(handshakeTimer);
+                    connection = {
+                        socket,
+                        clientId: message.clientId,
+                        displayName: user.displayName,
+                        principal,
+                        subscriptions: new Set(),
+                        send: sendRaw,
+                        sendRaw,
+                        sendBinary,
+                        close: (code, reason) => socket.close(code, reason)
+                    };
+                    registry.add(connection);
+                    log.debug({ userId: principal.userId, clientId: message.clientId }, "socket authenticated");
+                    connection.send({
+                        channel: "system",
+                        type: "welcome",
+                        userId: principal.userId,
+                        serverTime: new Date().toISOString(),
+                        // Bumped by the plugin registry in Milestone 2; constant until then.
+                        pluginRegistryVersion: 0
+                    });
+                    return;
+                }
+
+                if (!connection) {
+                    fail(wsCloseCodes.handshakeFailed, "Hello expected first");
+                    return;
+                }
+
+                switch (message.type) {
+                    case "reauth":
                         try {
                             connection.principal = await verifyAccessToken(app.config, message.accessToken);
                         } catch {
                             fail(wsCloseCodes.unauthorized, "Invalid access token");
                         }
                         return;
-                    }
-                    case "ping": {
-                        sendRaw({ channel: "system", type: "pong" });
+                    case "ping":
+                        connection.send({ channel: "system", type: "pong" });
                         return;
-                    }
+                    case "subscribe":
+                        await sync.subscribe(connection, message);
+                        return;
+                    case "unsubscribe":
+                        sync.unsubscribe(connection, message);
+                        return;
+                    case "awareness":
+                        sync.presence(connection, message);
+                        return;
                 }
             })();
         });
@@ -191,6 +228,7 @@ export async function registerWebSocketGateway(app: FastifyInstance, registry: C
             clearTimeout(handshakeTimer);
             clearInterval(heartbeat);
             if (connection) {
+                sync.detach(connection);
                 registry.remove(connection);
                 log.debug({ userId: connection.principal.userId }, "socket closed");
             }

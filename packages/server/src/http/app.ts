@@ -10,9 +10,15 @@ import { authPlugin } from "../auth/plugin.js";
 import { registerAuthRoutes } from "../auth/routes.js";
 import { AuthService } from "../auth/service.js";
 import type { Config } from "../config.js";
+import { AclService } from "../containers/acl.js";
+import { registerContainerRoutes } from "../containers/routes.js";
+import { ContainerService } from "../containers/service.js";
+import { CrdtService } from "../crdt/service.js";
 import { createDatabase, type Database } from "../db/index.js";
 import { loggerOptions } from "../logger.js";
+import { RedisBus, type Bus } from "../ws/bus.js";
 import { ConnectionRegistry, registerWebSocketGateway } from "../ws/gateway.js";
+import { SyncHub } from "../ws/sync.js";
 import { registerErrorHandler } from "./error-handler.js";
 
 export interface App {
@@ -20,6 +26,9 @@ export interface App {
     connections: ConnectionRegistry;
     close(): Promise<void>;
 }
+
+/** Identifies this process on the fan-out bus. Regenerated per boot; it is not persisted anywhere. */
+const instanceId = `note-${process.pid}-${Date.now().toString(36)}`;
 
 export interface BuildOptions {
     /** Injected by tests so they can run against a transaction-scoped database. */
@@ -47,9 +56,16 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const owned = options.db ? undefined : createDatabase(config);
     const db = options.db ?? owned!.db;
 
+    const acl = new AclService(db);
+    const crdt = new CrdtService(db, server.log);
+    const containerService = new ContainerService(db, acl, server.log);
+
     server.decorate("config", config);
     server.decorate("db", db);
     server.decorate("authService", new AuthService(db, config, server.log));
+    server.decorate("aclService", acl);
+    server.decorate("crdtService", crdt);
+    server.decorate("containerService", containerService);
 
     await server.register(helmet, {
         // The API serves JSON and WebSocket upgrades only; the client is a separate origin in
@@ -86,6 +102,18 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     await server.register(authPlugin);
 
     const connections = new ConnectionRegistry();
+    const bus: Bus = await RedisBus.connect(config, server.log, instanceId);
+    const sync = new SyncHub(connections, crdt, acl, bus, server.log);
+
+    crdt.start();
+    sync.start();
+    // Structural changes flow from the service to every open socket. Wired here rather than by
+    // constructor injection so the service stays usable in tests without a WebSocket in sight.
+    containerService.onChange = (event) => {
+        void sync.announceContainerChange(event).catch((error: unknown) => {
+            server.log.error({ err: error, event }, "failed to announce a container change");
+        });
+    };
 
     server.get(
         "/api/health",
@@ -133,13 +161,17 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     );
 
     await registerAuthRoutes(server);
-    await registerWebSocketGateway(server, connections);
+    await registerContainerRoutes(server);
+    await registerWebSocketGateway(server, connections, sync);
 
     return {
         server,
         connections,
         async close() {
             await server.close();
+            sync.stop();
+            await crdt.stop();
+            await bus.close();
             await owned?.close();
         }
     };

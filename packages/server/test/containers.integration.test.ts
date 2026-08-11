@@ -1,0 +1,427 @@
+import { sql } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { hashPassword } from "../src/auth/passwords.js";
+import { AclService } from "../src/containers/acl.js";
+import { ContainerService } from "../src/containers/service.js";
+import { loadConfig, type Config } from "../src/config.js";
+import { createDatabase, type Database } from "../src/db/index.js";
+import { aclGrants, identities, users } from "../src/db/schema.js";
+import { buildApp, type App } from "../src/http/app.js";
+
+/**
+ * Containers, the tree, and access control against a real Postgres. The interesting behaviour here —
+ * inheritance, the inheritance break, cycle rejection, "invisible means 404 not 403" — is all
+ * database behaviour, so there is nothing a mock could usefully stand in for.
+ */
+const prefix = `ctest-${Date.now()}`;
+const password = "test-password-not-secret";
+
+let config: Config;
+let app: App;
+let db: Database;
+let close: () => Promise<void>;
+let acl: AclService;
+let service: ContainerService;
+
+const owner = { id: uuidv7(), email: `${prefix}-owner@example.test`, token: "" };
+const friend = { id: uuidv7(), email: `${prefix}-friend@example.test`, token: "" };
+const stranger = { id: uuidv7(), email: `${prefix}-stranger@example.test`, token: "" };
+
+async function createUser(user: { id: string; email: string }): Promise<void> {
+    await db.insert(users).values({
+        id: user.id,
+        email: user.email,
+        displayName: user.email,
+        role: "member",
+        passwordHash: await hashPassword(password)
+    });
+    await db.insert(identities).values({ id: uuidv7(), userId: user.id, provider: "local", subject: user.id });
+}
+
+async function login(user: { email: string }): Promise<string> {
+    const response = await app.server.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { email: user.email, password }
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json().accessToken as string;
+}
+
+const auth = (token: string) => ({ authorization: `Bearer ${token}` });
+
+beforeAll(async () => {
+    config = loadConfig({
+        ...process.env,
+        NODE_ENV: "test",
+        LOG_LEVEL: "silent",
+        AUTH_SECRET: "test-secret-that-is-long-enough-for-the-checks",
+        DATABASE_URL: process.env.DATABASE_URL ?? "postgres://note:note@127.0.0.1:5432/note"
+    } as NodeJS.ProcessEnv);
+
+    const owned = createDatabase(config);
+    db = owned.db;
+    close = owned.close;
+    app = await buildApp(config, { db });
+    acl = new AclService(db);
+    service = new ContainerService(db, acl, app.server.log);
+
+    for (const user of [owner, friend, stranger]) {
+        await createUser(user);
+    }
+    owner.token = await login(owner);
+    friend.token = await login(friend);
+    stranger.token = await login(stranger);
+});
+
+afterAll(async () => {
+    if (db) {
+        const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
+        await db
+            .delete(aclGrants)
+            .where(sql`${aclGrants.containerId} in (select id from container where owner_id in ${ids})`);
+        await db.execute(sql`delete from container where owner_id in ${ids}`);
+        await db.execute(sql`delete from session where user_id in ${ids}`);
+        await db.execute(sql`delete from identity where user_id in ${ids}`);
+        await db.execute(sql`delete from "user" where email like ${`${prefix}%`}`);
+    }
+    await app?.close();
+    await close?.();
+});
+
+describe("roots", () => {
+    it("creates a private root on first use and returns the same one afterwards", async () => {
+        const first = await service.ensureUserRoot(owner.id);
+        const second = await service.ensureUserRoot(owner.id);
+        expect(second.id).toBe(first.id);
+        expect(first.parentId).toBeNull();
+        expect(first.permission).toBe("admin");
+    });
+
+    it("does not show one user's root to another", async () => {
+        const ownerRoots = await service.roots(owner.id);
+        const strangerRoots = await service.roots(stranger.id);
+        expect(ownerRoots.map((root) => root.id)).not.toContain(strangerRoots[0]!.id);
+    });
+});
+
+describe("the tree", () => {
+    it("creates, orders, renames and pages children", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const first = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "First",
+            icon: null,
+            config: null
+        });
+        const second = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Second",
+            icon: null,
+            config: null
+        });
+
+        const page = await service.children(owner.id, root.id, { limit: 100, includeDeleted: false });
+        const titles = page.items.map((item) => item.title);
+        expect(titles).toContain("First");
+        expect(titles.indexOf("First")).toBeLessThan(titles.indexOf("Second"));
+        expect(first.sortKey < second.sortKey).toBe(true);
+
+        const renamed = await service.update(owner.id, first.id, { title: "Renamed" });
+        expect(renamed.title).toBe("Renamed");
+    });
+
+    it("reports whether a container has children, for the sidebar's expander", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const parent = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Parent",
+            icon: null,
+            config: null
+        });
+        await service.create(owner.id, {
+            type: "directory",
+            parentId: parent.id,
+            title: "Child",
+            icon: null,
+            config: null
+        });
+
+        const page = await service.children(owner.id, root.id, { limit: 100, includeDeleted: false });
+        expect(page.items.find((item) => item.id === parent.id)?.hasChildren).toBe(true);
+    });
+
+    it("refuses to move a container into its own subtree", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const outer = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Outer",
+            icon: null,
+            config: null
+        });
+        const inner = await service.create(owner.id, {
+            type: "directory",
+            parentId: outer.id,
+            title: "Inner",
+            icon: null,
+            config: null
+        });
+
+        await expect(service.move(owner.id, outer.id, { parentId: inner.id })).rejects.toThrow(/own subtree/);
+        await expect(service.move(owner.id, outer.id, { parentId: outer.id })).rejects.toThrow(/itself|own subtree/);
+        // The legal direction still works, and the subtree follows.
+        const moved = await service.move(owner.id, inner.id, { parentId: root.id });
+        expect(moved.parentId).toBe(root.id);
+    });
+
+    it("soft-deletes a whole subtree and restores it", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const parent = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Doomed",
+            icon: null,
+            config: null
+        });
+        const child = await service.create(owner.id, {
+            type: "directory",
+            parentId: parent.id,
+            title: "Also doomed",
+            icon: null,
+            config: null
+        });
+
+        await service.remove(owner.id, parent.id);
+        const afterDelete = await service.children(owner.id, parent.id, { limit: 10, includeDeleted: false });
+        expect(afterDelete.items).toHaveLength(0);
+        const withDeleted = await service.children(owner.id, parent.id, { limit: 10, includeDeleted: true });
+        expect(withDeleted.items.map((item) => item.id)).toContain(child.id);
+
+        await service.restore(owner.id, parent.id);
+        const afterRestore = await service.children(owner.id, parent.id, { limit: 10, includeDeleted: false });
+        expect(afterRestore.items.map((item) => item.id)).toContain(child.id);
+    });
+
+    it("rejects a type that cannot be created in that parent", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        await expect(
+            service.create(owner.id, {
+                type: "nonsense",
+                parentId: root.id,
+                title: "",
+                icon: null,
+                config: null
+            })
+        ).rejects.toThrow(/Unknown container type/);
+    });
+});
+
+describe("permissions", () => {
+    it("inherits down the tree and stops at an explicit break", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const shared = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Shared",
+            icon: null,
+            config: null
+        });
+        const nested = await service.create(owner.id, {
+            type: "directory",
+            parentId: shared.id,
+            title: "Nested",
+            icon: null,
+            config: null
+        });
+
+        await acl.replaceGrants(shared.id, owner.id, [{ subjectType: "user", subjectId: friend.id, level: "edit" }]);
+
+        expect(await acl.resolve(friend.id, shared.id)).toBe("edit");
+        expect(await acl.resolve(friend.id, nested.id)).toBe("edit");
+        expect(await acl.resolve(stranger.id, nested.id)).toBeUndefined();
+        // The owner is always admin, grant or no grant.
+        expect(await acl.resolve(owner.id, nested.id)).toBe("admin");
+
+        await acl.setInherit(nested.id, false);
+        expect(await acl.resolve(friend.id, nested.id)).toBeUndefined();
+        expect(await acl.resolve(friend.id, shared.id)).toBe("edit");
+    });
+
+    it("takes the strongest of the applicable grants", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const outer = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Outer",
+            icon: null,
+            config: null
+        });
+        const inner = await service.create(owner.id, {
+            type: "directory",
+            parentId: outer.id,
+            title: "Inner",
+            icon: null,
+            config: null
+        });
+
+        await acl.replaceGrants(outer.id, owner.id, [{ subjectType: "user", subjectId: friend.id, level: "view" }]);
+        await acl.replaceGrants(inner.id, owner.id, [{ subjectType: "user", subjectId: friend.id, level: "admin" }]);
+
+        expect(await acl.resolve(friend.id, inner.id)).toBe("admin");
+        expect(await acl.resolve(friend.id, outer.id)).toBe("view");
+    });
+
+    it("hides an unreadable container behind 404, and refuses a too-weak permission with 403", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const secret = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Secret",
+            icon: null,
+            config: null
+        });
+
+        const invisible = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${secret.id}`,
+            headers: auth(stranger.token)
+        });
+        expect(invisible.statusCode).toBe(404);
+
+        await acl.replaceGrants(secret.id, owner.id, [{ subjectType: "user", subjectId: friend.id, level: "view" }]);
+
+        const readable = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${secret.id}`,
+            headers: auth(friend.token)
+        });
+        expect(readable.statusCode).toBe(200);
+        expect(readable.json().permission).toBe("view");
+
+        const forbidden = await app.server.inject({
+            method: "PATCH",
+            url: `/api/containers/${secret.id}`,
+            headers: auth(friend.token),
+            payload: { title: "I should not be able to do this" }
+        });
+        expect(forbidden.statusCode).toBe(403);
+    });
+
+    it("omits unreadable children from a listing rather than showing placeholders", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const shared = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Shared parent",
+            icon: null,
+            config: null
+        });
+        const visible = await service.create(owner.id, {
+            type: "directory",
+            parentId: shared.id,
+            title: "Visible",
+            icon: null,
+            config: null
+        });
+        const hidden = await service.create(owner.id, {
+            type: "directory",
+            parentId: shared.id,
+            title: "Hidden",
+            icon: null,
+            config: null
+        });
+
+        await acl.replaceGrants(shared.id, owner.id, [{ subjectType: "user", subjectId: friend.id, level: "view" }]);
+        await acl.setInherit(hidden.id, false);
+
+        const page = await service.children(friend.id, shared.id, { limit: 100, includeDeleted: false });
+        const ids = page.items.map((item) => item.id);
+        expect(ids).toContain(visible.id);
+        expect(ids).not.toContain(hidden.id);
+    });
+
+    it("requires admin to read or change the sharing settings", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const container = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Sharing",
+            icon: null,
+            config: null
+        });
+        await acl.replaceGrants(container.id, owner.id, [{ subjectType: "user", subjectId: friend.id, level: "edit" }]);
+
+        const asEditor = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${container.id}/acl`,
+            headers: auth(friend.token)
+        });
+        expect(asEditor.statusCode).toBe(403);
+
+        const asOwner = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${container.id}/acl`,
+            headers: auth(owner.token)
+        });
+        expect(asOwner.statusCode).toBe(200);
+        expect(asOwner.json().grants).toHaveLength(1);
+    });
+});
+
+describe("container routes", () => {
+    it("refuses everything without a token", async () => {
+        for (const url of ["/api/containers/roots", "/api/container-types"]) {
+            const response = await app.server.inject({ method: "GET", url });
+            expect(response.statusCode).toBe(401);
+        }
+    });
+
+    it("offers only the types creatable in the given parent", async () => {
+        const response = await app.server.inject({
+            method: "GET",
+            url: "/api/container-types?parentType=directory",
+            headers: auth(owner.token)
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json().map((type: { type: string }) => type.type)).toContain("directory");
+    });
+
+    it("creates through the API and lists the result", async () => {
+        const roots = await app.server.inject({
+            method: "GET",
+            url: "/api/containers/roots",
+            headers: auth(owner.token)
+        });
+        const rootId = roots.json()[0].id as string;
+
+        const created = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(owner.token),
+            payload: { type: "directory", parentId: rootId, title: "Via the API" }
+        });
+        expect(created.statusCode).toBe(201);
+
+        const children = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${rootId}/children`,
+            headers: auth(owner.token)
+        });
+        expect(children.json().items.map((item: { title: string }) => item.title)).toContain("Via the API");
+    });
+
+    it("will not create a container without a parent", async () => {
+        const response = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(owner.token),
+            payload: { type: "directory", parentId: null, title: "Rootless" }
+        });
+        expect(response.statusCode).toBe(400);
+    });
+});

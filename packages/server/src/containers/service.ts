@@ -1,0 +1,403 @@
+import { appendAfter, between } from "@note/container-model";
+import type {
+    Container,
+    ContainerPage,
+    CreateContainerRequest,
+    MoveContainerRequest,
+    PermissionLevel,
+    UpdateContainerRequest
+} from "@note/protocol";
+import { and, asc, count, eq, inArray, isNull, sql } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+import type { Database, Queryable } from "../db/index.js";
+import { containers, type ContainerRow } from "../db/schema.js";
+import { badRequest, conflict, notFound } from "../http/errors.js";
+import type { Logger } from "../logger.js";
+import type { AclService } from "./acl.js";
+import { assertCreatableIn, describeType } from "./registry.js";
+
+/**
+ * Container CRUD and the containment tree (Note.md §3.1).
+ *
+ * Every method takes the acting user and resolves permissions through {@link AclService} — there is
+ * no "trusted" entry point that skips the guard, because the moment one exists everything drifts
+ * towards using it.
+ */
+
+export interface ContainerChangeEvent {
+    containerId: string;
+    parentId: string | null;
+    change: "created" | "updated" | "moved" | "deleted" | "restored" | "aclChanged";
+}
+
+export class ContainerService {
+    /** Set by the app once the WebSocket gateway exists; structural changes are pushed, not polled. */
+    onChange: ((event: ContainerChangeEvent) => void) | undefined;
+
+    constructor(
+        private readonly db: Database,
+        private readonly acl: AclService,
+        private readonly log: Logger
+    ) {}
+
+    /**
+     * The user's private root, created on first use. Doing it lazily rather than at signup means an
+     * account that was created before roots existed still works, and there is one code path instead
+     * of two.
+     */
+    async ensureUserRoot(userId: string): Promise<Container> {
+        const [existing] = await this.db
+            .select()
+            .from(containers)
+            .where(
+                and(
+                    eq(containers.ownerId, userId),
+                    isNull(containers.parentId),
+                    eq(containers.type, "directory"),
+                    isNull(containers.deletedAt)
+                )
+            )
+            .orderBy(asc(containers.createdAt))
+            .limit(1);
+
+        if (existing) {
+            return toDto(existing, "admin");
+        }
+
+        const id = uuidv7();
+        const [created] = await this.db
+            .insert(containers)
+            .values({
+                id,
+                type: "directory",
+                pluginId: describeType("directory").pluginId,
+                parentId: null,
+                rootId: id,
+                sortKey: appendAfter(null),
+                title: "Home",
+                icon: "house",
+                ownerId: userId
+            })
+            .returning();
+
+        this.log.info({ userId, containerId: id }, "created private root");
+        return toDto(created!, "admin");
+    }
+
+    async roots(userId: string): Promise<Container[]> {
+        const own = await this.ensureUserRoot(userId);
+
+        // Shared roots: anything at the top level the user has a grant on. Resolved individually
+        // because a root has no parent to inherit from, so the walk is one step.
+        const candidates = await this.db
+            .select()
+            .from(containers)
+            .where(and(isNull(containers.parentId), isNull(containers.deletedAt)))
+            .orderBy(asc(containers.sortKey));
+
+        const result: Container[] = [];
+        for (const row of candidates) {
+            if (row.id === own.id) {
+                continue;
+            }
+            const permission = await this.acl.resolve(userId, row.id);
+            if (permission) {
+                result.push(toDto(row, permission));
+            }
+        }
+        return [own, ...result];
+    }
+
+    async get(userId: string, containerId: string): Promise<Container> {
+        const permission = await this.acl.require(userId, containerId, "view");
+        const row = await this.row(containerId);
+        return toDto(row, permission);
+    }
+
+    async children(
+        userId: string,
+        parentId: string,
+        options: { after?: string | undefined; limit: number; includeDeleted: boolean }
+    ): Promise<ContainerPage> {
+        const parentPermission = await this.acl.require(userId, parentId, "view");
+
+        // Keyset pagination on (sortKey, id): stable while other people are inserting siblings, which
+        // an offset would not be.
+        const cursor = options.after ? await this.row(options.after) : undefined;
+        const conditions = [eq(containers.parentId, parentId)];
+        if (!options.includeDeleted) {
+            conditions.push(isNull(containers.deletedAt));
+        }
+        if (cursor) {
+            conditions.push(sql`(${containers.sortKey}, ${containers.id}) > (${cursor.sortKey}, ${cursor.id})`);
+        }
+
+        const rows = await this.db
+            .select()
+            .from(containers)
+            .where(and(...conditions))
+            .orderBy(asc(containers.sortKey), asc(containers.id))
+            .limit(options.limit + 1);
+
+        const page = rows.slice(0, options.limit);
+        const permissions = await this.acl.resolveChildren(
+            userId,
+            parentPermission,
+            page.map((row) => row.id)
+        );
+
+        // A child the user cannot read is omitted entirely rather than shown as a placeholder: the
+        // sidebar must not leak the existence of siblings, only embeds do that deliberately (§3.3).
+        const visible = page.filter((row) => permissions.has(row.id));
+        const childCounts = await this.childCounts(visible.map((row) => row.id));
+
+        return {
+            items: visible.map((row) => toDto(row, permissions.get(row.id)!, childCounts.get(row.id) ?? false)),
+            nextCursor: rows.length > options.limit ? (page[page.length - 1]?.id ?? null) : null
+        };
+    }
+
+    async create(userId: string, request: CreateContainerRequest): Promise<Container> {
+        if (request.parentId === null) {
+            // Roots are not user-creatable: the private one is implicit and shared ones are an
+            // administrative act, which Milestone 5's settings dialog will expose.
+            throw badRequest("A container must have a parent");
+        }
+
+        await this.acl.require(userId, request.parentId, "edit");
+        const parent = await this.row(request.parentId);
+        if (parent.deletedAt) {
+            throw conflict("Cannot create inside a deleted container");
+        }
+        const descriptor = assertCreatableIn(request.type, parent.type);
+
+        const id = uuidv7();
+        const [created] = await this.db
+            .insert(containers)
+            .values({
+                id,
+                type: descriptor.type,
+                pluginId: descriptor.pluginId,
+                parentId: parent.id,
+                rootId: parent.rootId,
+                sortKey: await this.appendKey(parent.id),
+                title: request.title,
+                icon: request.icon ?? descriptor.icon,
+                ownerId: userId,
+                config: request.config
+            })
+            .returning();
+
+        this.emit({ containerId: id, parentId: parent.id, change: "created" });
+        return toDto(created!, "admin");
+    }
+
+    async update(userId: string, containerId: string, patch: UpdateContainerRequest): Promise<Container> {
+        const permission = await this.acl.require(userId, containerId, "edit");
+        const [updated] = await this.db
+            .update(containers)
+            .set({
+                ...(patch.title !== undefined && { title: patch.title }),
+                ...(patch.icon !== undefined && { icon: patch.icon }),
+                ...(patch.config !== undefined && { config: patch.config }),
+                updatedAt: new Date()
+            })
+            .where(eq(containers.id, containerId))
+            .returning();
+
+        if (!updated) {
+            throw notFound("No such container");
+        }
+        this.emit({ containerId, parentId: updated.parentId, change: "updated" });
+        return toDto(updated, permission);
+    }
+
+    /**
+     * Moves a container to a new parent and/or position. Both the cycle check and the write happen in
+     * one transaction: checking outside it would let two concurrent moves each see a legal tree and
+     * together produce a cycle.
+     */
+    async move(userId: string, containerId: string, request: MoveContainerRequest): Promise<Container> {
+        const permission = await this.acl.require(userId, containerId, "edit");
+        if (request.parentId === null) {
+            throw badRequest("A container cannot be moved to the top level");
+        }
+        await this.acl.require(userId, request.parentId, "edit");
+
+        const moved = await this.db.transaction(async (tx) => {
+            const [container] = await tx.select().from(containers).where(eq(containers.id, containerId)).limit(1);
+            if (!container) {
+                throw notFound("No such container");
+            }
+            const [parent] = await tx.select().from(containers).where(eq(containers.id, request.parentId!)).limit(1);
+            if (!parent) {
+                throw notFound("No such parent");
+            }
+
+            if (parent.id === container.id) {
+                throw badRequest("A container cannot contain itself");
+            }
+            const ancestry = await tx.execute<{ id: string }>(sql`
+                with recursive chain as (
+                    select id, parent_id from ${containers} where id = ${parent.id}
+                    union all
+                    select c.id, c.parent_id from ${containers} c join chain on c.id = chain.parent_id
+                )
+                select id from chain where id = ${container.id}
+            `);
+            if (ancestry.length > 0) {
+                throw badRequest("A container cannot be moved into its own subtree");
+            }
+
+            assertCreatableIn(container.type, parent.type);
+
+            const sortKey = await this.positionKey(tx, parent.id, request.index, container.id);
+            const [row] = await tx
+                .update(containers)
+                .set({ parentId: parent.id, rootId: parent.rootId, sortKey, updatedAt: new Date() })
+                .where(eq(containers.id, containerId))
+                .returning();
+
+            // The subtree follows its new root, otherwise subtree queries would answer wrongly.
+            if (row!.rootId !== container.rootId) {
+                await tx.execute(sql`
+                    with recursive subtree as (
+                        select id from ${containers} where id = ${containerId}
+                        union all
+                        select c.id from ${containers} c join subtree on c.parent_id = subtree.id
+                    )
+                    update ${containers} set root_id = ${row!.rootId}
+                    where id in (select id from subtree)
+                `);
+            }
+            return row!;
+        });
+
+        this.emit({ containerId, parentId: moved.parentId, change: "moved" });
+        return toDto(moved, permission);
+    }
+
+    /** Soft delete: the container goes to the trash, and so does everything beneath it. */
+    async remove(userId: string, containerId: string): Promise<void> {
+        await this.acl.require(userId, containerId, "edit");
+        // `now()` rather than a JavaScript Date: a raw `sql` template has no column type to infer
+        // from, and the driver will not serialise a bare Date.
+        await this.db.execute(sql`
+            with recursive subtree as (
+                select id from ${containers} where id = ${containerId}
+                union all
+                select c.id from ${containers} c join subtree on c.parent_id = subtree.id
+            )
+            update ${containers} set deleted_at = now(), updated_at = now()
+            where id in (select id from subtree) and deleted_at is null
+        `);
+        const row = await this.row(containerId);
+        this.emit({ containerId, parentId: row.parentId, change: "deleted" });
+    }
+
+    async restore(userId: string, containerId: string): Promise<Container> {
+        const permission = await this.acl.require(userId, containerId, "edit");
+        await this.db.execute(sql`
+            with recursive subtree as (
+                select id from ${containers} where id = ${containerId}
+                union all
+                select c.id from ${containers} c join subtree on c.parent_id = subtree.id
+            )
+            update ${containers} set deleted_at = null, updated_at = now()
+            where id in (select id from subtree)
+        `);
+        const row = await this.row(containerId);
+        this.emit({ containerId, parentId: row.parentId, change: "restored" });
+        return toDto(row, permission);
+    }
+
+    async row(containerId: string): Promise<ContainerRow> {
+        const [row] = await this.db.select().from(containers).where(eq(containers.id, containerId)).limit(1);
+        if (!row) {
+            throw notFound("No such container");
+        }
+        return row;
+    }
+
+    emit(event: ContainerChangeEvent): void {
+        this.onChange?.(event);
+    }
+
+    // --- internals ---------------------------------------------------------------------------------
+
+    private async childCounts(parentIds: readonly string[]): Promise<Map<string, boolean>> {
+        const result = new Map<string, boolean>();
+        if (parentIds.length === 0) {
+            return result;
+        }
+        const rows = await this.db
+            .select({ parentId: containers.parentId, total: count() })
+            .from(containers)
+            .where(and(inArray(containers.parentId, [...parentIds]), isNull(containers.deletedAt)))
+            .groupBy(containers.parentId);
+
+        for (const row of rows) {
+            if (row.parentId) {
+                result.set(row.parentId, row.total > 0);
+            }
+        }
+        return result;
+    }
+
+    private async appendKey(parentId: string): Promise<string> {
+        const [last] = await this.db
+            .select({ sortKey: containers.sortKey })
+            .from(containers)
+            .where(eq(containers.parentId, parentId))
+            .orderBy(sql`${containers.sortKey} desc`)
+            .limit(1);
+        return appendAfter(last?.sortKey ?? null);
+    }
+
+    /** The fractional key for dropping a container at `index` among a parent's children. */
+    private async positionKey(
+        tx: Queryable,
+        parentId: string,
+        index: number | undefined,
+        excludeId: string
+    ): Promise<string> {
+        if (index === undefined) {
+            const [last] = await tx
+                .select({ sortKey: containers.sortKey })
+                .from(containers)
+                .where(and(eq(containers.parentId, parentId), sql`${containers.id} <> ${excludeId}`))
+                .orderBy(sql`${containers.sortKey} desc`)
+                .limit(1);
+            return appendAfter(last?.sortKey ?? null);
+        }
+
+        const siblings = await tx
+            .select({ id: containers.id, sortKey: containers.sortKey })
+            .from(containers)
+            .where(and(eq(containers.parentId, parentId), sql`${containers.id} <> ${excludeId}`))
+            .orderBy(asc(containers.sortKey), asc(containers.id));
+
+        const before = index > 0 ? (siblings[index - 1]?.sortKey ?? null) : null;
+        const after = siblings[index]?.sortKey ?? null;
+        return between(before, after);
+    }
+}
+
+export function toDto(row: ContainerRow, permission: PermissionLevel, hasChildren = false): Container {
+    return {
+        id: row.id,
+        type: row.type,
+        pluginId: row.pluginId,
+        parentId: row.parentId,
+        sortKey: row.sortKey,
+        title: row.title,
+        icon: row.icon,
+        ownerId: row.ownerId,
+        config: (row.config as Record<string, unknown> | null) ?? null,
+        hasChildren,
+        permission,
+        createdAt: row.createdAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString(),
+        deletedAt: row.deletedAt?.toISOString() ?? null
+    };
+}

@@ -25,6 +25,15 @@ export default defineConfig({
     projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
     webServer: [
         {
+            // The first-party plugins on their own origin, exactly as in production: the platform
+            // fetches the manifest and proxies the assets. Built here rather than assumed, so a bare
+            // `npm run test:e2e` on a clean checkout still has something to install.
+            command: "npm run build:plugins && npm run dev:plugins",
+            url: "http://127.0.0.1:4310/",
+            reuseExistingServer: !process.env.CI,
+            timeout: 120_000
+        },
+        {
             command: "npm run dev:server",
             url: "http://127.0.0.1:8080/api/health",
             reuseExistingServer: !process.env.CI,

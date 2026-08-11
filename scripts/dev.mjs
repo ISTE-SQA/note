@@ -15,7 +15,12 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const processes = [
     { name: "tsc", color: "[35m", command: "npm", args: ["run", "watch"] },
     { name: "server", color: "[36m", command: "npm", args: ["run", "dev:server"] },
-    { name: "client", color: "[32m", command: "npm", args: ["run", "dev:client"] }
+    { name: "client", color: "[32m", command: "npm", args: ["run", "dev:client"] },
+    // The plugins are served from a separate origin in development too, so the asset proxy and the
+    // CSP are exercised here rather than only in production. Each plugin rebuilds on change.
+    { name: "plugins", color: "[33m", command: "npm", args: ["run", "dev:plugins"] },
+    { name: "directory", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-directory", "dev"] },
+    { name: "probe", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-probe", "dev"] }
 ];
 
 const reset = "[0m";

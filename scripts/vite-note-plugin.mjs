@@ -1,0 +1,155 @@
+import { createRequire } from "node:module";
+
+/**
+ * The build half of the plugin contract. Every plugin in `packages/plugins/*` uses this and nothing
+ * else, so the layout the platform's asset proxy expects is produced in exactly one place.
+ *
+ * It does two things:
+ *
+ * 1. **Emits `plugin.json`.** The manifest a plugin author writes has no `frontend` section, because
+ *    the entry and CSS filenames are content-hashed and therefore not known until the bundle exists.
+ *    This plugin fills them in from the real output names, which is what makes immutable caching
+ *    safe: a changed byte changes the hash, changes the manifest, and invalidates nothing else.
+ *
+ * 2. **Externalises the shell's runtime.** A plugin must not bundle its own copy of Vue. Two Vue
+ *    runtimes in one page do not interoperate — a component compiled against one produces VNodes the
+ *    other cannot patch — so the shell publishes its instance on `globalThis.__noteRuntime` before it
+ *    imports any plugin, and `import ... from "vue"` inside a plugin is rewritten to read from there.
+ *    See docs/adr/0004-plugin-runtime-and-mounting.md.
+ *
+ * Bare specifiers cannot be resolved by the browser at all (there is no import map: a strict CSP and
+ * an inline `<script type="importmap">` do not mix), which is why this is a build-time rewrite rather
+ * than a runtime lookup.
+ */
+
+const require = createRequire(import.meta.url);
+
+/** Modules the shell owns. Anything else a plugin imports is bundled into the plugin. */
+const shared = {
+    vue: "vue",
+    "loro-crdt": "loro"
+};
+
+const virtualPrefix = "\0note-runtime:";
+
+async function shimFor(specifier, runtimeKey) {
+    // The export list is read from the real package rather than hand-maintained: a Vue minor release
+    // that adds an export would otherwise silently break the one plugin that used it.
+    const module = await import(specifier);
+    const names = Object.keys(module).filter((name) => name !== "default" && /^[A-Za-z_$][\w$]*$/.test(name));
+    return [
+        `const runtime = globalThis.__noteRuntime;`,
+        `if (!runtime || !runtime[${JSON.stringify(runtimeKey)}]) {`,
+        `    throw new Error(`,
+        `        "This plugin was loaded without the Note shell runtime (missing ${runtimeKey}). " +`,
+        `        "Plugins run inside the platform, not standalone."`,
+        `    );`,
+        `}`,
+        `const shared = runtime[${JSON.stringify(runtimeKey)}];`,
+        `export default shared;`,
+        ...names.map((name) => `export const ${name} = shared[${JSON.stringify(name)}];`)
+    ].join("\n");
+}
+
+/**
+ * @param {object} options
+ * @param {object} options.manifest The manifest without its `frontend` section — see `manifest.ts`.
+ * @param {string} [options.entry] Entry module, relative to the plugin package. Defaults to src/index.ts.
+ */
+export function notePlugin({ manifest, entry = "src/index.ts" }) {
+    /** @type {Map<string, string>} */
+    const shims = new Map();
+
+    return [
+        {
+            name: "note:runtime-shared",
+            enforce: "pre",
+            async resolveId(source) {
+                if (source.startsWith(virtualPrefix)) {
+                    return source;
+                }
+                const runtimeKey = shared[source];
+                if (!runtimeKey) {
+                    return null;
+                }
+                // Only shim what the plugin could actually resolve locally; a plugin that does not
+                // depend on loro-crdt should get the normal "unresolved import" error, not a shim.
+                try {
+                    require.resolve(source, { paths: [process.cwd()] });
+                } catch {
+                    return null;
+                }
+                const id = `${virtualPrefix}${source}`;
+                if (!shims.has(id)) {
+                    shims.set(id, await shimFor(source, runtimeKey));
+                }
+                return id;
+            },
+            load(id) {
+                return id.startsWith(virtualPrefix) ? shims.get(id) : null;
+            }
+        },
+        {
+            name: "note:manifest",
+            // `generateBundle` must run after Vite's own `vite:css-post`, which is where the extracted
+            // stylesheet is added to the bundle. In the normal phase this hook sees the JS and the
+            // sourcemap but no CSS, and every plugin would ship a manifest claiming it has no styles.
+            enforce: "post",
+            config() {
+                return {
+                    build: {
+                        target: "es2022",
+                        outDir: "dist",
+                        assetsDir: "assets",
+                        emptyOutDir: true,
+                        sourcemap: true,
+                        // One CSS file for the whole plugin: it is adopted into every shadow root
+                        // this plugin mounts into, and per-chunk stylesheets would mean tracking
+                        // which root has which sheet for no benefit at this size.
+                        cssCodeSplit: false,
+                        rollupOptions: {
+                            // A plugin is a library that happens not to use `build.lib`, and Vite's
+                            // application default (`false`) lets Rollup treat the entry's exports as
+                            // dead code: the bundle keeps the side effects and drops `export default`,
+                            // so the loader imports it and finds nothing.
+                            preserveEntrySignatures: "exports-only",
+                            input: entry,
+                            output: {
+                                format: "es",
+                                entryFileNames: "assets/[name]-[hash].js",
+                                chunkFileNames: "assets/[name]-[hash].js",
+                                assetFileNames: "assets/[name]-[hash][extname]"
+                            }
+                        }
+                    }
+                };
+            },
+            generateBundle(_options, bundle) {
+                const entryChunk = Object.values(bundle).find((output) => output.type === "chunk" && output.isEntry);
+                if (!entryChunk) {
+                    this.error("No entry chunk in the bundle; the plugin manifest cannot be written");
+                }
+                const css = Object.values(bundle)
+                    .filter((output) => output.type === "asset" && output.fileName.endsWith(".css"))
+                    .map((output) => `/${output.fileName}`);
+
+                const full = {
+                    ...manifest,
+                    frontend: {
+                        entry: `/${entryChunk.fileName}`,
+                        css,
+                        // The proxy matches a trailing `*` as a prefix, so this allowlists exactly
+                        // the build output and nothing else the plugin's origin happens to serve.
+                        assets: ["/assets/*"]
+                    }
+                };
+
+                this.emitFile({
+                    type: "asset",
+                    fileName: "plugin.json",
+                    source: `${JSON.stringify(full, null, 2)}\n`
+                });
+            }
+        }
+    ];
+}

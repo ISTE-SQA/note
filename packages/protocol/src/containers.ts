@@ -20,6 +20,15 @@ export function permissionAtLeast(actual: PermissionLevel | undefined, required:
 export const renderModes = ["full", "embed", "sidebar"] as const;
 export type RenderMode = (typeof renderModes)[number];
 
+/**
+ * The drag-and-drop flavour carrying a container id, used by the sidebar when a row is dragged and by
+ * any plugin that accepts a drop — a document turning one into an embed, for instance.
+ *
+ * It lives in the protocol rather than in the shell because both ends of a drag can be plugin code,
+ * and a shared constant is the only thing that makes them agree.
+ */
+export const CONTAINER_DRAG_TYPE = "application/x-note-container";
+
 export const containerSchema = z.object({
     id: idSchema,
     type: z.string().min(1).max(120),

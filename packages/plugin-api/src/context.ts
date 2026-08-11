@@ -19,6 +19,12 @@ export interface PlatformInfo {
     /** `light` or `dark`, reactive. Design tokens are inherited into the shadow root either way. */
     theme: Ref<"light" | "dark">;
     locale: string;
+    /**
+     * The signed-in user. Present so a plugin can label what it publishes about us — a collaborative
+     * cursor needs a name and a stable id to pick a colour from. It is not an authorisation hint:
+     * every permission question is answered by the server.
+     */
+    user: { id: string; displayName: string; email: string };
 }
 
 export interface ContainerApi {
@@ -107,6 +113,26 @@ export interface UiApi {
     confirm(question: string, options?: { description?: string; confirmLabel?: string }): Promise<boolean>;
     /** Opens a container in the shell — a tab today, a pane once the layout engine lands. */
     open(containerId: string): void;
+    /**
+     * Renders another container inline, in the `embed` mode of the container contract (§5), into an
+     * element the caller owns. Resolves to a disposer.
+     *
+     * The shell does the mounting rather than handing back a component, because the callers are
+     * imperative: a CodeMirror widget and, later, a table cell. It is also the only way an embed can
+     * cross plugins — a document embedding a diagram must not need to know the diagram plugin exists.
+     *
+     * A container the user may not read renders as a placeholder here. That decision belongs to the
+     * shell precisely so it can be made without telling the plugin anything, including the title
+     * (§3.3).
+     */
+    embed(containerId: string, element: HTMLElement, options?: { mode?: RenderMode }): Promise<() => void>;
+    /**
+     * Asks the user to choose a container, resolving to its id or `null` if they cancelled.
+     *
+     * The picker is the shell's because only the shell has the tree, the search index and the user's
+     * permissions. A plugin that built its own would show containers the user cannot open.
+     */
+    pickContainer(options?: { title?: string; types?: string[] }): Promise<string | null>;
 }
 
 /**

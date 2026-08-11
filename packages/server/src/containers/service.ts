@@ -61,7 +61,7 @@ export class ContainerService {
             .limit(1);
 
         if (existing) {
-            return toDto(existing, "admin");
+            return toDto(existing, "admin", await this.hasChildren(existing.id));
         }
 
         const id = uuidv7();
@@ -102,7 +102,7 @@ export class ContainerService {
             }
             const permission = await this.acl.resolve(userId, row.id);
             if (permission) {
-                result.push(toDto(row, permission));
+                result.push(toDto(row, permission, await this.hasChildren(row.id)));
             }
         }
         return [own, ...result];
@@ -111,7 +111,7 @@ export class ContainerService {
     async get(userId: string, containerId: string): Promise<Container> {
         const permission = await this.acl.require(userId, containerId, "view");
         const row = await this.row(containerId);
-        return toDto(row, permission);
+        return toDto(row, permission, await this.hasChildren(containerId));
     }
 
     async children(
@@ -209,7 +209,7 @@ export class ContainerService {
             throw notFound("No such container");
         }
         this.emit({ containerId, parentId: updated.parentId, change: "updated" });
-        return toDto(updated, permission);
+        return toDto(updated, permission, await this.hasChildren(containerId));
     }
 
     /**
@@ -274,7 +274,7 @@ export class ContainerService {
         });
 
         this.emit({ containerId, parentId: moved.parentId, change: "moved" });
-        return toDto(moved, permission);
+        return toDto(moved, permission, await this.hasChildren(containerId));
     }
 
     /** Soft delete: the container goes to the trash, and so does everything beneath it. */
@@ -308,7 +308,7 @@ export class ContainerService {
         `);
         const row = await this.row(containerId);
         this.emit({ containerId, parentId: row.parentId, change: "restored" });
-        return toDto(row, permission);
+        return toDto(row, permission, await this.hasChildren(containerId));
     }
 
     async row(containerId: string): Promise<ContainerRow> {
@@ -324,6 +324,15 @@ export class ContainerService {
     }
 
     // --- internals ---------------------------------------------------------------------------------
+
+    /**
+     * Whether a container has any live child. Every response that carries a container answers this
+     * truthfully — a DTO that always claimed `false` outside the children listing forced the sidebar
+     * to guess about its expander.
+     */
+    private async hasChildren(containerId: string): Promise<boolean> {
+        return (await this.childCounts([containerId])).get(containerId) ?? false;
+    }
 
     private async childCounts(parentIds: readonly string[]): Promise<Map<string, boolean>> {
         const result = new Map<string, boolean>();

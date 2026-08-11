@@ -455,3 +455,30 @@ describe("query parsing", () => {
         expect(included.json().items.map((item: { id: string }) => item.id)).toContain(doomed.id);
     });
 });
+
+describe("hasChildren", () => {
+    it("is truthful on every response that carries a container, not only on listings", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const parent = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Has a child",
+            icon: null,
+            config: null
+        });
+
+        expect((await service.get(owner.id, parent.id)).hasChildren).toBe(false);
+        await service.create(owner.id, {
+            type: "directory",
+            parentId: parent.id,
+            title: "The child",
+            icon: null,
+            config: null
+        });
+
+        // Fetched directly, renamed, and listed among the roots: all three must agree.
+        expect((await service.get(owner.id, parent.id)).hasChildren).toBe(true);
+        expect((await service.update(owner.id, parent.id, { title: "Renamed" })).hasChildren).toBe(true);
+        expect((await service.roots(owner.id))[0]!.hasChildren).toBe(true);
+    });
+});

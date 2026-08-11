@@ -37,6 +37,7 @@ keyboard. That means:
 
 ```
 packages/protocol       shared wire types (REST DTOs, WS envelopes) — zero runtime deps beyond zod
+packages/container-model pure container/tree logic shared by both sides — no I/O, no framework
 packages/server         Fastify API, Drizzle/Postgres, CRDT service, WS gateway
 packages/client         Vue 3 shell (Vite, Tailwind 4, reka-ui)
 packages/plugins/*      first-party plugins, each independently buildable and servable

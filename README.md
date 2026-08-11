@@ -28,13 +28,14 @@ which is redeemed at `/invite/<token>`.
 
 ## Layout
 
-| Path                | What it is                                                               |
-| ------------------- | ------------------------------------------------------------------------ |
-| `packages/protocol` | Wire types shared by the server and the client (REST DTOs, WS envelopes) |
-| `packages/server`   | Fastify API, Postgres via Drizzle, the WebSocket gateway                 |
-| `packages/client`   | The Vue 3 shell                                                          |
-| `infra/`            | Development compose stack, Dockerfiles, OpenTofu                         |
-| `docs/adr/`         | Architecture decision records                                            |
+| Path                       | What it is                                                               |
+| -------------------------- | ------------------------------------------------------------------------ |
+| `packages/protocol`        | Wire types shared by the server and the client (REST DTOs, WS envelopes) |
+| `packages/container-model` | Pure container and tree logic shared by both sides (ordering, cycles)    |
+| `packages/server`          | Fastify API, Postgres via Drizzle, the WebSocket gateway                 |
+| `packages/client`          | The Vue 3 shell                                                          |
+| `infra/`                   | Development compose stack, Dockerfiles, OpenTofu                         |
+| `docs/adr/`                | Architecture decision records                                            |
 
 ## Commands
 

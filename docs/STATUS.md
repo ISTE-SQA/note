@@ -2,7 +2,7 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**Current milestone:** M0, M1 and M2 complete. M3 (the document editor) is next.
+**Current milestone:** M0–M3 complete. M4 (files, blobs, search, export) is next.
 
 ## Done
 
@@ -79,20 +79,55 @@ What actually exists, as opposed to what is planned. Update this at the end of e
 by its own tests and by the server's integration tests rather than by a running service. Capability
 `invoke` is implemented but unexercised — nothing declares a capability yet.
 
+### Milestone 3 — the document editor
+
+- **ADR 0001** settles the editor core: CodeMirror 6 over markdown **source**, with `@lezer/markdown`
+  and `loro-codemirror`. The CRDT payload is the markdown itself, which is what makes live preview a
+  set of decorations rather than a conversion, and `toText()` a `toString()`.
+- `packages/editor-model` — pure, Node-safe: the dialect (GFM plus an `!embed[id]` inline node), the
+  AST, the text projection, the html projection and the canonical clipboard fragment. The server
+  parses documents with exactly this code.
+- `packages/editor-document` — `NoteEditor` (CRDT-bound or plain `v-model`) and `MarkdownView`
+  (read-only, no CodeMirror). Live preview, slash commands, clipboard, task checkboxes that edit the
+  source, and remote cursors over an `EphemeralStore` bridged to the `presence` channel.
+- Client: `DocumentStore` reference-counts open documents, batches local updates, re-subscribes on
+  reconnect; `PluginContext.document()` returns a real handle; `UiApi.embed` mounts a container in a
+  nested shadow root and refuses a cycle; `UiApi.pickContainer` is a shell dialog.
+- Server: a settle hook on `CrdtService`, then a title derived from the first heading (only over
+  `Untitled`), `container_reference` reconciled from the embeds in the source, and
+  `GET /api/containers/:id/text`.
+- `packages/plugins/document` — the full §5 contract: three render modes, `toText`, `toExportable`,
+  agent schemas, and embeds by slash command or by dragging a sidebar row in.
+- `'wasm-unsafe-eval'` joined `script-src`; `unsafe-eval` still does not exist.
+
+**Not done in M3:**
+
+- **Container tables.** §7.1 wants cells that hold containers; ADR 0001 says that is a
+  `dev.note.table` container type a document embeds, and that plugin is not written. GFM markdown
+  tables parse, render and round-trip, which is what a document needs for a grid of text.
+- The search half of the milestone's "done when" is M4's — there is no index yet. The projection it
+  will index is in place and tested.
+- Drag-and-drop of a sidebar row into a document is implemented but has no e2e test: Playwright's
+  HTML5 drag emulation did not reliably reach CodeMirror's drop handler, and the slash-command path
+  covers the same insertion. Worth a manual check before relying on it.
+- Uploads by drag (§7.1) wait for blobs in M4.
+
 ## Deviations from the spec
 
-| What                                                     | Why                                                                                                                                                       |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Vite 8, not Vite 7 (`Note.md` §2.2)                      | vitest 4 pulls Vite 8; two copies in one tree break plugin types outright. Aligned everything on 8.                                                       |
-| `otplib` v13's functional API, wrapped in `auth/totp.ts` | v13 dropped the `authenticator` singleton the spec's shape implied.                                                                                       |
-| No Google Font                                           | The shadcn-vue CLI adds an `@import` from fonts.googleapis.com. That is exactly the kind of external origin D4's CSP exists to forbid, so it was removed. |
-| SQL-authoritative containment tree                       | ADR 0003. Must close before the offline work in M9.                                                                                                       |
-| Plugins share the shell's Vue through a runtime global   | ADR 0004. §2.3 types `render()` as returning a Vue component, which only works with one Vue instance; an import map would need a CSP hole.                |
+| What                                                                                                                      | Why                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vite 8, not Vite 7 (`Note.md` §2.2)                                                                                       | vitest 4 pulls Vite 8; two copies in one tree break plugin types outright. Aligned everything on 8.                                                       |
+| `otplib` v13's functional API, wrapped in `auth/totp.ts`                                                                  | v13 dropped the `authenticator` singleton the spec's shape implied.                                                                                       |
+| No Google Font                                                                                                            | The shadcn-vue CLI adds an `@import` from fonts.googleapis.com. That is exactly the kind of external origin D4's CSP exists to forbid, so it was removed. |
+| SQL-authoritative containment tree                                                                                        | ADR 0003. Must close before the offline work in M9.                                                                                                       |
+| Plugins share the shell's Vue through a runtime global                                                                    | ADR 0004. §2.3 types `render()` as returning a Vue component, which only works with one Vue instance; an import map would need a CSP hole.                |
+| Embeds live in the markdown source, not a sibling Loro container                                                          | ADR 0001. §3.3 asks for a structured object "inside the source's CRDT doc" for the sake of undo and copy-paste; text inside the text does both better.    |
+| The editor core is split into `editor-model` + `editor-document`, not the single `packages/editor-document` PLAN.md names | The server derives titles and text projections, so half of it must compile with `tsc` and run in Node. The other half is `.vue` files only Vite compiles. |
 
 ## Not started, in the order PLAN.md wants them
 
-M3 document editor · M4 files/search/export · M5 shell completeness · M6 agent · M7 diagrams ·
-M8 integrations · M9 deployment/desktop.
+M4 files/search/export · M5 shell completeness · M6 agent · M7 diagrams · M8 integrations ·
+M9 deployment/desktop.
 
 ## Things the next session should know
 
@@ -106,9 +141,19 @@ M8 integrations · M9 deployment/desktop.
   plugin's stored settings; uninstalling is how configuration is thrown away.
 - **`Idempotency-Key` is sent by the SDK and ignored by the platform.** Until a store of completed
   mutations exists, the SDK does not retry `POST` on 5xx. Closing this is a server-side change.
-- The two ADRs `PLAN.md` asks for are still unwritten: **document editor core** (blocks M3, write it
-  first) and **Tauri vs Electron** (blocks M9).
-- Client-side CRDT documents do not exist yet: `PluginContext.document()` rejects on purpose. It lands
-  with the editor in M3, and that is also when `wasm-unsafe-eval` will have to join the CSP.
+- **ADR 0002, Tauri vs Electron, is still unwritten.** It blocks M9 and nothing before it.
+- **The canonical clipboard flavour does not survive the system clipboard.** Chromium drops
+  `application/x-note-fragment` from a `copy` event, so a paste sees only `text/html` and
+  `text/plain`. Fidelity survives anyway — `text/plain` _is_ the markdown source, which is the payoff
+  of ADR 0001 — and `readFragment` still prefers the fragment when it is there, which it will be for
+  an in-page transfer. Do not "fix" this by moving to the async clipboard API without checking what
+  it costs in permissions.
+- **A peer who published presence before you subscribed stays invisible** until they publish again,
+  because `subscribe` sends no presence snapshot. Self-healing for cursors (they republish on every
+  move); a real hole for anything that publishes once and goes quiet.
+- **An edit made while offline is lost if the last holder of a document releases it before the socket
+  returns**, since the doc is forgotten at refcount zero. Commented at the release site.
+- The container picker filters the containers already loaded into the tree. It becomes a real query
+  when `search_document` lands in M4; the callers do not change.
 - `Note.md` and `PLAN.md` live in the parent directory, outside this repository, and are therefore not
   version-controlled with the code that implements them.

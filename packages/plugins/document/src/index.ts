@@ -1,3 +1,4 @@
+import DocumentExport from "./DocumentExport.vue";
 import DocumentView from "./DocumentView.vue";
 import "./style.css";
 import { manifest } from "../manifest";
@@ -37,6 +38,15 @@ const document: ContainerTypeImpl = {
         const handle = await ctx.document(ctx.containerId);
         await handle.ready;
         return toPlainText(documentText(handle.doc).toString());
+    },
+
+    /**
+     * Every format gets the same component. A document's printable form does not depend on whether
+     * the render service is about to emit a PDF or a PNG — that is the service's business, and a
+     * plugin that tried to anticipate it would be guessing at a page size it cannot see.
+     */
+    async toExportable(): Promise<Component> {
+        return DocumentExport;
     },
 
     actions: [

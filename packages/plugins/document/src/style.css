@@ -25,3 +25,8 @@
     font-size: 0.9rem;
     padding: 1rem 0;
 }
+
+/* The render service paints this on a page, not in a pane: no viewport-height games, no scrolling. */
+.note-document-export {
+    padding: 1.5rem;
+}

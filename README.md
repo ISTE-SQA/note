@@ -32,6 +32,8 @@ which is redeemed at `/invite/<token>`.
 | ---------------------------- | ------------------------------------------------------------------------ |
 | `packages/protocol`          | Wire types shared by the server and the client (REST DTOs, WS envelopes) |
 | `packages/container-model`   | Pure container and tree logic shared by both sides (ordering, cycles)    |
+| `packages/editor-model`      | The markdown dialect, AST, text projection and clipboard fragment        |
+| `packages/editor-document`   | The CodeMirror editor and markdown renderer, reused by every text type   |
 | `packages/plugin-api`        | The interface a frontend plugin implements, and the context it is given  |
 | `packages/plugin-sdk-server` | Helper client for a plugin's backend service (token auth, REST, events)  |
 | `packages/server`            | Fastify API, Postgres via Drizzle, the WebSocket gateway                 |
@@ -50,9 +52,18 @@ In development the first-party plugins are built into `packages/plugins/*/dist` 
 <http://127.0.0.1:4310> by `npm run dev:plugins`, which `npm run dev` starts for you. `PLUGIN_BOOTSTRAP_URLS`
 in `.env` installs them on boot; otherwise install one from the settings dialog.
 
-Plugins never bundle Vue — the shell shares its runtime with them
+Plugins never bundle Vue or `loro-crdt` — the shell shares both with them
 ([ADR 0004](docs/adr/0004-plugin-runtime-and-mounting.md)), which is also why every plugin builds
 through `scripts/vite-note-plugin.mjs` rather than its own Vite config.
+
+## Documents
+
+A document's CRDT holds one Loro text container, `content`, and what is in it is markdown source —
+not a projection of a richer model, the thing itself
+([ADR 0001](docs/adr/0001-document-editor-core.md)). That is what makes the line under the cursor able
+to show raw markdown while every other line renders: the editor hides markup with CodeMirror
+decorations rather than converting between two representations. It is also why the server can derive
+a title, a text projection and the embed graph without a browser, and why copy-paste round-trips.
 
 ## Commands
 

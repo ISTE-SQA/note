@@ -38,3 +38,9 @@ What this makes easy, what it makes hard, and what would have to change to rever
 | ---- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | 0001 | Document editor core — ProseMirror-based vs. a Loro-native editor, given that line-level raw-markdown editing is not stock behaviour anywhere | Milestone 3 |
 | 0002 | Desktop shell — Tauri vs. Electron, given the CSP/webview model and the Website plugin's need for a real browser view                         | Milestone 9 |
+
+## Written
+
+| #                                                  | Subject                                     | Status   |
+| -------------------------------------------------- | ------------------------------------------- | -------- |
+| [0003](0003-sql-authoritative-containment-tree.md) | SQL-authoritative containment tree, for now | accepted |

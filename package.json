@@ -26,7 +26,8 @@
         "db:generate": "npm run -w @note/server db:generate",
         "db:migrate": "npm run -w @note/server db:migrate",
         "seed:admin": "npm run -w @note/server seed:admin",
-        "test:e2e": "playwright test"
+        "test:e2e": "playwright test",
+        "check": "npm run build && npm run lint:check && npm run format:check && npm test && npm run test:e2e"
     },
     "prettier": {
         "tabWidth": 4,

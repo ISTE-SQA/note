@@ -45,5 +45,10 @@ which is redeemed at `/invite/<token>`.
 | `npm run typecheck`   | Types only, including `.vue` files                   |
 | `npm run lint`        | ESLint with `--fix`                                  |
 | `npm test`            | Vitest (needs Postgres up for the integration suite) |
+| `npm run test:e2e`    | Playwright, against the real server and Vite         |
+| `npm run check`       | All of the above — run it before every commit        |
 | `npm run db:generate` | Generate a migration from the Drizzle schema         |
 | `npm run db:migrate`  | Apply pending migrations                             |
+
+There is deliberately no hosted CI: the repository is private and `npm run check` covers the same
+ground locally.

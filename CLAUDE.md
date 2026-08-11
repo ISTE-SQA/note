@@ -90,6 +90,8 @@ npm run dev                  # server + client together
 npm run typecheck            # tsc -b + vue-tsc
 npm run lint:check           # eslint
 npm test                     # vitest
+npm run test:e2e             # playwright, against the real server + Vite
+npm run check                # everything above; the stand-in for CI
 ```
 
 Environment: copy `.env.example` to `.env`. The server refuses to start with a missing or default
@@ -97,7 +99,11 @@ Environment: copy `.env.example` to `.env`. The server refuses to start with a m
 
 ## 6. When you finish a chunk of work
 
-1. `npm run lint` (autofix), then `npm run typecheck`, then `npm test`.
+**There is no CI.** This repository is private and hosted CI would cost real money for no benefit, so
+`npm run check` is the gate instead — build, lint, format, unit tests, end-to-end tests. Run it before
+every commit. Do not add a `.github/workflows` directory.
+
+1. `npm run lint` (autofix), then `npm run format`, then `npm run check`.
 2. Commit.
 3. Update `PLAN.md` — tick off what is done, note deviations.
 4. Update `Note.md` if a decision changed.

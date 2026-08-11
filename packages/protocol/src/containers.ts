@@ -80,11 +80,19 @@ export const moveContainerRequestSchema = z.object({
 
 export type MoveContainerRequest = z.infer<typeof moveContainerRequestSchema>;
 
+/**
+ * `z.coerce.boolean()` is a trap for query strings: it applies JavaScript truthiness, so the string
+ * "false" coerces to `true`. Query flags are therefore parsed explicitly.
+ */
+const queryBoolean = z
+    .union([z.boolean(), z.enum(["true", "false", "1", "0", ""])])
+    .transform((value) => value === true || value === "true" || value === "1");
+
 export const childrenQuerySchema = z.object({
     /** Sidebar paging: children after this id, in tree order. */
     after: idSchema.optional(),
     limit: z.coerce.number().int().min(1).max(500).default(200),
-    includeDeleted: z.coerce.boolean().default(false)
+    includeDeleted: queryBoolean.default(false)
 });
 
 export const containerPageSchema = z.object({

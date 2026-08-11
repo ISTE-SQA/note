@@ -425,3 +425,33 @@ describe("container routes", () => {
         expect(response.statusCode).toBe(400);
     });
 });
+
+describe("query parsing", () => {
+    it("treats includeDeleted=false as false", async () => {
+        // `z.coerce.boolean()` would make the string "false" truthy, which silently turned the
+        // sidebar into a trash view. The query flag is parsed explicitly instead.
+        const root = await service.ensureUserRoot(owner.id);
+        const doomed = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Query flag",
+            icon: null,
+            config: null
+        });
+        await service.remove(owner.id, doomed.id);
+
+        const excluded = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${root.id}/children?includeDeleted=false`,
+            headers: auth(owner.token)
+        });
+        expect(excluded.json().items.map((item: { id: string }) => item.id)).not.toContain(doomed.id);
+
+        const included = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${root.id}/children?includeDeleted=true`,
+            headers: auth(owner.token)
+        });
+        expect(included.json().items.map((item: { id: string }) => item.id)).toContain(doomed.id);
+    });
+});

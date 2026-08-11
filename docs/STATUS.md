@@ -2,7 +2,7 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**Current milestone:** M0 complete. M1 (containers, sync, the tree) not started.
+**Current milestone:** M0 complete. M1 backend complete; the sidebar is the remaining piece.
 
 ## Done
 
@@ -30,6 +30,27 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   that keeps the access token in memory only and refreshes once for concurrent callers.
 - 30 tests: config validation, token signing/verification/expiry/tampering, password hashing, and an
   integration suite covering the whole auth flow against a real Postgres.
+
+### Milestone 1 — containers, sync, the tree (backend)
+
+- `packages/container-model`: fractional sibling ordering (via `fractional-indexing`) and pure tree
+  helpers — forest building, ancestor walks, cycle detection — shared by the client and the server.
+- Protocol: container and ACL DTOs, the `sync` and `presence` channels, and a binary frame format
+  (3-byte header + raw payload) so CRDT updates do not pay base64 on every keystroke.
+- Schema: `container`, `container_reference`, `acl_grant`, `crdt_update`, `crdt_snapshot`, `blob`.
+- `AclService` — one recursive walk resolving inheritance, the `inheritAcl` break and ownership;
+  `require()` is the single guard, used by REST and by WebSocket subscribe alike.
+- `CrdtService` — the server is a full Loro peer: snapshot + append-only update log, debounced
+  snapshots, compaction that drops subsumed updates, idle eviction, per-document locking.
+- `ContainerService` — create, rename, move (cycle-checked inside the transaction), soft delete and
+  restore of whole subtrees, keyset pagination, `hasChildren` for the sidebar's expander.
+- `SyncHub` + a Redis fan-out bus — subscribe re-checks the ACL every time, updates relay to the
+  other subscribers, presence is ephemeral and never persisted, an ACL change closes the
+  subscriptions of whoever just lost access.
+- 23 more tests, including CRDT convergence under reordered updates and live sync over a real socket.
+
+**Not yet done in M1:** the sidebar tree in the client, drag-and-drop moves, the sharing dialog, and
+the tree CRDT document (see the deviation below).
 
 ## Deviations from the spec
 

@@ -22,6 +22,13 @@ const snapshotAfterUpdates = 200;
 const snapshotAfterMs = 30_000;
 /** Documents nobody has touched for this long are dropped from memory; they reload from disk. */
 const idleEvictionMs = 5 * 60_000;
+/**
+ * How long a document has to go without an update before it counts as settled. Typing produces an
+ * update every few hundred milliseconds, so this is the pause between a burst and the next one — long
+ * enough that deriving state is not on the keystroke path, short enough that a sidebar title appears
+ * while the user is still looking at the document.
+ */
+const settleQuietMs = 400;
 
 interface Entry {
     doc: LoroDoc;
@@ -34,7 +41,19 @@ interface Entry {
     lastAccess: number;
     /** Serialises loads and applications for one document; Loro documents are not reentrant. */
     lock: Promise<unknown>;
+    /** Pending settle notification, reset by every update in the burst. */
+    settleTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Serialises settle listeners for one document, so two never derive from it at once. */
+    settling: Promise<unknown>;
 }
+
+/** A document that has gone quiet after a burst of updates. */
+export interface SettledDocument {
+    containerId: string;
+    kind: DocKind;
+}
+
+export type SettleListener = (event: SettledDocument) => void | Promise<void>;
 
 export interface AppliedUpdate {
     seq: bigint;
@@ -46,6 +65,7 @@ const key = (containerId: string, kind: DocKind): string => `${containerId}:${ki
 
 export class CrdtService {
     private readonly entries = new Map<string, Entry>();
+    private readonly settleListeners = new Set<SettleListener>();
     private evictionTimer: ReturnType<typeof setInterval> | undefined;
 
     constructor(
@@ -63,6 +83,11 @@ export class CrdtService {
         this.evictionTimer = undefined;
         // Snapshot everything still dirty, so a restart does not have to replay a long update tail.
         for (const entry of [...this.entries.values()]) {
+            // A settle that has not fired yet is dropped rather than forced: derived state is
+            // recomputed from the document on the next edit anyway, and shutdown is not the moment to
+            // start new database work.
+            clearTimeout(entry.settleTimer);
+            entry.settleTimer = undefined;
             if (entry.updatesSinceSnapshot > 0) {
                 await this.writeSnapshot(entry).catch((error: unknown) => {
                     this.log.error({ err: error, containerId: entry.containerId }, "snapshot on shutdown failed");
@@ -141,6 +166,7 @@ export class CrdtService {
                     this.log.error({ err: error, containerId }, "snapshot failed");
                 });
             }
+            this.scheduleSettle(entry);
 
             return { seq: row!.seq, payload };
         });
@@ -174,6 +200,7 @@ export class CrdtService {
             entry.updatesSinceSnapshot += 1;
             entry.firstUnsnapshottedAt ??= Date.now();
             entry.lastAccess = Date.now();
+            this.scheduleSettle(entry);
             return { seq: row!.seq, payload: update };
         });
     }
@@ -192,11 +219,46 @@ export class CrdtService {
             existing.doc.import(payload);
             existing.lastAccess = Date.now();
         });
+        // No settle is scheduled here on purpose: the instance that accepted the update derives from
+        // it, and every instance doing so would have them writing the same rows over each other.
     }
 
     /** Drops a document from memory, e.g. because its container was deleted. */
     forget(containerId: string, kind: DocKind = "content"): void {
+        const existing = this.entries.get(key(containerId, kind));
+        clearTimeout(existing?.settleTimer);
         this.entries.delete(key(containerId, kind));
+    }
+
+    /**
+     * Runs `listener` once a document has gone quiet after a burst of updates, and returns a function
+     * that unregisters it. This is the seam everything derived from a document hangs off — the title,
+     * the reference mirror, and the search index when it lands (Note.md D2).
+     *
+     * Debounced rather than per-update because deriving parses the whole document: doing it on every
+     * keystroke would parse a page per character typed. Debounced rather than polled because a poll
+     * would have to walk every resident document to find the one that changed.
+     */
+    onSettled(listener: SettleListener): () => void {
+        this.settleListeners.add(listener);
+        return () => {
+            this.settleListeners.delete(listener);
+        };
+    }
+
+    /**
+     * Runs a pending settle now instead of waiting out the quiet period, and resolves once every
+     * listener has finished. Tests use it to observe derived state without sleeping; nothing on the
+     * request path needs it.
+     */
+    async settleNow(containerId: string, kind: DocKind = "content"): Promise<void> {
+        const entry = this.entries.get(key(containerId, kind));
+        if (!entry) {
+            return;
+        }
+        clearTimeout(entry.settleTimer);
+        entry.settleTimer = undefined;
+        await this.notifySettled(entry);
     }
 
     get residentCount(): number {
@@ -220,7 +282,9 @@ export class CrdtService {
             updatesSinceSnapshot: 0,
             firstUnsnapshottedAt: undefined,
             lastAccess: Date.now(),
-            lock: Promise.resolve()
+            lock: Promise.resolve(),
+            settleTimer: undefined,
+            settling: Promise.resolve()
         };
         // Registered before loading so two concurrent callers share one load rather than racing.
         this.entries.set(key(containerId, kind), entry);
@@ -264,6 +328,41 @@ export class CrdtService {
         });
 
         return entry;
+    }
+
+    /** Restarts the quiet period. The last update of a burst is the one whose timer survives. */
+    private scheduleSettle(entry: Entry): void {
+        if (this.settleListeners.size === 0) {
+            return;
+        }
+        clearTimeout(entry.settleTimer);
+        entry.settleTimer = setTimeout(() => {
+            entry.settleTimer = undefined;
+            void this.notifySettled(entry);
+        }, settleQuietMs);
+        entry.settleTimer.unref?.();
+    }
+
+    /**
+     * Notifies the listeners, one settle at a time per document. Deliberately not inside
+     * {@link withLock}: a listener reads the document and then writes SQL, and holding the document
+     * lock across a database round trip would stall the next keystroke behind it.
+     */
+    private notifySettled(entry: Entry): Promise<void> {
+        const event: SettledDocument = { containerId: entry.containerId, kind: entry.kind };
+        const run = entry.settling.then(async () => {
+            for (const listener of [...this.settleListeners]) {
+                try {
+                    await listener(event);
+                } catch (error) {
+                    // Derived state is a projection: losing one round of it must never affect the
+                    // document itself, so this is logged and the next settle recomputes from scratch.
+                    this.log.error({ err: error, ...event }, "a settle listener failed");
+                }
+            }
+        });
+        entry.settling = run.catch(() => undefined);
+        return run;
     }
 
     private shouldSnapshot(entry: Entry): boolean {
@@ -328,6 +427,7 @@ export class CrdtService {
                     this.log.error({ err: error, containerId: entry.containerId }, "snapshot before eviction failed");
                 });
             }
+            clearTimeout(entry.settleTimer);
             this.entries.delete(mapKey);
         }
     }

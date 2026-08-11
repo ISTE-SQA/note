@@ -11,6 +11,7 @@ import { registerAuthRoutes } from "../auth/routes.js";
 import { AuthService } from "../auth/service.js";
 import type { Config } from "../config.js";
 import { AclService } from "../containers/acl.js";
+import { DocumentProjection } from "../containers/projection.js";
 import { ContainerTypeRegistry } from "../containers/registry.js";
 import { registerContainerRoutes } from "../containers/routes.js";
 import { ContainerService } from "../containers/service.js";
@@ -63,6 +64,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const crdt = new CrdtService(db, server.log);
     const containerTypes = new ContainerTypeRegistry(db, server.log);
     const containerService = new ContainerService(db, acl, containerTypes, server.log);
+    const documentProjection = new DocumentProjection(db, crdt, acl, containerService, server.log);
     const pluginRegistry = new PluginRegistry(db, server.log);
 
     server.decorate("config", config);
@@ -72,6 +74,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("crdtService", crdt);
     server.decorate("containerService", containerService);
     server.decorate("containerTypes", containerTypes);
+    server.decorate("documentProjection", documentProjection);
     server.decorate("pluginRegistry", pluginRegistry);
 
     await server.register(helmet, {
@@ -114,6 +117,9 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
 
     crdt.start();
     sync.start();
+    // Title and reference mirror follow every document that goes quiet, wherever the edits came from:
+    // this is the server being a peer rather than a relay (D2).
+    const stopProjection = documentProjection.start();
     // Structural changes flow from the service to every open socket. Wired here rather than by
     // constructor injection so the service stays usable in tests without a WebSocket in sight.
     containerService.onChange = (event) => {
@@ -196,6 +202,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         connections,
         async close() {
             await server.close();
+            stopProjection();
             sync.stop();
             await crdt.stop();
             await bus.close();

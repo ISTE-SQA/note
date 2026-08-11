@@ -72,6 +72,24 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             })
     );
 
+    /**
+     * The §5 text projection of a container, from the server's own copy of its CRDT (Note.md D2) —
+     * what the agent reads and what search will tokenise. `view` is enough: it is the same content the
+     * container itself discloses, in a plainer shape.
+     */
+    routes.get(
+        "/api/containers/:id/text",
+        {
+            preHandler: app.requireUserOrService,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                response: { 200: z.object({ text: z.string() }), 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => ({ text: await app.documentProjection.text(actorOf(request), request.params.id) })
+    );
+
     routes.post(
         "/api/containers",
         {

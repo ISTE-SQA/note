@@ -3,6 +3,7 @@ import type { AuthPrincipal, ServicePrincipal } from "./auth/principal.js";
 import type { AuthService } from "./auth/service.js";
 import type { Config } from "./config.js";
 import type { AclService } from "./containers/acl.js";
+import type { DocumentProjection } from "./containers/projection.js";
 import type { ContainerTypeRegistry } from "./containers/registry.js";
 import type { ContainerService } from "./containers/service.js";
 import type { CrdtService } from "./crdt/service.js";
@@ -18,6 +19,7 @@ declare module "fastify" {
         crdtService: CrdtService;
         containerService: ContainerService;
         containerTypes: ContainerTypeRegistry;
+        documentProjection: DocumentProjection;
         pluginRegistry: PluginRegistry;
         /** preHandler: rejects with 401 unless a valid access token is present. */
         requireUser: preHandlerHookHandler;

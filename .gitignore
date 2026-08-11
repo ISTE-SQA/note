@@ -1,6 +1,10 @@
 node_modules
 packages/**/dist
-packages/**/lib
+# Build output only. `packages/**/lib` looked equivalent and was not: it also matched
+# `packages/client/src/lib`, so the client's api, connection and logger modules were silently
+# untracked for two milestones and a fresh clone did not build.
+/packages/*/lib/
+/packages/plugins/*/lib/
 packages/**/*.tsbuildinfo
 packages/client/dist
 .env

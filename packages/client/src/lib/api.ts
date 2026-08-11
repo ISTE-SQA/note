@@ -1,0 +1,356 @@
+import type {
+    ApiError,
+    AuthResult,
+    Container,
+    ContainerPage,
+    CreateContainerRequest,
+    ErrorCode,
+    InstallPluginRequest,
+    Invite,
+    InviteCreateRequest,
+    MoveContainerRequest,
+    Plugin,
+    PluginRuntime,
+    UpdateContainerRequest,
+    UpdatePluginRequest,
+    User
+} from "@note/protocol";
+
+/**
+ * The HTTP half of the client. The access token lives here, in memory only — never in localStorage,
+ * where any script on the page (including, later, a misbehaving plugin) could read it. Durable login
+ * is the httpOnly refresh cookie, which JavaScript cannot see at all.
+ */
+
+export class ApiRequestError extends Error {
+    constructor(
+        readonly code: ErrorCode | "network" | "totp_required",
+        message: string,
+        readonly status: number,
+        readonly details?: Record<string, string>
+    ) {
+        super(message);
+        this.name = "ApiRequestError";
+    }
+}
+
+/**
+ * `CreateContainerRequest` is the *parsed* shape, so zod's defaults make `title`, `icon` and `config`
+ * required in the inferred type even though the wire contract fills them in. Callers send the input
+ * shape, which is what this is.
+ */
+export type CreateContainerInput = Pick<CreateContainerRequest, "type" | "parentId"> &
+    Partial<Omit<CreateContainerRequest, "type" | "parentId">>;
+
+/**
+ * A container type the sidebar may create. Milestone 2 moves this to the plugin registry and to
+ * `@note/protocol`; until then the server declares the shape inline on `/api/container-types`.
+ */
+export interface ContainerTypeDescriptor {
+    type: string;
+    pluginId: string;
+    label: string;
+    /** Lucide icon name. */
+    icon: string;
+    requiresConfiguration: boolean;
+}
+
+export interface ApiClientOptions {
+    baseUrl?: string;
+    /** Called whenever the session ends involuntarily, so the shell can fall back to the login view. */
+    onSessionLost?: () => void;
+}
+
+interface RequestOptions {
+    method?: string;
+    body?: unknown;
+    /** Set for the refresh call itself, which must not recurse into refreshing. */
+    skipAuth?: boolean;
+    signal?: AbortSignal;
+}
+
+export class ApiClient {
+    private accessToken: string | undefined;
+    private expiresAt = 0;
+    /** In-flight refresh, shared by every caller that needs one — never two refreshes at once. */
+    private refreshInFlight: Promise<AuthResult | undefined> | undefined;
+
+    constructor(private readonly options: ApiClientOptions = {}) {}
+
+    private get baseUrl(): string {
+        return this.options.baseUrl ?? "";
+    }
+
+    get token(): string | undefined {
+        return this.accessToken;
+    }
+
+    setSession(result: AuthResult): void {
+        this.accessToken = result.accessToken;
+        // Refresh a little early, so a request never races the expiry it was checked against.
+        this.expiresAt = Date.now() + result.expiresIn * 1000 * 0.8;
+    }
+
+    clearSession(): void {
+        this.accessToken = undefined;
+        this.expiresAt = 0;
+    }
+
+    /**
+     * Returns a token that is valid now, refreshing first if the current one is close to expiry.
+     * Used by the WebSocket, which cannot retry a 401 the way an HTTP call can.
+     */
+    async validToken(): Promise<string | undefined> {
+        if (this.accessToken && Date.now() < this.expiresAt) {
+            return this.accessToken;
+        }
+        const refreshed = await this.refresh();
+        return refreshed?.accessToken;
+    }
+
+    async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+        let response = await this.send(path, options);
+
+        if (response.status === 401 && !options.skipAuth) {
+            const refreshed = await this.refresh();
+            if (refreshed) {
+                response = await this.send(path, options);
+            }
+        }
+
+        if (response.status === 204) {
+            return undefined as T;
+        }
+
+        const payload = await this.parse(response);
+
+        if (!response.ok) {
+            // The TOTP step is not an error, but it arrives with a 401 because the request genuinely
+            // was not authenticated. The caller distinguishes it by code.
+            if (
+                response.status === 401 &&
+                typeof payload === "object" &&
+                payload !== null &&
+                "totpRequired" in payload
+            ) {
+                throw new ApiRequestError("totp_required", "Authentication code required", 401);
+            }
+            const error = payload as ApiError | null;
+            if (response.status === 401 && !options.skipAuth) {
+                this.clearSession();
+                this.options.onSessionLost?.();
+            }
+            throw new ApiRequestError(
+                error?.error?.code ?? "internal",
+                error?.error?.message ?? `Request failed with ${response.status}`,
+                response.status,
+                error?.error?.details
+            );
+        }
+
+        return payload as T;
+    }
+
+    // --- auth endpoints ---------------------------------------------------------------------------
+
+    async login(email: string, password: string, totpCode?: string): Promise<AuthResult> {
+        const result = await this.request<AuthResult>("/api/auth/login", {
+            method: "POST",
+            body: { email, password, ...(totpCode ? { totpCode } : {}) },
+            skipAuth: true
+        });
+        this.setSession(result);
+        return result;
+    }
+
+    async logout(): Promise<void> {
+        try {
+            await this.request<void>("/api/auth/logout", { method: "POST", skipAuth: true });
+        } finally {
+            this.clearSession();
+        }
+    }
+
+    async me(): Promise<User> {
+        return this.request<User>("/api/auth/me");
+    }
+
+    async redeemInvite(token: string, displayName: string, password: string): Promise<AuthResult> {
+        const result = await this.request<AuthResult>("/api/auth/invites/redeem", {
+            method: "POST",
+            body: { token, displayName, password },
+            skipAuth: true
+        });
+        this.setSession(result);
+        return result;
+    }
+
+    async createInvite(request: InviteCreateRequest): Promise<Invite> {
+        return this.request<Invite>("/api/auth/invites", { method: "POST", body: request });
+    }
+
+    async listInvites(): Promise<Invite[]> {
+        return this.request<Invite[]>("/api/auth/invites");
+    }
+
+    /**
+     * Exchanges the refresh cookie for a new session. Returns undefined when there is no usable
+     * session, which is the normal case on a cold load for a signed-out visitor — not an error.
+     */
+    async refresh(): Promise<AuthResult | undefined> {
+        this.refreshInFlight ??= this.doRefresh().finally(() => {
+            this.refreshInFlight = undefined;
+        });
+        return this.refreshInFlight;
+    }
+
+    private async doRefresh(): Promise<AuthResult | undefined> {
+        try {
+            const result = await this.request<AuthResult>("/api/auth/refresh", {
+                method: "POST",
+                skipAuth: true
+            });
+            this.setSession(result);
+            return result;
+        } catch {
+            this.clearSession();
+            return undefined;
+        }
+    }
+
+    // --- container endpoints ----------------------------------------------------------------------
+
+    /** The user's private root plus every shared root they hold a grant on (Note.md §3.1). */
+    async listRoots(): Promise<Container[]> {
+        return this.request<Container[]>("/api/containers/roots");
+    }
+
+    async getContainer(id: string): Promise<Container> {
+        return this.request<Container>(`/api/containers/${encodeURIComponent(id)}`);
+    }
+
+    /**
+     * One level of children, keyset-paged. `after` is the id of the last item of the previous page.
+     * The sidebar shows the live tree, so `includeDeleted` is simply left off; the trash view in a
+     * later milestone is what will set it.
+     */
+    async listChildren(id: string, options: { after?: string; limit?: number } = {}): Promise<ContainerPage> {
+        const query = new URLSearchParams();
+        if (options.after) {
+            query.set("after", options.after);
+        }
+        if (options.limit !== undefined) {
+            query.set("limit", String(options.limit));
+        }
+        const suffix = query.size > 0 ? `?${query.toString()}` : "";
+        return this.request<ContainerPage>(`/api/containers/${encodeURIComponent(id)}/children${suffix}`);
+    }
+
+    async createContainer(request: CreateContainerInput): Promise<Container> {
+        return this.request<Container>("/api/containers", { method: "POST", body: request });
+    }
+
+    async updateContainer(id: string, patch: UpdateContainerRequest): Promise<Container> {
+        return this.request<Container>(`/api/containers/${encodeURIComponent(id)}`, { method: "PATCH", body: patch });
+    }
+
+    async moveContainer(id: string, request: MoveContainerRequest): Promise<Container> {
+        return this.request<Container>(`/api/containers/${encodeURIComponent(id)}/move`, {
+            method: "POST",
+            body: request
+        });
+    }
+
+    /** Soft delete: the container and its subtree go to the trash. */
+    async deleteContainer(id: string): Promise<void> {
+        await this.request<void>(`/api/containers/${encodeURIComponent(id)}`, { method: "DELETE" });
+    }
+
+    async restoreContainer(id: string): Promise<Container> {
+        return this.request<Container>(`/api/containers/${encodeURIComponent(id)}/restore`, { method: "POST" });
+    }
+
+    /** What the sidebar's "New…" menu may offer; without a parent type, every known type. */
+    async listContainerTypes(parentType?: string): Promise<ContainerTypeDescriptor[]> {
+        const suffix = parentType ? `?parentType=${encodeURIComponent(parentType)}` : "";
+        return this.request<ContainerTypeDescriptor[]>(`/api/container-types${suffix}`);
+    }
+
+    // --- plugin registry --------------------------------------------------------------------------
+
+    /**
+     * The enabled plugins this user may load, with `entry` and `css` already rewritten to the
+     * platform's own asset proxy. The client never composes those URLs itself — the proxy layout is
+     * the server's business, and keeping it there is what makes `connect-src 'self'` true.
+     */
+    async listPluginRuntimes(): Promise<PluginRuntime[]> {
+        return this.request<PluginRuntime[]>("/api/plugins/runtime");
+    }
+
+    /** Per-instance plugin settings. Administrator-only server-side; a plugin may still ask. */
+    async updatePlugin(id: string, patch: UpdatePluginRequest): Promise<Plugin> {
+        return this.request<Plugin>(`/api/plugins/${encodeURIComponent(id)}`, { method: "PATCH", body: patch });
+    }
+
+    /**
+     * The full registry rows, manifests included — admin-only, because whether a plugin is installed
+     * is administrative information (the asset proxy 404s the same way for disabled and unknown).
+     * The settings dialog is the only caller.
+     */
+    async listPlugins(): Promise<Plugin[]> {
+        return this.request<Plugin[]>("/api/plugins");
+    }
+
+    /** Installs by URL: the server fetches `<url>/plugin.json` and validates it. */
+    async installPlugin(request: InstallPluginRequest): Promise<Plugin> {
+        return this.request<Plugin>("/api/plugins", { method: "POST", body: request });
+    }
+
+    /** Re-fetches the manifest and swaps the pinned version and asset hashes if it moved. */
+    async refreshPlugin(id: string): Promise<Plugin> {
+        return this.request<Plugin>(`/api/plugins/${encodeURIComponent(id)}/refresh`, { method: "POST" });
+    }
+
+    async uninstallPlugin(id: string): Promise<void> {
+        await this.request<void>(`/api/plugins/${encodeURIComponent(id)}`, { method: "DELETE" });
+    }
+
+    // --- internals ---------------------------------------------------------------------------------
+
+    private async send(path: string, options: RequestOptions): Promise<Response> {
+        const headers: Record<string, string> = {};
+        if (options.body !== undefined) {
+            headers["content-type"] = "application/json";
+        }
+        if (!options.skipAuth && this.accessToken) {
+            headers.authorization = `Bearer ${this.accessToken}`;
+        }
+
+        try {
+            return await fetch(`${this.baseUrl}${path}`, {
+                method: options.method ?? "GET",
+                headers,
+                // The refresh cookie is httpOnly and same-site; it rides along automatically.
+                credentials: "include",
+                ...(options.body !== undefined && { body: JSON.stringify(options.body) }),
+                ...(options.signal && { signal: options.signal })
+            });
+        } catch (error) {
+            throw new ApiRequestError("network", "Cannot reach the server", 0, {
+                cause: error instanceof Error ? error.message : String(error)
+            });
+        }
+    }
+
+    private async parse(response: Response): Promise<unknown> {
+        const contentType = response.headers.get("content-type") ?? "";
+        if (!contentType.includes("application/json")) {
+            return null;
+        }
+        try {
+            return await response.json();
+        } catch {
+            return null;
+        }
+    }
+}

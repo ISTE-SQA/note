@@ -28,28 +28,46 @@ which is redeemed at `/invite/<token>`.
 
 ## Layout
 
-| Path                       | What it is                                                               |
-| -------------------------- | ------------------------------------------------------------------------ |
-| `packages/protocol`        | Wire types shared by the server and the client (REST DTOs, WS envelopes) |
-| `packages/container-model` | Pure container and tree logic shared by both sides (ordering, cycles)    |
-| `packages/server`          | Fastify API, Postgres via Drizzle, the WebSocket gateway                 |
-| `packages/client`          | The Vue 3 shell                                                          |
-| `infra/`                   | Development compose stack, Dockerfiles, OpenTofu                         |
-| `docs/adr/`                | Architecture decision records                                            |
+| Path                         | What it is                                                               |
+| ---------------------------- | ------------------------------------------------------------------------ |
+| `packages/protocol`          | Wire types shared by the server and the client (REST DTOs, WS envelopes) |
+| `packages/container-model`   | Pure container and tree logic shared by both sides (ordering, cycles)    |
+| `packages/plugin-api`        | The interface a frontend plugin implements, and the context it is given  |
+| `packages/plugin-sdk-server` | Helper client for a plugin's backend service (token auth, REST, events)  |
+| `packages/server`            | Fastify API, Postgres via Drizzle, the WebSocket gateway                 |
+| `packages/client`            | The Vue 3 shell                                                          |
+| `packages/plugins/*`         | First-party plugins, each built and served like a third-party one        |
+| `infra/`                     | Development compose stack, Dockerfiles, OpenTofu                         |
+| `docs/adr/`                  | Architecture decision records                                            |
+
+## Plugins
+
+A plugin is identified by a URL. The platform fetches `<url>/plugin.json`, then serves the bundle
+from its own origin at `/api/plugins/:id/assets/*` — that proxy is what lets the CSP stay at
+`connect-src 'self'` while plugin code still comes from somewhere else.
+
+In development the first-party plugins are built into `packages/plugins/*/dist` and served on
+<http://127.0.0.1:4310> by `npm run dev:plugins`, which `npm run dev` starts for you. `PLUGIN_BOOTSTRAP_URLS`
+in `.env` installs them on boot; otherwise install one from the settings dialog.
+
+Plugins never bundle Vue — the shell shares its runtime with them
+([ADR 0004](docs/adr/0004-plugin-runtime-and-mounting.md)), which is also why every plugin builds
+through `scripts/vite-note-plugin.mjs` rather than its own Vite config.
 
 ## Commands
 
-| Command               | Effect                                               |
-| --------------------- | ---------------------------------------------------- |
-| `npm run dev`         | Whole stack, one terminal                            |
-| `npm run build`       | `tsc -b` across packages, then the client            |
-| `npm run typecheck`   | Types only, including `.vue` files                   |
-| `npm run lint`        | ESLint with `--fix`                                  |
-| `npm test`            | Vitest (needs Postgres up for the integration suite) |
-| `npm run test:e2e`    | Playwright, against the real server and Vite         |
-| `npm run check`       | All of the above — run it before every commit        |
-| `npm run db:generate` | Generate a migration from the Drizzle schema         |
-| `npm run db:migrate`  | Apply pending migrations                             |
+| Command                 | Effect                                               |
+| ----------------------- | ---------------------------------------------------- |
+| `npm run dev`           | Whole stack, one terminal                            |
+| `npm run build:plugins` | Build the first-party plugins into their `dist`      |
+| `npm run build`         | `tsc -b` across packages, then the client            |
+| `npm run typecheck`     | Types only, including `.vue` files                   |
+| `npm run lint`          | ESLint with `--fix`                                  |
+| `npm test`              | Vitest (needs Postgres up for the integration suite) |
+| `npm run test:e2e`      | Playwright, against the real server and Vite         |
+| `npm run check`         | All of the above — run it before every commit        |
+| `npm run db:generate`   | Generate a migration from the Drizzle schema         |
+| `npm run db:migrate`    | Apply pending migrations                             |
 
 There is deliberately no hosted CI: the repository is private and `npm run check` covers the same
 ground locally.

@@ -163,8 +163,9 @@ test.describe("the plugin system", () => {
 
         // Both first-party plugins, from `GET /api/plugins` rather than from the runtime listing:
         // this is the administrative view, and a disabled plugin has to appear in it.
+        // Every first-party plugin, not only the two this file installs: the document plugin's own
+        // suite installs a third, and the suites share one database on purpose.
         const rows = dialog.locator("[data-slot=plugin-row]");
-        await expect(rows).toHaveCount(2);
         await expect(rows.filter({ hasText: "Directory" })).toHaveCount(1);
         const probePlugin = rows.filter({ hasText: "Isolation probe" });
         await expect(probePlugin).toHaveCount(1);

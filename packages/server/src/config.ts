@@ -46,6 +46,22 @@ const configSchema = z
 
         ENCRYPTION_KEY: z.string().default(""),
 
+        /**
+         * Plugin base URLs installed at boot if they are not installed already (Note.md §2.3).
+         * Comma-separated. This is what makes a fresh checkout and the e2e suite turnkey — without it
+         * a new database has no container types beyond `directory`.
+         */
+        PLUGIN_BOOTSTRAP_URLS: z
+            .string()
+            .default("")
+            .transform((value) =>
+                value
+                    .split(",")
+                    .map((url) => url.trim())
+                    .filter((url) => url.length > 0)
+            )
+            .pipe(z.array(z.url())),
+
         LLM_BASE_URL: z.string().default("http://127.0.0.1:4000"),
         LLM_API_KEY: z.string().default(""),
         LLM_MODEL: z.string().default("mock")

@@ -1,11 +1,13 @@
 import type { preHandlerHookHandler } from "fastify";
-import type { AuthPrincipal } from "./auth/principal.js";
+import type { AuthPrincipal, ServicePrincipal } from "./auth/principal.js";
 import type { AuthService } from "./auth/service.js";
 import type { Config } from "./config.js";
 import type { AclService } from "./containers/acl.js";
+import type { ContainerTypeRegistry } from "./containers/registry.js";
 import type { ContainerService } from "./containers/service.js";
 import type { CrdtService } from "./crdt/service.js";
 import type { Database } from "./db/index.js";
+import type { PluginRegistry } from "./plugins/registry.js";
 
 declare module "fastify" {
     interface FastifyInstance {
@@ -15,14 +17,29 @@ declare module "fastify" {
         aclService: AclService;
         crdtService: CrdtService;
         containerService: ContainerService;
+        containerTypes: ContainerTypeRegistry;
+        pluginRegistry: PluginRegistry;
         /** preHandler: rejects with 401 unless a valid access token is present. */
         requireUser: preHandlerHookHandler;
         /** preHandler: `requireUser` plus an admin role check. */
         requireAdmin: preHandlerHookHandler;
+        /** preHandler: rejects with 401 unless a valid plugin service token is present (D9). */
+        requirePluginService: preHandlerHookHandler;
+        /**
+         * preHandler: accepts either an access token or a plugin service token, and populates
+         * `principal` or `service` accordingly. For the container routes both a browser and a plugin
+         * backend call (D9).
+         */
+        requireUserOrService: preHandlerHookHandler;
     }
 
     interface FastifyRequest {
-        /** Populated by `requireUser` / `requireAdmin`. Undefined on unauthenticated routes. */
+        /** Populated by `requireUser` / `requireAdmin`, or by `requireUserOrService` for a user. */
         principal?: AuthPrincipal;
+        /**
+         * Populated by `requirePluginService`, or by `requireUserOrService` for a service. Never set
+         * at the same time as `principal`.
+         */
+        service?: ServicePrincipal;
     }
 }

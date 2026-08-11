@@ -1,7 +1,7 @@
 import { clientMessageSchema, wsCloseCodes, type ServerMessage } from "@note/protocol";
 import type { FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
-import type { AuthPrincipal } from "../auth/principal.js";
+import type { AuthPrincipal, ServicePrincipal } from "../auth/principal.js";
 import { verifyAccessToken } from "../auth/tokens.js";
 import type { SyncHub } from "./sync.js";
 
@@ -33,8 +33,23 @@ export interface Connection {
     close(code: number, reason: string): void;
 }
 
+/**
+ * A plugin service's socket (D9). It has no user, no subscriptions and no presence: it exists only to
+ * receive the events its manifest asked for, filtered to the container types it owns. Kept a separate
+ * type from {@link Connection} on purpose — the compiler then refuses to hand a service to anything
+ * that resolves a user's ACL.
+ */
+export interface ServiceConnection {
+    readonly socket: WebSocket;
+    readonly clientId: string;
+    readonly service: ServicePrincipal;
+    sendRaw(message: unknown): void;
+    close(code: number, reason: string): void;
+}
+
 export class ConnectionRegistry {
     private readonly byUser = new Map<string, Set<Connection>>();
+    private readonly serviceConnections = new Set<ServiceConnection>();
 
     add(connection: Connection): void {
         let set = this.byUser.get(connection.principal.userId);
@@ -56,16 +71,29 @@ export class ConnectionRegistry {
         }
     }
 
+    addService(connection: ServiceConnection): void {
+        this.serviceConnections.add(connection);
+    }
+
+    removeService(connection: ServiceConnection): void {
+        this.serviceConnections.delete(connection);
+    }
+
     forUser(userId: string): readonly Connection[] {
         return [...(this.byUser.get(userId) ?? [])];
     }
 
+    /** **User connections only.** Service sockets are reached through {@link services}. */
     all(): readonly Connection[] {
         return [...this.byUser.values()].flatMap((set) => [...set]);
     }
 
+    services(): readonly ServiceConnection[] {
+        return [...this.serviceConnections];
+    }
+
     get size(): number {
-        let total = 0;
+        let total = this.serviceConnections.size;
         for (const set of this.byUser.values()) {
             total += set.size;
         }
@@ -81,6 +109,7 @@ export async function registerWebSocketGateway(
     app.get("/api/ws", { websocket: true }, (socket, request) => {
         const log = request.log.child({ scope: "ws" });
         let connection: Connection | undefined;
+        let service: ServiceConnection | undefined;
         let alive = true;
 
         const sendRaw = (message: unknown) => {
@@ -100,7 +129,7 @@ export async function registerWebSocketGateway(
         };
 
         const handshakeTimer = setTimeout(() => {
-            if (!connection) {
+            if (!connection && !service) {
                 log.debug("closing socket: no hello frame");
                 fail(wsCloseCodes.handshakeFailed, "Handshake timeout");
             }
@@ -123,6 +152,8 @@ export async function registerWebSocketGateway(
         socket.on("message", (raw, isBinary) => {
             if (isBinary) {
                 if (!connection) {
+                    // Includes service sockets: a service does not hold CRDT documents, it uses the
+                    // REST API. Accepting binary from one would be a second, unguarded write path.
                     fail(wsCloseCodes.handshakeFailed, "Hello expected first");
                     return;
                 }
@@ -147,8 +178,44 @@ export async function registerWebSocketGateway(
             const message = result.data;
 
             void (async () => {
+                if (message.type === "serviceHello") {
+                    if (connection || service) {
+                        sendRaw({
+                            channel: "system",
+                            type: "error",
+                            code: "already_connected",
+                            message: "Hello already received"
+                        });
+                        return;
+                    }
+                    const principal = await app.pluginRegistry.authenticateService(message.serviceToken);
+                    if (!principal) {
+                        fail(wsCloseCodes.unauthorized, "Invalid service token");
+                        return;
+                    }
+
+                    clearTimeout(handshakeTimer);
+                    service = {
+                        socket,
+                        clientId: message.clientId,
+                        service: principal,
+                        sendRaw,
+                        close: (code, reason) => socket.close(code, reason)
+                    };
+                    registry.addService(service);
+                    log.debug({ pluginId: principal.pluginId, clientId: message.clientId }, "service socket attached");
+                    sendRaw({
+                        channel: "system",
+                        type: "serviceWelcome",
+                        pluginId: principal.pluginId,
+                        containerTypes: principal.containerTypes,
+                        serverTime: new Date().toISOString()
+                    });
+                    return;
+                }
+
                 if (message.type === "hello") {
-                    if (connection) {
+                    if (connection || service) {
                         sendRaw({
                             channel: "system",
                             type: "error",
@@ -189,8 +256,24 @@ export async function registerWebSocketGateway(
                         type: "welcome",
                         userId: principal.userId,
                         serverTime: new Date().toISOString(),
-                        // Bumped by the plugin registry in Milestone 2; constant until then.
-                        pluginRegistryVersion: 0
+                        // The service worker keys its plugin-asset cache on this.
+                        pluginRegistryVersion: await app.pluginRegistry.registryVersion()
+                    });
+                    return;
+                }
+
+                if (service) {
+                    // A service is not a user: subscribing, presence and reauth are all user
+                    // concerns, and none of them has a meaning for a principal with no ACL.
+                    if (message.type === "ping") {
+                        service.sendRaw({ channel: "system", type: "pong" });
+                        return;
+                    }
+                    sendRaw({
+                        channel: "system",
+                        type: "error",
+                        code: "forbidden",
+                        message: "A service connection accepts only ping"
                     });
                     return;
                 }
@@ -231,6 +314,10 @@ export async function registerWebSocketGateway(
                 sync.detach(connection);
                 registry.remove(connection);
                 log.debug({ userId: connection.principal.userId }, "socket closed");
+            }
+            if (service) {
+                registry.removeService(service);
+                log.debug({ pluginId: service.service.pluginId }, "service socket closed");
             }
         });
 

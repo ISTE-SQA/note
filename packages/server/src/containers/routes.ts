@@ -10,12 +10,21 @@ import {
     setAclRequestSchema,
     updateContainerRequestSchema
 } from "@note/protocol";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { creatableIn, knownTypes } from "./registry.js";
+import type { Actor } from "../auth/principal.js";
 
 const paramsSchema = z.object({ id: idSchema });
+
+/**
+ * The acting principal for a container operation. `requireUserOrService` sets exactly one of the two,
+ * so this is total — and it is the only place the two credentials are told apart in this file, which
+ * is what keeps every handler below a single code path with a single guard behind it (CLAUDE.md §4.2).
+ */
+function actorOf(request: FastifyRequest): Actor {
+    return request.service ? { service: request.service } : request.principal!.userId;
+}
 
 export async function registerContainerRoutes(app: FastifyInstance): Promise<void> {
     const routes = app.withTypeProvider<ZodTypeProvider>();
@@ -34,20 +43,20 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     routes.get(
         "/api/containers/:id",
         {
-            preHandler: app.requireUser,
+            preHandler: app.requireUserOrService,
             schema: {
                 tags: ["containers"],
                 params: paramsSchema,
                 response: { 200: containerSchema, 404: apiErrorSchema }
             }
         },
-        async (request) => containers.get(request.principal!.userId, request.params.id)
+        async (request) => containers.get(actorOf(request), request.params.id)
     );
 
     routes.get(
         "/api/containers/:id/children",
         {
-            preHandler: app.requireUser,
+            preHandler: app.requireUserOrService,
             schema: {
                 tags: ["containers"],
                 params: paramsSchema,
@@ -56,7 +65,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             }
         },
         async (request) =>
-            containers.children(request.principal!.userId, request.params.id, {
+            containers.children(actorOf(request), request.params.id, {
                 after: request.query.after,
                 limit: request.query.limit,
                 includeDeleted: request.query.includeDeleted
@@ -66,7 +75,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     routes.post(
         "/api/containers",
         {
-            preHandler: app.requireUser,
+            preHandler: app.requireUserOrService,
             schema: {
                 tags: ["containers"],
                 body: createContainerRequestSchema,
@@ -74,7 +83,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             }
         },
         async (request, reply) => {
-            const container = await containers.create(request.principal!.userId, request.body);
+            const container = await containers.create(actorOf(request), request.body);
             return reply.status(201).send(container);
         }
     );
@@ -82,7 +91,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     routes.patch(
         "/api/containers/:id",
         {
-            preHandler: app.requireUser,
+            preHandler: app.requireUserOrService,
             schema: {
                 tags: ["containers"],
                 params: paramsSchema,
@@ -90,13 +99,13 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 response: { 200: containerSchema, 403: apiErrorSchema, 404: apiErrorSchema }
             }
         },
-        async (request) => containers.update(request.principal!.userId, request.params.id, request.body)
+        async (request) => containers.update(actorOf(request), request.params.id, request.body)
     );
 
     routes.post(
         "/api/containers/:id/move",
         {
-            preHandler: app.requireUser,
+            preHandler: app.requireUserOrService,
             schema: {
                 tags: ["containers"],
                 params: paramsSchema,
@@ -104,13 +113,13 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 response: { 200: containerSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
             }
         },
-        async (request) => containers.move(request.principal!.userId, request.params.id, request.body)
+        async (request) => containers.move(actorOf(request), request.params.id, request.body)
     );
 
     routes.delete(
         "/api/containers/:id",
         {
-            preHandler: app.requireUser,
+            preHandler: app.requireUserOrService,
             schema: {
                 tags: ["containers"],
                 params: paramsSchema,
@@ -118,7 +127,7 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             }
         },
         async (request, reply) => {
-            await containers.remove(request.principal!.userId, request.params.id);
+            await containers.remove(actorOf(request), request.params.id);
             return reply.status(204).send(null);
         }
     );
@@ -126,14 +135,14 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     routes.post(
         "/api/containers/:id/restore",
         {
-            preHandler: app.requireUser,
+            preHandler: app.requireUserOrService,
             schema: {
                 tags: ["containers"],
                 params: paramsSchema,
                 response: { 200: containerSchema, 403: apiErrorSchema, 404: apiErrorSchema }
             }
         },
-        async (request) => containers.restore(request.principal!.userId, request.params.id)
+        async (request) => containers.restore(actorOf(request), request.params.id)
     );
 
     // --- sharing ------------------------------------------------------------------------------------
@@ -226,7 +235,9 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             }
         },
         async (request) => {
-            const descriptors = request.query.parentType ? creatableIn(request.query.parentType) : knownTypes();
+            const descriptors = request.query.parentType
+                ? await app.containerTypes.creatableIn(request.query.parentType)
+                : await app.containerTypes.knownTypes();
             return descriptors.map((descriptor) => ({
                 type: descriptor.type,
                 pluginId: descriptor.pluginId,

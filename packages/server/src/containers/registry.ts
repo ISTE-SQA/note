@@ -1,12 +1,17 @@
+import { eq } from "drizzle-orm";
+import type { Database } from "../db/index.js";
+import { plugins } from "../db/schema.js";
 import { badRequest } from "../http/errors.js";
+import type { Logger } from "../logger.js";
+import { manifestOf } from "../plugins/registry.js";
 
 /**
- * A stand-in for the plugin registry that Milestone 2 builds. Until plugins are loaded from a URL,
- * the platform ships a handful of built-in types, and the only thing the rest of the server needs to
- * know about a type is which plugin owns it and where it may be created.
+ * What container types exist, and where each may be created (Note.md §2.3).
  *
- * Keeping the shape of the real thing — `creatableIn`, `requiresConfiguration` — means M2 replaces
- * the implementation, not every call site.
+ * The set is assembled from the installed, enabled plugins plus a small built-in floor, and resolution
+ * is **by type, never by plugin id**. A container records the plugin that created it for provenance,
+ * but the type is what decides how it behaves — otherwise moving a type between plugins, or shipping a
+ * replacement for one, would need a data migration.
  */
 export interface ContainerTypeDescriptor {
     type: string;
@@ -24,6 +29,10 @@ export interface ContainerTypeDescriptor {
     requiresConfiguration: boolean;
 }
 
+/**
+ * The floor. A fresh instance with no plugins installed must still be usable — the seed script creates
+ * directories, and a directory is the one type the platform itself understands.
+ */
 const builtIn: ContainerTypeDescriptor[] = [
     {
         type: "directory",
@@ -35,31 +44,92 @@ const builtIn: ContainerTypeDescriptor[] = [
     }
 ];
 
-const byType = new Map(builtIn.map((descriptor) => [descriptor.type, descriptor]));
+export class ContainerTypeRegistry {
+    /**
+     * Read on nearly every container write, so it is cached rather than queried each time, and
+     * invalidated by the plugin registry on any change. There is no TTL: a stale cache here would let
+     * a disabled plugin keep accepting new containers.
+     */
+    private cache: Map<string, ContainerTypeDescriptor> | undefined;
 
-export function describeType(type: string): ContainerTypeDescriptor {
-    const descriptor = byType.get(type);
-    if (!descriptor) {
-        throw badRequest(`Unknown container type: ${type}`);
+    constructor(
+        private readonly db: Database,
+        private readonly log: Logger
+    ) {}
+
+    invalidate(): void {
+        this.cache = undefined;
     }
-    return descriptor;
-}
 
-export function knownTypes(): ContainerTypeDescriptor[] {
-    return [...byType.values()];
-}
+    /**
+     * Loads the map if it is cold. Callers that are about to run inside a transaction warm it first,
+     * so the transaction never waits on a second connection from the same pool.
+     */
+    async ready(): Promise<Map<string, ContainerTypeDescriptor>> {
+        if (this.cache) {
+            return this.cache;
+        }
 
-/** The types the sidebar may offer under a parent of the given type. */
-export function creatableIn(parentType: string): ContainerTypeDescriptor[] {
-    return knownTypes().filter(
-        (descriptor) => descriptor.creatableIn.includes("*") || descriptor.creatableIn.includes(parentType)
-    );
-}
+        const map = new Map(builtIn.map((descriptor) => [descriptor.type, descriptor]));
+        const rows = await this.db
+            .select()
+            .from(plugins)
+            .where(eq(plugins.enabled, true))
+            .orderBy(plugins.createdAt, plugins.id);
 
-export function assertCreatableIn(type: string, parentType: string): ContainerTypeDescriptor {
-    const descriptor = describeType(type);
-    if (!descriptor.creatableIn.includes("*") && !descriptor.creatableIn.includes(parentType)) {
-        throw badRequest(`A ${descriptor.label} cannot be created inside a ${parentType}`);
+        for (const row of rows) {
+            for (const declared of manifestOf(row).containerTypes) {
+                const existing = map.get(declared.type);
+                if (existing && existing.pluginId !== "note.core") {
+                    // Two plugins claiming one type is a packaging mistake. The one installed first
+                    // keeps it, so the answer does not change under whoever happens to reinstall.
+                    this.log.warn(
+                        { type: declared.type, owner: existing.pluginId, other: row.id },
+                        "two plugins declare the same container type; ignoring the later one"
+                    );
+                    continue;
+                }
+                // A plugin beats the built-in floor: shipping a real `directory` implementation is a
+                // supported thing to do, and it must not have to fight the fallback.
+                map.set(declared.type, {
+                    type: declared.type,
+                    pluginId: row.id,
+                    label: declared.name,
+                    icon: declared.icon,
+                    creatableIn: declared.creatableIn,
+                    requiresConfiguration: declared.requiresConfiguration
+                });
+            }
+        }
+
+        this.cache = map;
+        return map;
     }
-    return descriptor;
+
+    async describeType(type: string): Promise<ContainerTypeDescriptor> {
+        const descriptor = (await this.ready()).get(type);
+        if (!descriptor) {
+            throw badRequest(`Unknown container type: ${type}`);
+        }
+        return descriptor;
+    }
+
+    async knownTypes(): Promise<ContainerTypeDescriptor[]> {
+        return [...(await this.ready()).values()];
+    }
+
+    /** The types the sidebar may offer under a parent of the given type. */
+    async creatableIn(parentType: string): Promise<ContainerTypeDescriptor[]> {
+        return (await this.knownTypes()).filter(
+            (descriptor) => descriptor.creatableIn.includes("*") || descriptor.creatableIn.includes(parentType)
+        );
+    }
+
+    async assertCreatableIn(type: string, parentType: string): Promise<ContainerTypeDescriptor> {
+        const descriptor = await this.describeType(type);
+        if (!descriptor.creatableIn.includes("*") && !descriptor.creatableIn.includes(parentType)) {
+            throw badRequest(`A ${descriptor.label} cannot be created inside a ${parentType}`);
+        }
+        return descriptor;
+    }
 }

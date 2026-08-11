@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { AclService } from "../src/containers/acl.js";
+import { ContainerTypeRegistry } from "../src/containers/registry.js";
 import { ContainerService } from "../src/containers/service.js";
 import { CrdtService } from "../src/crdt/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
@@ -57,7 +58,12 @@ beforeAll(async () => {
     });
     await db.insert(identities).values({ id: uuidv7(), userId: user.id, provider: "local", subject: user.id });
 
-    containers = new ContainerService(db, new AclService(db), app.server.log);
+    containers = new ContainerService(
+        db,
+        new AclService(db),
+        new ContainerTypeRegistry(db, app.server.log),
+        app.server.log
+    );
     rootId = (await containers.ensureUserRoot(user.id)).id;
 
     const login = await app.server.inject({
@@ -314,7 +320,12 @@ describe("live synchronisation", () => {
             role: "member",
             passwordHash: await hashPassword(password)
         });
-        const otherService = new ContainerService(db, new AclService(db), app.server.log);
+        const otherService = new ContainerService(
+            db,
+            new AclService(db),
+            new ContainerTypeRegistry(db, app.server.log),
+            app.server.log
+        );
         const otherRoot = await otherService.ensureUserRoot(otherId);
 
         const client = await connect();

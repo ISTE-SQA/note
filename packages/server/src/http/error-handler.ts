@@ -58,6 +58,9 @@ export function registerErrorHandler(app: FastifyInstance): void {
         const statusCode = fastifyError.statusCode ?? 500;
         if (statusCode < 500) {
             request.log.info({ err: error }, "request failed");
+            if (statusCode === 429) {
+                reply.header("retry-after", String(retryAfterSeconds(reply.getHeader("retry-after"))));
+            }
             return reply.status(statusCode).send({
                 error: {
                     code: statusCode === 429 ? "rate_limited" : "bad_request",
@@ -71,4 +74,14 @@ export function registerErrorHandler(app: FastifyInstance): void {
             error: { code: "internal", message: "Internal server error" }
         } satisfies ApiError);
     });
+}
+
+/**
+ * `Retry-After` for a rate-limited response, in seconds. Automated callers — plugin services above
+ * all — honour it exactly, so it is capped below a minute: a client that parks for longer than that
+ * is indistinguishable from one that has hung, and the rate limiter's window is a minute anyway.
+ */
+export function retryAfterSeconds(existing: number | string | string[] | undefined): number {
+    const parsed = Number.parseInt(String(Array.isArray(existing) ? existing[0] : (existing ?? "")), 10);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 59) : 30;
 }

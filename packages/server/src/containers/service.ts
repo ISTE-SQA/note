@@ -9,19 +9,21 @@ import type {
 } from "@note/protocol";
 import { and, asc, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
+import type { Actor } from "../auth/principal.js";
 import type { Database, Queryable } from "../db/index.js";
 import { containers, type ContainerRow } from "../db/schema.js";
 import { badRequest, conflict, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { AclService } from "./acl.js";
-import { assertCreatableIn, describeType } from "./registry.js";
+import type { ContainerTypeRegistry } from "./registry.js";
 
 /**
  * Container CRUD and the containment tree (Note.md §3.1).
  *
- * Every method takes the acting user and resolves permissions through {@link AclService} — there is
- * no "trusted" entry point that skips the guard, because the moment one exists everything drifts
- * towards using it.
+ * Every method takes the acting {@link Actor} — a user id, or a plugin service (D9) — and resolves
+ * permissions through {@link AclService} — there is no "trusted" entry point that skips the guard,
+ * because the moment one exists everything drifts towards using it. Which of the two rules applies is
+ * decided inside the guard, so the methods below are one code path rather than two.
  */
 
 export interface ContainerChangeEvent {
@@ -37,6 +39,7 @@ export class ContainerService {
     constructor(
         private readonly db: Database,
         private readonly acl: AclService,
+        private readonly types: ContainerTypeRegistry,
         private readonly log: Logger
     ) {}
 
@@ -70,7 +73,7 @@ export class ContainerService {
             .values({
                 id,
                 type: "directory",
-                pluginId: describeType("directory").pluginId,
+                pluginId: (await this.types.describeType("directory")).pluginId,
                 parentId: null,
                 rootId: id,
                 sortKey: appendAfter(null),
@@ -108,18 +111,18 @@ export class ContainerService {
         return [own, ...result];
     }
 
-    async get(userId: string, containerId: string): Promise<Container> {
-        const permission = await this.acl.require(userId, containerId, "view");
+    async get(actor: Actor, containerId: string): Promise<Container> {
+        const permission = await this.acl.requireActor(actor, containerId, "view");
         const row = await this.row(containerId);
         return toDto(row, permission, await this.hasChildren(containerId));
     }
 
     async children(
-        userId: string,
+        actor: Actor,
         parentId: string,
         options: { after?: string | undefined; limit: number; includeDeleted: boolean }
     ): Promise<ContainerPage> {
-        const parentPermission = await this.acl.require(userId, parentId, "view");
+        const parentPermission = await this.acl.requireActor(actor, parentId, "view");
 
         // Keyset pagination on (sortKey, id): stable while other people are inserting siblings, which
         // an offset would not be.
@@ -140,8 +143,8 @@ export class ContainerService {
             .limit(options.limit + 1);
 
         const page = rows.slice(0, options.limit);
-        const permissions = await this.acl.resolveChildren(
-            userId,
+        const permissions = await this.acl.resolveActorChildren(
+            actor,
             parentPermission,
             page.map((row) => row.id)
         );
@@ -157,19 +160,38 @@ export class ContainerService {
         };
     }
 
-    async create(userId: string, request: CreateContainerRequest): Promise<Container> {
+    async create(actor: Actor, request: CreateContainerRequest): Promise<Container> {
         if (request.parentId === null) {
             // Roots are not user-creatable: the private one is implicit and shared ones are an
-            // administrative act, which Milestone 5's settings dialog will expose.
+            // administrative act, which Milestone 5's settings dialog will expose. A service is
+            // refused here for a second reason as well — see the ownership rule below.
             throw badRequest("A container must have a parent");
         }
 
-        await this.acl.require(userId, request.parentId, "edit");
+        await this.acl.requireActor(actor, request.parentId, "edit");
         const parent = await this.row(request.parentId);
         if (parent.deletedAt) {
             throw conflict("Cannot create inside a deleted container");
         }
-        const descriptor = assertCreatableIn(request.type, parent.type);
+        const descriptor = await this.types.assertCreatableIn(request.type, parent.type);
+        if (typeof actor !== "string") {
+            this.acl.requireServiceType(actor.service, descriptor.type);
+        }
+
+        // Ownership of a service-created container (D9). `owner_id` is `not null` and a service is not
+        // a person, so a container a service creates is owned by *the owner of its parent*. That is the
+        // real case this exists for: a mail plugin's service creating message containers under the
+        // mail-account container a user configured, and those messages belonging to that user. It keeps
+        // the "the owner is always admin" invariant intact — whoever set the parent up keeps admin over
+        // everything the plugin puts inside it, and can share or delete it like anything else — and it
+        // introduces no service user, no system account and no ownerless row.
+        //
+        // It is also why a service creating a root is refused above rather than special-cased: a root
+        // has no parent to take an owner from, and a root belongs to a person.
+        const ownerId = typeof actor === "string" ? actor : parent.ownerId;
+        // The creator's own permission on what they just made: a user owns it, and "edit" is the one
+        // grade a service ever has.
+        const permission: PermissionLevel = typeof actor === "string" ? "admin" : "edit";
 
         const id = uuidv7();
         const [created] = await this.db
@@ -183,17 +205,17 @@ export class ContainerService {
                 sortKey: await this.appendKey(parent.id),
                 title: request.title,
                 icon: request.icon ?? descriptor.icon,
-                ownerId: userId,
+                ownerId,
                 config: request.config
             })
             .returning();
 
         this.emit({ containerId: id, parentId: parent.id, change: "created" });
-        return toDto(created!, "admin");
+        return toDto(created!, permission);
     }
 
-    async update(userId: string, containerId: string, patch: UpdateContainerRequest): Promise<Container> {
-        const permission = await this.acl.require(userId, containerId, "edit");
+    async update(actor: Actor, containerId: string, patch: UpdateContainerRequest): Promise<Container> {
+        const permission = await this.acl.requireActor(actor, containerId, "edit");
         const [updated] = await this.db
             .update(containers)
             .set({
@@ -217,12 +239,15 @@ export class ContainerService {
      * one transaction: checking outside it would let two concurrent moves each see a legal tree and
      * together produce a cycle.
      */
-    async move(userId: string, containerId: string, request: MoveContainerRequest): Promise<Container> {
-        const permission = await this.acl.require(userId, containerId, "edit");
+    async move(actor: Actor, containerId: string, request: MoveContainerRequest): Promise<Container> {
+        const permission = await this.acl.requireActor(actor, containerId, "edit");
         if (request.parentId === null) {
             throw badRequest("A container cannot be moved to the top level");
         }
-        await this.acl.require(userId, request.parentId, "edit");
+        await this.acl.requireActor(actor, request.parentId, "edit");
+        // Warmed before the transaction opens: the type map is read inside it, and a cold cache would
+        // have the transaction waiting on a second connection from the same pool.
+        await this.types.ready();
 
         const moved = await this.db.transaction(async (tx) => {
             const [container] = await tx.select().from(containers).where(eq(containers.id, containerId)).limit(1);
@@ -249,7 +274,7 @@ export class ContainerService {
                 throw badRequest("A container cannot be moved into its own subtree");
             }
 
-            assertCreatableIn(container.type, parent.type);
+            await this.types.assertCreatableIn(container.type, parent.type);
 
             const sortKey = await this.positionKey(tx, parent.id, request.index, container.id);
             const [row] = await tx
@@ -278,8 +303,8 @@ export class ContainerService {
     }
 
     /** Soft delete: the container goes to the trash, and so does everything beneath it. */
-    async remove(userId: string, containerId: string): Promise<void> {
-        await this.acl.require(userId, containerId, "edit");
+    async remove(actor: Actor, containerId: string): Promise<void> {
+        await this.acl.requireActor(actor, containerId, "edit");
         // `now()` rather than a JavaScript Date: a raw `sql` template has no column type to infer
         // from, and the driver will not serialise a bare Date.
         await this.db.execute(sql`
@@ -295,8 +320,8 @@ export class ContainerService {
         this.emit({ containerId, parentId: row.parentId, change: "deleted" });
     }
 
-    async restore(userId: string, containerId: string): Promise<Container> {
-        const permission = await this.acl.require(userId, containerId, "edit");
+    async restore(actor: Actor, containerId: string): Promise<Container> {
+        const permission = await this.acl.requireActor(actor, containerId, "edit");
         await this.db.execute(sql`
             with recursive subtree as (
                 select id from ${containers} where id = ${containerId}

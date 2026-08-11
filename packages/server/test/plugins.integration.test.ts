@@ -1,0 +1,673 @@
+import { sql } from "drizzle-orm";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { uuidv7 } from "uuidv7";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { hashPassword } from "../src/auth/passwords.js";
+import { loadConfig, type Config } from "../src/config.js";
+import { AclService } from "../src/containers/acl.js";
+import { ContainerTypeRegistry } from "../src/containers/registry.js";
+import { ContainerService } from "../src/containers/service.js";
+import { createDatabase, type Database } from "../src/db/index.js";
+import { identities, plugins, users } from "../src/db/schema.js";
+import { buildApp, type App } from "../src/http/app.js";
+import { isContentHashed } from "../src/plugins/assets.js";
+
+/**
+ * The plugin registry, the asset proxy and service tokens against a real Postgres **and a real plugin
+ * origin**: the fixture below is an actual `node:http` server on a real port. Stubbing `fetch` would
+ * have proved that the code calls a function; a socket proves that it speaks HTTP, honours a size cap,
+ * reads a content type off the wire and refuses a redirect.
+ */
+const prefix = `ptest-${Date.now()}`;
+const password = "test-password-not-secret";
+const pluginId = "dev.note.ptest";
+
+let config: Config;
+let app: App;
+let db: Database;
+let close: () => Promise<void>;
+let origin: Server;
+let originUrl: string;
+let port = 0;
+
+const admin = { id: uuidv7(), email: `${prefix}-admin@example.test`, token: "" };
+const member = { id: uuidv7(), email: `${prefix}-member@example.test`, token: "" };
+
+/** Bumped by a test to prove that `refresh` picks up a rebuilt plugin. */
+let fixtureVersion = "1.0.0";
+/** Set by a test to make the fixture serve a manifest that does not validate. */
+let fixtureManifest: () => unknown = () => ({
+    id: pluginId,
+    version: fixtureVersion,
+    name: "Proxy test",
+    icon: "puzzle",
+    frontend: {
+        entry: "/assets/entry-a1b2c3d4.js",
+        css: ["/assets/style.css"],
+        assets: ["/assets/chunk-*"]
+    },
+    backend: { baseUrl: "http://127.0.0.1:1/service", events: ["container.changed"] },
+    containerTypes: [
+        {
+            type: "ptest-note",
+            name: "Test note",
+            icon: "file",
+            creatableIn: ["directory"],
+            requiresConfiguration: false
+        }
+    ]
+});
+
+const auth = (token: string) => ({ authorization: `Bearer ${token}` });
+
+async function createUser(user: { id: string; email: string }, role: "admin" | "member"): Promise<void> {
+    await db.insert(users).values({
+        id: user.id,
+        email: user.email,
+        displayName: user.email,
+        role,
+        passwordHash: await hashPassword(password)
+    });
+    await db.insert(identities).values({ id: uuidv7(), userId: user.id, provider: "local", subject: user.id });
+}
+
+async function login(user: { email: string }): Promise<string> {
+    const response = await app.server.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { email: user.email, password }
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json().accessToken as string;
+}
+
+/** Installs (or reinstalls) the fixture plugin and returns its DTO. */
+async function install(): Promise<Record<string, unknown>> {
+    const response = await app.server.inject({
+        method: "POST",
+        url: "/api/plugins",
+        headers: auth(admin.token),
+        payload: { url: originUrl }
+    });
+    expect(response.statusCode).toBe(201);
+    return response.json();
+}
+
+beforeAll(async () => {
+    origin = createServer((request, response) => {
+        const path = (request.url ?? "/").split("?")[0]!;
+        const send = (status: number, type: string, body: string | Buffer) => {
+            response.writeHead(status, { "content-type": type });
+            response.end(body);
+        };
+
+        switch (path) {
+            case "/plugin.json":
+                return send(200, "application/json", JSON.stringify(fixtureManifest()));
+            case "/assets/entry-a1b2c3d4.js":
+                return send(200, "application/javascript; charset=utf-8", "export const hello = 1;\n");
+            case "/assets/style.css":
+                return send(200, "text/css", ":host { color: red }");
+            case "/assets/chunk-CqavDDau.js":
+                return send(200, "application/javascript", "export const chunk = 1;\n");
+            // Reachable on the origin but absent from the manifest: the proxy must not serve it.
+            case "/assets/secret.js":
+                return send(200, "application/javascript", "export const secret = 1;\n");
+            case "/etc/passwd":
+                return send(200, "text/plain", "root:x:0:0");
+            default:
+                return send(404, "text/plain", "not found");
+        }
+    });
+    await new Promise<void>((resolve) => origin.listen(0, "127.0.0.1", resolve));
+    originUrl = `http://127.0.0.1:${(origin.address() as AddressInfo).port}`;
+
+    config = loadConfig({
+        ...process.env,
+        NODE_ENV: "test",
+        LOG_LEVEL: "silent",
+        AUTH_SECRET: "test-secret-that-is-long-enough-for-the-checks",
+        DATABASE_URL: process.env.DATABASE_URL ?? "postgres://note:note@127.0.0.1:5432/note",
+        PLUGIN_BOOTSTRAP_URLS: ""
+    } as NodeJS.ProcessEnv);
+
+    const owned = createDatabase(config);
+    db = owned.db;
+    close = owned.close;
+    app = await buildApp(config, { db });
+
+    await createUser(admin, "admin");
+    await createUser(member, "member");
+    admin.token = await login(admin);
+    member.token = await login(member);
+
+    // A real listener, because `inject` cannot upgrade a connection.
+    await app.server.listen({ port: 0, host: "127.0.0.1" });
+    const address = app.server.server.address();
+    port = typeof address === "object" && address ? address.port : 0;
+});
+
+afterAll(async () => {
+    if (db) {
+        const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
+        await db.execute(sql`delete from container where owner_id in ${ids}`);
+        await db.execute(sql`delete from session where user_id in ${ids}`);
+        await db.execute(sql`delete from identity where user_id in ${ids}`);
+        await db.execute(sql`delete from "user" where email like ${`${prefix}%`}`);
+        await db.execute(sql`delete from plugin where id = ${pluginId}`);
+    }
+    await app?.close();
+    await close?.();
+    await new Promise<void>((resolve) => origin.close(() => resolve()));
+});
+
+describe("installing", () => {
+    it("fetches, validates and stores a manifest from a real origin", async () => {
+        const plugin = await install();
+        expect(plugin.id).toBe(pluginId);
+        expect(plugin.version).toBe("1.0.0");
+        expect(plugin.enabled).toBe(true);
+        expect(plugin.hasServiceToken).toBe(false);
+        // The URL is stored normalised, without a trailing slash.
+        expect(plugin.url).toBe(originUrl);
+
+        const listed = await app.server.inject({ method: "GET", url: "/api/plugins", headers: auth(admin.token) });
+        expect(listed.statusCode).toBe(200);
+        expect(listed.json().map((row: { id: string }) => row.id)).toContain(pluginId);
+    });
+
+    it("keeps the administrative routes to administrators", async () => {
+        expect((await app.server.inject({ method: "GET", url: "/api/plugins" })).statusCode).toBe(401);
+        expect(
+            (await app.server.inject({ method: "GET", url: "/api/plugins", headers: auth(member.token) })).statusCode
+        ).toBe(403);
+        expect(
+            (
+                await app.server.inject({
+                    method: "POST",
+                    url: "/api/plugins",
+                    headers: auth(member.token),
+                    payload: { url: originUrl }
+                })
+            ).statusCode
+        ).toBe(403);
+        expect(
+            (
+                await app.server.inject({
+                    method: "POST",
+                    url: `/api/plugins/${pluginId}/token`,
+                    headers: auth(member.token)
+                })
+            ).statusCode
+        ).toBe(403);
+    });
+
+    it("rejects a manifest that does not validate", async () => {
+        const previous = fixtureManifest;
+        fixtureManifest = () => ({ id: "NOT reverse dns", version: "", frontend: { entry: "../../escape.js" } });
+        try {
+            const response = await app.server.inject({
+                method: "POST",
+                url: "/api/plugins",
+                headers: auth(admin.token),
+                payload: { url: `${originUrl}/` }
+            });
+            expect(response.statusCode).toBe(400);
+            expect(response.json().error.code).toBe("bad_request");
+        } finally {
+            fixtureManifest = previous;
+        }
+    });
+
+    it("refuses an id that is already installed from a different URL", async () => {
+        await install();
+        // A second origin serving the same id: the registry must not let it take the id over.
+        const other = createServer((_request, response) => {
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(JSON.stringify(fixtureManifest()));
+        });
+        await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+        try {
+            const response = await app.server.inject({
+                method: "POST",
+                url: "/api/plugins",
+                headers: auth(admin.token),
+                payload: { url: `http://127.0.0.1:${(other.address() as AddressInfo).port}` }
+            });
+            expect(response.statusCode).toBe(409);
+        } finally {
+            await new Promise<void>((resolve) => other.close(() => resolve()));
+        }
+    });
+
+    it("refuses an origin that renames itself into a second identity", async () => {
+        await install();
+        const previous = fixtureManifest;
+        fixtureManifest = () => ({ ...(previous() as object), id: "dev.note.ptest-renamed" });
+        try {
+            const response = await app.server.inject({
+                method: "POST",
+                url: "/api/plugins",
+                headers: auth(admin.token),
+                payload: { url: originUrl }
+            });
+            expect(response.statusCode).toBe(409);
+        } finally {
+            fixtureManifest = previous;
+        }
+    });
+
+    it("picks up a new version on refresh", async () => {
+        await install();
+        fixtureVersion = "2.0.0";
+        try {
+            const response = await app.server.inject({
+                method: "POST",
+                url: `/api/plugins/${pluginId}/refresh`,
+                headers: auth(admin.token)
+            });
+            expect(response.statusCode).toBe(200);
+            expect(response.json().version).toBe("2.0.0");
+        } finally {
+            fixtureVersion = "1.0.0";
+        }
+    });
+});
+
+describe("the runtime view", () => {
+    it("rewrites asset paths to the proxy and hides disabled plugins", async () => {
+        await install();
+
+        const enabled = await app.server.inject({
+            method: "GET",
+            url: "/api/plugins/runtime",
+            headers: auth(member.token)
+        });
+        expect(enabled.statusCode).toBe(200);
+        const runtime = enabled.json().find((row: { id: string }) => row.id === pluginId);
+        expect(runtime.entry).toBe(`/api/plugins/${pluginId}/assets/assets/entry-a1b2c3d4.js`);
+        expect(runtime.css).toEqual([`/api/plugins/${pluginId}/assets/assets/style.css`]);
+        expect(runtime.containerTypes.map((type: { type: string }) => type.type)).toEqual(["ptest-note"]);
+
+        const disabled = await app.server.inject({
+            method: "PATCH",
+            url: `/api/plugins/${pluginId}`,
+            headers: auth(admin.token),
+            payload: { enabled: false }
+        });
+        expect(disabled.statusCode).toBe(200);
+        expect(disabled.json().enabled).toBe(false);
+
+        const after = await app.server.inject({
+            method: "GET",
+            url: "/api/plugins/runtime",
+            headers: auth(member.token)
+        });
+        expect(after.json().map((row: { id: string }) => row.id)).not.toContain(pluginId);
+
+        await app.server.inject({
+            method: "PATCH",
+            url: `/api/plugins/${pluginId}`,
+            headers: auth(admin.token),
+            payload: { enabled: true, settings: { greeting: "hi" } }
+        });
+        const settings = await app.server.inject({
+            method: "GET",
+            url: "/api/plugins/runtime",
+            headers: auth(member.token)
+        });
+        expect(settings.json().find((row: { id: string }) => row.id === pluginId).settings).toEqual({
+            greeting: "hi"
+        });
+    });
+
+    it("derives the registry version from the newest row rather than storing a counter", async () => {
+        await install();
+        const version = await app.server.pluginRegistry.registryVersion();
+        const [row] = await db
+            .select()
+            .from(plugins)
+            .where(sql`${plugins.id} = ${pluginId}`);
+        expect(version).toBe(Math.floor(row!.updatedAt.getTime() / 1000));
+
+        // And it moves when the registry does.
+        await app.server.pluginRegistry.setSettings(pluginId, { touched: true });
+        expect(await app.server.pluginRegistry.registryVersion()).toBeGreaterThanOrEqual(version);
+    });
+});
+
+describe("the asset proxy", () => {
+    beforeAll(async () => {
+        await install();
+    });
+
+    it("serves an allowlisted, content-hashed asset as immutable", async () => {
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/plugins/${pluginId}/assets/assets/entry-a1b2c3d4.js`
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.body).toContain("export const hello");
+        expect(response.headers["content-type"]).toBe("application/javascript");
+        expect(response.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+        expect(response.headers["x-content-type-options"]).toBe("nosniff");
+    });
+
+    it("needs no credentials at all — an ESM import cannot carry any", async () => {
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/plugins/${pluginId}/assets/assets/style.css`
+        });
+        expect(response.statusCode).toBe(200);
+        // Not content-hashed, so it must revalidate rather than being pinned for a year.
+        expect(response.headers["cache-control"]).toBe("no-cache");
+    });
+
+    it("matches a trailing * in the manifest's asset list by prefix", async () => {
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/plugins/${pluginId}/assets/assets/chunk-CqavDDau.js`
+        });
+        expect(response.statusCode).toBe(200);
+        // Rollup's base64url hash, which is what Vite actually emits — a hex-only rule would send
+        // every real plugin asset back with `no-cache` and quietly delete the caching story.
+        expect(response.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+    });
+
+    it("recognises the hash shapes bundlers emit, and not ordinary kebab-case names", () => {
+        for (const hashed of [
+            "/assets/index-CR2CvKS3.js",
+            "/assets/style-CcjeI9_V.css",
+            "/assets/entry-a1b2c3d4.js",
+            "/assets/worker-DEADBEEF.js"
+        ]) {
+            expect(isContentHashed(hashed)).toBe(true);
+        }
+        for (const plain of ["/assets/style.css", "/assets/button-component.js", "/assets/a-b.js", "/plugin.json"]) {
+            expect(isContentHashed(plain)).toBe(false);
+        }
+    });
+
+    it("404s a path the manifest does not allowlist, even though the origin serves it", async () => {
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/plugins/${pluginId}/assets/assets/secret.js`
+        });
+        expect(response.statusCode).toBe(404);
+    });
+
+    it("404s traversal, however it is spelled", async () => {
+        for (const suffix of ["assets/../../etc/passwd", "assets/..%2f..%2fetc%2fpasswd", "/example.com/x.js"]) {
+            const response = await app.server.inject({
+                method: "GET",
+                url: `/api/plugins/${pluginId}/assets/${suffix}`
+            });
+            expect([404, 400]).toContain(response.statusCode);
+        }
+    });
+
+    it("404s a disabled plugin and an unknown one alike", async () => {
+        await app.server.inject({
+            method: "PATCH",
+            url: `/api/plugins/${pluginId}`,
+            headers: auth(admin.token),
+            payload: { enabled: false }
+        });
+        const disabled = await app.server.inject({
+            method: "GET",
+            url: `/api/plugins/${pluginId}/assets/assets/entry-a1b2c3d4.js`
+        });
+        expect(disabled.statusCode).toBe(404);
+
+        const unknown = await app.server.inject({
+            method: "GET",
+            url: "/api/plugins/dev.note.nope/assets/assets/entry-a1b2c3d4.js"
+        });
+        expect(unknown.statusCode).toBe(404);
+
+        await app.server.inject({
+            method: "PATCH",
+            url: `/api/plugins/${pluginId}`,
+            headers: auth(admin.token),
+            payload: { enabled: true }
+        });
+    });
+});
+
+describe("service tokens (D9)", () => {
+    it("issues a token once and resolves it back to the plugin's identity", async () => {
+        await install();
+        const issued = await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${pluginId}/token`,
+            headers: auth(admin.token)
+        });
+        expect(issued.statusCode).toBe(201);
+        const token = issued.json().token as string;
+        expect(token.startsWith("note_svc_")).toBe(true);
+
+        // Only the hash is stored: the token itself must not be recoverable from the table.
+        const [row] = await db
+            .select()
+            .from(plugins)
+            .where(sql`${plugins.id} = ${pluginId}`);
+        expect(row!.serviceTokenHash).toBeTruthy();
+        expect(row!.serviceTokenHash).not.toBe(token);
+
+        const me = await app.server.inject({ method: "GET", url: "/api/plugins/me", headers: auth(token) });
+        expect(me.statusCode).toBe(200);
+        expect(me.json()).toEqual({ pluginId, containerTypes: ["ptest-note"] });
+
+        const listed = await app.server.inject({ method: "GET", url: "/api/plugins", headers: auth(admin.token) });
+        expect(listed.json().find((p: { id: string }) => p.id === pluginId).hasServiceToken).toBe(true);
+    });
+
+    it("refuses a token that is not one of ours, and a user's access token", async () => {
+        for (const token of ["note_svc_nonsense", member.token, "garbage"]) {
+            const response = await app.server.inject({
+                method: "GET",
+                url: "/api/plugins/me",
+                headers: auth(token)
+            });
+            expect(response.statusCode).toBe(401);
+        }
+        expect((await app.server.inject({ method: "GET", url: "/api/plugins/me" })).statusCode).toBe(401);
+    });
+
+    it("scopes a service to the container types its manifest declares, and to nothing else", async () => {
+        await install();
+        const issued = await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${pluginId}/token`,
+            headers: auth(admin.token)
+        });
+        const service = (await app.server.pluginRegistry.authenticateService(issued.json().token as string))!;
+        expect(service.pluginId).toBe(pluginId);
+
+        // A directory belongs to the platform, not to this plugin: the ACL must refuse it outright,
+        // and refuse it as "no such container" rather than as a permission error.
+        const acl = new AclService(db);
+        const containers = new ContainerService(db, acl, new ContainerTypeRegistry(db, app.server.log), app.server.log);
+        const root = await containers.ensureUserRoot(member.id);
+        const directory = await containers.create(member.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Not yours",
+            icon: null,
+            config: null
+        });
+
+        expect(await acl.resolveService(service, directory.id)).toBeUndefined();
+        await expect(acl.requireService(service, directory.id)).rejects.toThrow(/No such container/);
+
+        // The same container, once its type is one the service owns, is reachable.
+        await db.execute(sql`update container set type = 'ptest-note' where id = ${directory.id}`);
+        expect(await acl.resolveService(service, directory.id)).toBe("edit");
+    });
+});
+
+describe("the container-type registry", () => {
+    it("merges an installed plugin's types with the built-in floor", async () => {
+        await install();
+        const response = await app.server.inject({
+            method: "GET",
+            url: "/api/container-types",
+            headers: auth(member.token)
+        });
+        expect(response.statusCode).toBe(200);
+        const types = response.json().map((type: { type: string }) => type.type);
+        // The built-in directory survives a plugin being installed; the plugin's type joins it.
+        expect(types).toContain("directory");
+        expect(types).toContain("ptest-note");
+        const declared = response.json().find((type: { type: string }) => type.type === "ptest-note");
+        expect(declared.pluginId).toBe(pluginId);
+    });
+
+    it("drops a plugin's types again when it is disabled", async () => {
+        await install();
+        await app.server.inject({
+            method: "PATCH",
+            url: `/api/plugins/${pluginId}`,
+            headers: auth(admin.token),
+            payload: { enabled: false }
+        });
+        const response = await app.server.inject({
+            method: "GET",
+            url: "/api/container-types",
+            headers: auth(member.token)
+        });
+        expect(response.json().map((type: { type: string }) => type.type)).not.toContain("ptest-note");
+        expect(response.json().map((type: { type: string }) => type.type)).toContain("directory");
+    });
+});
+
+describe("the plugin service socket (D9)", () => {
+    /** Opens a socket and sends `serviceHello`. Resolves as soon as the socket is open, not welcomed. */
+    async function connectService(token: string) {
+        const socket = new WebSocket(`ws://127.0.0.1:${port}/api/ws`);
+        const frames: any[] = [];
+        let onClosed: (code: number) => void = () => {};
+        const closed = new Promise<number>((resolve) => {
+            onClosed = resolve;
+        });
+
+        socket.addEventListener("close", (event) => onClosed(event.code));
+        socket.addEventListener("message", (event) => {
+            if (typeof event.data === "string") {
+                frames.push(JSON.parse(event.data));
+            }
+        });
+        await new Promise<void>((resolve, reject) => {
+            socket.addEventListener("open", () => resolve());
+            socket.addEventListener("error", () => reject(new Error("socket error")));
+            setTimeout(() => reject(new Error("connect timed out")), 5000);
+        });
+        socket.send(
+            JSON.stringify({ channel: "system", type: "serviceHello", serviceToken: token, clientId: "svc-test-01" })
+        );
+
+        return {
+            frames,
+            closed,
+            send: (message: unknown) => socket.send(JSON.stringify(message)),
+            close: () => socket.close(),
+            async waitFor(predicate: (frame: any) => boolean, label: string) {
+                const deadline = Date.now() + 5000;
+                for (;;) {
+                    const found = frames.find(predicate);
+                    if (found) {
+                        return found;
+                    }
+                    if (Date.now() > deadline) {
+                        throw new Error(`timed out waiting for ${label}: ${JSON.stringify(frames)}`);
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                }
+            }
+        };
+    }
+
+    async function serviceToken(): Promise<string> {
+        await install();
+        const issued = await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${pluginId}/token`,
+            headers: auth(admin.token)
+        });
+        return issued.json().token as string;
+    }
+
+    it("welcomes a service, answers its pings, and pushes only the types it owns", async () => {
+        const service = await connectService(await serviceToken());
+        try {
+            const welcome = await service.waitFor((frame) => frame.type === "serviceWelcome", "serviceWelcome");
+            expect(welcome.pluginId).toBe(pluginId);
+            expect(welcome.containerTypes).toEqual(["ptest-note"]);
+
+            // The SDK heartbeats with ping and treats an error frame as fatal.
+            service.send({ channel: "system", type: "ping" });
+            await service.waitFor((frame) => frame.type === "pong", "pong");
+
+            const containers = app.server.containerService;
+            const root = await containers.ensureUserRoot(member.id);
+            const owned = await containers.create(member.id, {
+                type: "ptest-note",
+                parentId: root.id,
+                title: "Owned by the plugin",
+                icon: null,
+                config: null
+            });
+            const changed = await service.waitFor(
+                (frame) => frame.type === "containerChanged" && frame.containerId === owned.id,
+                "containerChanged for an owned type"
+            );
+            expect(changed.change).toBe("created");
+
+            // A directory is not one of this plugin's types, so it must never reach the socket.
+            const foreign = await containers.create(member.id, {
+                type: "directory",
+                parentId: root.id,
+                title: "None of its business",
+                icon: null,
+                config: null
+            });
+            await service.waitFor((frame) => frame.type === "pong", "the earlier pong");
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            expect(service.frames.some((frame) => frame.containerId === foreign.id)).toBe(false);
+
+            // And it is not a user: nothing on the user channels is accepted.
+            service.send({ channel: "sync", type: "subscribe", containerId: foreign.id });
+            const refused = await service.waitFor((frame) => frame.type === "error", "an error frame");
+            expect(refused.code).toBe("forbidden");
+        } finally {
+            service.close();
+        }
+    });
+
+    it("closes a bad service token with 4002 rather than leaving it to retry forever", async () => {
+        const service = await connectService("note_svc_definitely-not-a-real-token");
+        expect(await service.closed).toBe(4002);
+    });
+});
+
+describe("uninstalling", () => {
+    it("removes the plugin and stops serving its assets", async () => {
+        await install();
+        const removed = await app.server.inject({
+            method: "DELETE",
+            url: `/api/plugins/${pluginId}`,
+            headers: auth(admin.token)
+        });
+        expect(removed.statusCode).toBe(204);
+
+        const gone = await app.server.inject({ method: "GET", url: "/api/plugins", headers: auth(admin.token) });
+        expect(gone.json().map((row: { id: string }) => row.id)).not.toContain(pluginId);
+
+        const asset = await app.server.inject({
+            method: "GET",
+            url: `/api/plugins/${pluginId}/assets/assets/entry-a1b2c3d4.js`
+        });
+        expect(asset.statusCode).toBe(404);
+    });
+});

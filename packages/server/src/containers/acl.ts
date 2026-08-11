@@ -1,6 +1,7 @@
 import { permissionAtLeast, permissionLevels, type PermissionLevel } from "@note/protocol";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
+import type { Actor, ServicePrincipal } from "../auth/principal.js";
 import type { Database } from "../db/index.js";
 import { aclGrants, containers } from "../db/schema.js";
 import { forbidden, notFound } from "../http/errors.js";
@@ -8,7 +9,9 @@ import { forbidden, notFound } from "../http/errors.js";
 /**
  * Access control (Note.md §3.5). Everything that reads or writes a container goes through
  * {@link AclService.require} — REST handlers, WebSocket subscribes, and later search results and
- * blob presigning. One guard, one place to audit, one place to get it wrong.
+ * blob presigning — or, when the caller may also be a plugin service, through
+ * {@link AclService.requireActor}, which is that same guard plus the service rule and nothing else.
+ * One guard, one place to audit, one place to get it wrong.
  *
  * The effective permission for a user on a container is the strongest of:
  *
@@ -136,6 +139,109 @@ export class AclService {
             throw forbidden(`This requires ${level} permission`);
         }
         return effective;
+    }
+
+    /**
+     * The service-principal rule (D9, Note.md §2.4.3), and the only implementation of it in the
+     * codebase. A plugin service is not a user: it has no grants, no grant can be made to it, and it
+     * does not inherit anything from the tree. It may read and write containers whose **type** its
+     * manifest declares, and nothing else — so a mail plugin cannot read a document even when the same
+     * user owns both.
+     *
+     * Resolution is by type rather than by the container's `pluginId`: the pluginId records who
+     * created a container, and treating it as authority would make it a coupling that a type could
+     * never be moved out of.
+     *
+     * Returns `edit` — read and write are one grade for a service, because a service that may see a
+     * container's contents is by construction the thing that maintains them — or undefined. Callers
+     * treat undefined as 404, exactly like {@link require} does, so a service cannot probe for the
+     * existence of container ids outside its types.
+     */
+    async resolveService(service: ServicePrincipal, containerId: string): Promise<PermissionLevel | undefined> {
+        if (service.containerTypes.length === 0) {
+            return undefined;
+        }
+        const [row] = await this.db
+            .select({ type: containers.type })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        if (!row || !service.containerTypes.includes(row.type)) {
+            return undefined;
+        }
+        return "edit";
+    }
+
+    /** The guard form of {@link resolveService}, for handlers acting on behalf of a service. */
+    async requireService(service: ServicePrincipal, containerId: string): Promise<PermissionLevel> {
+        const level = await this.resolveService(service, containerId);
+        if (!level) {
+            throw notFound("No such container");
+        }
+        return level;
+    }
+
+    /**
+     * The service form of {@link resolveChildren}. A service has nothing to inherit — its authority is
+     * its type list, not its position in the tree — so a child is visible exactly when its own type is
+     * declared. A mail account holding something other than messages simply does not show it, the same
+     * way a user's listing omits a sibling they cannot read.
+     */
+    async resolveServiceChildren(
+        service: ServicePrincipal,
+        childIds: readonly string[]
+    ): Promise<Map<string, PermissionLevel>> {
+        const result = new Map<string, PermissionLevel>();
+        if (childIds.length === 0 || service.containerTypes.length === 0) {
+            return result;
+        }
+        const rows = await this.db
+            .select({ id: containers.id })
+            .from(containers)
+            .where(and(inArray(containers.id, [...childIds]), inArray(containers.type, service.containerTypes)));
+
+        for (const row of rows) {
+            result.set(row.id, "edit");
+        }
+        return result;
+    }
+
+    /**
+     * A service may only create containers of the types it declares — the create side of the rule
+     * {@link resolveService} applies to everything that already exists. 403 rather than 404 here on
+     * purpose: nothing is being probed for, because the container does not exist yet, so there is no
+     * existence to hide and a plain "you may not" is the more useful answer.
+     */
+    requireServiceType(service: ServicePrincipal, type: string): void {
+        if (!service.containerTypes.includes(type)) {
+            throw forbidden(`This service does not declare the container type ${type}`);
+        }
+    }
+
+    // --- the one branch between a user and a service ------------------------------------------------
+
+    /**
+     * The guard every container handler goes through, whichever credential it was called with
+     * (CLAUDE.md §4.2). Deliberately the only place where *permission* branches on the kind of actor:
+     * seven routes each choosing their own guard is exactly how the two rules would drift apart. What
+     * still branches elsewhere is ownership, in `ContainerService.create`, and that is a question about
+     * the container, not about access.
+     */
+    async requireActor(actor: Actor, containerId: string, level: PermissionLevel): Promise<PermissionLevel> {
+        return typeof actor === "string"
+            ? this.require(actor, containerId, level)
+            : this.requireService(actor.service, containerId);
+    }
+
+    /** {@link requireActor}'s counterpart for a page of children. */
+    async resolveActorChildren(
+        actor: Actor,
+        parentPermission: PermissionLevel,
+        childIds: readonly string[]
+    ): Promise<Map<string, PermissionLevel>> {
+        return typeof actor === "string"
+            ? this.resolveChildren(actor, parentPermission, childIds)
+            : this.resolveServiceChildren(actor.service, childIds);
     }
 
     // --- grant management -------------------------------------------------------------------------

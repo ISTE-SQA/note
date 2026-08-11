@@ -12,6 +12,7 @@ import type { ContainerChangeEvent } from "../containers/service.js";
 import type { CrdtService } from "../crdt/service.js";
 import { AppError } from "../http/errors.js";
 import type { Logger } from "../logger.js";
+import type { PluginChangeEvent } from "../plugins/registry.js";
 import type { Bus } from "./bus.js";
 import type { Connection, ConnectionRegistry } from "./gateway.js";
 
@@ -25,13 +26,22 @@ const topics = {
     update: "sync.update",
     presence: "presence.state",
     presenceLeft: "presence.left",
-    container: "container.changed"
+    container: "container.changed",
+    plugin: "plugin.changed"
 } as const;
+
+/** The event name a plugin service asks for in `backend.events` to receive container changes. */
+const containerChangedEvent = "container.changed";
 
 export class SyncHub {
     /** containerId → the connections on this instance watching it. */
     private readonly subscribers = new Map<string, Set<Connection>>();
     private unsubscribeBus: (() => void) | undefined;
+    /**
+     * Called when another instance reports a registry change, so this one's caches (the container-type
+     * map above all) drop what they were holding. Set by the app; the hub itself owns no caches.
+     */
+    onPluginChanged: (() => void) | undefined;
 
     constructor(
         private readonly registry: ConnectionRegistry,
@@ -43,6 +53,13 @@ export class SyncHub {
 
     start(): void {
         this.unsubscribeBus ??= this.bus.subscribe((message) => {
+            // Registry changes carry no container, so they are handled before the guard below.
+            if (message.topic === topics.plugin) {
+                this.onPluginChanged?.();
+                this.broadcast(message.header);
+                return;
+            }
+
             const containerId = message.header.containerId;
             if (typeof containerId !== "string") {
                 return;
@@ -67,10 +84,10 @@ export class SyncHub {
                     // Arrived from another instance; re-run the same visibility filter locally.
                     const header = message.header;
                     const parentId = header.parentId;
-                    void this.sendToPermitted(
-                        header.change === "created" && typeof parentId === "string" ? parentId : containerId,
-                        header
-                    );
+                    const subject =
+                        header.change === "created" && typeof parentId === "string" ? parentId : containerId;
+                    void this.sendToPermitted(subject, header);
+                    void this.sendToServices(containerId, header);
                     return;
                 }
                 default:
@@ -256,6 +273,9 @@ export class SyncHub {
             event.change === "created" ? (event.parentId ?? event.containerId) : event.containerId,
             frame
         );
+        // Services are filtered by the container's own type, never by the parent's: a service owns
+        // types, not places in the tree.
+        await this.sendToServices(event.containerId, frame);
         this.bus.publish(topics.container, frame);
 
         if (event.change === "aclChanged" || event.change === "deleted") {
@@ -279,6 +299,57 @@ export class SyncHub {
             if (visible) {
                 connection.sendRaw(frame);
             }
+        }
+    }
+
+    /**
+     * The service fan-out (D9). Deliberately a separate path from {@link sendToPermitted}: a service
+     * has no user and must never be run through a per-user ACL walk. It gets a frame only if its
+     * manifest asked for the event *and* {@link AclService.resolveService} says the container's type
+     * is one it owns.
+     */
+    private async sendToServices(containerId: string, frame: unknown): Promise<void> {
+        const services = this.registry.services();
+        if (services.length === 0) {
+            return;
+        }
+        // One resolution per plugin, not per socket: a service with four workers connected costs one
+        // lookup, exactly as a user with four tabs does.
+        const byPlugin = new Map<string, boolean>();
+        for (const connection of services) {
+            if (!connection.service.events.includes(containerChangedEvent)) {
+                continue;
+            }
+            let visible = byPlugin.get(connection.service.pluginId);
+            if (visible === undefined) {
+                visible = Boolean(await this.acl.resolveService(connection.service, containerId));
+                byPlugin.set(connection.service.pluginId, visible);
+            }
+            if (visible) {
+                connection.sendRaw(frame);
+            }
+        }
+    }
+
+    /**
+     * A registry change (Note.md §2.3) goes to every signed-in user: the shell has to reload the
+     * affected plugin and the service worker has to drop its asset cache, and neither is a secret.
+     */
+    async announcePluginChange(event: PluginChangeEvent): Promise<void> {
+        const frame = {
+            channel: "system" as const,
+            type: "pluginChanged" as const,
+            pluginId: event.pluginId,
+            change: event.change,
+            registryVersion: event.registryVersion
+        };
+        this.broadcast(frame);
+        this.bus.publish(topics.plugin, frame);
+    }
+
+    private broadcast(frame: unknown): void {
+        for (const connection of this.registry.all()) {
+            connection.sendRaw(frame);
         }
     }
 

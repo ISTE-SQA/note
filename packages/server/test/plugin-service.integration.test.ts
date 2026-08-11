@@ -1,0 +1,495 @@
+import { sql } from "drizzle-orm";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { uuidv7 } from "uuidv7";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { hashPassword } from "../src/auth/passwords.js";
+import { loadConfig, type Config } from "../src/config.js";
+import { createDatabase, type Database } from "../src/db/index.js";
+import { containers, identities, users } from "../src/db/schema.js";
+import { buildApp, type App } from "../src/http/app.js";
+
+/**
+ * D9 end to end: a plugin backend holding a scoped service token calling `/api/containers/*`, which is
+ * the whole point of the service token existing. Everything here goes over the real HTTP surface with a
+ * real issued token rather than through `AclService` directly — the seam being proved is precisely that
+ * the routes accept the credential and hand it to the one guard.
+ *
+ * Two fixture plugins are served from one origin so the "a service may only create the types it
+ * declares" rule has something to be refused with: `stest-widget` is creatable anywhere, and belongs to
+ * somebody else.
+ */
+const prefix = `svctest-${Date.now()}`;
+const password = "test-password-not-secret";
+const mailPluginId = "dev.note.stest-mail";
+const widgetPluginId = "dev.note.stest-widget";
+
+let config: Config;
+let app: App;
+let db: Database;
+let close: () => Promise<void>;
+let origin: Server;
+let originUrl: string;
+
+/** The plugin service's own credential. Issued once in `beforeAll`, used by every service call below. */
+let serviceToken = "";
+/** The member's private root — a `directory`, so a type the mail service must never reach. */
+let rootId = "";
+/** A container of the service's own type, owned by the member. The service's way into the tree. */
+let accountId = "";
+
+const admin = { id: uuidv7(), email: `${prefix}-admin@example.test`, token: "" };
+const member = { id: uuidv7(), email: `${prefix}-member@example.test`, token: "" };
+const stranger = { id: uuidv7(), email: `${prefix}-stranger@example.test`, token: "" };
+
+const auth = (token: string) => ({ authorization: `Bearer ${token}` });
+
+const mailManifest = {
+    id: mailPluginId,
+    version: "1.0.0",
+    name: "Service test mail",
+    icon: "mail",
+    backend: { baseUrl: "http://127.0.0.1:1/service", events: ["container.changed"] },
+    containerTypes: [
+        { type: "stest-account", name: "Account", icon: "inbox", creatableIn: ["directory"] },
+        { type: "stest-message", name: "Message", icon: "mail", creatableIn: ["stest-account"] }
+    ]
+};
+
+const widgetManifest = {
+    id: widgetPluginId,
+    version: "1.0.0",
+    name: "Service test widget",
+    icon: "box",
+    // Creatable anywhere, and declared by a *different* plugin: the mail service may see one sitting in
+    // its own account container and still not be allowed to touch or create it.
+    containerTypes: [{ type: "stest-widget", name: "Widget", icon: "box", creatableIn: ["*"] }]
+};
+
+async function createUser(user: { id: string; email: string }, role: "admin" | "member"): Promise<void> {
+    await db.insert(users).values({
+        id: user.id,
+        email: user.email,
+        displayName: user.email,
+        role,
+        passwordHash: await hashPassword(password)
+    });
+    await db.insert(identities).values({ id: uuidv7(), userId: user.id, provider: "local", subject: user.id });
+}
+
+async function login(user: { email: string }): Promise<string> {
+    const response = await app.server.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { email: user.email, password }
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json().accessToken as string;
+}
+
+async function installPlugin(path: string): Promise<void> {
+    const response = await app.server.inject({
+        method: "POST",
+        url: "/api/plugins",
+        headers: auth(admin.token),
+        payload: { url: `${originUrl}${path}` }
+    });
+    expect(response.statusCode).toBe(201);
+}
+
+/** Creates a container as a user, over the same route the service uses. */
+async function createAsUser(
+    token: string,
+    body: { type: string; parentId: string | null; title?: string }
+): Promise<Record<string, any>> {
+    const response = await app.server.inject({
+        method: "POST",
+        url: "/api/containers",
+        headers: auth(token),
+        payload: body
+    });
+    expect(response.statusCode).toBe(201);
+    return response.json();
+}
+
+/** Creates a container as the plugin service. Returns the raw response so failures can be asserted. */
+function createAsService(body: { type: string; parentId: string | null; title?: string }) {
+    return app.server.inject({
+        method: "POST",
+        url: "/api/containers",
+        headers: auth(serviceToken),
+        payload: body
+    });
+}
+
+beforeAll(async () => {
+    origin = createServer((request, response) => {
+        const path = (request.url ?? "/").split("?")[0]!;
+        const manifest =
+            path === "/mail/plugin.json" ? mailManifest : path === "/widget/plugin.json" ? widgetManifest : undefined;
+        if (!manifest) {
+            response.writeHead(404, { "content-type": "text/plain" });
+            return response.end("not found");
+        }
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify(manifest));
+    });
+    await new Promise<void>((resolve) => origin.listen(0, "127.0.0.1", resolve));
+    originUrl = `http://127.0.0.1:${(origin.address() as AddressInfo).port}`;
+
+    config = loadConfig({
+        ...process.env,
+        NODE_ENV: "test",
+        LOG_LEVEL: "silent",
+        AUTH_SECRET: "test-secret-that-is-long-enough-for-the-checks",
+        DATABASE_URL: process.env.DATABASE_URL ?? "postgres://note:note@127.0.0.1:5432/note",
+        PLUGIN_BOOTSTRAP_URLS: ""
+    } as NodeJS.ProcessEnv);
+
+    const owned = createDatabase(config);
+    db = owned.db;
+    close = owned.close;
+    app = await buildApp(config, { db });
+
+    await createUser(admin, "admin");
+    await createUser(member, "member");
+    await createUser(stranger, "member");
+    admin.token = await login(admin);
+    member.token = await login(member);
+    stranger.token = await login(stranger);
+
+    await installPlugin("/mail");
+    await installPlugin("/widget");
+
+    const issued = await app.server.inject({
+        method: "POST",
+        url: `/api/plugins/${mailPluginId}/token`,
+        headers: auth(admin.token)
+    });
+    expect(issued.statusCode).toBe(201);
+    serviceToken = issued.json().token as string;
+
+    const roots = await app.server.inject({ method: "GET", url: "/api/containers/roots", headers: auth(member.token) });
+    expect(roots.statusCode).toBe(200);
+    rootId = roots.json()[0].id as string;
+
+    // The user configures the account; from here on the plugin's service maintains what is inside it.
+    accountId = (await createAsUser(member.token, { type: "stest-account", parentId: rootId, title: "Account" }))
+        .id as string;
+});
+
+afterAll(async () => {
+    if (db) {
+        const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
+        await db.execute(sql`delete from container where owner_id in ${ids}`);
+        await db.execute(sql`delete from session where user_id in ${ids}`);
+        await db.execute(sql`delete from identity where user_id in ${ids}`);
+        await db.execute(sql`delete from "user" where email like ${`${prefix}%`}`);
+        await db.execute(sql`delete from plugin where id in (${mailPluginId}, ${widgetPluginId})`);
+    }
+    await app?.close();
+    await close?.();
+    await new Promise<void>((resolve) => origin.close(() => resolve()));
+});
+
+describe("a service reading through the container routes", () => {
+    it("reads a container whose type its manifest declares", async () => {
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${accountId}`,
+            headers: auth(serviceToken)
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json().id).toBe(accountId);
+        // Read and write are one grade for a service; there is no "view" for it to be given.
+        expect(response.json().permission).toBe("edit");
+    });
+
+    it("404s a container of a type it does not declare, never 403", async () => {
+        const directory = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${rootId}`,
+            headers: auth(serviceToken)
+        });
+        expect(directory.statusCode).toBe(404);
+        expect(directory.json().error.code).toBe("not_found");
+
+        // Another plugin's type, sitting inside this service's own container: still invisible.
+        const widget = await createAsUser(member.token, {
+            type: "stest-widget",
+            parentId: accountId,
+            title: "Someone else's"
+        });
+        const foreign = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${widget.id}`,
+            headers: auth(serviceToken)
+        });
+        expect(foreign.statusCode).toBe(404);
+        expect(foreign.json().error.code).toBe("not_found");
+    });
+
+    it("lists only the children whose types it declares, where the user sees all of them", async () => {
+        const parent = (await createAsUser(member.token, { type: "stest-account", parentId: rootId, title: "Listing" }))
+            .id as string;
+        const message = await createAsService({ type: "stest-message", parentId: parent, title: "Mine" });
+        expect(message.statusCode).toBe(201);
+        const widget = await createAsUser(member.token, { type: "stest-widget", parentId: parent, title: "Not mine" });
+
+        const asService = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${parent}/children`,
+            headers: auth(serviceToken)
+        });
+        expect(asService.statusCode).toBe(200);
+        expect(asService.json().items.map((item: { id: string }) => item.id)).toEqual([message.json().id]);
+
+        const asUser = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${parent}/children`,
+            headers: auth(member.token)
+        });
+        expect(asUser.json().items.map((item: { id: string }) => item.id)).toEqual([message.json().id, widget.id]);
+    });
+
+    it("cannot list the children of a container it cannot see", async () => {
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${rootId}/children`,
+            headers: auth(serviceToken)
+        });
+        expect(response.statusCode).toBe(404);
+    });
+});
+
+describe("a service creating containers", () => {
+    it("gives the new container to the owner of its parent", async () => {
+        const response = await createAsService({ type: "stest-message", parentId: accountId, title: "Hello" });
+        expect(response.statusCode).toBe(201);
+        const created = response.json();
+        // The rule: a service is not a person, so what it creates belongs to whoever owns the parent.
+        expect(created.ownerId).toBe(member.id);
+        expect(created.parentId).toBe(accountId);
+        expect(created.pluginId).toBe(mailPluginId);
+        expect(created.permission).toBe("edit");
+
+        const [row] = await db
+            .select()
+            .from(containers)
+            .where(sql`${containers.id} = ${created.id}`);
+        expect(row!.ownerId).toBe(member.id);
+
+        // And the invariant that rule exists to protect: the owner is admin over what the plugin made.
+        const asOwner = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${created.id}`,
+            headers: auth(member.token)
+        });
+        expect(asOwner.statusCode).toBe(200);
+        expect(asOwner.json().permission).toBe("admin");
+    });
+
+    it("refuses to create a root — a root belongs to a person", async () => {
+        const response = await createAsService({ type: "stest-account", parentId: null, title: "Mine now" });
+        expect(response.statusCode).toBe(400);
+        expect(response.json().error.message).toMatch(/must have a parent/);
+    });
+
+    it("refuses a parent it cannot see, as a 404", async () => {
+        const response = await createAsService({ type: "stest-account", parentId: rootId, title: "Sneaky" });
+        expect(response.statusCode).toBe(404);
+    });
+
+    it("refuses a container type its manifest does not declare", async () => {
+        // `stest-widget` is creatableIn "*", so only the service rule stands between it and this call.
+        const response = await createAsService({ type: "stest-widget", parentId: accountId, title: "Not mine" });
+        expect(response.statusCode).toBe(403);
+        expect(response.json().error.code).toBe("forbidden");
+    });
+});
+
+describe("a service writing containers", () => {
+    async function message(title: string): Promise<string> {
+        const response = await createAsService({ type: "stest-message", parentId: accountId, title });
+        expect(response.statusCode).toBe(201);
+        return response.json().id as string;
+    }
+
+    it("updates, deletes and restores a container of its own type", async () => {
+        const id = await message("Draft");
+
+        const updated = await app.server.inject({
+            method: "PATCH",
+            url: `/api/containers/${id}`,
+            headers: auth(serviceToken),
+            payload: { title: "Delivered" }
+        });
+        expect(updated.statusCode).toBe(200);
+        expect(updated.json().title).toBe("Delivered");
+
+        const removed = await app.server.inject({
+            method: "DELETE",
+            url: `/api/containers/${id}`,
+            headers: auth(serviceToken)
+        });
+        expect(removed.statusCode).toBe(204);
+        const trashed = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${id}`,
+            headers: auth(serviceToken)
+        });
+        expect(trashed.json().deletedAt).not.toBeNull();
+
+        const restored = await app.server.inject({
+            method: "POST",
+            url: `/api/containers/${id}/restore`,
+            headers: auth(serviceToken)
+        });
+        expect(restored.statusCode).toBe(200);
+        expect(restored.json().deletedAt).toBeNull();
+    });
+
+    it("moves a container between parents of its own types", async () => {
+        const id = await message("Filed");
+        const other = (await createAsUser(member.token, { type: "stest-account", parentId: rootId, title: "Archive" }))
+            .id as string;
+
+        const moved = await app.server.inject({
+            method: "POST",
+            url: `/api/containers/${id}/move`,
+            headers: auth(serviceToken),
+            payload: { parentId: other }
+        });
+        expect(moved.statusCode).toBe(200);
+        expect(moved.json().parentId).toBe(other);
+
+        // Into a directory it cannot see: 404, and the container stays where it is.
+        const refused = await app.server.inject({
+            method: "POST",
+            url: `/api/containers/${id}/move`,
+            headers: auth(serviceToken),
+            payload: { parentId: rootId }
+        });
+        expect(refused.statusCode).toBe(404);
+    });
+
+    it("cannot update, delete or restore a container of a foreign type", async () => {
+        for (const request of [
+            { method: "PATCH" as const, url: `/api/containers/${rootId}`, payload: { title: "Mine now" } },
+            { method: "DELETE" as const, url: `/api/containers/${rootId}` },
+            { method: "POST" as const, url: `/api/containers/${rootId}/restore` }
+        ]) {
+            const response = await app.server.inject({ ...request, headers: auth(serviceToken) });
+            expect(response.statusCode).toBe(404);
+        }
+    });
+});
+
+describe("what a service is still not", () => {
+    it("is not a user: the routes that need one refuse its token outright", async () => {
+        for (const url of ["/api/containers/roots", `/api/containers/${accountId}/acl`, "/api/container-types"]) {
+            const response = await app.server.inject({ method: "GET", url, headers: auth(serviceToken) });
+            expect(response.statusCode).toBe(401);
+        }
+        const write = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${accountId}/acl`,
+            headers: auth(serviceToken),
+            payload: { inherit: false }
+        });
+        expect(write.statusCode).toBe(401);
+    });
+
+    it("has no admin role", async () => {
+        const listed = await app.server.inject({ method: "GET", url: "/api/plugins", headers: auth(serviceToken) });
+        expect(listed.statusCode).toBe(401);
+        const issued = await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${widgetPluginId}/token`,
+            headers: auth(serviceToken)
+        });
+        expect(issued.statusCode).toBe(401);
+    });
+
+    it("stops working the moment its plugin is disabled", async () => {
+        const disable = async (enabled: boolean) =>
+            app.server.inject({
+                method: "PATCH",
+                url: `/api/plugins/${mailPluginId}`,
+                headers: auth(admin.token),
+                payload: { enabled }
+            });
+
+        await disable(false);
+        try {
+            const response = await app.server.inject({
+                method: "GET",
+                url: `/api/containers/${accountId}`,
+                headers: auth(serviceToken)
+            });
+            expect(response.statusCode).toBe(401);
+        } finally {
+            await disable(true);
+        }
+    });
+
+    it("refuses a service token that is not one of ours, and an absent one", async () => {
+        for (const headers of [auth("note_svc_definitely-not-real"), auth("garbage"), undefined]) {
+            const response = await app.server.inject({
+                method: "GET",
+                url: `/api/containers/${accountId}`,
+                ...(headers && { headers })
+            });
+            expect(response.statusCode).toBe(401);
+        }
+    });
+});
+
+describe("the user path through the same routes", () => {
+    it("is unaffected: a user still owns, reads and writes what they create", async () => {
+        const created = await createAsUser(member.token, {
+            type: "stest-message",
+            parentId: accountId,
+            title: "By hand"
+        });
+        expect(created.ownerId).toBe(member.id);
+        expect(created.permission).toBe("admin");
+
+        const read = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${created.id}`,
+            headers: auth(member.token)
+        });
+        expect(read.statusCode).toBe(200);
+        expect(read.json().permission).toBe("admin");
+
+        const renamed = await app.server.inject({
+            method: "PATCH",
+            url: `/api/containers/${created.id}`,
+            headers: auth(member.token),
+            payload: { title: "Renamed" }
+        });
+        expect(renamed.json().title).toBe("Renamed");
+
+        // A directory is still perfectly readable by the user the service was refused on.
+        const root = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${rootId}`,
+            headers: auth(member.token)
+        });
+        expect(root.statusCode).toBe(200);
+        expect(root.json().permission).toBe("admin");
+    });
+
+    it("is unaffected: someone else's container is still 404, and no credential is still 401", async () => {
+        const asStranger = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${accountId}`,
+            headers: auth(stranger.token)
+        });
+        expect(asStranger.statusCode).toBe(404);
+
+        const anonymous = await app.server.inject({ method: "GET", url: `/api/containers/${accountId}` });
+        expect(anonymous.statusCode).toBe(401);
+    });
+});

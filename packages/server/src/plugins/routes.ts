@@ -1,0 +1,157 @@
+import {
+    apiErrorSchema,
+    installPluginRequestSchema,
+    pluginIdentitySchema,
+    pluginRuntimeSchema,
+    pluginSchema,
+    pluginServiceTokenSchema,
+    updatePluginRequestSchema
+} from "@note/protocol";
+import type { FastifyInstance } from "fastify";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { registerAssetProxy } from "./assets.js";
+
+/**
+ * The registry's REST surface. Everything administrative needs the admin role — installing a plugin
+ * is installing code — with two exceptions: `runtime`, which every signed-in user needs in order to
+ * load anything at all, and the asset proxy, which is unauthenticated for the reasons set out in
+ * `assets.ts`.
+ */
+
+/** Plugin ids are reverse-DNS strings, not UUIDs, so `idSchema` is the wrong shape here. */
+const paramsSchema = z.object({ id: z.string().min(1).max(200) });
+
+export async function registerPluginRoutes(app: FastifyInstance): Promise<void> {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const registry = app.pluginRegistry;
+
+    routes.get(
+        "/api/plugins/runtime",
+        {
+            preHandler: app.requireUser,
+            schema: { tags: ["plugins"], response: { 200: z.array(pluginRuntimeSchema) } }
+        },
+        async () => registry.runtime()
+    );
+
+    routes.get(
+        "/api/plugins",
+        {
+            preHandler: app.requireAdmin,
+            schema: { tags: ["plugins"], response: { 200: z.array(pluginSchema), 403: apiErrorSchema } }
+        },
+        async () => registry.list()
+    );
+
+    routes.post(
+        "/api/plugins",
+        {
+            preHandler: app.requireAdmin,
+            schema: {
+                tags: ["plugins"],
+                body: installPluginRequestSchema,
+                response: {
+                    201: pluginSchema,
+                    400: apiErrorSchema,
+                    403: apiErrorSchema,
+                    409: apiErrorSchema
+                }
+            }
+        },
+        async (request, reply) => {
+            const plugin = await registry.install(request.body.url, request.body.enabled);
+            return reply.status(201).send(plugin);
+        }
+    );
+
+    routes.patch(
+        "/api/plugins/:id",
+        {
+            preHandler: app.requireAdmin,
+            schema: {
+                tags: ["plugins"],
+                params: paramsSchema,
+                body: updatePluginRequestSchema,
+                response: { 200: pluginSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            // Settings first, then the enable flag, so the returned DTO is the final state either way.
+            let plugin = await registry.get(request.params.id);
+            if (request.body.settings !== undefined) {
+                plugin = await registry.setSettings(request.params.id, request.body.settings);
+            }
+            if (request.body.enabled !== undefined) {
+                plugin = await registry.setEnabled(request.params.id, request.body.enabled);
+            }
+            return plugin;
+        }
+    );
+
+    routes.post(
+        "/api/plugins/:id/refresh",
+        {
+            preHandler: app.requireAdmin,
+            schema: {
+                tags: ["plugins"],
+                params: paramsSchema,
+                response: { 200: pluginSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => registry.refresh(request.params.id)
+    );
+
+    routes.delete(
+        "/api/plugins/:id",
+        {
+            preHandler: app.requireAdmin,
+            schema: {
+                tags: ["plugins"],
+                params: paramsSchema,
+                response: { 204: z.null(), 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            await registry.uninstall(request.params.id);
+            return reply.status(204).send(null);
+        }
+    );
+
+    // --- service tokens (D9) --------------------------------------------------------------------------
+
+    routes.post(
+        "/api/plugins/:id/token",
+        {
+            preHandler: app.requireAdmin,
+            schema: {
+                tags: ["plugins"],
+                params: paramsSchema,
+                response: { 201: pluginServiceTokenSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            const issued = await registry.issueServiceToken(request.params.id);
+            // The one response in the API that carries a secret. Never logged, never stored in plain.
+            return reply.status(201).send(issued);
+        }
+    );
+
+    /** How a plugin service confirms its token works and learns what it is allowed to touch. */
+    routes.get(
+        "/api/plugins/me",
+        {
+            preHandler: app.requirePluginService,
+            schema: {
+                tags: ["plugins"],
+                response: { 200: pluginIdentitySchema, 401: apiErrorSchema }
+            }
+        },
+        async (request) => ({
+            pluginId: request.service!.pluginId,
+            containerTypes: request.service!.containerTypes
+        })
+    );
+
+    await registerAssetProxy(app);
+}

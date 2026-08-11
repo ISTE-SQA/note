@@ -1,0 +1,364 @@
+import {
+    pluginManifestSchema,
+    type Plugin,
+    type PluginChange,
+    type PluginManifest,
+    type PluginRuntime,
+    type PluginServiceToken
+} from "@note/protocol";
+import { eq, sql } from "drizzle-orm";
+import type { ServicePrincipal } from "../auth/principal.js";
+import { generateOpaqueToken, hashOpaqueToken } from "../auth/tokens.js";
+import type { Database } from "../db/index.js";
+import { plugins, type PluginRow } from "../db/schema.js";
+import { badRequest, conflict, notFound } from "../http/errors.js";
+import type { Logger } from "../logger.js";
+import { fetchCapped, type FetchedResource, type FetchLimits, type FetchLike } from "./http.js";
+
+/**
+ * The plugin registry (Note.md §2.3). Installing a plugin means fetching `<url>/plugin.json`,
+ * validating it, and remembering it — nothing is executed and nothing is downloaded eagerly. From
+ * then on the browser sees the plugin only through this platform's origin, which is what keeps
+ * `connect-src 'self'` (D4) true.
+ *
+ * The manifest arrives over the network from a machine the platform does not control, so it is
+ * treated as hostile input at every step: capped, deadlined, schema-validated, and never used to
+ * build a URL that is not rooted at the plugin's own base.
+ */
+
+/** Manifests are small. Anything larger than this is a misconfiguration or an attack. */
+const manifestMaxBytes = 512 * 1024;
+const manifestTimeoutMs = 10_000;
+
+/**
+ * Service tokens live in their own namespace so that a bearer header can be routed to the right
+ * verifier by looking at it, without trying one credential and falling back to the other.
+ */
+export const serviceTokenPrefix = "note_svc_";
+
+export interface PluginChangeEvent {
+    pluginId: string;
+    change: PluginChange;
+    registryVersion: number;
+}
+
+export class PluginRegistry {
+    /** Set by the app once the WebSocket gateway exists, mirroring `ContainerService.onChange`. */
+    onChange: ((event: PluginChangeEvent) => void) | undefined;
+
+    constructor(
+        private readonly db: Database,
+        private readonly log: Logger,
+        /** Injected so tests can point the registry at a fixture origin — or at nothing at all. */
+        private readonly fetchImpl: FetchLike = fetch
+    ) {}
+
+    // --- reads ---------------------------------------------------------------------------------------
+
+    async list(): Promise<Plugin[]> {
+        const rows = await this.db.select().from(plugins).orderBy(plugins.id);
+        return rows.map(toDto);
+    }
+
+    async get(id: string): Promise<Plugin> {
+        return toDto(await this.row(id));
+    }
+
+    async row(id: string): Promise<PluginRow> {
+        const [row] = await this.db.select().from(plugins).where(eq(plugins.id, id)).limit(1);
+        if (!row) {
+            throw notFound("No such plugin");
+        }
+        return row;
+    }
+
+    /**
+     * The one door to a plugin's origin, so the injected `fetch` is injected exactly once. The asset
+     * proxy goes through here rather than reaching for the global.
+     */
+    async fetchFromOrigin(url: string, limits: FetchLimits): Promise<FetchedResource> {
+        return fetchCapped(this.fetchImpl, url, limits);
+    }
+
+    /** Enabled plugins only. A disabled plugin contributes nothing to any running client. */
+    async enabledRows(): Promise<PluginRow[]> {
+        return this.db.select().from(plugins).where(eq(plugins.enabled, true)).orderBy(plugins.createdAt, plugins.id);
+    }
+
+    /**
+     * What the client loads. Asset paths are rewritten to the proxy here and nowhere else, so the
+     * proxy's URL layout stays an implementation detail of the server.
+     */
+    async runtime(): Promise<PluginRuntime[]> {
+        const rows = await this.enabledRows();
+        return rows.map((row) => {
+            const manifest = manifestOf(row);
+            return {
+                id: row.id,
+                version: row.version,
+                name: manifest.name,
+                icon: manifest.icon,
+                entry: manifest.frontend ? assetUrl(row.id, manifest.frontend.entry) : null,
+                css: (manifest.frontend?.css ?? []).map((path) => assetUrl(row.id, path)),
+                containerTypes: manifest.containerTypes,
+                settings: row.settings
+            };
+        });
+    }
+
+    /**
+     * Derived, never stored: the epoch second of the newest row, or 0 when nothing is installed. A
+     * stored counter would need its own transaction and would drift the moment a row was touched by
+     * anything else; `max(updated_at)` cannot.
+     */
+    async registryVersion(): Promise<number> {
+        const rows = await this.db.execute<{ version: number | null }>(
+            sql`select floor(extract(epoch from max(${plugins.updatedAt})))::int as version from ${plugins}`
+        );
+        return rows[0]?.version ?? 0;
+    }
+
+    // --- mutations -----------------------------------------------------------------------------------
+
+    async install(url: string, enabled = true): Promise<Plugin> {
+        const base = normaliseUrl(url);
+        const manifest = await this.fetchManifest(base);
+
+        const [existing] = await this.db.select().from(plugins).where(eq(plugins.id, manifest.id)).limit(1);
+        if (existing && existing.url !== base) {
+            // Two origins claiming one id would silently take over each other's containers. Moving a
+            // plugin to a new URL is an uninstall followed by an install, and that is deliberate.
+            throw conflict(`Plugin ${manifest.id} is already installed from ${existing.url}`);
+        }
+        const [atUrl] = await this.db.select().from(plugins).where(eq(plugins.url, base)).limit(1);
+        if (atUrl && atUrl.id !== manifest.id) {
+            // The origin renamed itself. Refuse rather than let the unique index surface as a 500 —
+            // and rather than quietly stranding every container the old id created.
+            throw conflict(`${base} is already installed as ${atUrl.id}, which now calls itself ${manifest.id}`);
+        }
+
+        const [row] = await this.db
+            .insert(plugins)
+            .values({
+                id: manifest.id,
+                url: base,
+                version: manifest.version,
+                manifest,
+                enabled,
+                settings: {}
+            })
+            .onConflictDoUpdate({
+                target: plugins.id,
+                set: { url: base, version: manifest.version, manifest, enabled, updatedAt: new Date() }
+            })
+            .returning();
+
+        this.log.info({ pluginId: manifest.id, url: base, version: manifest.version }, "installed a plugin");
+        return this.announce(row!, existing ? "upgraded" : "installed");
+    }
+
+    /**
+     * Re-fetches and re-validates the manifest. This is the upgrade path: a plugin's build changes its
+     * content hashes and its version, and the registry is what tells every client to go and get them.
+     */
+    async refresh(id: string): Promise<Plugin> {
+        const current = await this.row(id);
+        const manifest = await this.fetchManifest(current.url);
+        if (manifest.id !== id) {
+            throw conflict(`The manifest at ${current.url} now claims to be ${manifest.id}`);
+        }
+
+        const [row] = await this.db
+            .update(plugins)
+            .set({ version: manifest.version, manifest, updatedAt: new Date() })
+            .where(eq(plugins.id, id))
+            .returning();
+
+        this.log.info({ pluginId: id, from: current.version, to: manifest.version }, "refreshed a plugin manifest");
+        return this.announce(row!, "upgraded");
+    }
+
+    async setEnabled(id: string, enabled: boolean): Promise<Plugin> {
+        const [row] = await this.db
+            .update(plugins)
+            .set({ enabled, updatedAt: new Date() })
+            .where(eq(plugins.id, id))
+            .returning();
+        if (!row) {
+            throw notFound("No such plugin");
+        }
+        return this.announce(row, enabled ? "enabled" : "disabled");
+    }
+
+    async setSettings(id: string, settings: Record<string, unknown>): Promise<Plugin> {
+        const [row] = await this.db
+            .update(plugins)
+            .set({ settings, updatedAt: new Date() })
+            .where(eq(plugins.id, id))
+            .returning();
+        if (!row) {
+            throw notFound("No such plugin");
+        }
+        return this.announce(row, "configured");
+    }
+
+    async uninstall(id: string): Promise<void> {
+        const [row] = await this.db.delete(plugins).where(eq(plugins.id, id)).returning();
+        if (!row) {
+            throw notFound("No such plugin");
+        }
+        // Containers created by this plugin are deliberately left alone: uninstalling a viewer must
+        // not destroy the data it was viewing. They render as "unknown type" until it comes back.
+        this.log.info({ pluginId: id }, "uninstalled a plugin");
+        await this.announce(row, "removed");
+    }
+
+    // --- service tokens (D9) -------------------------------------------------------------------------
+
+    /**
+     * Issues the plugin service's credential. Only the hash is stored, so re-issuing is the only way
+     * to recover a lost token — and it invalidates the old one, which is the right default.
+     */
+    async issueServiceToken(id: string): Promise<PluginServiceToken> {
+        await this.row(id);
+        const token = `${serviceTokenPrefix}${generateOpaqueToken()}`;
+        const [row] = await this.db
+            .update(plugins)
+            .set({ serviceTokenHash: hashOpaqueToken(token), updatedAt: new Date() })
+            .where(eq(plugins.id, id))
+            .returning();
+
+        this.log.info({ pluginId: id }, "issued a plugin service token");
+        return { pluginId: row!.id, token, issuedAt: row!.updatedAt.toISOString() };
+    }
+
+    /**
+     * Resolves a bearer token to the service it belongs to. The lookup is by hash, so a token that is
+     * not in the table simply matches nothing — there is no separate "does this plugin exist" probe.
+     */
+    async authenticateService(token: string): Promise<ServicePrincipal | undefined> {
+        if (!token.startsWith(serviceTokenPrefix)) {
+            return undefined;
+        }
+        const [row] = await this.db
+            .select()
+            .from(plugins)
+            .where(eq(plugins.serviceTokenHash, hashOpaqueToken(token)))
+            .limit(1);
+        if (!row || !row.enabled) {
+            return undefined;
+        }
+        const manifest = manifestOf(row);
+        return {
+            pluginId: row.id,
+            containerTypes: manifest.containerTypes.map((type) => type.type),
+            events: manifest.backend?.events ?? []
+        };
+    }
+
+    // --- bootstrap -----------------------------------------------------------------------------------
+
+    /**
+     * Installs the URLs from `PLUGIN_BOOTSTRAP_URLS` that are not installed yet. Failures are logged
+     * and swallowed: a plugin origin that is still starting up (or gone for good) must never be able
+     * to stop the platform from booting. Installs run concurrently so the boot delay is one timeout,
+     * not one per URL.
+     */
+    async bootstrap(urls: readonly string[]): Promise<void> {
+        if (urls.length === 0) {
+            return;
+        }
+        const installed = new Set((await this.db.select({ url: plugins.url }).from(plugins)).map((row) => row.url));
+        await Promise.all(
+            urls
+                .map(normaliseUrl)
+                .filter((url) => !installed.has(url))
+                .map(async (url) => {
+                    try {
+                        await this.install(url);
+                    } catch (error) {
+                        this.log.warn({ err: error, url }, "could not bootstrap a plugin; continuing without it");
+                    }
+                })
+        );
+    }
+
+    // --- internals -----------------------------------------------------------------------------------
+
+    private async fetchManifest(base: string): Promise<PluginManifest> {
+        const resource = await fetchCapped(this.fetchImpl, `${base}/plugin.json`, {
+            timeoutMs: manifestTimeoutMs,
+            maxBytes: manifestMaxBytes
+        });
+        if (resource.status !== 200) {
+            throw badRequest(`${base}/plugin.json responded with ${resource.status}`);
+        }
+
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(new TextDecoder().decode(resource.body));
+        } catch {
+            throw badRequest(`${base}/plugin.json is not valid JSON`);
+        }
+
+        const result = pluginManifestSchema.safeParse(parsed);
+        if (!result.success) {
+            const details: Record<string, string> = {};
+            for (const issue of result.error.issues) {
+                details[issue.path.join(".") || "(root)"] = issue.message;
+            }
+            throw badRequest(`${base}/plugin.json is not a valid plugin manifest`, details);
+        }
+        return result.data;
+    }
+
+    private async announce(row: PluginRow, change: PluginChange): Promise<Plugin> {
+        const registryVersion = await this.registryVersion();
+        this.onChange?.({ pluginId: row.id, change, registryVersion });
+        return toDto(row);
+    }
+}
+
+/** `/api/plugins/:id/assets/...` — root-relative, so `import()` resolves it against this origin. */
+export function assetUrl(pluginId: string, path: string): string {
+    return `/api/plugins/${encodeURIComponent(pluginId)}/assets${path}`;
+}
+
+/**
+ * Trailing slashes are stripped so `https://x/` and `https://x` are one plugin rather than two, and
+ * so `${url}${path}` is unambiguous everywhere else.
+ */
+export function normaliseUrl(url: string): string {
+    let parsed: URL;
+    try {
+        parsed = new URL(url);
+    } catch {
+        throw badRequest(`Not a valid plugin URL: ${url}`);
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw badRequest("Plugin URLs must be http or https");
+    }
+    return parsed.toString().replace(/\/+$/, "");
+}
+
+/**
+ * The stored manifest re-read as its type. It was validated on the way in, so this is a cast rather
+ * than a re-parse — but it is the one place that assumption is written down.
+ */
+export function manifestOf(row: PluginRow): PluginManifest {
+    return row.manifest as PluginManifest;
+}
+
+function toDto(row: PluginRow): Plugin {
+    return {
+        id: row.id,
+        url: row.url,
+        version: row.version,
+        enabled: row.enabled,
+        manifest: manifestOf(row),
+        hasServiceToken: row.serviceTokenHash !== null,
+        settings: row.settings,
+        installedAt: row.createdAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString()
+    };
+}

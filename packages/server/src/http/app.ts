@@ -11,11 +11,14 @@ import { registerAuthRoutes } from "../auth/routes.js";
 import { AuthService } from "../auth/service.js";
 import type { Config } from "../config.js";
 import { AclService } from "../containers/acl.js";
+import { ContainerTypeRegistry } from "../containers/registry.js";
 import { registerContainerRoutes } from "../containers/routes.js";
 import { ContainerService } from "../containers/service.js";
 import { CrdtService } from "../crdt/service.js";
 import { createDatabase, type Database } from "../db/index.js";
 import { loggerOptions } from "../logger.js";
+import { PluginRegistry } from "../plugins/registry.js";
+import { registerPluginRoutes } from "../plugins/routes.js";
 import { RedisBus, type Bus } from "../ws/bus.js";
 import { ConnectionRegistry, registerWebSocketGateway } from "../ws/gateway.js";
 import { SyncHub } from "../ws/sync.js";
@@ -58,7 +61,9 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
 
     const acl = new AclService(db);
     const crdt = new CrdtService(db, server.log);
-    const containerService = new ContainerService(db, acl, server.log);
+    const containerTypes = new ContainerTypeRegistry(db, server.log);
+    const containerService = new ContainerService(db, acl, containerTypes, server.log);
+    const pluginRegistry = new PluginRegistry(db, server.log);
 
     server.decorate("config", config);
     server.decorate("db", db);
@@ -66,6 +71,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("aclService", acl);
     server.decorate("crdtService", crdt);
     server.decorate("containerService", containerService);
+    server.decorate("containerTypes", containerTypes);
+    server.decorate("pluginRegistry", pluginRegistry);
 
     await server.register(helmet, {
         // The API serves JSON and WebSocket upgrades only; the client is a separate origin in
@@ -114,6 +121,15 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             server.log.error({ err: error, event }, "failed to announce a container change");
         });
     };
+    // A registry change moves the ground under the container-type map, so the cache is dropped before
+    // anyone is told about it — locally here, and on every other instance through the bus below.
+    pluginRegistry.onChange = (event) => {
+        containerTypes.invalidate();
+        void sync.announcePluginChange(event).catch((error: unknown) => {
+            server.log.error({ err: error, event }, "failed to announce a plugin change");
+        });
+    };
+    sync.onPluginChanged = () => containerTypes.invalidate();
 
     server.get(
         "/api/health",
@@ -155,14 +171,25 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
                 return { status: "ready" as const };
             } catch (error) {
                 server.log.error({ err: error }, "readiness probe failed");
-                return reply.status(503).send({ status: "unavailable" as const, reason: "database" });
+                // Automated callers (plugin services, the orchestrator) back off by this rather than
+                // by a guess of their own. Short: a database blip is usually over in seconds.
+                return reply
+                    .status(503)
+                    .header("retry-after", "5")
+                    .send({ status: "unavailable" as const, reason: "database" });
             }
         }
     );
 
     await registerAuthRoutes(server);
     await registerContainerRoutes(server);
+    await registerPluginRoutes(server);
     await registerWebSocketGateway(server, connections, sync);
+
+    // Awaited so a development or e2e instance has its plugins before the first request arrives.
+    // Every failure inside is logged and swallowed, and every fetch has a deadline, so the worst case
+    // is one timeout's delay — never a boot that does not finish.
+    await pluginRegistry.bootstrap(config.PLUGIN_BOOTSTRAP_URLS);
 
     return {
         server,

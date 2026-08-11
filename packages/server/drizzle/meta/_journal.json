@@ -15,6 +15,13 @@
       "when": 1786481020659,
       "tag": "0001_containers",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1786485426861,
+      "tag": "0002_plugins",
+      "breakpoints": true
     }
   ]
 }

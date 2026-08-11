@@ -309,6 +309,41 @@ export const blobs = pgTable(
     (table) => [uniqueIndex("blob_sha256_unique").on(table.sha256), index("blob_refcount_idx").on(table.refcount)]
 );
 
+// --- plugins -----------------------------------------------------------------------------------------
+
+/**
+ * The plugin registry (Note.md §2.3). A plugin is identified by a URL, but keyed by the reverse-DNS id
+ * its manifest claims: the URL is where it currently lives and may change, the id is what containers
+ * were created by and must not.
+ */
+export const plugins = pgTable(
+    "plugin",
+    {
+        /** The manifest's `id`. Text, not a UUID — the plugin chooses it and the platform records it. */
+        id: text("id").primaryKey(),
+        /** Base URL the manifest was fetched from, without a trailing slash. */
+        url: text("url").notNull(),
+        version: text("version").notNull(),
+        /** The whole validated manifest, so nothing needs re-fetching to answer a question about it. */
+        manifest: jsonb("manifest").notNull(),
+        /** A disabled plugin serves no assets, contributes no container types and cannot authenticate. */
+        enabled: boolean("enabled").notNull().default(true),
+        settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
+        /** SHA-256 of the service token (D9). Null until one is issued; the token is shown once. */
+        serviceTokenHash: text("service_token_hash"),
+        createdAt,
+        updatedAt
+    },
+    (table) => [
+        // One plugin per origin: installing the same URL under two ids would give the same code two
+        // identities, and containers would be split between them.
+        uniqueIndex("plugin_url_unique").on(table.url),
+        index("plugin_service_token_idx").on(table.serviceTokenHash)
+    ]
+);
+
+export type PluginRow = typeof plugins.$inferSelect;
+
 export type ContainerRow = typeof containers.$inferSelect;
 export type NewContainerRow = typeof containers.$inferInsert;
 export type AclGrantRow = typeof aclGrants.$inferSelect;

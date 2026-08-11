@@ -3,6 +3,7 @@ import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
 import { AclService } from "../src/containers/acl.js";
+import { ContainerTypeRegistry } from "../src/containers/registry.js";
 import { ContainerService } from "../src/containers/service.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { createDatabase, type Database } from "../src/db/index.js";
@@ -65,7 +66,7 @@ beforeAll(async () => {
     close = owned.close;
     app = await buildApp(config, { db });
     acl = new AclService(db);
-    service = new ContainerService(db, acl, app.server.log);
+    service = new ContainerService(db, acl, new ContainerTypeRegistry(db, app.server.log), app.server.log);
 
     for (const user of [owner, friend, stranger]) {
         await createUser(user);

@@ -1,0 +1,20 @@
+import "./style.css";
+
+/**
+ * The document editor core (`Note.md` §7.1, ADR 0001).
+ *
+ * Reused, not copied: mail compose, chat compose, wiki rendering and the agent's chat input all take
+ * the same editor with a different set of options. Anything that is specific to *documents* — the
+ * container type, its actions, its agent schemas — belongs to the document plugin, not here.
+ */
+
+export { default as NoteEditor } from "./editor/NoteEditor.vue";
+export { default as MarkdownView } from "./render/MarkdownView.vue";
+export { renderBlocks, type RenderOptions } from "./render/nodes.js";
+
+export { editorSetup, type EditorSetupOptions } from "./editor/setup.js";
+export { livePreview, type LivePreviewOptions } from "./editor/live-preview.js";
+export { clipboard } from "./editor/clipboard.js";
+export { slashCommands, defaultSlashCommands, insert, CARET, type SlashCommand } from "./editor/slash.js";
+export { CONTENT, bridgePresence, createEphemeralStore, documentText, peerColorClass } from "./editor/collab.js";
+export type { EmbedRenderer } from "./editor/widgets.js";

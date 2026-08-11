@@ -1,0 +1,351 @@
+/*
+ * Editor and rendered-markdown styling.
+ *
+ * Plain CSS, not Tailwind: this stylesheet is adopted into a plugin's shadow root as a constructed
+ * stylesheet, and the design tokens (`--foreground`, `--border`, …) are inherited across that
+ * boundary. Following the theme therefore costs nothing and requires no build integration — which is
+ * the point, because the same file has to work in the shell, in a plugin and in the render service.
+ *
+ * Editor classes are `cm-note-*`; the read-only renderer's are `note-*`. They are separate because
+ * live preview styles source text in place, while the renderer styles real elements, and collapsing
+ * them would mean one of the two inheriting rules that make no sense for it.
+ */
+
+.cm-note-host {
+    display: flex;
+    min-height: 0;
+    flex: 1 1 auto;
+}
+
+.cm-note-host .cm-editor {
+    flex: 1 1 auto;
+    min-height: 0;
+    background: transparent;
+    color: var(--foreground, inherit);
+    font-size: 0.95rem;
+    line-height: 1.65;
+}
+
+.cm-note-host .cm-editor.cm-focused {
+    outline: none;
+}
+
+.cm-note-host .cm-scroller {
+    font-family: inherit;
+    line-height: inherit;
+}
+
+.cm-note-host .cm-content {
+    padding: 1.25rem 0 40vh;
+    caret-color: var(--foreground, currentColor);
+}
+
+.cm-note-host .cm-line {
+    padding: 0;
+}
+
+/* --- live preview: block structure ------------------------------------------------------------ */
+
+.cm-note-heading {
+    font-weight: 650;
+    line-height: 1.3;
+}
+
+.cm-note-h1 {
+    font-size: 1.75em;
+    margin-top: 0.8em;
+}
+.cm-note-h2 {
+    font-size: 1.45em;
+    margin-top: 0.7em;
+}
+.cm-note-h3 {
+    font-size: 1.2em;
+    margin-top: 0.6em;
+}
+.cm-note-h4,
+.cm-note-h5,
+.cm-note-h6 {
+    font-size: 1.05em;
+    margin-top: 0.5em;
+}
+
+.cm-note-quote {
+    border-left: 3px solid var(--border, currentColor);
+    padding-left: 0.75rem;
+    color: var(--muted-foreground, inherit);
+}
+
+.cm-note-codeblock {
+    background: var(--muted, rgb(0 0 0 / 4%));
+    font-family: ui-monospace, "SFMono-Regular", "Menlo", monospace;
+    font-size: 0.9em;
+}
+
+.cm-note-bullet {
+    color: var(--muted-foreground, inherit);
+    padding-right: 0.15em;
+}
+
+.cm-note-task {
+    vertical-align: middle;
+    margin-right: 0.35em;
+    accent-color: var(--primary, currentColor);
+}
+
+.cm-note-rule {
+    padding: 0.6rem 0;
+}
+
+.cm-note-rule hr {
+    border: none;
+    border-top: 1px solid var(--border, currentColor);
+    margin: 0;
+}
+
+/* --- live preview: inline --------------------------------------------------------------------- */
+
+.cm-note-strong {
+    font-weight: 650;
+}
+.cm-note-em {
+    font-style: italic;
+}
+.cm-note-strike {
+    text-decoration: line-through;
+}
+
+.cm-note-code {
+    font-family: ui-monospace, "SFMono-Regular", "Menlo", monospace;
+    font-size: 0.9em;
+    background: var(--muted, rgb(0 0 0 / 6%));
+    border-radius: calc(var(--radius, 0.625rem) / 2);
+    padding: 0.1em 0.3em;
+}
+
+.cm-note-link {
+    color: var(--primary, inherit);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+
+/* Markup that is still visible — the active line. Dimmed so the eye keeps its place in the prose. */
+.cm-note-markup,
+.cm-note-url {
+    color: var(--muted-foreground, inherit);
+    opacity: 0.65;
+}
+
+.cm-note-image {
+    max-width: 100%;
+    border-radius: var(--radius, 0.625rem);
+}
+
+.cm-note-table table,
+.note-markdown table {
+    border-collapse: collapse;
+    margin: 0.5rem 0;
+    font-size: 0.95em;
+}
+
+.cm-note-table th,
+.cm-note-table td,
+.note-markdown th,
+.note-markdown td {
+    border: 1px solid var(--border, currentColor);
+    padding: 0.3rem 0.6rem;
+    text-align: left;
+}
+
+.cm-note-table th,
+.note-markdown th {
+    font-weight: 600;
+    background: var(--muted, rgb(0 0 0 / 4%));
+}
+
+/* --- embeds ----------------------------------------------------------------------------------- */
+
+.cm-note-embed,
+.note-embed {
+    display: inline-block;
+    max-width: 100%;
+}
+
+.cm-note-embed-block,
+.note-embed {
+    display: block;
+    border: 1px solid var(--border, currentColor);
+    border-radius: var(--radius, 0.625rem);
+    margin: 0.5rem 0;
+    overflow: hidden;
+}
+
+.cm-note-embed-unmounted,
+.cm-note-embed-failed,
+.note-embed-unmounted,
+.note-embed-failed {
+    display: block;
+    padding: 0.5rem 0.75rem;
+    color: var(--muted-foreground, inherit);
+    font-size: 0.9em;
+}
+
+/* --- remote cursors (loro-codemirror) ---------------------------------------------------------
+ *
+ * `loro-codemirror` draws two layers — `.loro-cursor-layer` and `.loro-selection-layer` — and puts
+ * the class we gave it in `UserState.colorClassName` on every marker in them. It ships no stylesheet
+ * of its own for the ephemeral plugin, so a cursor is invisible until this file gives it a colour;
+ * the display name arrives as a `--name` custom property for a pseudo-element to pick up.
+ */
+
+.loro-cursor-layer,
+.loro-selection-layer {
+    pointer-events: none;
+}
+
+.loro-cursor {
+    position: absolute;
+    width: 2px;
+    background-color: var(--cm-note-peer, currentColor);
+}
+
+.loro-cursor::after {
+    content: var(--name, "");
+    position: absolute;
+    top: -1.25em;
+    left: -1px;
+    white-space: nowrap;
+    font-size: 0.7rem;
+    line-height: 1.2;
+    padding: 0 0.25em;
+    border-radius: 0.25em;
+    color: var(--background, white);
+    background-color: var(--cm-note-peer, currentColor);
+}
+
+.cm-note-peer-1 {
+    --cm-note-peer: oklch(62% 0.19 27);
+}
+.cm-note-peer-2 {
+    --cm-note-peer: oklch(68% 0.16 65);
+}
+.cm-note-peer-3 {
+    --cm-note-peer: oklch(72% 0.16 130);
+}
+.cm-note-peer-4 {
+    --cm-note-peer: oklch(66% 0.14 175);
+}
+.cm-note-peer-5 {
+    --cm-note-peer: oklch(62% 0.16 235);
+}
+.cm-note-peer-6 {
+    --cm-note-peer: oklch(58% 0.19 285);
+}
+.cm-note-peer-7 {
+    --cm-note-peer: oklch(64% 0.19 330);
+}
+.cm-note-peer-8 {
+    --cm-note-peer: oklch(60% 0.1 20);
+}
+
+/* Selection rectangles carry the same colour class; the cursor rule above wants no background. */
+.loro-selection-layer .cm-note-peer-1,
+.loro-selection-layer .cm-note-peer-2,
+.loro-selection-layer .cm-note-peer-3,
+.loro-selection-layer .cm-note-peer-4,
+.loro-selection-layer .cm-note-peer-5,
+.loro-selection-layer .cm-note-peer-6,
+.loro-selection-layer .cm-note-peer-7,
+.loro-selection-layer .cm-note-peer-8 {
+    position: absolute;
+    background-color: color-mix(in oklch, var(--cm-note-peer) 25%, transparent);
+}
+
+/* --- rendered markdown ------------------------------------------------------------------------ */
+
+.note-markdown {
+    color: var(--foreground, inherit);
+    line-height: 1.65;
+}
+
+.note-markdown > * + * {
+    margin-top: 0.6em;
+}
+
+.note-markdown h1,
+.note-markdown h2,
+.note-markdown h3,
+.note-markdown h4,
+.note-markdown h5,
+.note-markdown h6 {
+    font-weight: 650;
+    line-height: 1.3;
+    margin-top: 1em;
+}
+
+.note-markdown h1 {
+    font-size: 1.75em;
+}
+.note-markdown h2 {
+    font-size: 1.45em;
+}
+.note-markdown h3 {
+    font-size: 1.2em;
+}
+
+.note-markdown ul,
+.note-markdown ol {
+    padding-left: 1.4em;
+}
+
+.note-markdown ul {
+    list-style: disc;
+}
+.note-markdown ol {
+    list-style: decimal;
+}
+
+.note-markdown .note-tasks {
+    list-style: none;
+    padding-left: 0.2em;
+}
+
+.note-markdown blockquote {
+    border-left: 3px solid var(--border, currentColor);
+    padding-left: 0.75rem;
+    color: var(--muted-foreground, inherit);
+}
+
+.note-markdown pre {
+    background: var(--muted, rgb(0 0 0 / 4%));
+    border-radius: var(--radius, 0.625rem);
+    padding: 0.75rem 1rem;
+    overflow-x: auto;
+}
+
+.note-markdown code {
+    font-family: ui-monospace, "SFMono-Regular", "Menlo", monospace;
+    font-size: 0.9em;
+}
+
+.note-markdown :not(pre) > code {
+    background: var(--muted, rgb(0 0 0 / 6%));
+    border-radius: calc(var(--radius, 0.625rem) / 2);
+    padding: 0.1em 0.3em;
+}
+
+.note-markdown a {
+    color: var(--primary, inherit);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+
+.note-markdown img {
+    max-width: 100%;
+    border-radius: var(--radius, 0.625rem);
+}
+
+.note-markdown hr {
+    border: none;
+    border-top: 1px solid var(--border, currentColor);
+}

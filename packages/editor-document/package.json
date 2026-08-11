@@ -1,0 +1,45 @@
+{
+    "name": "@note/editor-document",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "import": "./src/index.ts"
+        },
+        "./style.css": "./src/style.css"
+    },
+    "files": [
+        "src"
+    ],
+    "scripts": {
+        "typecheck": "vue-tsc --noEmit",
+        "clean": "rm -rf node_modules/.tmp"
+    },
+    "dependencies": {
+        "@codemirror/autocomplete": "^6.20.0",
+        "@codemirror/commands": "^6.10.4",
+        "@codemirror/lang-markdown": "^6.5.2",
+        "@codemirror/language": "^6.12.0",
+        "@codemirror/state": "^6.7.1",
+        "@codemirror/view": "^6.43.8",
+        "@lezer/common": "^1.2.3",
+        "@lezer/highlight": "^1.2.1",
+        "@lezer/markdown": "^1.7.2",
+        "@note/editor-model": "^0.1.0",
+        "@note/plugin-api": "^0.1.0",
+        "@note/protocol": "^0.1.0",
+        "loro-codemirror": "^0.3.3"
+    },
+    "peerDependencies": {
+        "loro-crdt": "^1.14.1",
+        "vue": "^3.5.41"
+    },
+    "devDependencies": {
+        "@vue/tsconfig": "^0.9.1",
+        "loro-crdt": "^1.14.1",
+        "vue": "^3.5.41",
+        "vue-tsc": "^3.3.9"
+    }
+}

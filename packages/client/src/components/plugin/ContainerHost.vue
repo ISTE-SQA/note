@@ -148,6 +148,10 @@ function mountInstance(): void {
     point.className = "note-plugin-root";
     point.dataset.plugin = pluginId;
     point.dataset.containerType = active.type;
+    // Read back by `UiApi.embed` walking up through the shadow roots: it is how the shell knows which
+    // containers are already open above an embed, and therefore how a document that embeds itself is
+    // stopped before it mounts forever.
+    point.dataset.noteContainer = props.containerId;
     applyTheme(point);
     shadow.append(point);
     mountPoint = point;

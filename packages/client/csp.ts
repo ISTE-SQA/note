@@ -36,9 +36,15 @@ import type { Plugin } from "vite";
  *   the page's own origin in current browsers, but the dev origins are named explicitly rather than
  *   trusting that, and they are named, not `*`.
  *
- * There is deliberately **no** `'unsafe-eval'` and no `'wasm-unsafe-eval'`. The latter will be needed
- * when the client gains its Loro WASM instance in Milestone 3; add it then, to `script-src`, and not
- * before — `'unsafe-eval'` itself must never appear.
+ * - **`script-src 'wasm-unsafe-eval'`** — the client is a Loro peer as of Milestone 3, and Loro is a
+ *   WASM module. `loro-crdt`'s browser build compiles it with `new WebAssembly.Module(bytes)`, which
+ *   is a synchronous compile and therefore governed by `script-src`; without this token the shell
+ *   cannot open a single document. It permits WebAssembly compilation and instantiation and nothing
+ *   else — in particular it does not re-enable `eval` or `new Function` for JavaScript, which is the
+ *   whole reason this token exists separately.
+ *
+ * There is deliberately **no** `'unsafe-eval'`, and there never will be: it would hand every plugin in
+ * the page a string-to-code path, which is precisely what D4's isolation claim rests on not existing.
  */
 
 interface PolicyOptions {
@@ -51,7 +57,7 @@ interface PolicyOptions {
 function policy({ connect = [], frameAncestors }: PolicyOptions): string {
     const directives = [
         "default-src 'self'",
-        "script-src 'self'",
+        "script-src 'self' 'wasm-unsafe-eval'",
         "style-src 'self' 'unsafe-inline'",
         `connect-src ${["'self'", ...connect].join(" ")}`,
         "img-src 'self' data: blob:",

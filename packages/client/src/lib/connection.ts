@@ -1,12 +1,19 @@
 import { logger } from "@/lib/logger";
 import { api } from "@/state/auth";
-import { serverMessageSchema, wsCloseCodes, type ClientMessage, type ServerMessage } from "@note/protocol";
+import {
+    decodeBinaryFrame,
+    serverMessageSchema,
+    wsCloseCodes,
+    type BinaryFrame,
+    type ClientMessage,
+    type ServerMessage
+} from "@note/protocol";
 import { ref, type Ref } from "vue";
 
 /**
- * The client half of the single multiplexed socket (D16). Milestone 0 uses it only to prove the
- * handshake works end to end; `sync`, `presence`, `notify` and `agent` subscribe to it later through
- * {@link Connection.on}.
+ * The client half of the single multiplexed socket (D16). JSON frames are the control plane and reach
+ * {@link Connection.on}; binary frames carry CRDT payloads and reach {@link Connection.onBinary}. The
+ * `sync`, `presence`, `notify` and `agent` channels all ride this one connection.
  *
  * Reconnection is exponential backoff with jitter. Two tabs reconnecting after a deploy must not
  * arrive in lockstep, which is the entire reason for the jitter.
@@ -15,6 +22,7 @@ import { ref, type Ref } from "vue";
 export type ConnectionState = "idle" | "connecting" | "open" | "reconnecting" | "closed";
 
 type Listener = (message: ServerMessage) => void;
+type BinaryListener = (frame: BinaryFrame) => void;
 
 const baseDelayMs = 500;
 const maxDelayMs = 30_000;
@@ -28,6 +36,7 @@ export class Connection {
     private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     private closedByUs = false;
     private readonly listeners = new Set<Listener>();
+    private readonly binaryListeners = new Set<BinaryListener>();
     /** Frames queued while the socket is not yet open; flushed after `welcome`. */
     private readonly queue: ClientMessage[] = [];
     private ready = false;
@@ -35,6 +44,11 @@ export class Connection {
     on(listener: Listener): () => void {
         this.listeners.add(listener);
         return () => this.listeners.delete(listener);
+    }
+
+    onBinary(listener: BinaryListener): () => void {
+        this.binaryListeners.add(listener);
+        return () => this.binaryListeners.delete(listener);
     }
 
     async connect(): Promise<void> {
@@ -51,6 +65,9 @@ export class Connection {
         const url = new URL("/api/ws", window.location.href);
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
         const socket = new WebSocket(url);
+        // Without this the runtime hands back a `Blob`, whose only readers are asynchronous — every
+        // CRDT frame would arrive a task late and out of order relative to the JSON control plane.
+        socket.binaryType = "arraybuffer";
         this.socket = socket;
 
         socket.addEventListener("open", () => {
@@ -60,6 +77,18 @@ export class Connection {
         });
 
         socket.addEventListener("message", (event) => {
+            if (event.data instanceof ArrayBuffer) {
+                const frame = decodeBinaryFrame(new Uint8Array(event.data));
+                if (!frame) {
+                    logger.warn("dropped malformed binary frame");
+                    return;
+                }
+                for (const listener of this.binaryListeners) {
+                    listener(frame);
+                }
+                return;
+            }
+
             let parsed: unknown;
             try {
                 parsed = JSON.parse(String(event.data));
@@ -110,6 +139,18 @@ export class Connection {
             this.sendNow(message);
         } else {
             this.queue.push(message);
+        }
+    }
+
+    /**
+     * CRDT payloads. Deliberately **not** queued like {@link send}: a queued update is a snapshot of a
+     * document as it was before the socket dropped, and the document layer re-subscribes with its
+     * version vector on reconnect anyway, so anything held here would be re-sent a second time.
+     * Dropping it is the cheaper half of the same outcome.
+     */
+    sendBinary(frame: Uint8Array): void {
+        if (this.ready && this.socket?.readyState === WebSocket.OPEN) {
+            this.socket.send(frame);
         }
     }
 

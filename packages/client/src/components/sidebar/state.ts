@@ -11,9 +11,13 @@ export type DropPosition = "before" | "after" | "inside";
 
 /**
  * The drag payload rides in a custom MIME type so that dragging a file in from the desktop (which
- * Milestone 2 turns into an upload) is never mistaken for a container move.
+ * Milestone 4 turns into an upload) is never mistaken for a container move.
+ *
+ * It lives in the protocol because the other end of a drag can be plugin code: dropping a row into a
+ * document makes an embed, and the document plugin has to recognise the flavour without importing
+ * anything of the shell's.
  */
-export const containerDragType = "application/x-note-container";
+export { CONTAINER_DRAG_TYPE as containerDragType } from "@note/protocol";
 
 export const draggingId = ref<string | undefined>(undefined);
 

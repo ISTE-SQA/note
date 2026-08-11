@@ -196,7 +196,10 @@ function onDragStart(event: DragEvent): void {
     event.dataTransfer?.setData(containerDragType, props.container.id);
     event.dataTransfer?.setData("text/plain", props.container.title);
     if (event.dataTransfer) {
-        event.dataTransfer.effectAllowed = "move";
+        // `copyMove`, not `move`: dropping a row into the tree moves it, but dropping it into a
+        // document makes an embed and copies nothing. A drop target whose `dropEffect` is not in
+        // `effectAllowed` is silently refused by the browser, so this has to name both.
+        event.dataTransfer.effectAllowed = "copyMove";
     }
 }
 

@@ -15,9 +15,22 @@ export default defineConfig({
         __NOTE_VERSION__: JSON.stringify(version)
     },
     resolve: {
-        alias: {
-            "@": fileURLToPath(new URL("./src", import.meta.url))
-        }
+        alias: [
+            { find: /^@\//, replacement: `${fileURLToPath(new URL("./src", import.meta.url))}/` },
+            // `loro-crdt` ships four builds and picks between them by export condition. Left alone,
+            // production gets `browser/` (which loads the WASM through `new URL(..., import.meta.url)`)
+            // and development gets `bundler/`, which expects the bundler to turn a `.wasm` import into
+            // a module — something Vite does not do, so the dev server would serve the raw bytes and
+            // the shell would fail on its first `LoroDoc`. Pinning both to `browser/` also means the
+            // synchronous `WebAssembly.Module` compile that `'wasm-unsafe-eval'` exists for is
+            // exercised in development, where the CSP is applied too (see `csp.ts`).
+            { find: /^loro-crdt$/, replacement: "loro-crdt/browser" }
+        ]
+    },
+    optimizeDeps: {
+        // That build reads its WASM relative to `import.meta.url`; pre-bundling it into `.vite/deps`
+        // moves the module without moving the file it points at.
+        exclude: ["loro-crdt"]
     },
     worker: {
         // The service worker and future CRDT workers are ES modules (Milestone 2).

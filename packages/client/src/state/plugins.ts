@@ -5,6 +5,7 @@ import {
     type ContainerContextFactory
 } from "@/lib/capabilities";
 import { connection } from "@/lib/connection";
+import { documents } from "@/lib/document";
 import { logger } from "@/lib/logger";
 // Importing the runtime module here is load-bearing, not decorative: evaluating it publishes
 // `globalThis.__noteRuntime`, and this is the only module that ever calls `import()` on a plugin
@@ -12,10 +13,12 @@ import { logger } from "@/lib/logger";
 import { pluginRuntime } from "@/lib/plugin-runtime";
 import { shellEvents } from "@/lib/shell-events";
 import { theme } from "@/lib/theme";
-import { api } from "@/state/auth";
+import { api, currentUser } from "@/state/auth";
 import { createCommandRegistry, unregisterCommandsOf } from "@/state/commands";
+import EmbeddedContainer from "@/components/plugin/EmbeddedContainer.vue";
 import { requestConfirmation } from "@/state/confirm";
 import { containersById, ensureContainer, select } from "@/state/containers";
+import { requestContainer } from "@/state/picker";
 import type {
     ContainerApi,
     ContainerContext,
@@ -28,7 +31,17 @@ import type {
     UiApi
 } from "@note/plugin-api";
 import type { Container, ContainerTypeManifest, PluginRuntime, RenderMode } from "@note/protocol";
-import { computed, nextTick, ref, shallowReactive, shallowRef, watch, type ComputedRef, type Ref } from "vue";
+import {
+    computed,
+    createApp,
+    nextTick,
+    ref,
+    shallowReactive,
+    shallowRef,
+    watch,
+    type ComputedRef,
+    type Ref
+} from "vue";
 import { toast } from "vue-sonner";
 
 /**
@@ -66,6 +79,8 @@ interface LoadedPlugin {
     styles: CSSStyleSheet[];
     /** Container types this plugin currently owns in the index. */
     types: string[];
+    /** Torn down on unload — document leases the plugin took during `activate` and never released. */
+    disposers: (() => void)[];
 }
 
 export type PluginRegistryStatus = "idle" | "loading" | "ready" | "error";
@@ -213,12 +228,12 @@ async function load(runtime: PluginRuntime): Promise<void> {
         settings.value = runtime.settings;
         settingsRefs.set(runtime.id, settings);
 
-        const entry: LoadedPlugin = { runtime, plugin, styles, types: [] };
+        const entry: LoadedPlugin = { runtime, plugin, styles, types: [], disposers: [] };
         // In the map before `activate`, so a plugin that asks for its own settings or registers a
         // command during activation finds the platform already able to answer.
         loaded.set(runtime.id, entry);
 
-        await plugin.activate?.(createPluginContext(runtime.id));
+        await plugin.activate?.(createPluginContext(runtime.id, undefined, entry.disposers));
 
         // Container types are indexed only after a successful activation: a plugin that threw on the
         // way up must not be able to render, and half a plugin is worse than none.
@@ -270,6 +285,15 @@ async function unload(pluginId: string, options: { silent?: boolean } = {}): Pro
         sheets.delete(url);
     }
     settingsRefs.delete(pluginId);
+    // Anything the plugin took during `activate` — a document lease, above all — goes back before the
+    // module does, or a plugin that is being replaced keeps a subscription open until the tab closes.
+    for (const disposer of entry.disposers.splice(0).reverse()) {
+        try {
+            disposer();
+        } catch (error) {
+            logger.warn(`plugin ${pluginId} threw while releasing an activation resource`, error);
+        }
+    }
     bumpEpoch(pluginId);
 
     // Let `ContainerHost` see the epoch change and unmount first: `deactivate` is documented as the
@@ -368,6 +392,83 @@ const containerApi: ContainerApi = {
     }
 };
 
+/**
+ * The chrome around an embedded container, as a constructed stylesheet.
+ *
+ * An embed is mounted inside the *embedding* plugin's shadow root, where the shell's Tailwind output
+ * does not reach — it is in the document, and a shadow root is not. Adopting the shell's own sheet
+ * instead would hand the plugin every class we have, which is exactly what `ContainerHost` refuses to
+ * do. So the placeholder gets its own few rules, written against the design tokens, which *do* cross
+ * the boundary by inheritance.
+ */
+const embedSheet = new CSSStyleSheet();
+embedSheet.replaceSync(`
+    :host { display: block; }
+    .note-embedded-root, .note-embedded { block-size: 100%; min-inline-size: 0; }
+    .note-embedded-message {
+        margin: 0;
+        padding: 0.75rem 1rem;
+        color: var(--muted-foreground);
+        font-size: 0.875rem;
+    }
+`);
+
+/**
+ * The ids of every container already mounted between `element` and the top of the page.
+ *
+ * It walks the DOM rather than threading a depth counter through the plugin API because the chain
+ * crosses boundaries a value cannot: each container instance is a separate Vue application inside its
+ * own shadow root, mounted by whichever plugin asked for it. `data-note-container` — set by
+ * `ContainerHost`, never by a plugin — is the only thing they all share, and hopping
+ * `getRootNode().host` is what makes shadow roots walkable at all.
+ */
+function containerChain(element: HTMLElement): string[] {
+    const ids: string[] = [];
+    let node: Node | null = element;
+    while (node) {
+        if (node instanceof ShadowRoot) {
+            node = node.host;
+            continue;
+        }
+        if (!(node instanceof HTMLElement)) {
+            return ids;
+        }
+        const id = node.dataset.noteContainer;
+        if (id) {
+            ids.push(id);
+        }
+        // `getRootNode()` on a detached element returns that element, so the obvious loop never
+        // terminates — and it freezes the tab rather than failing, because it never yields.
+        const next: Node = node.parentElement ?? node.getRootNode();
+        if (next === node) {
+            return ids;
+        }
+        node = next;
+    }
+    return ids;
+}
+
+/**
+ * Waits until `element` is in the document, for a few frames.
+ *
+ * A CodeMirror widget builds its DOM *before* the editor inserts it, so an embed's host element is
+ * detached at the moment the plugin asks us to fill it — and an element with no ancestors cannot be
+ * asked what is above it. Everything that depends on the answer has to wait for this.
+ */
+async function whenConnected(element: HTMLElement): Promise<boolean> {
+    for (let attempt = 0; attempt < 3 && !element.isConnected; attempt += 1) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return element.isConnected;
+}
+
+function placeholder(message: string): HTMLElement {
+    const element = document.createElement("p");
+    element.className = "note-embedded-message";
+    element.textContent = message;
+    return element;
+}
+
 const ui: UiApi = {
     toast(message, options) {
         const detail = options?.description ? { description: options.description } : undefined;
@@ -389,7 +490,35 @@ const ui: UiApi = {
     open(containerId) {
         // A tab today is the selection; Milestone 5 turns this into "open in the focused pane".
         select(containerId);
-    }
+    },
+    async embed(containerId, element, options) {
+        // Its own shadow root, one level inside the embedding plugin's: the embedded plugin gets the
+        // isolation every container instance gets, and the embedder cannot style what it embeds.
+        const root = element.shadowRoot ?? element.attachShadow({ mode: "open" });
+        root.adoptedStyleSheets = [embedSheet];
+
+        if ((await whenConnected(element)) && containerChain(element).includes(containerId)) {
+            // A document that embeds itself — or a pair that embed each other — would mount for as
+            // long as the browser had memory. Nothing in the data model forbids writing it, because
+            // an embed is a line of text a user can type, so the recursion has to stop here.
+            root.replaceChildren(placeholder("This container is already open further up; it cannot embed itself."));
+            return () => root.replaceChildren();
+        }
+
+        // Mounted into an element inside the root rather than into the root itself: Vue's `mount`
+        // takes an `Element`, and `ContainerHost` does the same one level down.
+        const point = document.createElement("div");
+        point.className = "note-embedded-root";
+        root.replaceChildren(point);
+
+        const app = createApp(EmbeddedContainer, { containerId, mode: options?.mode ?? "embed" });
+        app.config.errorHandler = (error, _instance, info) => {
+            logger.error(`embedded container ${containerId} failed`, info, error);
+        };
+        app.mount(point);
+        return () => app.unmount();
+    },
+    pickContainer: (options) => requestContainer(options)
 };
 
 function createPluginLogger(pluginId: string): PluginLogger {
@@ -424,27 +553,37 @@ function createSettingsApi(pluginId: string): SettingsApi {
 }
 
 /**
- * Client-side CRDT documents land with the editor in Milestone 3. Until then this rejects rather than
- * returning a handle whose writes go nowhere: a plugin that cannot open a document can say so, while
- * a plugin whose edits are silently discarded loses a user's work and looks fine doing it.
+ * Opens a document and ties its lease to whoever owns this context. The handle comes back immediately
+ * — `ready` is what carries the outcome, and a plugin that wants to render a skeleton needs the handle
+ * before the socket has answered. A container the server refuses rejects `ready` with a
+ * {@link DocumentAccessError}; nothing is checked here, because the ACL guard on `subscribe` is the
+ * only place that decides (CLAUDE.md §4.2).
+ *
+ * The lease is registered as a disposer rather than trusted to the plugin, so a plugin that forgets to
+ * release cannot leak a subscription for as long as the tab lives.
  */
-function openDocument(containerId: string): Promise<DocumentHandle> {
-    return Promise.reject(
-        new Error(
-            `Cannot open the CRDT document of ${containerId}: the client's document layer arrives with ` +
-                `the editor in Milestone 3. The server has been a full Loro peer since Milestone 1, so ` +
-                `nothing is lost — there is simply no handle to hand out yet.`
-        )
-    );
+function openDocument(containerId: string, disposers: (() => void)[]): Promise<DocumentHandle> {
+    const lease = documents.open(containerId);
+    disposers.push(lease.release);
+    return Promise.resolve(lease.handle);
 }
 
-function createPluginContext(pluginId: string, containerId?: string): PluginContext {
+function createPluginContext(pluginId: string, containerId?: string, disposers: (() => void)[] = []): PluginContext {
     return {
         pluginId,
         platform: {
             version: pluginRuntime.version,
             theme,
-            locale: navigator.language
+            locale: navigator.language,
+            // Plugins only ever run behind the router's auth guard, so there is a user by the time
+            // any of this is constructed. The fallback is a shape, not a fiction: it exists so a
+            // plugin reading `user.id` during a teardown race gets an empty string rather than a
+            // crash, and an empty id simply picks a colour like any other.
+            user: {
+                id: currentUser.value?.id ?? "",
+                displayName: currentUser.value?.displayName ?? "",
+                email: currentUser.value?.email ?? ""
+            }
         },
         containers: containerApi,
         capabilities: createCapabilityRegistry({ pluginId, containerId }, openContainerContext),
@@ -453,7 +592,7 @@ function createPluginContext(pluginId: string, containerId?: string): PluginCont
         ui,
         events: shellEvents,
         log: createPluginLogger(pluginId),
-        document: openDocument
+        document: (id: string) => openDocument(id, disposers)
     };
 }
 
@@ -494,7 +633,7 @@ export function createContainerContext(options: ContainerContextOptions): {
     const disposers: (() => void)[] = [stopWatching];
 
     const ctx: ContainerContext = {
-        ...createPluginContext(options.pluginId, options.containerId),
+        ...createPluginContext(options.pluginId, options.containerId, disposers),
         containerId: options.containerId,
         container,
         permission: computed(() => container.value.permission),

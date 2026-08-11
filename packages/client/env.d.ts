@@ -1,13 +1,15 @@
 /// <reference types="vite/client" />
 
+import type * as loroRuntime from "loro-crdt";
 import type * as vueRuntime from "vue";
 
 declare global {
     /**
      * The shell's own module instances, published on the global object before the first plugin module
-     * is imported. Plugin bundles do not carry Vue: `scripts/vite-note-plugin.mjs` rewrites their
-     * `import ... from "vue"` into a shim that reads from here, so there is exactly one Vue runtime
-     * and one reactivity system in the page. See `docs/adr/0004-plugin-runtime-and-mounting.md`.
+     * is imported. Plugin bundles do not carry Vue or Loro: `scripts/vite-note-plugin.mjs` rewrites
+     * their `import ... from "vue"` and `import ... from "loro-crdt"` into shims that read from here,
+     * so there is exactly one Vue runtime and one WASM instance in the page. See
+     * `docs/adr/0004-plugin-runtime-and-mounting.md`.
      *
      * This is not a plugin API. Plugins reach the platform through `@note/plugin-api`; anything that
      * reads `__noteRuntime` by hand is reaching around the contract.
@@ -16,6 +18,12 @@ declare global {
         /** Platform version. `loader` refuses nothing on it yet — see the ADR's consequences. */
         version: string;
         vue: typeof vueRuntime;
+        /**
+         * One WASM instance for the page. `loro-codemirror` builds `Cursor` and `EphemeralStore`
+         * objects from it and hands them to documents the shell created, so a second copy would
+         * corrupt data rather than merely fail to mount.
+         */
+        loro: typeof loroRuntime;
     }
 
     // `var` is the only declaration form that adds a property to `globalThis`.

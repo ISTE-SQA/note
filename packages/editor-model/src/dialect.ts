@@ -1,0 +1,123 @@
+import type { SyntaxNode, Tree } from "@lezer/common";
+import type { MarkdownConfig, MarkdownExtension, MarkdownParser } from "@lezer/markdown";
+import { Autolink, parser, Strikethrough, Table, TaskList } from "@lezer/markdown";
+import { idSchema } from "@note/protocol";
+
+/**
+ * One markdown dialect for the whole product (ADR 0001). The editor's decorations, the read-only
+ * renderer, the export projection and the server's title/search/text jobs all parse with the parser
+ * built here; a second dialect anywhere means the editor and the search index slowly disagree about
+ * what a document says.
+ *
+ * Beyond GFM the dialect has exactly one addition, the embed, because every addition is a
+ * compatibility commitment to documents already stored.
+ */
+
+/** `!embed[<containerId>]` with an optional `{key=value,…}` tail. */
+const EMBED_OPEN = "!embed[";
+const EXCLAMATION = 33;
+
+/**
+ * An embed is at most an opener, a uuid, and a short option list. Bounding the lookahead keeps the
+ * inline parser O(1) per `!` instead of slicing the rest of the paragraph on every exclamation mark.
+ */
+const EMBED_WINDOW = EMBED_OPEN.length + 64 + 2 + 256;
+
+export interface EmbedMatch {
+    /** Offset just past the whole construct, relative to the string that was matched. */
+    to: number;
+    targetFrom: number;
+    targetTo: number;
+    /** Inner span of the option list, excluding the braces. Empty and equal when there is none. */
+    optionsFrom: number;
+    optionsTo: number;
+}
+
+/**
+ * Recognises an embed at `pos`. Shared by the inline parser and by `decodeEmbed`, so a string that
+ * decodes is by construction a string the document parser sees as an embed.
+ *
+ * Anything that is not a well-formed container id is not an embed: `!embed[../etc/passwd]` is
+ * ordinary text, which keeps the syntax from being a way to smuggle arbitrary strings into
+ * `container_reference` server-side.
+ */
+export function matchEmbed(text: string, pos: number): EmbedMatch | null {
+    if (!text.startsWith(EMBED_OPEN, pos)) {
+        return null;
+    }
+    const targetFrom = pos + EMBED_OPEN.length;
+    const targetTo = text.indexOf("]", targetFrom);
+    if (targetTo < 0 || !idSchema.safeParse(text.slice(targetFrom, targetTo)).success) {
+        return null;
+    }
+
+    let to = targetTo + 1;
+    let optionsFrom = to;
+    let optionsTo = to;
+    if (text[to] === "{") {
+        const close = text.indexOf("}", to + 1);
+        // An unterminated brace leaves a bare embed followed by literal text rather than swallowing
+        // the rest of the paragraph — the half-typed state is the common one in a live editor.
+        if (close >= 0 && !text.slice(to + 1, close).includes("\n")) {
+            optionsFrom = to + 1;
+            optionsTo = close;
+            to = close + 1;
+        }
+    }
+    return { to, targetFrom, targetTo, optionsFrom, optionsTo };
+}
+
+/**
+ * Embeds are inline nodes only. Whether one renders as a block is a question about its surroundings
+ * (`isBlockLevelEmbed`), not about its syntax, so there is no second block parser to keep in step.
+ */
+export const Embed: MarkdownConfig = {
+    defineNodes: [{ name: "Embed" }, { name: "EmbedTarget" }, { name: "EmbedOptions" }],
+    parseInline: [
+        {
+            name: "Embed",
+            // Before `Image` so that a future `![…]`-shaped syntax can never claim `!embed[` first.
+            before: "Image",
+            parse(cx, next, pos) {
+                if (next !== EXCLAMATION) {
+                    return -1;
+                }
+                const window = cx.slice(pos, Math.min(cx.end, pos + EMBED_WINDOW));
+                const match = matchEmbed(window, 0);
+                if (!match) {
+                    return -1;
+                }
+                const children = [cx.elt("EmbedTarget", pos + match.targetFrom, pos + match.targetTo)];
+                if (match.optionsTo > match.optionsFrom) {
+                    children.push(cx.elt("EmbedOptions", pos + match.optionsFrom, pos + match.optionsTo));
+                }
+                return cx.addElement(cx.elt("Embed", pos, pos + match.to, children));
+            }
+        }
+    ]
+};
+
+/** GFM minus nothing, plus the embed. Exported so a smaller surface (chat compose) can subset it. */
+export const noteMarkdownExtensions: MarkdownExtension[] = [Table, TaskList, Strikethrough, Autolink, Embed];
+
+export const noteMarkdownParser: MarkdownParser = parser.configure(noteMarkdownExtensions);
+
+export function parseMarkdown(source: string): Tree {
+    return noteMarkdownParser.parse(source);
+}
+
+/**
+ * True when the embed is the only content of its paragraph, which is what makes it render as a block
+ * rather than inline. The rule is positional on purpose: the same syntax node means "a card here" or
+ * "a chip in this sentence" depending only on whether the user gave it a line of its own.
+ */
+export function isBlockLevelEmbed(embed: SyntaxNode, source: string): boolean {
+    const parent = embed.parent;
+    if (!parent || parent.name !== "Paragraph") {
+        return false;
+    }
+    return (
+        source.slice(parent.from, embed.from).trim().length === 0 &&
+        source.slice(embed.to, parent.to).trim().length === 0
+    );
+}

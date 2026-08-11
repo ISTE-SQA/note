@@ -1,0 +1,663 @@
+import type { Block, DocumentAst, Inline, ListItem, TableAlign } from "./ast.js";
+import type { EmbedMode, EmbedRef } from "./embeds.js";
+import { decodeEmbed, encodeEmbed } from "./embeds.js";
+import { decodeEntities, escapeHtmlAttribute, escapeHtmlText } from "./entities.js";
+
+/**
+ * The `text/html` clipboard flavour, and the way back in from a paste that did not come from us.
+ *
+ * Out: an embed becomes `<span data-note-embed>` so that a round-trip through an editor that keeps
+ * unknown attributes (most of them) brings the reference home rather than a dead placeholder.
+ *
+ * In: a hand-written tokeniser, because the package is pure — the server pastes too (mail ingest,
+ * agent output) and there is no DOM there. The bar is "no data loss and never throws", not
+ * correctness against the html spec: unknown elements contribute their text, broken markup is
+ * closed at the end of the document, and nothing here can fail in a way that eats a paste.
+ */
+
+export function astToHtml(ast: DocumentAst): string {
+    return ast.blocks.map(blockToHtml).join("\n");
+}
+
+function embedToHtml(ref: EmbedRef): string {
+    return `<span data-note-embed="${escapeHtmlAttribute(ref.containerId)}" data-note-mode="${ref.mode}"></span>`;
+}
+
+function blockToHtml(block: Block): string {
+    switch (block.kind) {
+        case "paragraph":
+            return `<p>${inlinesToHtml(block.children)}</p>`;
+        case "heading":
+            return `<h${block.level}>${inlinesToHtml(block.children)}</h${block.level}>`;
+        case "blockquote":
+            return `<blockquote>${block.children.map(blockToHtml).join("\n")}</blockquote>`;
+        case "list":
+            return listToHtml(block.ordered, block.start, block.items);
+        case "code": {
+            const language = block.language ? ` class="language-${escapeHtmlAttribute(block.language)}"` : "";
+            return `<pre><code${language}>${escapeHtmlText(block.value)}</code></pre>`;
+        }
+        case "table":
+            return tableToHtml(block.header, block.align, block.rows);
+        case "embed":
+            // Wrapped so that reading it back yields a paragraph containing only the embed, which is
+            // exactly the shape `toAst` calls a block embed.
+            return `<p>${embedToHtml(block.ref)}</p>`;
+        case "thematicBreak":
+            return "<hr>";
+    }
+}
+
+function listToHtml(ordered: boolean, start: number | undefined, items: readonly ListItem[]): string {
+    const tag = ordered ? "ol" : "ul";
+    const startAttr = ordered && start !== undefined && start !== 1 ? ` start="${start}"` : "";
+    const body = items
+        .map((item) => {
+            // GitHub's own checkbox markup, so a task list pasted into or out of a wiki survives.
+            const checkbox =
+                item.checked === undefined ? "" : `<input type="checkbox" disabled${item.checked ? " checked" : ""}> `;
+            return `<li>${checkbox}${itemContentToHtml(item.children)}</li>`;
+        })
+        .join("\n");
+    return `<${tag}${startAttr}>\n${body}\n</${tag}>`;
+}
+
+/** A one-paragraph item stays inline, so a tight list does not come back as a loose one. */
+function itemContentToHtml(blocks: readonly Block[]): string {
+    if (blocks.length === 1 && blocks[0]!.kind === "paragraph") {
+        return inlinesToHtml(blocks[0]!.children);
+    }
+    return blocks.map(blockToHtml).join("\n");
+}
+
+function tableToHtml(header: readonly Inline[][], align: readonly TableAlign[], rows: readonly Inline[][][]): string {
+    const style = (column: number): string => {
+        const alignment = align[column];
+        return alignment ? ` style="text-align:${alignment}"` : "";
+    };
+    const row = (cells: readonly Inline[][], tag: "th" | "td"): string =>
+        `<tr>${cells.map((cell, index) => `<${tag}${style(index)}>${inlinesToHtml(cell)}</${tag}>`).join("")}</tr>`;
+    const head = header.length > 0 ? `<thead>${row(header, "th")}</thead>` : "";
+    const body = rows.length > 0 ? `<tbody>${rows.map((cells) => row(cells, "td")).join("\n")}</tbody>` : "";
+    return `<table>${head}${body}</table>`;
+}
+
+function inlinesToHtml(inlines: readonly Inline[]): string {
+    return inlines.map(inlineToHtml).join("");
+}
+
+function inlineToHtml(inline: Inline): string {
+    switch (inline.kind) {
+        case "text":
+            return escapeHtmlText(inline.value);
+        case "strong":
+            return `<strong>${inlinesToHtml(inline.children)}</strong>`;
+        case "emphasis":
+            return `<em>${inlinesToHtml(inline.children)}</em>`;
+        case "strike":
+            return `<s>${inlinesToHtml(inline.children)}</s>`;
+        case "code":
+            return `<code>${escapeHtmlText(inline.value)}</code>`;
+        case "link": {
+            const title = inline.title === undefined ? "" : ` title="${escapeHtmlAttribute(inline.title)}"`;
+            // `toAst` empties the href of a link whose scheme no renderer may follow. Emitting the
+            // anchor without one keeps the words and the round-trip, and points nowhere.
+            const href = inline.href === "" ? "" : ` href="${escapeHtmlAttribute(inline.href)}"`;
+            return `<a${href}${title}>${inlinesToHtml(inline.children)}</a>`;
+        }
+        case "image": {
+            const title = inline.title === undefined ? "" : ` title="${escapeHtmlAttribute(inline.title)}"`;
+            return `<img src="${escapeHtmlAttribute(inline.src)}" alt="${escapeHtmlAttribute(inline.alt)}"${title}>`;
+        }
+        case "embed":
+            return embedToHtml(inline.ref);
+        case "break":
+            return "<br>";
+    }
+}
+
+/* ------------------------------------------------------------------ html in */
+
+interface HtmlText {
+    type: "text";
+    text: string;
+}
+
+interface HtmlElement {
+    type: "element";
+    tag: string;
+    attrs: Record<string, string>;
+    children: HtmlNode[];
+}
+
+type HtmlNode = HtmlText | HtmlElement;
+
+const VOID_TAGS: ReadonlySet<string> = new Set([
+    "area",
+    "base",
+    "br",
+    "col",
+    "embed",
+    "hr",
+    "img",
+    "input",
+    "link",
+    "meta",
+    "param",
+    "source",
+    "track",
+    "wbr"
+]);
+
+/** Content we drop rather than render: it is markup for machines, not text for the reader. */
+const DROPPED_TAGS: ReadonlySet<string> = new Set(["script", "style", "head", "title", "meta", "link", "noscript"]);
+
+const BLOCK_TAGS: ReadonlySet<string> = new Set([
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "body",
+    "center",
+    "dd",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hr",
+    "html",
+    "li",
+    "main",
+    "nav",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "tr",
+    "ul"
+]);
+
+/** Which open elements a start tag implicitly closes. Absent tags close nothing but an open `p`. */
+const IMPLICIT_CLOSE: Record<string, readonly string[]> = {
+    li: ["li", "p"],
+    tr: ["td", "th", "tr", "p"],
+    td: ["td", "th", "p"],
+    th: ["td", "th", "p"],
+    thead: ["td", "th", "tr", "p"],
+    tbody: ["td", "th", "tr", "thead", "p"],
+    tfoot: ["td", "th", "tr", "tbody", "p"],
+    dd: ["dd", "dt", "p"],
+    dt: ["dd", "dt", "p"]
+};
+
+const ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>`]*))?/g;
+
+function parseAttributes(text: string): Record<string, string> {
+    const attrs: Record<string, string> = {};
+    ATTRIBUTE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = ATTRIBUTE.exec(text)) !== null) {
+        const raw = match[2] ?? "";
+        const value = raw.startsWith('"') || raw.startsWith("'") ? raw.slice(1, -1) : raw;
+        attrs[match[1]!.toLowerCase()] = decodeEntities(value);
+    }
+    return attrs;
+}
+
+/** The `>` that ends a tag, ignoring the ones inside quoted attribute values. */
+function findTagEnd(html: string, from: number): number {
+    let quote = "";
+    for (let index = from; index < html.length; index++) {
+        const char = html[index]!;
+        if (quote) {
+            if (char === quote) {
+                quote = "";
+            }
+        } else if (char === '"' || char === "'") {
+            quote = char;
+        } else if (char === ">") {
+            return index;
+        }
+    }
+    return -1;
+}
+
+function parseHtml(html: string): HtmlNode[] {
+    const root: HtmlElement = { type: "element", tag: "#root", attrs: {}, children: [] };
+    const stack: HtmlElement[] = [root];
+    const top = (): HtmlElement => stack[stack.length - 1]!;
+    const addText = (text: string): void => {
+        if (text.length > 0) {
+            top().children.push({ type: "text", text: decodeEntities(text) });
+        }
+    };
+    const closeWhile = (tags: readonly string[]): void => {
+        while (stack.length > 1 && tags.includes(top().tag)) {
+            stack.pop();
+        }
+    };
+
+    let index = 0;
+    while (index < html.length) {
+        const lt = html.indexOf("<", index);
+        if (lt < 0) {
+            addText(html.slice(index));
+            break;
+        }
+        addText(html.slice(index, lt));
+
+        if (html.startsWith("<!--", lt)) {
+            const end = html.indexOf("-->", lt);
+            index = end < 0 ? html.length : end + 3;
+            continue;
+        }
+        if (html.startsWith("<!", lt) || html.startsWith("<?", lt)) {
+            const end = html.indexOf(">", lt);
+            index = end < 0 ? html.length : end + 1;
+            continue;
+        }
+
+        const name = /^<\/?([a-zA-Z][a-zA-Z0-9:-]*)/.exec(html.slice(lt, lt + 64));
+        const end = name ? findTagEnd(html, lt + 1) : -1;
+        if (!name || end < 0) {
+            // A stray `<` is text. This is the branch that makes malformed input harmless.
+            addText("<");
+            index = lt + 1;
+            continue;
+        }
+
+        const tag = name[1]!.toLowerCase();
+        const closing = html[lt + 1] === "/";
+        index = end + 1;
+
+        if (closing) {
+            const open = stack.findLastIndex((element) => element.tag === tag);
+            if (open > 0) {
+                stack.length = open;
+            }
+            continue;
+        }
+
+        if (DROPPED_TAGS.has(tag)) {
+            const close = html.toLowerCase().indexOf(`</${tag}`, index);
+            if (!VOID_TAGS.has(tag)) {
+                index = close < 0 ? html.length : findTagEnd(html, close) + 1 || html.length;
+            }
+            continue;
+        }
+
+        closeWhile(IMPLICIT_CLOSE[tag] ?? (BLOCK_TAGS.has(tag) ? ["p"] : []));
+
+        const element: HtmlElement = {
+            type: "element",
+            tag,
+            attrs: parseAttributes(html.slice(lt + 1 + tag.length, end)),
+            children: []
+        };
+        top().children.push(element);
+        if (!VOID_TAGS.has(tag) && html[end - 1] !== "/") {
+            stack.push(element);
+        }
+    }
+    return root.children;
+}
+
+/**
+ * Pasted html is indented and wrapped for the benefit of whoever wrote it; in html that whitespace
+ * is one space. `pre` is the exception and is read verbatim.
+ */
+function collapse(text: string): string {
+    return text.replace(/\s+/g, " ");
+}
+
+function rawText(node: HtmlNode): string {
+    if (node.type === "text") {
+        return node.text;
+    }
+    if (node.tag === "br") {
+        return "\n";
+    }
+    return node.children.map(rawText).join("");
+}
+
+const MARKDOWN_SPECIAL = /[\\`*_[\]<~]/g;
+
+function escapeMarkdownText(text: string): string {
+    return text.replace(MARKDOWN_SPECIAL, (char) => `\\${char}`);
+}
+
+/**
+ * A paragraph that starts with `- `, `# `, `> ` or `1. ` would come back as a list, a heading or a
+ * quote. Only the first characters of a block can do that, so only they are escaped.
+ */
+function escapeBlockStart(markdown: string): string {
+    return markdown.replace(/^(\s*)([-+]\s|#{1,6}\s|>|\d{1,9}[.)]\s)/, (_whole, space: string, marker: string) => {
+        const escapeAt = marker.length >= 2 && /\d/.test(marker[0]!) ? marker.length - 2 : 0;
+        return `${space}${marker.slice(0, escapeAt)}\\${marker.slice(escapeAt)}`;
+    });
+}
+
+function attributeOf(node: HtmlElement, name: string): string | undefined {
+    return node.attrs[name];
+}
+
+function embedFromElement(node: HtmlElement): string | null {
+    const containerId = attributeOf(node, "data-note-embed");
+    if (containerId === undefined) {
+        return null;
+    }
+    const mode: EmbedMode = attributeOf(node, "data-note-mode") === "link" ? "link" : "embed";
+    const candidate = encodeEmbed({ containerId, mode });
+    // Attributes from foreign html are untrusted: only a real container id becomes a reference, and
+    // an element that merely claims to be one is treated as the ordinary element it also is.
+    return decodeEmbed(candidate) === null ? null : candidate;
+}
+
+function linkDestination(href: string): string {
+    return /[\s()]/.test(href) ? `<${href}>` : href;
+}
+
+function titleSuffix(title: string | undefined): string {
+    return title === undefined || title === "" ? "" : ` "${title.replace(/"/g, '\\"')}"`;
+}
+
+function renderInline(nodes: readonly HtmlNode[]): string {
+    let markdown = "";
+    for (const node of nodes) {
+        if (node.type === "text") {
+            markdown += escapeMarkdownText(collapse(node.text));
+            continue;
+        }
+        const embed = embedFromElement(node);
+        if (embed !== null) {
+            markdown += embed;
+            continue;
+        }
+        const inner = (): string => renderInline(node.children);
+        switch (node.tag) {
+            case "strong":
+            case "b": {
+                const content = inner().trim();
+                markdown += content === "" ? "" : `**${content}**`;
+                break;
+            }
+            case "em":
+            case "i": {
+                const content = inner().trim();
+                markdown += content === "" ? "" : `*${content}*`;
+                break;
+            }
+            case "s":
+            case "del":
+            case "strike": {
+                const content = inner().trim();
+                markdown += content === "" ? "" : `~~${content}~~`;
+                break;
+            }
+            case "code": {
+                const content = collapse(node.children.map(rawText).join(""));
+                // A span containing a backtick needs a longer fence than the thing it contains.
+                const fence = "`".repeat(longestBacktickRun(content) + 1);
+                const pad = content.startsWith("`") || content.endsWith("`") ? " " : "";
+                markdown += content === "" ? "" : `${fence}${pad}${content}${pad}${fence}`;
+                break;
+            }
+            case "a": {
+                const href = attributeOf(node, "href") ?? "";
+                const content = inner().trim();
+                markdown +=
+                    href === ""
+                        ? content
+                        : `[${content}](${linkDestination(href)}${titleSuffix(attributeOf(node, "title"))})`;
+                break;
+            }
+            case "img": {
+                const src = attributeOf(node, "src") ?? "";
+                const alt = attributeOf(node, "alt") ?? "";
+                markdown +=
+                    src === "" ? alt : `![${alt}](${linkDestination(src)}${titleSuffix(attributeOf(node, "title"))})`;
+                break;
+            }
+            case "br":
+                markdown += "\\\n";
+                break;
+            case "input":
+                break;
+            default:
+                markdown += inner();
+        }
+    }
+    return markdown;
+}
+
+function longestBacktickRun(text: string): number {
+    let longest = 0;
+    for (const run of text.match(/`+/g) ?? []) {
+        longest = Math.max(longest, run.length);
+    }
+    return longest;
+}
+
+function indent(markdown: string, prefix: string, firstPrefix = prefix): string {
+    return markdown
+        .split("\n")
+        .map((line, index) => {
+            const linePrefix = index === 0 ? firstPrefix : prefix;
+            return line === "" ? linePrefix.trimEnd() : linePrefix + line;
+        })
+        .join("\n");
+}
+
+function isCheckbox(node: HtmlNode): node is HtmlElement {
+    return node.type === "element" && node.tag === "input" && (node.attrs["type"] ?? "") === "checkbox";
+}
+
+function renderListItem(item: HtmlElement, marker: string): string {
+    let children = item.children;
+    const checkbox = children.find((child) => child.type !== "text" || child.text.trim() !== "");
+    let task = "";
+    if (checkbox && isCheckbox(checkbox)) {
+        task = "checked" in checkbox.attrs ? "[x] " : "[ ] ";
+        children = children.filter((child) => child !== checkbox);
+    }
+    const content = renderBlocks(children).join("\n\n");
+    return indent(task + content, " ".repeat(marker.length), marker);
+}
+
+function renderList(node: HtmlElement, ordered: boolean): string {
+    const start = Number.parseInt(attributeOf(node, "start") ?? "1", 10);
+    const first = Number.isNaN(start) ? 1 : start;
+    const items: string[] = [];
+    for (const child of node.children) {
+        if (child.type !== "element") {
+            continue;
+        }
+        if (child.tag === "li") {
+            items.push(renderListItem(child, ordered ? `${first + items.length}. ` : "- "));
+        } else if (child.tag === "ul" || child.tag === "ol") {
+            // A list nested directly in a list, without an `li`: indent it under the previous item.
+            items.push(indent(renderList(child, child.tag === "ol"), "  "));
+        }
+    }
+    return items.join("\n");
+}
+
+function tableRows(node: HtmlElement): HtmlElement[] {
+    const rows: HtmlElement[] = [];
+    const visit = (element: HtmlElement): void => {
+        for (const child of element.children) {
+            if (child.type !== "element") {
+                continue;
+            }
+            if (child.tag === "tr") {
+                rows.push(child);
+            } else if (child.tag === "thead" || child.tag === "tbody" || child.tag === "tfoot") {
+                visit(child);
+            }
+        }
+    };
+    visit(node);
+    return rows;
+}
+
+function cellAlignment(cell: HtmlElement): TableAlign {
+    const style = (attributeOf(cell, "style") ?? "").toLowerCase();
+    const attribute = (attributeOf(cell, "align") ?? "").toLowerCase();
+    const value = /text-align\s*:\s*(left|center|right)/.exec(style)?.[1] ?? attribute;
+    return value === "left" || value === "center" || value === "right" ? value : null;
+}
+
+function renderTable(node: HtmlElement): string {
+    const rows = tableRows(node);
+    if (rows.length === 0) {
+        return "";
+    }
+    const cellsOf = (row: HtmlElement): HtmlElement[] =>
+        row.children.filter(
+            (child): child is HtmlElement => child.type === "element" && (child.tag === "td" || child.tag === "th")
+        );
+    const text = (cell: HtmlElement): string => renderInline(cell.children).trim().replace(/\|/g, "\\|") || " ";
+
+    const headerCells = cellsOf(rows[0]!);
+    const width = Math.max(...rows.map((row) => cellsOf(row).length));
+    const pad = (cells: string[]): string[] => {
+        while (cells.length < width) {
+            cells.push(" ");
+        }
+        return cells;
+    };
+    const delimiter = pad(
+        headerCells.map((cell) => {
+            const alignment = cellAlignment(cell);
+            return alignment === "center"
+                ? ":---:"
+                : alignment === "left"
+                  ? ":---"
+                  : alignment === "right"
+                    ? "---:"
+                    : "---";
+        })
+    ).map((spec) => (spec === " " ? "---" : spec));
+
+    const lines = [`| ${pad(headerCells.map(text)).join(" | ")} |`, `| ${delimiter.join(" | ")} |`];
+    for (const row of rows.slice(1)) {
+        lines.push(`| ${pad(cellsOf(row).map(text)).join(" | ")} |`);
+    }
+    return lines.join("\n");
+}
+
+function renderPre(node: HtmlElement): string {
+    const code = findDescendant(node, "code");
+    const classes = code ? (attributeOf(code, "class") ?? "") : "";
+    const language = /(?:^|\s)(?:language|lang)-([^\s]+)/.exec(classes)?.[1] ?? "";
+    const value = rawText(code ?? node).replace(/\n$/, "");
+    const fence = "`".repeat(Math.max(3, longestBacktickRun(value) + 1));
+    return `${fence}${language}\n${value}\n${fence}`;
+}
+
+function findDescendant(node: HtmlElement, tag: string): HtmlElement | null {
+    for (const child of node.children) {
+        if (child.type !== "element") {
+            continue;
+        }
+        if (child.tag === tag) {
+            return child;
+        }
+        const found = findDescendant(child, tag);
+        if (found) {
+            return found;
+        }
+    }
+    return null;
+}
+
+function renderBlockElement(node: HtmlElement): string[] {
+    switch (node.tag) {
+        case "p":
+        case "dt":
+        case "dd":
+        case "figcaption":
+        case "td":
+        case "th":
+        case "li": {
+            const markdown = escapeBlockStart(renderInline(node.children).trim());
+            return markdown === "" ? [] : [markdown];
+        }
+        case "h1":
+        case "h2":
+        case "h3":
+        case "h4":
+        case "h5":
+        case "h6": {
+            const markdown = renderInline(node.children).trim();
+            return markdown === "" ? [] : [`${"#".repeat(Number(node.tag[1]))} ${markdown}`];
+        }
+        case "blockquote": {
+            const inner = renderBlocks(node.children).join("\n\n");
+            return inner === "" ? [] : [indent(inner, "> ")];
+        }
+        case "ul":
+        case "ol": {
+            const list = renderList(node, node.tag === "ol");
+            return list === "" ? [] : [list];
+        }
+        case "pre":
+            return [renderPre(node)];
+        case "hr":
+            return ["---"];
+        case "table": {
+            const table = renderTable(node);
+            return table === "" ? [] : [table];
+        }
+        default:
+            // div, section, article, and anything unknown: transparent, keep the content.
+            return renderBlocks(node.children);
+    }
+}
+
+function renderBlocks(nodes: readonly HtmlNode[]): string[] {
+    const blocks: string[] = [];
+    let run: HtmlNode[] = [];
+    const flush = (): void => {
+        if (run.length === 0) {
+            return;
+        }
+        const markdown = escapeBlockStart(renderInline(run).trim());
+        run = [];
+        if (markdown !== "") {
+            blocks.push(markdown);
+        }
+    };
+    for (const node of nodes) {
+        if (node.type === "element" && BLOCK_TAGS.has(node.tag)) {
+            flush();
+            blocks.push(...renderBlockElement(node));
+        } else {
+            run.push(node);
+        }
+    }
+    flush();
+    return blocks;
+}
+
+/** Turns pasted html into our markdown source. Never throws; unrecognised markup keeps its text. */
+export function htmlToMarkdown(html: string): string {
+    return renderBlocks(parseHtml(html)).join("\n\n");
+}

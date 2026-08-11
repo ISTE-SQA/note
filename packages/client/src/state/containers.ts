@@ -1,0 +1,397 @@
+import { api } from "@/state/auth";
+import { ApiRequestError } from "@/lib/api";
+import { connection } from "@/lib/connection";
+import { logger } from "@/lib/logger";
+import { compareSiblings, wouldCreateCycle } from "@note/container-model";
+import type { Container, ContainerChanged } from "@note/protocol";
+import { computed, reactive, ref, watch, type ComputedRef } from "vue";
+import { toast } from "vue-sonner";
+
+/**
+ * The container tree, as a module-scope singleton in the same style as `state/auth.ts`: plain refs,
+ * no store framework. There is exactly one tree per tab and every consumer — sidebar, breadcrumbs,
+ * later the pane layout — wants the same cache, so instances would only add ceremony.
+ *
+ * The cache is flat (`containersById` plus a parent → ordered ids index) rather than a nested tree,
+ * because the sidebar loads levels lazily (Note.md §6.2) and a nested structure would make "patch the
+ * container the server just told me changed" a search instead of a lookup.
+ */
+
+/** Every container we have seen, whether or not it is currently visible. */
+export const containersById = reactive(new Map<string, Container>());
+
+/** parentId → child ids in tree order. Only present for parents whose children were fetched. */
+const childIds = reactive(new Map<string, string[]>());
+
+const rootIds = ref<string[]>([]);
+
+/** Ids the user has opened in the sidebar. */
+export const expanded = reactive(new Set<string>());
+
+/** Parents with a children request in flight — the row shows a skeleton while it is here. */
+export const loadingChildren = reactive(new Set<string>());
+
+/** Parents whose children have been fetched at least once; the guard that keeps loading lazy. */
+const loadedChildren = reactive(new Set<string>());
+
+const selectedId = ref<string | undefined>(undefined);
+const rootsLoading = ref(false);
+const rootsLoaded = ref(false);
+
+export const selectedContainerId = computed(() => selectedId.value);
+export const selectedContainer = computed(() => (selectedId.value ? containersById.get(selectedId.value) : undefined));
+export const rootsPending = computed(() => rootsLoading.value && !rootsLoaded.value);
+
+export const roots: ComputedRef<Container[]> = computed(() => resolve(rootIds.value));
+
+/** The loaded children of a container, in tree order. Empty until it has been expanded once. */
+export function childrenOf(id: string): Container[] {
+    return resolve(childIds.get(id) ?? []);
+}
+
+export function hasLoadedChildren(id: string): boolean {
+    return loadedChildren.has(id);
+}
+
+/**
+ * Whether to offer an expander. Once children have been loaded the cache knows the truth; before
+ * that the server's `hasChildren` is trusted. Roots are always expandable, so that the tree is never
+ * a dead end on first paint.
+ */
+export function isExpandable(container: Container): boolean {
+    if (container.parentId === null || expanded.has(container.id)) {
+        // An open row keeps its chevron even once it turns out to be empty, otherwise the only way to
+        // close it again would be to reload.
+        return true;
+    }
+    if (loadedChildren.has(container.id)) {
+        return (childIds.get(container.id)?.length ?? 0) > 0;
+    }
+    return container.hasChildren;
+}
+
+// --- loading ----------------------------------------------------------------------------------------
+
+export async function loadRoots(): Promise<void> {
+    if (rootsLoading.value) {
+        return;
+    }
+    rootsLoading.value = true;
+    try {
+        const items = await api.listRoots();
+        for (const item of items) {
+            cache(item);
+        }
+        rootIds.value = items.map((item) => item.id);
+        rootsLoaded.value = true;
+    } catch (error) {
+        report("Could not load the container tree", error);
+    } finally {
+        rootsLoading.value = false;
+    }
+}
+
+/** Fetches exactly one level. Grandchildren wait until their own parent is expanded (§6.2). */
+async function loadChildren(parentId: string, force = false): Promise<void> {
+    if (loadingChildren.has(parentId) || (!force && loadedChildren.has(parentId))) {
+        return;
+    }
+    loadingChildren.add(parentId);
+    try {
+        const items: Container[] = [];
+        let after: string | undefined;
+        // Bounded so a server that never stops handing out cursors cannot spin the tab.
+        for (let page = 0; page < 50; page += 1) {
+            const result = await api.listChildren(parentId, after ? { after } : {});
+            items.push(...result.items);
+            after = result.nextCursor ?? undefined;
+            if (!after) {
+                break;
+            }
+        }
+        adoptChildren(parentId, items);
+    } catch (error) {
+        report("Could not load the contents of that container", error);
+    } finally {
+        loadingChildren.delete(parentId);
+    }
+}
+
+function adoptChildren(parentId: string, items: Container[]): void {
+    const previous = childIds.get(parentId) ?? [];
+    const kept = new Set(items.map((item) => item.id));
+    for (const id of previous) {
+        if (kept.has(id)) {
+            continue;
+        }
+        const stale = containersById.get(id);
+        if (stale && stale.parentId !== parentId) {
+            // It moved to a parent we already know about; unlinking it here is enough, and dropping
+            // it would throw away a subtree — and the selection — that is still perfectly valid.
+            continue;
+        }
+        // Really gone from this listing: deleted, or no longer readable.
+        forget(id);
+    }
+    for (const item of items) {
+        cache(item);
+    }
+    childIds.set(
+        parentId,
+        [...items].sort(compareSiblings).map((item) => item.id)
+    );
+    loadedChildren.add(parentId);
+
+    // Having listed them, we know the truth about the expander, whatever the parent's DTO claimed.
+    const parent = containersById.get(parentId);
+    if (parent && parent.hasChildren !== items.length > 0) {
+        containersById.set(parentId, { ...parent, hasChildren: items.length > 0 });
+    }
+}
+
+// --- interaction ------------------------------------------------------------------------------------
+
+export function toggleExpanded(id: string): void {
+    if (expanded.has(id)) {
+        expanded.delete(id);
+        return;
+    }
+    expanded.add(id);
+    if (!loadedChildren.has(id)) {
+        void loadChildren(id);
+    }
+}
+
+export function select(id: string): void {
+    selectedId.value = id;
+}
+
+/**
+ * Creation is server-confirmed rather than optimistic: the id, the sort key and the resolved icon all
+ * come from the server, and a fake row that later jumps to a different position is worse than a short
+ * wait. Returns the new container so the caller can start an inline rename on it.
+ */
+export async function create(parentId: string, type: string, title: string): Promise<Container | undefined> {
+    try {
+        const created = await api.createContainer({ parentId, type, title });
+        cache(created);
+        expanded.add(parentId);
+        await loadChildren(parentId, true);
+        return created;
+    } catch (error) {
+        report("Could not create that container", error);
+        return undefined;
+    }
+}
+
+/** Renaming is optimistic: it cannot fail structurally, and the row must not lag the keystroke. */
+export async function rename(id: string, title: string): Promise<void> {
+    const existing = containersById.get(id);
+    if (!existing || existing.title === title) {
+        return;
+    }
+    containersById.set(id, { ...existing, title });
+    try {
+        cache(await api.updateContainer(id, { title }));
+    } catch (error) {
+        containersById.set(id, existing);
+        report("Could not rename that container", error);
+    }
+}
+
+/**
+ * Moving is server-confirmed: the sort key is computed there, and the cycle check is authoritative
+ * there. The local {@link wouldCreateCycle} check only exists so an impossible drop is never offered.
+ */
+export async function move(id: string, parentId: string, index?: number): Promise<void> {
+    const container = containersById.get(id);
+    if (!container) {
+        return;
+    }
+    if (wouldCreateCycle(id, parentId, containersById)) {
+        toast.error("A container cannot be moved into itself");
+        return;
+    }
+    const previousParentId = container.parentId;
+    try {
+        const moved = await api.moveContainer(id, index === undefined ? { parentId } : { parentId, index });
+        cache(moved);
+        if (previousParentId && previousParentId !== parentId && loadedChildren.has(previousParentId)) {
+            await loadChildren(previousParentId, true);
+        }
+        expanded.add(parentId);
+        await loadChildren(parentId, true);
+    } catch (error) {
+        report("Could not move that container", error);
+    }
+}
+
+export async function remove(id: string): Promise<void> {
+    try {
+        await api.deleteContainer(id);
+        forget(id);
+    } catch (error) {
+        report("Could not delete that container", error);
+    }
+}
+
+export async function restore(id: string): Promise<void> {
+    try {
+        const restored = await api.restoreContainer(id);
+        cache(restored);
+        if (restored.parentId && loadedChildren.has(restored.parentId)) {
+            await loadChildren(restored.parentId, true);
+        }
+    } catch (error) {
+        report("Could not restore that container", error);
+    }
+}
+
+// --- reconciliation ---------------------------------------------------------------------------------
+
+/**
+ * `containerChanged` is broadcast to every connected client — the server cannot cheaply know who can
+ * see what — so anything about a container we have not loaded is simply dropped here.
+ */
+function reconcile(event: ContainerChanged): void {
+    switch (event.change) {
+        case "created":
+        case "restored":
+            if (event.parentId && loadedChildren.has(event.parentId)) {
+                void loadChildren(event.parentId, true);
+            }
+            break;
+        case "moved": {
+            const known = containersById.get(event.containerId);
+            const previousParentId = known?.parentId ?? null;
+            if (known && known.parentId !== event.parentId) {
+                // Re-parent the cached copy before refetching, so that refreshing the old parent
+                // recognises this as a departure rather than a disappearance.
+                containersById.set(event.containerId, { ...known, parentId: event.parentId });
+            }
+            if (previousParentId && previousParentId !== event.parentId && loadedChildren.has(previousParentId)) {
+                void loadChildren(previousParentId, true);
+            }
+            if (event.parentId && loadedChildren.has(event.parentId)) {
+                void loadChildren(event.parentId, true);
+            }
+            break;
+        }
+        case "updated":
+        case "aclChanged":
+            if (containersById.has(event.containerId)) {
+                void refresh(event.containerId);
+            } else if (event.parentId && loadedChildren.has(event.parentId)) {
+                // We have the level open but not this container — either a creation whose listing is
+                // still in flight, or something that just became visible to us. Refetch the level
+                // rather than drop the change, or the row keeps whatever title it was created with.
+                void loadChildren(event.parentId, true);
+            }
+            break;
+        case "deleted":
+            if (containersById.has(event.containerId)) {
+                forget(event.containerId);
+            }
+            break;
+    }
+}
+
+async function refresh(id: string): Promise<void> {
+    try {
+        cache(await api.getContainer(id));
+    } catch (error) {
+        if (error instanceof ApiRequestError && (error.status === 403 || error.status === 404)) {
+            // Access revoked or hard-deleted: it is no longer part of this user's tree.
+            forget(id);
+            return;
+        }
+        logger.warn("could not refresh container", id, error);
+    }
+}
+
+connection.on((message) => {
+    if (message.channel === "system" && message.type === "containerChanged") {
+        reconcile(message);
+    }
+});
+
+/**
+ * A reconnect means we missed every change frame in between, so the visible part of the tree is
+ * refetched. Only what is actually open is reloaded — lazy loading is not undone by a reconnect.
+ */
+watch(connection.state, (state, previous) => {
+    if (state !== "open" || previous === "open" || !rootsLoaded.value) {
+        return;
+    }
+    void (async () => {
+        await loadRoots();
+        for (const id of [...expanded]) {
+            if (containersById.has(id)) {
+                await loadChildren(id, true);
+            }
+        }
+    })();
+});
+
+// --- internals --------------------------------------------------------------------------------------
+
+function resolve(ids: readonly string[]): Container[] {
+    const items: Container[] = [];
+    for (const id of ids) {
+        const container = containersById.get(id);
+        if (container) {
+            items.push(container);
+        }
+    }
+    return items.sort(compareSiblings);
+}
+
+/**
+ * Writes a container into the cache. `hasChildren` is only ever populated by the children listing, so
+ * a fetch that does not know about it must not clear what we already learned.
+ */
+function cache(container: Container): void {
+    const existing = containersById.get(container.id);
+    if (existing?.hasChildren && !container.hasChildren && !loadedChildren.has(container.id)) {
+        containersById.set(container.id, { ...container, hasChildren: true });
+        return;
+    }
+    containersById.set(container.id, container);
+}
+
+/** Drops a container and everything beneath it, and unlinks it from its parent. */
+function forget(id: string): void {
+    const container = containersById.get(id);
+    const parentId = container?.parentId ?? null;
+    if (parentId) {
+        const siblings = childIds.get(parentId);
+        if (siblings) {
+            childIds.set(
+                parentId,
+                siblings.filter((siblingId) => siblingId !== id)
+            );
+        }
+    } else {
+        rootIds.value = rootIds.value.filter((rootId) => rootId !== id);
+    }
+
+    const stack = [id];
+    while (stack.length > 0) {
+        const current = stack.pop()!;
+        stack.push(...(childIds.get(current) ?? []));
+        childIds.delete(current);
+        expanded.delete(current);
+        loadedChildren.delete(current);
+        loadingChildren.delete(current);
+        containersById.delete(current);
+        if (selectedId.value === current) {
+            selectedId.value = undefined;
+        }
+    }
+}
+
+function report(message: string, error: unknown): void {
+    logger.warn(message, error);
+    const detail = error instanceof ApiRequestError ? error.message : undefined;
+    toast.error(message, detail ? { description: detail } : undefined);
+}

@@ -34,7 +34,20 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     routes.post(
         "/api/auth/login",
         {
-            config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+            config: {
+                rateLimit: {
+                    // Keyed by address *and* account: credential stuffing targets one account from
+                    // many addresses, and a shared office address must not lock everyone out because
+                    // one person is mistyping their password. Thirty a minute stops stuffing (which
+                    // needs thousands) without getting in the way of anything a human does.
+                    max: 30,
+                    timeWindow: "1 minute",
+                    keyGenerator: (request: { ip: string; body?: unknown }) => {
+                        const email = (request.body as { email?: string } | undefined)?.email ?? "";
+                        return `${request.ip}:${email.toLowerCase()}`;
+                    }
+                }
+            },
             schema: {
                 tags: ["auth"],
                 body: loginRequestSchema,

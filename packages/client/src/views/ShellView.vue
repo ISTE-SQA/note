@@ -1,18 +1,20 @@
 <script setup lang="ts">
 import ConnectionBadge from "@/components/ConnectionBadge.vue";
+import ContainerTree from "@/components/sidebar/ContainerTree.vue";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { connection } from "@/lib/connection";
 import { currentUser, logout } from "@/state/auth";
+import { selectedContainer } from "@/state/containers";
 import { Moon, Sun } from "@lucide/vue";
 import { useColorMode } from "@vueuse/core";
 import { onBeforeUnmount, onMounted } from "vue";
 import { useRouter } from "vue-router";
 
 /**
- * The empty shell. Milestone 1 fills the sidebar with the container tree and Milestone 5 replaces the
- * placeholder body with the side rail and the pane layout engine; the frame and the socket lifecycle
- * are what exist today.
+ * The shell. Milestone 1 fills the sidebar with the container tree; Milestone 5 replaces the
+ * placeholder body with the side rail and the pane layout engine, at which point opening a container
+ * means opening a tab rather than naming it in the middle of the screen.
  */
 const router = useRouter();
 const mode = useColorMode({ storageKey: "note.theme" });
@@ -62,15 +64,19 @@ function toggleTheme(): void {
                 >
                     Containers
                 </div>
-                <ScrollArea class="min-h-0 flex-1">
-                    <p class="px-3 py-2 text-sm text-muted-foreground">The container tree arrives in Milestone 1.</p>
-                </ScrollArea>
+                <ContainerTree />
             </aside>
 
             <ScrollArea class="min-h-0 flex-1">
                 <div class="flex h-full items-center justify-center p-10">
-                    <p class="max-w-prose text-center text-sm text-muted-foreground">
-                        Signed in. Nothing to show yet — containers, sync and the plugin system are the next milestones.
+                    <p v-if="selectedContainer" class="max-w-prose text-center text-sm text-muted-foreground">
+                        <span class="block text-base font-medium text-foreground">{{ selectedContainer.title }}</span>
+                        {{ selectedContainer.type }} · the view for this container type arrives with its plugin in
+                        Milestone 2.
+                    </p>
+                    <p v-else class="max-w-prose text-center text-sm text-muted-foreground">
+                        Signed in. Pick a container in the sidebar — the editors themselves arrive with the plugin
+                        system.
                     </p>
                 </div>
             </ScrollArea>

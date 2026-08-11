@@ -193,7 +193,7 @@ describe("CRDT persistence", () => {
 
 describe("live synchronisation", () => {
     /** Opens a socket, completes the handshake, and resolves once `welcome` has arrived. */
-    async function connect(): Promise<{
+    async function connect(token: string = user.token): Promise<{
         socket: WebSocket;
         frames: unknown[];
         binary: Uint8Array[];
@@ -215,7 +215,7 @@ describe("live synchronisation", () => {
                     JSON.stringify({
                         channel: "system",
                         type: "hello",
-                        accessToken: user.token,
+                        accessToken: token,
                         clientId: `test-${Math.random().toString(36).slice(2, 10)}`
                     })
                 );
@@ -339,6 +339,53 @@ describe("live synchronisation", () => {
             expect(error.code).toBe("rejected");
         } finally {
             client.close();
+        }
+    });
+
+    it("does not announce a container change to someone who cannot see it", async () => {
+        const outsiderId = uuidv7();
+        const outsiderEmail = `${prefix}-outsider@example.test`;
+        await db.insert(users).values({
+            id: outsiderId,
+            email: outsiderEmail,
+            displayName: "Outsider",
+            role: "member",
+            passwordHash: await hashPassword(password)
+        });
+        await db.insert(identities).values({
+            id: uuidv7(),
+            userId: outsiderId,
+            provider: "local",
+            subject: outsiderId
+        });
+        const outsiderLogin = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/login",
+            payload: { email: outsiderEmail, password }
+        });
+        const outsider = await connect(outsiderLogin.json().accessToken as string);
+        const insider = await connect();
+
+        try {
+            // The owner creates something in their own tree. The outsider has no grant anywhere near
+            // it, so the id must not reach their socket at all.
+            // The app's own service instance, because that is the one wired to the socket gateway.
+            const created = await app.server.containerService.create(user.id, {
+                type: "directory",
+                parentId: rootId,
+                title: "Private",
+                icon: null,
+                config: null
+            });
+
+            await insider.waitFor(
+                (frame) => frame.type === "containerChanged" && frame.containerId === created.id,
+                "the owner's own change frame"
+            );
+            expect(outsider.frames.filter((frame) => frame.type === "containerChanged")).toHaveLength(0);
+        } finally {
+            outsider.close();
+            insider.close();
         }
     });
 

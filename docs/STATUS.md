@@ -2,7 +2,7 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**Current milestone:** M0 complete. M1 backend complete; the sidebar is the remaining piece.
+**Current milestone:** M0 and M1 complete. M2 (the plugin system) not started.
 
 ## Done
 
@@ -49,8 +49,16 @@ What actually exists, as opposed to what is planned. Update this at the end of e
   subscriptions of whoever just lost access.
 - 23 more tests, including CRDT convergence under reordered updates and live sync over a real socket.
 
-**Not yet done in M1:** the sidebar tree in the client, drag-and-drop moves, the sharing dialog, and
-the tree CRDT document (see the deviation below).
+- Client: a flat container store (`containersById` + a parent → ordered-ids index) that reconciles
+  `containerChanged` frames and re-syncs the open part of the tree on reconnect; the sidebar tree with
+  lazy expansion, chevron-expands / row-opens, context menu driven by `creatableIn`, inline rename,
+  and drag-and-drop moves gated by the shared `wouldCreateCycle` check.
+- 3 more end-to-end tests: expansion really is lazy, create/rename/delete through the context menu,
+  and a change made in one browser appearing live in another.
+
+**Not yet done in M1:** the sharing dialog (the ACL API exists and is tested, the UI does not), the
+`presence` channel has no consumer yet since nothing renders cursors, and the tree CRDT document (see
+the deviation below).
 
 ## Deviations from the spec
 

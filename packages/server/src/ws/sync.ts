@@ -64,7 +64,13 @@ export class SyncHub {
                     return;
                 }
                 case topics.container: {
-                    this.relayJson(containerId, message.header, undefined);
+                    // Arrived from another instance; re-run the same visibility filter locally.
+                    const header = message.header;
+                    const parentId = header.parentId;
+                    void this.sendToPermitted(
+                        header.change === "created" && typeof parentId === "string" ? parentId : containerId,
+                        header
+                    );
                     return;
                 }
                 default:
@@ -240,15 +246,39 @@ export class SyncHub {
             change: event.change
         };
 
-        // Everyone who can see the parent needs to know a child appeared; the cheapest correct
-        // approximation is to tell every connected user and let the client ignore what it cannot see.
-        for (const connection of this.registry.all()) {
-            connection.send(frame);
-        }
+        // Only tell users who can actually see it. Broadcasting to everyone and letting clients
+        // ignore what they do not recognise would be cheaper, but it hands out the ids of containers
+        // the recipient has no access to — a small disclosure, and an avoidable one.
+        //
+        // For a creation the subject is the parent: the child is what the recipient is being told
+        // about, and its permission is inherited from there anyway.
+        await this.sendToPermitted(
+            event.change === "created" ? (event.parentId ?? event.containerId) : event.containerId,
+            frame
+        );
         this.bus.publish(topics.container, frame);
 
         if (event.change === "aclChanged" || event.change === "deleted") {
             await this.revalidate(event.containerId, event.change === "deleted" ? "deleted" : "forbidden");
+        }
+    }
+
+    /**
+     * Sends a frame to every connection whose user can read `containerId`. One ACL resolution per
+     * distinct user, not per socket, because a person with four tabs open should cost one walk.
+     */
+    private async sendToPermitted(containerId: string, frame: unknown): Promise<void> {
+        const byUser = new Map<string, boolean>();
+        for (const connection of this.registry.all()) {
+            const userId = connection.principal.userId;
+            let visible = byUser.get(userId);
+            if (visible === undefined) {
+                visible = Boolean(await this.acl.resolve(userId, containerId));
+                byUser.set(userId, visible);
+            }
+            if (visible) {
+                connection.sendRaw(frame);
+            }
         }
     }
 

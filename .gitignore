@@ -1,0 +1,13 @@
+node_modules
+packages/**/dist
+packages/**/lib
+packages/**/*.tsbuildinfo
+packages/client/dist
+.env
+.env.local
+*.log
+.vite
+coverage
+test-results
+playwright-report
+.volumes

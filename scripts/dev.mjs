@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+/**
+ * Runs the whole development stack in one terminal: the TypeScript project-reference build in watch
+ * mode (so `@note/protocol` is always compiled before the server and client pick it up), the Fastify
+ * server, and Vite.
+ *
+ * Output is prefixed per process rather than interleaved anonymously, because the first question when
+ * something breaks is always "which of the three said that".
+ */
+const root = fileURLToPath(new URL("..", import.meta.url));
+
+const processes = [
+    { name: "tsc", color: "[35m", command: "npm", args: ["run", "watch"] },
+    { name: "server", color: "[36m", command: "npm", args: ["run", "dev:server"] },
+    { name: "client", color: "[32m", command: "npm", args: ["run", "dev:client"] }
+];
+
+const reset = "[0m";
+const children = [];
+let shuttingDown = false;
+
+function prefix(name, color, chunk) {
+    const text = chunk.toString();
+    for (const line of text.split("\n")) {
+        if (line.trim().length > 0) {
+            process.stdout.write(`${color}[${name}]${reset} ${line}\n`);
+        }
+    }
+}
+
+for (const { name, color, command, args } of processes) {
+    const child = spawn(command, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"], shell: false });
+    child.stdout.on("data", (chunk) => prefix(name, color, chunk));
+    child.stderr.on("data", (chunk) => prefix(name, color, chunk));
+    child.on("exit", (code) => {
+        if (!shuttingDown) {
+            // One process dying leaves a half-broken stack that looks like a code bug. Take the
+            // whole thing down instead, loudly.
+            process.stdout.write(`${color}[${name}]${reset} exited with code ${code}; stopping everything\n`);
+            shutdown(code ?? 1);
+        }
+    });
+    children.push(child);
+}
+
+function shutdown(code) {
+    if (shuttingDown) {
+        return;
+    }
+    shuttingDown = true;
+    for (const child of children) {
+        child.kill("SIGTERM");
+    }
+    setTimeout(() => process.exit(code), 500).unref();
+}
+
+process.on("SIGINT", () => shutdown(0));
+process.on("SIGTERM", () => shutdown(0));

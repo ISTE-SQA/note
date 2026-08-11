@@ -1,0 +1,49 @@
+# Note
+
+A multi-user, plugin-based, container-centric productivity platform. Documents, mail, chat, diagrams,
+files, wiki pages and calendars are all _containers_: nestable, embeddable, collaboratively edited
+through CRDTs, and readable by a built-in AI agent.
+
+- **Specification:** [`../Note.md`](../Note.md)
+- **Build order:** [`../PLAN.md`](../PLAN.md)
+- **Working agreement for agents:** [`CLAUDE.md`](CLAUDE.md)
+- **Current state:** [`docs/STATUS.md`](docs/STATUS.md)
+
+## Getting started
+
+```sh
+cp .env.example .env
+docker compose -f infra/docker-compose.yaml up -d   # postgres, redis, rustfs
+npm install
+npm run build            # builds the shared packages the server and client import
+npm run db:migrate
+SEED_ADMIN_PASSWORD=change-me-locally npm run seed:admin
+npm run dev              # tsc --watch + Fastify on :8080 + Vite on :4242
+```
+
+Then open <http://localhost:4242> and sign in as `admin@note.local`.
+
+There is no public signup: further accounts are created by an administrator issuing an invitation,
+which is redeemed at `/invite/<token>`.
+
+## Layout
+
+| Path                | What it is                                                               |
+| ------------------- | ------------------------------------------------------------------------ |
+| `packages/protocol` | Wire types shared by the server and the client (REST DTOs, WS envelopes) |
+| `packages/server`   | Fastify API, Postgres via Drizzle, the WebSocket gateway                 |
+| `packages/client`   | The Vue 3 shell                                                          |
+| `infra/`            | Development compose stack, Dockerfiles, OpenTofu                         |
+| `docs/adr/`         | Architecture decision records                                            |
+
+## Commands
+
+| Command               | Effect                                               |
+| --------------------- | ---------------------------------------------------- |
+| `npm run dev`         | Whole stack, one terminal                            |
+| `npm run build`       | `tsc -b` across packages, then the client            |
+| `npm run typecheck`   | Types only, including `.vue` files                   |
+| `npm run lint`        | ESLint with `--fix`                                  |
+| `npm test`            | Vitest (needs Postgres up for the integration suite) |
+| `npm run db:generate` | Generate a migration from the Drizzle schema         |
+| `npm run db:migrate`  | Apply pending migrations                             |

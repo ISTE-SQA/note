@@ -1,0 +1,84 @@
+import eslint from "@eslint/js";
+import { defineConfig } from "eslint/config";
+import prettier from "eslint-plugin-prettier";
+import prettierRecommended from "eslint-plugin-prettier/recommended";
+import vue from "eslint-plugin-vue";
+import globals from "globals";
+import tseslint from "typescript-eslint";
+import vueParser from "vue-eslint-parser";
+
+/**
+ * Ordering matters here: `prettierRecommended` must come LAST, because it pulls in
+ * `eslint-config-prettier`, which switches off every stylistic rule the other configs enable. Put it
+ * earlier and eslint-plugin-vue's `html-indent` / `max-attributes-per-line` fight prettier, and
+ * `--fix` mangles templates.
+ */
+export default defineConfig(
+    {
+        ignores: [
+            "packages/*/dist/",
+            "packages/plugins/*/dist/",
+            "packages/client/dist/",
+            "packages/client/src/components/ui/",
+            "packages/server/drizzle/",
+            "node_modules/"
+        ]
+    },
+    eslint.configs.recommended,
+    ...tseslint.configs.recommended,
+    ...vue.configs["flat/recommended"],
+    {
+        files: ["**/*.vue"],
+        languageOptions: {
+            parser: vueParser,
+            globals: globals.browser,
+            parserOptions: {
+                parser: tseslint.parser,
+                extraFileExtensions: [".vue"]
+            }
+        },
+        rules: {
+            // Single-word component names are fine; the shell uses them heavily.
+            "vue/multi-word-component-names": "off"
+        }
+    },
+    {
+        files: ["packages/client/**/*.ts", "packages/client/**/*.vue"],
+        languageOptions: { globals: globals.browser }
+    },
+    {
+        files: ["packages/server/**/*.ts", "packages/protocol/**/*.ts", "scripts/**/*.mjs", "**/*.config.ts"],
+        languageOptions: { globals: globals.node }
+    },
+    {
+        plugins: {
+            prettier
+        },
+        rules: {
+            "prettier/prettier": "error",
+            "no-console": "error",
+            "@typescript-eslint/no-explicit-any": "off",
+            "@typescript-eslint/no-non-null-assertion": "off",
+            "@typescript-eslint/no-namespace": "off",
+            "@typescript-eslint/consistent-type-imports": "error",
+
+            "@typescript-eslint/no-unused-vars": [
+                "error",
+                {
+                    argsIgnorePattern: "^_",
+                    destructuredArrayIgnorePattern: "^_"
+                }
+            ],
+
+            "no-async-promise-executor": "off"
+        }
+    },
+    {
+        // The CLI entry points and the dev runner are the one place stdout is the interface.
+        files: ["packages/server/src/cli/**/*.ts", "scripts/**/*.mjs"],
+        rules: {
+            "no-console": "off"
+        }
+    },
+    prettierRecommended
+);

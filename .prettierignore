@@ -1,0 +1,8 @@
+package-lock.json
+node_modules
+packages/**/dist
+packages/**/lib
+packages/**/*.tsbuildinfo
+packages/client/src/components/ui
+packages/server/drizzle
+coverage

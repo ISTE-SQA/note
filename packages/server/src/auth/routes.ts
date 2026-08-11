@@ -1,0 +1,184 @@
+import {
+    apiErrorSchema,
+    authResultSchema,
+    inviteCreateRequestSchema,
+    inviteRedeemRequestSchema,
+    inviteSchema,
+    loginRequestSchema,
+    userSchema
+} from "@note/protocol";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { unauthorized } from "../http/errors.js";
+import { refreshCookieName, refreshCookieOptions } from "./plugin.js";
+import { TotpRequiredError, type IssuedSession, type SessionMeta } from "./service.js";
+
+function sessionMeta(request: FastifyRequest): SessionMeta {
+    return {
+        userAgent: request.headers["user-agent"]?.slice(0, 512),
+        ip: request.ip
+    };
+}
+
+/** Splits the issued session: the refresh token goes into the cookie, the rest into the body. */
+function sendSession(app: FastifyInstance, reply: FastifyReply, issued: IssuedSession) {
+    const { refreshToken, ...body } = issued;
+    void reply.setCookie(refreshCookieName, refreshToken, refreshCookieOptions(app.config));
+    return body;
+}
+
+export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+
+    routes.post(
+        "/api/auth/login",
+        {
+            config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+            schema: {
+                tags: ["auth"],
+                body: loginRequestSchema,
+                response: {
+                    200: authResultSchema,
+                    401: z.union([apiErrorSchema, z.object({ totpRequired: z.literal(true) })])
+                }
+            }
+        },
+        async (request, reply) => {
+            try {
+                const issued = await app.authService.login(
+                    request.body.email,
+                    request.body.password,
+                    request.body.totpCode,
+                    sessionMeta(request)
+                );
+                return sendSession(app, reply, issued);
+            } catch (error) {
+                if (error instanceof TotpRequiredError) {
+                    // Not an error condition as far as the client is concerned — it is the second step
+                    // of the same flow, so it gets its own shape rather than an error code.
+                    return reply.status(401).send({ totpRequired: true });
+                }
+                throw error;
+            }
+        }
+    );
+
+    routes.post(
+        "/api/auth/refresh",
+        {
+            config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+            schema: {
+                tags: ["auth"],
+                response: { 200: authResultSchema, 401: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            const token = request.cookies[refreshCookieName];
+            if (!token) {
+                throw unauthorized("No session");
+            }
+            try {
+                const issued = await app.authService.refresh(token, sessionMeta(request));
+                return sendSession(app, reply, issued);
+            } catch (error) {
+                // A refresh that fails leaves a cookie behind that will fail forever. Clear it so the
+                // client lands on the login screen instead of retrying on every page load.
+                void reply.clearCookie(refreshCookieName, refreshCookieOptions(app.config));
+                throw error;
+            }
+        }
+    );
+
+    routes.post(
+        "/api/auth/logout",
+        {
+            schema: {
+                tags: ["auth"],
+                response: { 204: z.null() }
+            }
+        },
+        async (request, reply) => {
+            const token = request.cookies[refreshCookieName];
+            if (token) {
+                await app.authService.logout(token);
+            }
+            void reply.clearCookie(refreshCookieName, refreshCookieOptions(app.config));
+            return reply.status(204).send(null);
+        }
+    );
+
+    routes.get(
+        "/api/auth/me",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["auth"],
+                response: { 200: userSchema, 401: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            const user = await app.authService.findUser(request.principal!.userId);
+            if (!user) {
+                throw unauthorized("Account no longer exists");
+            }
+            return user;
+        }
+    );
+
+    // --- invitations ------------------------------------------------------------------------------
+
+    routes.post(
+        "/api/auth/invites",
+        {
+            preHandler: app.requireAdmin,
+            schema: {
+                tags: ["auth"],
+                body: inviteCreateRequestSchema,
+                response: { 201: inviteSchema, 403: apiErrorSchema, 409: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            const invite = await app.authService.createInvite(
+                request.principal!.userId,
+                request.body.email,
+                request.body.role,
+                request.body.ttlHours
+            );
+            return reply.status(201).send(invite);
+        }
+    );
+
+    routes.get(
+        "/api/auth/invites",
+        {
+            preHandler: app.requireAdmin,
+            schema: {
+                tags: ["auth"],
+                response: { 200: z.array(inviteSchema), 403: apiErrorSchema }
+            }
+        },
+        async () => app.authService.listInvites()
+    );
+
+    routes.post(
+        "/api/auth/invites/redeem",
+        {
+            config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+            schema: {
+                tags: ["auth"],
+                body: inviteRedeemRequestSchema,
+                response: { 200: authResultSchema, 400: apiErrorSchema, 404: apiErrorSchema, 409: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            const issued = await app.authService.redeemInvite(
+                request.body.token,
+                request.body.displayName,
+                request.body.password,
+                sessionMeta(request)
+            );
+            return sendSession(app, reply, issued);
+        }
+    );
+}

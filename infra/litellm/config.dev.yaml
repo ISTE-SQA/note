@@ -1,0 +1,16 @@
+# Development LiteLLM config. `mock` never leaves the container and needs no credentials,
+# which keeps `docker compose up` working on a machine with no GPU and no API keys.
+# Real models are added here (or via env vars) in a deployment, never committed.
+model_list:
+  - model_name: mock
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: sk-mock
+      mock_response: "This is a mock completion from the development LiteLLM gateway."
+
+litellm_settings:
+  drop_params: true
+  telemetry: false
+
+general_settings:
+  master_key: sk-note-dev

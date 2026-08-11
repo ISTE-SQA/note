@@ -1,0 +1,89 @@
+import { z } from "zod";
+
+/**
+ * All configuration comes from the environment and is validated once, at startup. Nothing in the
+ * codebase reads `process.env` directly — a typo in a variable name must fail the boot, not surface
+ * as `undefined` three hours into a session.
+ */
+
+const booleanish = z
+    .union([z.boolean(), z.enum(["true", "false", "1", "0"])])
+    .transform((value) => value === true || value === "true" || value === "1");
+
+const configSchema = z
+    .object({
+        NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+        LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
+
+        PORT: z.coerce.number().int().min(1).max(65535).default(8080),
+        HOST: z.string().default("127.0.0.1"),
+        PUBLIC_ORIGIN: z.url().default("http://localhost:4242"),
+
+        DATABASE_URL: z.string().min(1),
+        DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(200).default(10),
+
+        REDIS_URL: z.string().min(1).default("redis://127.0.0.1:6379"),
+
+        S3_ENDPOINT: z.string().min(1).default("http://127.0.0.1:9000"),
+        S3_REGION: z.string().default("us-east-1"),
+        S3_BUCKET: z.string().default("note"),
+        S3_ACCESS_KEY_ID: z.string().default(""),
+        S3_SECRET_ACCESS_KEY: z.string().default(""),
+        S3_FORCE_PATH_STYLE: booleanish.default(true),
+
+        AUTH_SECRET: z.string().min(8),
+        /** Access token lifetime in seconds. Short by design: the refresh cookie is the durable credential. */
+        ACCESS_TOKEN_TTL: z.coerce.number().int().min(60).max(3600).default(900),
+        /** Refresh token lifetime in seconds. Rotated on every use. */
+        REFRESH_TOKEN_TTL: z.coerce
+            .number()
+            .int()
+            .min(3600)
+            .default(30 * 24 * 3600),
+
+        SEED_ADMIN_EMAIL: z.string().default("admin@note.local"),
+        SEED_ADMIN_PASSWORD: z.string().default(""),
+
+        ENCRYPTION_KEY: z.string().default(""),
+
+        LLM_BASE_URL: z.string().default("http://127.0.0.1:4000"),
+        LLM_API_KEY: z.string().default(""),
+        LLM_MODEL: z.string().default("mock")
+    })
+    .superRefine((value, ctx) => {
+        if (value.NODE_ENV !== "development" && value.AUTH_SECRET === "dev-insecure-change-me") {
+            ctx.addIssue({
+                code: "custom",
+                path: ["AUTH_SECRET"],
+                message: "AUTH_SECRET still has its development default; refusing to start outside development"
+            });
+        }
+        if (value.NODE_ENV !== "development" && value.AUTH_SECRET.length < 32) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["AUTH_SECRET"],
+                message: "AUTH_SECRET must be at least 32 characters outside development"
+            });
+        }
+    });
+
+export type Config = z.infer<typeof configSchema>;
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+    const result = configSchema.safeParse(env);
+    if (!result.success) {
+        const issues = result.error.issues.map((issue) => `  ${issue.path.join(".") || "(root)"}: ${issue.message}`);
+        throw new Error(`Invalid configuration:\n${issues.join("\n")}`);
+    }
+    return result.data;
+}
+
+let cached: Config | undefined;
+
+/** The process-wide config. Tests build their own with {@link loadConfig} instead of touching this. */
+export function config(): Config {
+    cached ??= loadConfig();
+    return cached;
+}
+
+export const isProduction = (c: Config): boolean => c.NODE_ENV === "production";

@@ -1,0 +1,63 @@
+{
+    "name": "note",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "engines": {
+        "node": ">=24"
+    },
+    "workspaces": [
+        "packages/*",
+        "packages/plugins/*"
+    ],
+    "scripts": {
+        "build": "tsc -b tsconfig.build.json && npm run -w @note/client build",
+        "watch": "tsc -b tsconfig.build.json --watch",
+        "dev": "node scripts/dev.mjs",
+        "dev:server": "npm run -w @note/server dev",
+        "dev:client": "npm run -w @note/client dev",
+        "typecheck": "tsc -b tsconfig.build.json && npm run -w @note/client typecheck",
+        "test": "vitest run",
+        "test:watch": "vitest",
+        "format": "prettier --write .",
+        "format:check": "prettier --check .",
+        "lint": "eslint --fix",
+        "lint:check": "eslint",
+        "db:generate": "npm run -w @note/server db:generate",
+        "db:migrate": "npm run -w @note/server db:migrate",
+        "seed:admin": "npm run -w @note/server seed:admin"
+    },
+    "prettier": {
+        "tabWidth": 4,
+        "trailingComma": "none",
+        "printWidth": 120,
+        "overrides": [
+            {
+                "files": [
+                    "*.md",
+                    "*.yml",
+                    "*.yaml"
+                ],
+                "options": {
+                    "tabWidth": 2
+                }
+            }
+        ]
+    },
+    "devDependencies": {
+        "@eslint/js": "^10.0.1",
+        "@types/node": "^25.3.1",
+        "@typescript-eslint/eslint-plugin": "^8.56.1",
+        "@typescript-eslint/parser": "^8.56.1",
+        "eslint": "^10.0.2",
+        "eslint-config-prettier": "^10.1.8",
+        "eslint-plugin-prettier": "^5.5.5",
+        "eslint-plugin-vue": "^10.6.0",
+        "globals": "^17.9.0",
+        "prettier": "^3.8.1",
+        "typescript": "^5.9.3",
+        "typescript-eslint": "^8.56.1",
+        "vitest": "^4.1.10",
+        "vue-eslint-parser": "^10.2.0"
+    }
+}

@@ -1,0 +1,40 @@
+# Architecture decision records
+
+One file per decision, numbered, named `NNNN-short-title.md`. Records are **never rewritten** once
+merged: a decision that turns out wrong gets a new record that supersedes the old one, and the old one
+gains a `Superseded by` line. The point is to preserve why something looked right at the time.
+
+Settled platform-level decisions (stack, CRDT, isolation model, auth) live in `Note.md` §1 as D1–D16
+rather than here. An ADR is for decisions taken _during implementation_ that the spec left open.
+
+Template:
+
+```markdown
+# NNNN — Title
+
+- **Status:** proposed | accepted | superseded by [NNNN](NNNN-....md)
+- **Date:** YYYY-MM-DD
+
+## Context
+
+What forced a choice. Include the constraints that actually narrowed the field.
+
+## Options
+
+What was genuinely considered, and what each would cost.
+
+## Decision
+
+What was chosen, stated plainly.
+
+## Consequences
+
+What this makes easy, what it makes hard, and what would have to change to reverse it.
+```
+
+## Wanted
+
+| #    | Subject                                                                                                                                       | Blocks      |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| 0001 | Document editor core — ProseMirror-based vs. a Loro-native editor, given that line-level raw-markdown editing is not stock behaviour anywhere | Milestone 3 |
+| 0002 | Desktop shell — Tauri vs. Electron, given the CSP/webview model and the Website plugin's need for a real browser view                         | Milestone 9 |

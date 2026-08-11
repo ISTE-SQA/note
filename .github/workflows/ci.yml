@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: note
+          POSTGRES_PASSWORD: note
+          POSTGRES_DB: note
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U note -d note"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      DATABASE_URL: postgres://note:note@127.0.0.1:5432/note
+      AUTH_SECRET: ci-secret-that-is-long-enough-for-the-checks
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build packages
+        run: npm run build
+
+      - name: Lint
+        run: npm run lint:check
+
+      - name: Format
+        run: npm run format:check
+
+      - name: Migrate
+        run: npm run db:migrate
+
+      - name: Test
+        run: npm test

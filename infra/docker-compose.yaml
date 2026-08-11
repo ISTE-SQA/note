@@ -1,0 +1,77 @@
+# Development dependencies for Note. The application itself runs on the host via `npm run dev`;
+# this file provides only the stateful services. Production compose lives in docker-compose.prod.yaml
+# (Milestone 9). Test-integration servers (dovecot, RocketChat, MediaWiki) live in docker-compose.test.yaml.
+name: note-dev
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: note
+      POSTGRES_PASSWORD: note
+      POSTGRES_DB: note
+      # Deterministic collation so tsvector/GIN behaviour matches production.
+      POSTGRES_INITDB_ARGS: "--locale-provider=icu --icu-locale=und-x-icu --encoding=UTF8"
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U note -d note"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # S3-compatible blob storage (D: rustfs). The platform is the only client; the browser
+  # never sees these credentials, it only gets presigned URLs issued after an ACL check.
+  rustfs:
+    image: rustfs/rustfs:latest
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: noteaccess
+      RUSTFS_SECRET_KEY: notesecret
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - rustfs-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  # LLM gateway (D: LiteLLM). The dev config exposes a `mock` model that answers without a GPU
+  # or an API key, so nothing in the repo depends on a real provider being reachable.
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    restart: unless-stopped
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    environment:
+      LITELLM_MASTER_KEY: sk-note-dev
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - ./litellm/config.dev.yaml:/app/config.yaml:ro
+    profiles: ["ai"]
+
+volumes:
+  postgres-data:
+  redis-data:
+  rustfs-data:

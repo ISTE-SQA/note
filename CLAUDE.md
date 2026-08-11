@@ -1,0 +1,104 @@
+# CLAUDE.md — working agreement for the Note repo
+
+This file is loaded automatically. Read it before doing anything else in this repo.
+
+Specification: [`../Note.md`](../Note.md). Build order: [`../PLAN.md`](../PLAN.md).
+Architecture decision records: [`docs/adr/`](docs/adr/).
+
+---
+
+## 0. Mode of work
+
+**This project is vibe-coded.** The user does not review every diff and is frequently away from the
+keyboard. That means:
+
+- **You own the git history.** Commit yourself, without being asked, whenever a coherent unit of work is
+  done — do not wait for permission and do not leave the tree dirty at the end of a session.
+- **Keep working.** When a task finishes and the user is absent, continue with the next item in `PLAN.md`
+  rather than stopping to ask. Only stop for genuinely blocking, irreversible, or scope-changing decisions.
+- **Do not ask questions you can answer.** `Note.md` §1 (decisions D1–D16) settles the architecture.
+  If something is unspecified and non-blocking, pick the obvious option, implement it, and record it —
+  in `Note.md` if it is a spec-level decision, in an ADR if it is architectural, in the commit message otherwise.
+- **Leave the repo runnable.** Never commit a state where `npm run typecheck` or `npm run lint:check` fails.
+- **Report honestly.** If something is stubbed, broken, or skipped, say so in the summary and in `PLAN.md`.
+
+## 1. Git conventions
+
+- Branch: work on `main` directly. This is a solo, pre-release project; branching adds nothing.
+- Commit format: `<area>: <imperative summary>` where area is a package or concern —
+  `server:`, `client:`, `protocol:`, `infra:`, `docs:`, `chore:`. Keep the subject under 72 chars.
+  Body: why, not what, when it is not obvious.
+- Commit granularity: one milestone task per commit where possible. Scaffolding may be one large commit.
+- Every commit ends with the `Co-Authored-By` trailer for the model that wrote it.
+- Never `git push` unless the user asked — there is no remote configured yet.
+- `package-lock.json` **is** committed (unlike mdeo-cloud), because the docker images build from it.
+
+## 2. Repo layout
+
+```
+packages/protocol       shared wire types (REST DTOs, WS envelopes) — zero runtime deps beyond zod
+packages/server         Fastify API, Drizzle/Postgres, CRDT service, WS gateway
+packages/client         Vue 3 shell (Vite, Tailwind 4, reka-ui)
+packages/plugins/*      first-party plugins, each independently buildable and servable
+infra/                  docker compose, Dockerfiles, OpenTofu
+docs/adr/               architecture decision records, numbered, never rewritten (superseded instead)
+scripts/                repo-level dev tooling
+```
+
+New shared code goes in a package the moment it is needed twice. See `PLAN.md` ground rule 3.
+
+## 3. Code conventions (inherited from mdeo-cloud)
+
+- Prettier: 4 spaces, 120 columns, no trailing comma, double quotes. 2 spaces in md/yaml/json.
+- ESLint: `no-console` is an **error** outside the CLI — use the pino logger on the server and the
+  client's logger util in the browser.
+- `import type` is enforced (`consistent-type-imports`).
+- TypeScript: `strict`, `NodeNext` modules, project references. Every package builds with `tsc -b`.
+- Server files use `.js` extensions in relative imports (NodeNext ESM). The client uses the `@/` alias.
+- Vue: `<script setup lang="ts">`, composition API only. Components in `PascalCase.vue`.
+- **Always the reka-ui `ScrollArea`** (`@/components/ui/scroll-area`), never a native scrolling div.
+- **Never hand-write, generate or copy shadcn-vue components.** Install them with the official CLI:
+  `npx shadcn-vue@latest add <name>` (run from `packages/client`). Re-add with `--overwrite` to update.
+  `src/components/ui/**` is CLI-owned output — excluded from prettier and eslint, never hand-edited.
+  If a primitive needs project-specific behaviour, wrap it in a component of ours outside `ui/`.
+
+## 4. Non-negotiables from the spec
+
+These are the ones that are easy to violate by accident:
+
+1. **The platform is the only writer to Postgres and object storage.** Plugins call the API with a scoped
+   service token. No plugin ever gets DB or S3 credentials.
+2. **ACL enforcement lives in exactly one guard** (`requirePermission`). Every read, write, WS subscribe,
+   search hit and presigned URL goes through it.
+3. **No conflict-resolution UI, ever.** CRDT semantics decide. Mirrors of external systems are one-way
+   last-write-wins, silently.
+4. **Plugin code is same-origin and sandboxed by CSP** (`connect-src 'self'`) and mounted into a shadow
+   root with adopted stylesheets. Plugins never talk to an external origin from the browser; all external
+   traffic is server-side.
+5. **The agent may draft mail and chat messages but must never send them**, and has no internet search.
+6. Every container type implements the full contract in `Note.md` §5 — including `toText()` — before it
+   counts as done.
+
+## 5. Commands
+
+```
+npm install                  # workspaces
+docker compose -f infra/docker-compose.yaml up -d    # postgres, redis, rustfs, litellm
+npm run db:migrate           # apply Drizzle migrations
+npm run seed:admin           # create the first admin account (interactive/env-driven)
+npm run dev                  # server + client together
+npm run typecheck            # tsc -b + vue-tsc
+npm run lint:check           # eslint
+npm test                     # vitest
+```
+
+Environment: copy `.env.example` to `.env`. The server refuses to start with a missing or default
+`AUTH_SECRET` outside development.
+
+## 6. When you finish a chunk of work
+
+1. `npm run lint` (autofix), then `npm run typecheck`, then `npm test`.
+2. Commit.
+3. Update `PLAN.md` — tick off what is done, note deviations.
+4. Update `Note.md` if a decision changed.
+5. Write down anything the next session must know in `docs/STATUS.md`.

@@ -58,11 +58,22 @@ async function createDocument(page: Page, title: string): Promise<void> {
     await editor.fill(title);
     await editor.press("Enter");
     await row(page, title).click();
-    await expect(page.getByTestId("document-view")).toBeVisible({ timeout: 15_000 });
+    await expect(shown(page).getByTestId("document-view").first()).toBeVisible({ timeout: 15_000 });
 }
 
+/**
+ * The container instance that is actually on screen.
+ *
+ * A pane keeps recently-shown tabs *mounted* (Milestone 5) and hides them with `visibility`, so an
+ * unscoped `getByTestId` finds every document this test has opened, not the one in front of it.
+ */
+function shown(page: Page) {
+    return page.locator("[data-testid=layout-instance][data-visible]");
+}
+
+/** `.first()` because an embedded container renders the same markers one shadow root further down. */
 function content(page: Page) {
-    return page.locator("[data-slot=note-editor] .cm-content");
+    return shown(page).locator("[data-slot=note-editor] .cm-content").first();
 }
 
 /**
@@ -166,7 +177,7 @@ test.describe("the document editor", () => {
         await createDocument(page, destination);
 
         await row(page, source).click();
-        await expect(page.getByTestId("document-view")).toBeVisible({ timeout: 15_000 });
+        await expect(shown(page).getByTestId("document-view").first()).toBeVisible({ timeout: 15_000 });
         await type(page, "Before the embed\n");
 
         // The slash command, the shell's container picker and a cross-plugin embed in one gesture:
@@ -185,14 +196,14 @@ test.describe("the document editor", () => {
         const embedded = content(page).locator("[data-note-embed]").first();
         await expect(embedded).toBeVisible({ timeout: 15_000 });
         const target = await embedded.getAttribute("data-note-embed");
-        await expect(page.getByTestId("directory-view")).toBeVisible({ timeout: 15_000 });
+        await expect(shown(page).getByTestId("directory-view").first()).toBeVisible({ timeout: 15_000 });
 
         await focusEditor(page);
         await page.keyboard.press("Control+a");
         await page.keyboard.press("Control+c");
 
         await row(page, destination).click();
-        await expect(page.getByTestId("document-view")).toBeVisible({ timeout: 15_000 });
+        await expect(shown(page).getByTestId("document-view").first()).toBeVisible({ timeout: 15_000 });
         await focusEditor(page);
         await page.keyboard.press("Control+v");
 

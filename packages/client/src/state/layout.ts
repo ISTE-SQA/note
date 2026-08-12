@@ -285,6 +285,21 @@ export function moveTab(tabId: string, toPaneId: string, index: number): void {
     mutate(activeId.value, (layout) => tree.moveTab(layout, tabId, toPaneId, index));
 }
 
+/**
+ * Splits a pane and opens a container in the new half. The container-shaped sibling of
+ * {@link splitWithTab}: what a sidebar row dropped on a pane's edge does, where there is no tab yet.
+ *
+ * A container already open elsewhere is opened *again* rather than moved, because that is what
+ * dropping it beside itself asks for — two panes on the same document is a legitimate thing to want,
+ * and the CRDT makes the two views the same document rather than two copies of it.
+ */
+export function openInSplit(paneId: string, direction: tree.SplitDirection, containerId: string): void {
+    mutate(activeId.value, (layout) => {
+        const tab = { id: tree.nextTabId(), containerId, preview: false };
+        return tree.splitPane(layout, paneId, direction, tab).layout;
+    });
+}
+
 export function splitWithTab(paneId: string, direction: tree.SplitDirection, tabId: string): void {
     mutate(activeId.value, (layout) => {
         const found = tree.findTab(layout, tabId);

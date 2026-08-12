@@ -122,6 +122,71 @@ test.describe("the shell", () => {
         await expect(page).toHaveURL(/\/c\/[0-9a-f-]{36}$/);
     });
 
+    test("keeps a tab's instance alive while another tab is in front of it", async ({ page }) => {
+        const { api, token } = admin;
+        await resetLayout(api, token);
+        const first = `Alive A ${Date.now()}`;
+        const second = `Alive B ${Date.now()}`;
+        await createContainer(api, token, "document", first);
+        await createContainer(api, token, "document", second);
+
+        await signIn(page);
+        await row(page, "Home").getByRole("button").first().click();
+        await row(page, first).click();
+
+        const editor = page.locator("[data-slot=note-editor] .cm-content");
+        await expect(editor).toBeVisible({ timeout: 20_000 });
+        await editor.click();
+        await page.keyboard.type("still here");
+
+        // Marked on the live DOM node. If switching tabs tore the instance down and built it again,
+        // the CRDT would faithfully restore the *text* — so text alone proves nothing. A property put
+        // on the element by hand survives only if that exact element does.
+        await editor.evaluate((element) => element.setAttribute("data-liveness-probe", "1"));
+
+        await tab(page, first).dblclick();
+        await row(page, second).click();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(2);
+        // Scoped to the instance that is in front: the other one is still in the DOM, which is the
+        // point, so an unscoped `.first()` would find the hidden editor and call it a failure.
+        await expect(
+            page.locator("[data-testid=layout-instance][data-visible] [data-slot=note-editor] .cm-content")
+        ).toBeVisible();
+
+        // Both instances are mounted; exactly one is in front. That is the whole mechanism.
+        await expect(page.getByTestId("layout-instance")).toHaveCount(2);
+        await expect(page.locator("[data-testid=layout-instance][data-visible]")).toHaveCount(1);
+
+        await tab(page, first).click();
+        await expect(page.locator("[data-liveness-probe='1']")).toBeVisible();
+        await expect(page.locator("[data-liveness-probe='1']")).toContainText("still here");
+    });
+
+    test("opens a container dragged out of the sidebar, and splits on an edge", async ({ page }) => {
+        const { api, token } = admin;
+        await resetLayout(api, token);
+        const first = `Dragged A ${Date.now()}`;
+        const second = `Dragged B ${Date.now()}`;
+        await createContainer(api, token, "document", first);
+        await createContainer(api, token, "document", second);
+
+        await signIn(page);
+        await row(page, "Home").getByRole("button").first().click();
+        await row(page, first).click();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+
+        // Dropped on the middle of the pane: a second tab beside the first, in the same pane.
+        const pane = page.getByTestId("layout-pane").first();
+        await row(page, second).dragTo(pane, { targetPosition: { x: 400, y: 250 } });
+        await expect(page.getByTestId("layout-tab")).toHaveCount(2);
+        await expect(tab(page, second)).toBeVisible();
+
+        // Dropped near an edge: a new pane, which is the only way to make one with a pointer.
+        const box = (await pane.boundingBox())!;
+        await row(page, first).dragTo(pane, { targetPosition: { x: box.width - 12, y: box.height / 2 } });
+        await expect(page.getByTestId("layout-pane")).toHaveCount(2);
+    });
+
     test("closing the last tab closes the view group", async ({ page }) => {
         const { api, token } = admin;
         await resetLayout(api, token);

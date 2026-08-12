@@ -331,6 +331,26 @@ describe("splitPane", () => {
         expect(sizes).toEqual([50, 25, 25]);
     });
 
+    /**
+     * What a sidebar row dropped on a pane's edge does (`openInSplit`): there is no tab yet, so the
+     * split is handed a brand-new one. A container already open elsewhere must therefore end up on
+     * screen *twice* — the two panes are two views of one document, which is a legitimate thing to
+     * ask for and is exactly what dropping it beside itself means.
+     */
+    it("opens a second view of a container that is already open, given a new tab", () => {
+        const { layout } = withTabs(1);
+        const split = splitPane(layout, "pane-root", "right", {
+            id: "tab-fresh",
+            containerId: container(0),
+            preview: false
+        });
+        const result = valid(split.layout);
+
+        expect(containersIn(result, "pane-root")).toEqual([container(0)]);
+        expect(containersIn(result, split.paneId)).toEqual([container(0)]);
+        expect(tabCount(result)).toBe(2);
+    });
+
     it("does nothing when asked to split a pane that is not there", () => {
         const { layout, tabIds } = withTabs(1);
         const split = splitPane(layout, "pane-nowhere", "right", tabFor(layout, tabIds[0]));

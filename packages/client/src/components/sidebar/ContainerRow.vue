@@ -193,10 +193,14 @@ async function deleteSelf(): Promise<void> {
 const dropPosition = ref<DropPosition | undefined>(undefined);
 
 function onDragStart(event: DragEvent): void {
-    if (renaming.value || !canEdit.value) {
+    if (renaming.value) {
         event.preventDefault();
         return;
     }
+    // Deliberately *not* gated on `canEdit`. Dragging a row is not by itself a move: the same gesture
+    // opens the container in a pane and embeds it in a document, and both of those need only the right
+    // to read it. The one destination that mutates the tree is another row, and `isValidDrop` refuses
+    // a source the dragger may not edit — so the permission is checked where it actually applies.
     draggingId.value = props.container.id;
     event.dataTransfer?.setData(containerDragType, props.container.id);
     event.dataTransfer?.setData("text/plain", props.container.title);

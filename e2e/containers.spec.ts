@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, request as playwrightRequest, test, type Page } from "@playwright/test";
 
 /**
  * Milestone 1's acceptance criteria in the browser: the tree loads, expanding is lazy, creating and
@@ -52,8 +52,29 @@ async function createDirectory(page: Page, parent: string, name: string): Promis
     await expect(row(page, name)).toBeVisible();
 }
 
+/**
+ * Deletes this account's view groups, so the shell starts with nothing open.
+ *
+ * Since Milestone 5 the shell restores the layout it was left in, and a restored *directory* mounts
+ * the directory plugin, which lists the same children the sidebar would. That is a legitimate fetch
+ * and it would make the laziness assertion below depend on whichever spec ran before this one.
+ */
+async function clearLayout(): Promise<void> {
+    const api = await playwrightRequest.newContext({ baseURL: "http://127.0.0.1:8080" });
+    const login = await api.post("/api/auth/login", { data: { email: adminEmail, password: adminPassword } });
+    expect(login.ok(), "the seeded admin must be able to log in").toBeTruthy();
+    const headers = { authorization: `Bearer ${((await login.json()) as { accessToken: string }).accessToken}` };
+    const listed = await api.get("/api/view-groups", { headers });
+    for (const group of (await listed.json()) as { id: string }[]) {
+        await api.delete(`/api/view-groups/${group.id}`, { headers });
+    }
+    await api.dispose();
+}
+
 test.describe("the container tree", () => {
     test("shows the private root and expands it lazily", async ({ page }) => {
+        await clearLayout();
+
         // The tree fetches a level only when that level is opened. Measured before any container is
         // opened: from Milestone 2 on, selecting a row mounts its plugin, and the directory plugin
         // lists the same children for its own view — a legitimate fetch that says nothing about

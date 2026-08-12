@@ -1,27 +1,90 @@
 <script setup lang="ts">
 import TabStrip from "@/components/layout/TabStrip.vue";
 import ContainerHost from "@/components/plugin/ContainerHost.vue";
-import { activePaneId, draggingTabId, focusPane, layoutTabDragType, moveTab, splitWithTab } from "@/state/layout";
+import { containerDragType, draggingId } from "@/components/sidebar/state";
+import {
+    activePaneId,
+    draggingTabId,
+    focusPane,
+    layoutTabDragType,
+    moveTab,
+    openInLayout,
+    openInSplit,
+    splitWithTab
+} from "@/state/layout";
 import type { LayoutNode } from "@note/protocol";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 
 /**
- * One pane: a tab strip, and the container the active tab names (Note.md §6.3).
+ * One pane: a tab strip, and the containers its tabs name (Note.md §6.3).
  *
- * Two things beyond "render the active tab" happen here. The pane takes focus from a click anywhere
+ * Three things beyond "render the active tab" happen here. The pane takes focus from a click anywhere
  * inside it — including inside a plugin's shadow root, which is why the handler is on the capture
- * phase — because focus is what decides where the next container opens. And the pane body is a drop
- * target: a tab dropped on its middle joins this pane, one dropped near an edge splits it, which is
- * the only way to make a new pane with a pointer.
+ * phase — because focus is what decides where the next container opens. The pane body is a drop
+ * target for both flavours the shell drags: a **tab** from any strip, and a **row** from the
+ * hierarchical sidebar. And the tabs it has shown recently stay mounted, which is the subject of the
+ * comment on {@link liveTabs}.
  */
 const props = defineProps<{ pane: LayoutNode }>();
 
 const focused = computed(() => activePaneId.value === props.pane.id);
-const activeTab = computed(() => props.pane.tabs.find((tab) => tab.id === props.pane.activeTabId));
+
+/**
+ * How many container instances one pane keeps alive at once.
+ *
+ * Unmounting a tab when you switch away from it is cheap for the shell and expensive for the person
+ * using it: the plugin is torn down and rebuilt, which drops its selection, its undo history, its
+ * scroll position and its CRDT subscription, so coming back to a document costs a round trip and
+ * loses where you were. Keeping every tab alive forever is the other extreme — twenty open tabs would
+ * be twenty live editors, each with a socket subscription of its own.
+ *
+ * Six is a guess, and deliberately a small one: it covers the alternating pair or trio that real work
+ * consists of, and a tab pushed out of the window still reopens correctly, just slowly. Adjust with
+ * evidence rather than taste.
+ */
+const liveInstanceLimit = 6;
+
+/** Tab ids by how recently this pane showed them, most recent first. */
+const recent = ref<string[]>([]);
+
+watch(
+    () => props.pane.activeTabId,
+    (id) => {
+        if (id) {
+            recent.value = [id, ...recent.value.filter((candidate) => candidate !== id)];
+        }
+    },
+    { immediate: true }
+);
+
+/** The tabs whose instances are mounted: the most recently shown, and always the active one. */
+const liveTabs = computed(() => {
+    const open = new Set(props.pane.tabs.map((tab) => tab.id));
+    const keep = new Set(recent.value.filter((id) => open.has(id)).slice(0, liveInstanceLimit));
+    if (props.pane.activeTabId) {
+        keep.add(props.pane.activeTabId);
+    }
+    return props.pane.tabs.filter((tab) => keep.has(tab.id));
+});
 
 type DropZone = "left" | "right" | "up" | "down" | "center";
 
 const zone = ref<DropZone | undefined>(undefined);
+
+/** What a drag is carrying, if it is something this pane knows how to accept. */
+function payloadOf(event: DragEvent): { kind: "tab" | "container"; id: string } | undefined {
+    const types = event.dataTransfer?.types ?? [];
+    // The ids come from the two shell-wide refs rather than from `dataTransfer`, because `getData`
+    // returns nothing during `dragover` — only the flavour is readable there, and the drop needs to
+    // have decided its zone long before it can read a payload.
+    if (draggingTabId.value !== undefined || types.includes(layoutTabDragType)) {
+        return draggingTabId.value ? { kind: "tab", id: draggingTabId.value } : undefined;
+    }
+    if (draggingId.value !== undefined || types.includes(containerDragType)) {
+        return draggingId.value ? { kind: "container", id: draggingId.value } : undefined;
+    }
+    return undefined;
+}
 
 /**
  * The nearest edge, if the pointer is within a quarter of it — nearest rather than "which quarter am
@@ -42,12 +105,16 @@ function zoneFor(event: DragEvent): DropZone {
 }
 
 function onDragOver(event: DragEvent): void {
-    if (draggingTabId.value === undefined && !(event.dataTransfer?.types.includes(layoutTabDragType) ?? false)) {
+    const payload = payloadOf(event);
+    if (!payload) {
         return;
     }
     event.preventDefault();
     if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = "move";
+        // A row dropped here opens a view of a container; it does not move the container in the tree,
+        // and `copy` is what says so to the pointer. `ContainerRow` allows both effects for exactly
+        // this reason — a target whose `dropEffect` is outside `effectAllowed` is silently refused.
+        event.dataTransfer.dropEffect = payload.kind === "container" ? "copy" : "move";
     }
     zone.value = zoneFor(event);
 }
@@ -57,18 +124,30 @@ function onDragLeave(): void {
 }
 
 function onDrop(event: DragEvent): void {
-    const tabId = draggingTabId.value ?? event.dataTransfer?.getData(layoutTabDragType);
+    const payload = payloadOf(event);
     const target = zone.value;
     zone.value = undefined;
     draggingTabId.value = undefined;
-    if (!tabId || !target) {
+    if (!payload || !target) {
         return;
     }
     event.preventDefault();
+    // Stopped here so the sidebar's own drop handling — which would *move* the container in the tree —
+    // never also sees a drop that landed in a pane.
+    event.stopPropagation();
+
+    if (payload.kind === "container") {
+        if (target === "center") {
+            openInLayout(payload.id, { paneId: props.pane.id, preview: false });
+        } else {
+            openInSplit(props.pane.id, target, payload.id);
+        }
+        return;
+    }
     if (target !== "center") {
-        splitWithTab(props.pane.id, target, tabId);
-    } else if (!props.pane.tabs.some((tab) => tab.id === tabId)) {
-        moveTab(tabId, props.pane.id, props.pane.tabs.length);
+        splitWithTab(props.pane.id, target, payload.id);
+    } else if (!props.pane.tabs.some((tab) => tab.id === payload.id)) {
+        moveTab(payload.id, props.pane.id, props.pane.tabs.length);
     }
 }
 
@@ -101,18 +180,34 @@ const zoneClass = computed(() => {
         <TabStrip :pane="pane" :focused="focused" />
 
         <div class="relative min-h-0 flex-1" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
-            <!-- A `full` container view owns its own viewport, including its scrolling: it is inside a
-                 shadow root and the shell cannot lay out what it cannot see. Keying on the tab gives
-                 every tab its own host, so activating one can never reuse a plugin instance that is
-                 still holding another tab's state. -->
-            <ContainerHost
-                v-if="activeTab"
-                :key="activeTab.id"
-                class="h-full"
-                :container-id="activeTab.containerId"
-                mode="full"
-            />
-            <div v-else class="flex h-full items-center justify-center p-10">
+            <!--
+                A `full` container view owns its own viewport, including its scrolling: it is inside a
+                shadow root and the shell cannot lay out what it cannot see.
+
+                Inactive tabs are hidden with `visibility`, not `v-if` and not `display: none`. All
+                three hide the pixels; only this one keeps the element's *layout box*, and a box is
+                what holds a scroll offset and what CodeMirror measured itself against. Hiding by
+                display would reset both, so returning to a tab would land at the top of the document
+                and the editor would have to re-measure on the way in.
+
+                `inert` on the hidden ones keeps them out of the tab order and away from the caret,
+                which is the part that `visibility: hidden` alone does not buy.
+            -->
+            <div
+                v-for="tab in liveTabs"
+                :key="tab.id"
+                class="absolute inset-0"
+                :class="tab.id === pane.activeTabId ? '' : 'invisible'"
+                :inert="tab.id !== pane.activeTabId"
+                :aria-hidden="tab.id === pane.activeTabId ? undefined : 'true'"
+                data-testid="layout-instance"
+                :data-tab-id="tab.id"
+                :data-visible="tab.id === pane.activeTabId || undefined"
+            >
+                <ContainerHost class="h-full" :container-id="tab.containerId" mode="full" />
+            </div>
+
+            <div v-if="pane.tabs.length === 0" class="flex h-full items-center justify-center p-10">
                 <p class="max-w-prose text-center text-sm text-muted-foreground">Pick a container in the sidebar.</p>
             </div>
 

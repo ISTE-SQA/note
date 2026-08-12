@@ -168,7 +168,10 @@ by its own tests and by the server's integration tests rather than by a running 
 - `NotifyHub` is a separate hub from `SyncHub` — every frame there is addressed by container and
   filtered through the ACL, while a notification is addressed to a user the service already cleared.
   It skips render sessions, which would otherwise put somebody's notifications in an exported PDF.
-- Client: `lib/layout-tree.ts` (pure, immutable, 33 tests) under `state/layout.ts`; the side rail with
+- A **sidebar row** can be dragged into a pane: onto the middle to open it there, onto an edge to
+  split. Dragging a row is no longer gated on `edit` — the same gesture opens and embeds, both of
+  which need only `view`, and the one destination that mutates the tree checks the permission itself.
+- Client: `lib/layout-tree.ts` (pure, immutable, 34 tests) under `state/layout.ts`; the side rail with
   saved/open groups, the five-item context menu and an icon picker; `lib/keybindings.ts` with one
   capture-phase listener and double-tap Shift; the notification centre and its mute settings.
 - **`openContainer` is the shell's single door.** Sidebar, palette, search view, deep link, a
@@ -179,10 +182,11 @@ by its own tests and by the server's integration tests rather than by a running 
 
 **Not done in M5:**
 
-- **Switching tabs remounts the plugin instance** (`ContainerHost` is keyed on the tab id), so an
-  editor loses its scroll position. `v-show` per tab is the fix, at the cost of memory per open tab.
+- **A pane keeps six container instances alive** (most recently shown, active always included), so
+  switching tabs no longer tears an editor down. Hidden ones are `visibility: hidden` + `inert` rather
+  than `display: none` or `v-if`: only that keeps the layout box, and the box is what holds a scroll
+  offset and what CodeMirror measured itself against. A tab pushed out of the six still remounts.
 - **Two windows on one view group overwrite each other's layout**, last write wins. ADR 0008 says why.
-- Dragging a **sidebar row** into a pane does not open it there; only tab drags have a drop target.
 - The **agent** button and double-tap Shift set state and say so — M6 renders the panel.
 - Keybindings are not remappable and a collision between two bindings on one chord is resolved
   silently by precedence (shell first) rather than reported.

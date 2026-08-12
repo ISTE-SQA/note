@@ -573,6 +573,44 @@ anything else opens a tab. The pane decides on the capture phase and stops the e
 is its own; before that, dropping on the edge of an open document split the window _and_ left an embed
 behind.
 
+### The editor learns to be an editor
+
+Nine changes to the document editor, of which three are about the caret and were the same bug wearing
+different clothes.
+
+**Arrow keys.** `atomicRanges` was handed the _whole_ decoration set, so every styled span — emphasis,
+a code span, a link — was one indivisible object and → jumped from one side of a bold word to the
+other. The inline pass now sorts what it makes into two: things that _style_ text, which the caret
+walks through like any other text, and things that _stand in for_ source (a hidden marker, a checkbox,
+a bullet, a badge), which it crosses in one press. In the other direction, a block embed used to be
+stepped clean over; it is entered now — ↓ into a table lands in its first cell, and ↓ off the last cell
+comes back out below the embed. That is a DOM contract in `@note/plugin-api` rather than an API call:
+the container marks its first and last caret stop with an attribute and fires a composed event when the
+caret leaves, because the two ends are in different shadow roots and neither holds a reference to the
+other.
+
+**A selection** is `--accent` now — the colour a selected sidebar row and the active tab already wear —
+instead of CodeMirror's lilac, which was unreadable over this editor's text. It had to be a theme
+rather than a rule in `style.css`: the base theme's selector is four classes deep and adopted
+stylesheets lose ties to a shadow root's own `<style>`. And a selection brings up a **format bar**
+(bold, italic, strikethrough, code, link) whose edits come from `toggleFormat` in `@note/editor-model`,
+which parses the source: it splits a span the selection sits inside, absorbs spans the selection
+contains, and keeps whitespace outside the markers. Thirteen unit tests, because "insert `**` at each
+end" is wrong in more ways than it is right.
+
+**References.** `!embed[…]{mode=link}` — which the model has always had — now renders as a badge: the
+container's icon, its name, a click that opens it. Drawn by the shell through a new `reference` render
+mode, so the ACL check, the icon and the title are the same ones every other embed gets, and a host
+only needs an id and an element. `/reference` and `/embed` **search inline**: typing past the command
+turns the slash menu into results, which replaced a modal picker opening over the document you were
+writing in.
+
+**Also**: a right-click menu (cut, copy, paste) in place of the browser's; embeds in a document are
+always editable — what is embedded in a page is part of the page, so yesterday's `edit=on` flag is
+gone; tables have rounded corners (which needed `border-collapse: separate`, since a collapsed border
+belongs to neither cell and ignores a radius); and the code block's copy button is bigger and no longer
+clipped by the block's top edge.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |

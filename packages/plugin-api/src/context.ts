@@ -35,6 +35,13 @@ export interface PlatformInfo {
     user: { id: string; displayName: string; email: string };
 }
 
+/** One search result: enough to list it, and the id to do something with. */
+export interface ContainerSearchHit {
+    id: string;
+    type: string;
+    title: string;
+}
+
 export interface ContainerApi {
     get(id: string): Promise<Container>;
     children(id: string, options?: { after?: string; limit?: number }): Promise<ContainerPage>;
@@ -47,6 +54,16 @@ export interface ContainerApi {
     ): Promise<Container>;
     move(id: string, request: { parentId: string | null; index?: number }): Promise<Container>;
     remove(id: string): Promise<void>;
+    /**
+     * Full-text search across everything the *user* may read, scoped by type where a plugin only
+     * wants its own. The platform's index and the platform's ACL, so a plugin cannot see further
+     * through this than the person using it can.
+     *
+     * It exists for the pickers plugins build inline — a slash command that finds a container while
+     * you type has to search from inside the editor, and the alternative is `ui.pickContainer`, which
+     * is a modal and stops what you were doing.
+     */
+    search(query: string, options?: { types?: string[]; limit?: number }): Promise<ContainerSearchHit[]>;
     /** Fires for any container the user can see, not only this plugin's types. */
     onChanged(listener: (event: { containerId: string; parentId: string | null; change: string }) => void): () => void;
 }

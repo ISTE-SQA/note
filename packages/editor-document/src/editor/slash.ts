@@ -26,6 +26,26 @@ export interface SlashCommand {
     /** Extra words that should match — "bullet" finding "Bulleted list". */
     keywords?: string[];
     apply(view: EditorView, from: number, to: number): void;
+    /**
+     * Makes the command a **search**: type `/embed invoice` and the menu becomes what that found.
+     *
+     * The alternative — and what this replaced — is choosing the command and then being handed a
+     * modal picker. Which is a dialog over the document you were writing in, for the sake of a query
+     * you had already started typing. Here the query is part of the command, the results are the same
+     * list the commands were in, and nothing covers the page.
+     *
+     * Called on every keystroke past the space, so an implementation should be cheap or debounced by
+     * the transport; returning fewer, better results beats returning many.
+     */
+    search?(query: string): Promise<SlashResult[]>;
+}
+
+/** One result of a {@link SlashCommand.search}: what the menu shows, and what picking it does. */
+export interface SlashResult {
+    id: string;
+    label: string;
+    detail?: string;
+    apply(view: EditorView, from: number, to: number): void;
 }
 
 /**
@@ -144,14 +164,28 @@ export function slashCommands(commands: SlashCommand[] = defaultSlashCommands): 
     ];
 }
 
-function complete(context: CompletionContext, commands: SlashCommand[]): CompletionResult | null {
-    // Only at the start of a word, so a URL's slashes and `and/or` do not open a menu.
-    const match = context.matchBefore(/(?:^|\s)\/[\w-]*$/);
+function complete(
+    context: CompletionContext,
+    commands: SlashCommand[]
+): CompletionResult | Promise<CompletionResult | null> | null {
+    // Only at the start of a word, so a URL's slashes and `and/or` do not open a menu. The optional
+    // tail after a space is what a searching command reads as its query; without one of those in the
+    // list, `/foo bar` stops matching at the space like it always did.
+    const match = context.matchBefore(/(?:^|\s)\/[\w-]*(?: [^\n]*)?$/);
     if (!match) {
         return null;
     }
     const from = match.text.startsWith("/") ? match.from : match.from + 1;
-    const query = context.state.sliceDoc(from + 1, context.pos).toLowerCase();
+    const typed = context.state.sliceDoc(from + 1, context.pos);
+    const space = typed.indexOf(" ");
+    if (space >= 0) {
+        const command = commands.find((candidate) => candidate.id === typed.slice(0, space).toLowerCase());
+        if (!command?.search) {
+            return null;
+        }
+        return searchOptions(command, typed.slice(space + 1), from);
+    }
+    const query = typed.toLowerCase();
 
     // Filtered here rather than by CodeMirror, because CodeMirror matches the label and we want the
     // keywords to match too: "bullet" has to find "Bulleted list" and so has "ul".
@@ -170,6 +204,31 @@ function complete(context: CompletionContext, commands: SlashCommand[]): Complet
         return null;
     }
     return { from, options, filter: false };
+}
+
+/**
+ * The second half of a searching command, as menu options.
+ *
+ * `filter: false` throughout, because the *search* decided what matches — CodeMirror would otherwise
+ * re-filter the results against the literal text `/embed inv`, which no title contains.
+ */
+async function searchOptions(command: SlashCommand, query: string, from: number): Promise<CompletionResult | null> {
+    const results = await command.search!(query.trim());
+    if (results.length === 0) {
+        return null;
+    }
+    return {
+        from,
+        filter: false,
+        options: results.map((result) => ({
+            label: `${command.id}:${result.id}`,
+            displayLabel: result.label,
+            detail: result.detail,
+            apply: (view: EditorView, _completion: Completion, applyFrom: number, applyTo: number) => {
+                result.apply(view, applyFrom, applyTo);
+            }
+        }))
+    };
 }
 
 function matches(command: SlashCommand, query: string): boolean {

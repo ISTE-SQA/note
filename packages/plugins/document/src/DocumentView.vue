@@ -2,6 +2,7 @@
 import { containerDrop, embedCommands, tableImport } from "./embeds";
 import { MarkdownView, NoteEditor, documentText } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
+import type { RenderMode } from "@note/protocol";
 import { onBeforeUnmount, ref, shallowRef, watchEffect } from "vue";
 
 /**
@@ -24,7 +25,7 @@ let release: (() => void) | undefined;
 const editable = props.ctx.mode === "full" && props.ctx.permission.value !== "view";
 
 /** The shell mounts embedded containers; this plugin only says where they go. */
-const embed = (containerId: string, element: HTMLElement, options?: { mode?: "full" | "embed" | "sidebar" }) =>
+const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
     props.ctx.ui.embed(containerId, element, options);
 
 watchEffect(async () => {

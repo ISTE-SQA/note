@@ -1,6 +1,9 @@
 import { trackFocus } from "./active.js";
 import { clipboard } from "./clipboard.js";
+import { contextMenu } from "./context-menu.js";
 import { codeHover } from "./code-hover.js";
+import { embedNavigation } from "./embed-nav.js";
+import { formatBar } from "./format-bar.js";
 import { livePreview } from "./live-preview.js";
 import { defaultSlashCommands, slashCommands, type SlashCommand } from "./slash.js";
 import type { EmbedRenderer } from "./widgets.js";
@@ -52,11 +55,39 @@ export interface EditorSetupOptions {
     extra?: Extension[];
 }
 
+/**
+ * The selection, which is the one colour in this editor that a stylesheet cannot set.
+ *
+ * `drawSelection` paints rectangles and colours them from CodeMirror's *base theme* — a lilac chosen
+ * against its own light theme, illegible over this editor's text — with a selector four classes deep
+ * (`&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground`). A rule in `style.css`
+ * would have to beat that from a stylesheet the shadow root orders *first*, which means outrunning a
+ * generated class name by hand. A theme is mounted after every base theme by construction, so it
+ * wins by position; the same reason the slash menu is a theme (see `slash.ts`).
+ *
+ * The colour is the shell's `--accent`: the tone a selected sidebar row and the active tab already
+ * wear. A selection in a document says the same thing they do, and its text stays legible because
+ * that pair of tokens is designed to be read together.
+ */
+const selectionTheme = EditorView.theme({
+    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
+        background: "var(--accent, #d4d4d8)"
+    },
+    // Unfocused: a memory of a selection rather than one.
+    "& > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
+        background: "var(--muted, #ececef)"
+    },
+    "& .cm-content ::selection": {
+        background: "var(--accent, #d4d4d8)"
+    }
+});
+
 export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
     const nativeHistory = options.nativeHistory ?? true;
     const extensions: Extension[] = [
         trackFocus(),
         drawSelection(),
+        selectionTheme,
         dropCursor(),
         rectangularSelection(),
         highlightSpecialChars(),
@@ -68,7 +99,9 @@ export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
         markdown({ extensions: noteMarkdownExtensions, codeLanguages: languages }),
         syntaxHighlighting(markdownHighlight),
         livePreview(options.embed ? { embed: options.embed } : {}),
+        embedNavigation(),
         clipboard(),
+        contextMenu(),
         codeHover(),
         toggleTask(),
         taskDrag(),
@@ -81,7 +114,7 @@ export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
     }
 
     if (!options.readonly) {
-        extensions.push(slashCommands([...defaultSlashCommands, ...(options.commands ?? [])]));
+        extensions.push(slashCommands([...defaultSlashCommands, ...(options.commands ?? [])]), formatBar());
     }
     if (options.placeholder) {
         extensions.push(placeholderExtension(options.placeholder));

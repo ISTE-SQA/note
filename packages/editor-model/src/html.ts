@@ -352,7 +352,7 @@ function embedFromElement(node: HtmlElement): string | null {
     const mode: EmbedMode = attributeOf(node, "data-note-mode") === "link" ? "link" : "embed";
     // Pasted html never brings the edit flag with it: what arrives from another application is a
     // reference to a container, and "and you may type into it here" is a decision for this document.
-    const candidate = encodeEmbed({ containerId, mode, editable: false });
+    const candidate = encodeEmbed({ containerId, mode });
     // Attributes from foreign html are untrusted: only a real container id becomes a reference, and
     // an element that merely claims to be one is treated as the ordinary element it also is.
     return decodeEmbed(candidate) === null ? null : candidate;

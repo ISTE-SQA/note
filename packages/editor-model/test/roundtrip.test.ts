@@ -97,8 +97,8 @@ describe("clipboard round-trip", () => {
             `!embed[${ID}]{mode=embed} and !embed[${ID}]{mode=embed} and !embed[${OTHER_ID}]`
         );
         expect(fragment.embeds).toEqual([
-            { containerId: ID, mode: "embed", editable: false },
-            { containerId: OTHER_ID, mode: "embed", editable: false }
+            { containerId: ID, mode: "embed" },
+            { containerId: OTHER_ID, mode: "embed" }
         ]);
     });
 

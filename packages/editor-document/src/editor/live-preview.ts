@@ -95,20 +95,26 @@ export function livePreview(options: LivePreviewOptions = {}): Extension {
     const inline = ViewPlugin.fromClass(
         class {
             decorations: DecorationSet;
+            atomic: DecorationSet;
 
             constructor(view: EditorView) {
-                this.decorations = buildInline(view, options);
+                const pass = buildInline(view, options);
+                this.decorations = pass.decorations;
+                this.atomic = pass.atomic;
             }
 
             update(update: ViewUpdate): void {
                 if (update.docChanged || update.selectionSet || update.viewportChanged || update.focusChanged) {
-                    this.decorations = buildInline(update.view, options);
+                    const pass = buildInline(update.view, options);
+                    this.decorations = pass.decorations;
+                    this.atomic = pass.atomic;
                 }
             }
         },
         {
             decorations: (value) => value.decorations,
-            provide: (value) => EditorView.atomicRanges.of((view) => view.plugin(value)?.decorations ?? RangeSet.empty)
+            // Only the half that stands in for source; see `Sink`.
+            provide: (value) => EditorView.atomicRanges.of((view) => view.plugin(value)?.atomic ?? RangeSet.empty)
         }
     );
 
@@ -159,22 +165,56 @@ function buildBlocks(state: EditorState, options: LivePreviewOptions): Decoratio
     return Decoration.set(decorations, true);
 }
 
-function buildInline(view: EditorView, options: LivePreviewOptions): DecorationSet {
+/**
+ * Where the inline pass puts what it makes, and the reason it is not just an array.
+ *
+ * Two kinds of decoration come out of one walk and only one of them is **atomic** — a range the caret
+ * steps over in a single press because what is on screen is one object rather than the characters
+ * behind it. A replaced marker, a checkbox, a bullet, an embedded chip: those are atomic. A *styled*
+ * span is not, and that is the distinction this exists to keep: `**bold**` and `` `code` `` are
+ * ordinary text that happens to be drawn heavier, so an arrow key has to walk through them a letter
+ * at a time like everywhere else.
+ *
+ * Handing the whole decoration set to `atomicRanges` — which is what this used to do — made every
+ * emphasis, every code span and every link one indivisible lump, and pressing → in a sentence with a
+ * bold word in it jumped from one side of the word to the other.
+ */
+interface Sink {
+    /** Draws something. The text underneath is still text as far as the caret is concerned. */
+    style(range: Range<Decoration>): void;
+    /** Stands in for the source it covers: one object on screen, one keypress to cross. */
+    solid(range: Range<Decoration>): void;
+}
+
+interface InlinePass {
+    decorations: DecorationSet;
+    atomic: DecorationSet;
+}
+
+function buildInline(view: EditorView, options: LivePreviewOptions): InlinePass {
     const decorations: Range<Decoration>[] = [];
+    const atomic: Range<Decoration>[] = [];
+    const sink: Sink = {
+        style: (range) => decorations.push(range),
+        solid: (range) => {
+            decorations.push(range);
+            atomic.push(range);
+        }
+    };
     const state = view.state;
 
     for (const { from, to } of view.visibleRanges) {
         syntaxTree(state).iterate({
             from,
             to,
-            enter: (node) => decorate(node, state, decorations, options)
+            enter: (node) => decorate(node, state, sink, options)
         });
     }
 
     // Sorted on our behalf: the tree is walked in document order but a parent's line decoration and
     // a child's replacement can start at the same offset, and getting that order wrong by hand is a
     // silent corruption rather than an error.
-    return Decoration.set(decorations, true);
+    return { decorations: Decoration.set(decorations, true), atomic: Decoration.set(atomic, true) };
 }
 
 // --- blocks -----------------------------------------------------------------------------------------
@@ -209,7 +249,8 @@ function blockEmbed(
     options: LivePreviewOptions
 ): boolean {
     const ref = decodeEmbed(state.doc.sliceString(node.from, node.to));
-    if (!ref || !embedIsBlock(node, state)) {
+    // A reference is a badge, and a badge on a line of its own is still a badge — never a block card.
+    if (!ref || ref.mode === "link" || !embedIsBlock(node, state)) {
         return false;
     }
     const line = state.doc.lineAt(node.from);
@@ -231,17 +272,12 @@ function rule(node: SyntaxNodeRef, state: EditorState, out: Range<Decoration>[])
 
 // --- everything else --------------------------------------------------------------------------------
 
-function decorate(
-    node: SyntaxNodeRef,
-    state: EditorState,
-    out: Range<Decoration>[],
-    options: LivePreviewOptions
-): boolean | void {
+function decorate(node: SyntaxNodeRef, state: EditorState, out: Sink, options: LivePreviewOptions): boolean | void {
     const name = node.name;
 
     const headingLevel = HEADING_LEVELS.indexOf(name);
     if (headingLevel >= 0) {
-        out.push(Decoration.line({ class: `cm-note-heading cm-note-h${headingLevel + 1}` }).range(node.from));
+        out.style(Decoration.line({ class: `cm-note-heading cm-note-h${headingLevel + 1}` }).range(node.from));
         return;
     }
 
@@ -251,7 +287,7 @@ function decorate(
             // The bar stands in for the `>` marks. While they are showing it would be saying the
             // same thing twice, and the indent it comes with shifts the source sideways.
             const active = lineIsActive(state, line.from);
-            out.push(
+            out.style(
                 Decoration.line({ class: active ? "cm-note-quote cm-note-quote-source" : "cm-note-quote" }).range(
                     line.from
                 )
@@ -287,7 +323,7 @@ function decorate(
             if (collapsed && (number === first || number === last)) {
                 classes.push("cm-note-fence-hidden");
             }
-            out.push(
+            out.style(
                 Decoration.line({
                     class: classes.join(" "),
                     attributes: { style: `--cm-note-cols: ${columns}` }
@@ -318,7 +354,7 @@ function decorate(
             const match = /^!\[([^\]]*)\]\(([^)\s]+)/.exec(source);
             const src = match ? safeUrl(match[2]) : null;
             if (match && src) {
-                out.push(Decoration.replace({ widget: new ImageWidget(src, match[1]) }).range(node.from, node.to));
+                out.solid(Decoration.replace({ widget: new ImageWidget(src, match[1]) }).range(node.from, node.to));
                 return false;
             }
         }
@@ -334,17 +370,17 @@ function decorate(
         // leaking through: the `-` is list syntax, not content, and the checkbox already says
         // "item". Its slot becomes the drag grip instead — see `task-drag.ts`.
         if (node.node.nextSibling?.name === "Task") {
-            out.push(Decoration.replace({ widget: new TaskHandleWidget() }).range(node.from, node.to));
+            out.solid(Decoration.replace({ widget: new TaskHandleWidget() }).range(node.from, node.to));
             return;
         }
         if (node.node.parent?.parent?.name === "BulletList") {
-            out.push(Decoration.replace({ widget: new BulletWidget() }).range(node.from, node.to));
+            out.solid(Decoration.replace({ widget: new BulletWidget() }).range(node.from, node.to));
             return;
         }
         if (node.node.parent?.parent?.name === "OrderedList") {
             const label = orderedLabel(node, state);
             if (label !== null) {
-                out.push(Decoration.replace({ widget: new OrderedMarkWidget(label) }).range(node.from, node.to));
+                out.solid(Decoration.replace({ widget: new OrderedMarkWidget(label) }).range(node.from, node.to));
             }
         }
         return;
@@ -353,14 +389,14 @@ function decorate(
     if (name === "TaskMarker") {
         if (!lineIsActive(state, node.from)) {
             const checked = state.doc.sliceString(node.from, node.to).toLowerCase().includes("x");
-            out.push(Decoration.replace({ widget: new CheckboxWidget(checked) }).range(node.from, node.to));
+            out.solid(Decoration.replace({ widget: new CheckboxWidget(checked) }).range(node.from, node.to));
         }
         return;
     }
 
     const inlineClass = INLINE_CLASSES[name];
     if (inlineClass) {
-        out.push(Decoration.mark({ class: inlineClass }).range(node.from, node.to));
+        out.style(Decoration.mark({ class: inlineClass }).range(node.from, node.to));
         return;
     }
 
@@ -374,7 +410,10 @@ function decorate(
         // A link's label stays, its `](https://…)` tail goes. That is the whole of what distinguishes
         // a rendered link from its source, and it falls out of hiding the marks rather than needing a
         // rule of its own.
-        out.push(hiddenMark.range(node.from, hideTo(state, name, node)));
+        // Atomic: a hidden marker is nothing on screen, so a caret that could stop inside it would
+        // stop somewhere that does not exist. One press crosses `**`, and the letters after it are
+        // walked one at a time like any others.
+        out.solid(hiddenMark.range(node.from, hideTo(state, name, node)));
     }
 }
 
@@ -455,7 +494,7 @@ function hideTo(state: EditorState, name: string, node: SyntaxNodeRef): number {
  * The opening line keeps its height and shows the language instead, so the block still announces what
  * it is; the closing line empties out and reads as the block's bottom padding.
  */
-function fences(node: SyntaxNodeRef, state: EditorState, out: Range<Decoration>[]): void {
+function fences(node: SyntaxNodeRef, state: EditorState, out: Sink): void {
     const marks: { from: number; to: number }[] = [];
     let info = "";
     for (let child = node.node.firstChild; child; child = child.nextSibling) {
@@ -477,30 +516,27 @@ function fences(node: SyntaxNodeRef, state: EditorState, out: Range<Decoration>[
 
     if (!lineIsActive(state, open.from)) {
         const body = open.to < bodyEnd ? state.doc.sliceString(open.to + 1, bodyEnd) : "";
-        out.push(
+        out.solid(
             Decoration.replace({ widget: new CodeBlockHeaderWidget(info.trim(), body) }).range(open.from, open.to)
         );
     }
 
     if (close && close.number !== open.number && !lineIsActive(state, close.from)) {
-        out.push(hiddenMark.range(close.from, close.to));
+        out.solid(hiddenMark.range(close.from, close.to));
     }
 }
 
-function inlineEmbed(
-    node: SyntaxNodeRef,
-    state: EditorState,
-    out: Range<Decoration>[],
-    options: LivePreviewOptions
-): boolean {
-    // A block embed belongs to the state field; this is the one sitting inside a sentence.
-    if (embedIsBlock(node, state)) {
+function inlineEmbed(node: SyntaxNodeRef, state: EditorState, out: Sink, options: LivePreviewOptions): boolean {
+    const source = state.doc.sliceString(node.from, node.to);
+    // A block embed belongs to the state field; this is the one sitting inside a sentence — and a
+    // reference, which is inline wherever it was written.
+    if (embedIsBlock(node, state) && decodeEmbed(source)?.mode !== "link") {
         return false;
     }
-    const ref = decodeEmbed(state.doc.sliceString(node.from, node.to));
+    const ref = decodeEmbed(source);
     if (!ref) {
         return false;
     }
-    out.push(Decoration.replace({ widget: new EmbedWidget(ref, options.embed, false) }).range(node.from, node.to));
+    out.solid(Decoration.replace({ widget: new EmbedWidget(ref, options.embed, false) }).range(node.from, node.to));
     return false;
 }

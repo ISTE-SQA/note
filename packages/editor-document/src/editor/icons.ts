@@ -1,0 +1,63 @@
+/**
+ * The icons this editor draws, as lucide's own path data.
+ *
+ * Drawn by hand rather than imported: this package is the editor core — used by the shell, by the
+ * render service and by plugins — and it has no icon dependency. A handful of buttons is not a reason
+ * to give it one, and the geometry is lucide's at its published 24×24, so a button here matches every
+ * other icon in the product without either side knowing about the other.
+ */
+export const iconPaths = {
+    // Lucide draws a sheet as a `<rect rx="2">`; the same shape as a path, so one loop builds any of these.
+    copy: [
+        "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z",
+        "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"
+    ],
+    check: ["M20 6 9 17l-5-5"],
+    x: ["M18 6 6 18", "m6 6 12 12"],
+    bold: ["M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"],
+    italic: ["M19 4h-9", "M14 20H5", "m15 4-4 16"],
+    strikethrough: ["M16 4H9a3 3 0 0 0-2.83 4", "M14 12a4 4 0 0 1 0 8H6", "M4 12h16"],
+    code: ["m18 16 4-4-4-4", "m6 8-4 4 4 4"],
+    link: [
+        "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71",
+        "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"
+    ],
+    scissors: [
+        "M20 4 8.12 15.88",
+        "M14.47 14.48 20 20",
+        "M8.12 8.12 12 12",
+        "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0z",
+        "M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"
+    ],
+    clipboard: [
+        "M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2",
+        "M15 2H9a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V3a1 1 0 0 0-1-1z"
+    ]
+} as const;
+
+export type IconName = keyof typeof iconPaths;
+
+/** Builds one icon as an `<svg>`, at whatever size the button's `em` resolves to. */
+export function iconSvg(icon: IconName): SVGSVGElement {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    for (const definition of iconPaths[icon]) {
+        const path = document.createElementNS(ns, "path");
+        path.setAttribute("d", definition);
+        svg.appendChild(path);
+    }
+    return svg;
+}
+
+/** Puts an icon in a button, with the label a screen reader gets in place of it. */
+export function showIcon(button: HTMLElement, icon: IconName, label: string): void {
+    button.replaceChildren(iconSvg(icon));
+    button.setAttribute("aria-label", label);
+}

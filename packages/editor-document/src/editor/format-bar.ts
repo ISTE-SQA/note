@@ -1,0 +1,161 @@
+import { EditorSelection, type Extension } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
+import { ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { activeFormats, toggleFormat, type InlineFormat } from "@note/editor-model";
+import { showIcon, type IconName } from "./icons.js";
+
+/**
+ * The bar that appears over a selection: bold, italic, strikethrough, code, link (§7.1).
+ *
+ * What it does is not "insert markers" — that is `toggleFormat` in `@note/editor-model`, which parses
+ * the source and knows how to split a span the selection sits inside, absorb spans the selection
+ * contains, and keep the whitespace at the edges outside the markers. The bar is the part that has to
+ * exist in the editor: where the selection is on screen, and not stealing it when clicked.
+ *
+ * It is plain DOM inside the editor's own element rather than a CodeMirror tooltip, because a tooltip
+ * is positioned against a *position* and this belongs over a *range* — and because the range is what
+ * decides whether it should be there at all.
+ */
+
+interface Action {
+    icon: IconName;
+    label: string;
+    format?: InlineFormat;
+    /** For the one action that is not a format: a link is a wrap with a place to type the target. */
+    run?: (view: EditorView) => void;
+}
+
+const ACTIONS: Action[] = [
+    { icon: "bold", label: "Bold", format: "strong" },
+    { icon: "italic", label: "Italic", format: "emphasis" },
+    { icon: "strikethrough", label: "Strikethrough", format: "strikethrough" },
+    { icon: "code", label: "Code", format: "code" },
+    { icon: "link", label: "Link", run: link }
+];
+
+/** Wraps the selection as a link and leaves the caret in the empty target, ready to paste a URL. */
+function link(view: EditorView): void {
+    const range = view.state.selection.main;
+    const text = view.state.sliceDoc(range.from, range.to);
+    const insert = `[${text}]()`;
+    view.dispatch({
+        changes: { from: range.from, to: range.to, insert },
+        selection: EditorSelection.cursor(range.from + insert.length - 1),
+        userEvent: "input.format.link"
+    });
+    view.focus();
+}
+
+function apply(view: EditorView, format: InlineFormat): void {
+    const range = view.state.selection.main;
+    const edit = toggleFormat(view.state.doc.toString(), range.from, range.to, format);
+    view.dispatch({
+        changes: { from: edit.from, to: edit.to, insert: edit.insert },
+        selection: EditorSelection.range(edit.select.from, edit.select.to),
+        userEvent: "input.format"
+    });
+    view.focus();
+}
+
+class FormatBar {
+    private readonly bar: HTMLElement;
+    private readonly buttons = new Map<Action, HTMLButtonElement>();
+
+    constructor(private readonly view: EditorView) {
+        this.bar = document.createElement("div");
+        this.bar.className = "cm-note-format-bar";
+        this.bar.setAttribute("role", "toolbar");
+        this.bar.setAttribute("aria-label", "Formatting");
+        this.bar.hidden = true;
+
+        for (const action of ACTIONS) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "cm-note-format-button";
+            // The editor keeps its selection: a `mousedown` inside the bar would otherwise blur the
+            // content and collapse the very range the button is about to act on.
+            button.addEventListener("mousedown", (event) => event.preventDefault());
+            button.addEventListener("click", (event) => {
+                event.preventDefault();
+                if (action.format) {
+                    apply(this.view, action.format);
+                } else {
+                    action.run?.(this.view);
+                }
+            });
+            showIcon(button, action.icon, action.label);
+            this.buttons.set(action, button);
+            this.bar.appendChild(button);
+        }
+
+        view.dom.appendChild(this.bar);
+        this.render();
+    }
+
+    update(update: ViewUpdate): void {
+        if (update.selectionSet || update.docChanged || update.geometryChanged || update.focusChanged) {
+            this.render();
+        }
+    }
+
+    destroy(): void {
+        this.bar.remove();
+    }
+
+    private render(): void {
+        const { state } = this.view;
+        const range = state.selection.main;
+        const wanted = !state.readOnly && !range.empty && this.view.hasFocus;
+        this.bar.hidden = !wanted;
+        if (!wanted) {
+            return;
+        }
+
+        const active = new Set(activeFormats(state.doc.toString(), range.from, range.to));
+        for (const [action, button] of this.buttons) {
+            const on = action.format !== undefined && active.has(action.format);
+            button.classList.toggle("cm-note-format-on", on);
+            button.setAttribute("aria-pressed", String(on));
+        }
+
+        this.place();
+    }
+
+    /**
+     * Where the bar goes, measured through `requestMeasure`.
+     *
+     * Not inline in `update`: CodeMirror refuses to read the layout in the middle of one — the DOM it
+     * would measure is the DOM it is halfway through writing — and `coordsAtPos` throws rather than
+     * returning something stale, which took the whole plugin down with it. The read/write pair is the
+     * escape hatch provided for exactly this, and it also means the bar is positioned once per frame
+     * rather than once per keystroke.
+     */
+    private place(): void {
+        this.view.requestMeasure({
+            read: () => {
+                const range = this.view.state.selection.main;
+                // Against the *start* of the selection, so the bar does not wander to wherever a drag
+                // happened to end.
+                const anchor = this.view.coordsAtPos(Math.min(range.from, range.to));
+                return anchor ? { anchor, box: this.view.dom.getBoundingClientRect() } : null;
+            },
+            write: (measured) => {
+                if (!measured || this.bar.hidden) {
+                    return;
+                }
+                const { anchor, box } = measured;
+                const height = this.bar.offsetHeight || 32;
+                const top = anchor.top - box.top - height - 8;
+                const left = Math.max(4, Math.min(anchor.left - box.left - 8, box.width - this.bar.offsetWidth - 4));
+                // Below the line instead, when the selection starts on the first line of the pane and
+                // there is no room above it.
+                this.bar.style.top = `${top < 0 ? anchor.bottom - box.top + 8 : top}px`;
+                this.bar.style.left = `${left}px`;
+            }
+        });
+    }
+}
+
+export function formatBar(): Extension {
+    return ViewPlugin.fromClass(FormatBar);
+}

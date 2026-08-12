@@ -133,6 +133,70 @@ test.describe("the document editor", () => {
         await expect(content(page)).not.toContainText("**bold**");
     });
 
+    /**
+     * The three surfaces a selection or a right-click brings up (§7.1). One test rather than three:
+     * they share a document, and what each of them costs is the setup, not the assertion.
+     */
+    test("formats a selection from the bar, and offers a menu on right-click", async ({ page }) => {
+        await signIn(page);
+        await createDocument(page, `Format ${Date.now()}`);
+
+        await type(page, "The quick brown fox\n");
+        await page.keyboard.press("Control+Home");
+        for (let step = 0; step < 4; step += 1) {
+            await page.keyboard.press("ArrowRight");
+        }
+        for (let step = 0; step < 5; step += 1) {
+            await page.keyboard.press("Shift+ArrowRight");
+        }
+
+        const bar = shown(page).locator(".cm-note-format-bar");
+        await expect(bar).toBeVisible();
+        await bar.getByLabel("Bold").click();
+        // The markers are in the source, and the source is what the line shows while the caret is on
+        // it — which it is, because the selection the bar acted on is still there.
+        await expect(content(page).locator(".cm-note-strong")).toHaveText("**quick**");
+        await expect(bar.getByLabel("Bold")).toHaveAttribute("aria-pressed", "true");
+
+        // And off again, from the same selection: `toggleFormat` unwraps rather than nesting, so the
+        // second press leaves the word bare instead of `****quick****`.
+        await bar.getByLabel("Bold").click();
+        await expect(content(page).locator(".cm-note-strong")).toHaveCount(0);
+        await expect(content(page)).not.toContainText("**");
+
+        await content(page).locator(".cm-line").first().click({ button: "right" });
+        const menu = shown(page).locator(".cm-note-menu");
+        await expect(menu).toBeVisible();
+        await expect(menu.locator(".cm-note-menu-item")).toHaveText(["Cut", "Copy", "Paste"]);
+        await page.keyboard.press("Escape");
+        await expect(menu).toHaveCount(0);
+    });
+
+    /** `/reference` searches from inside the menu and leaves a badge, not a card (§7.1). */
+    test("references another container from the slash menu", async ({ page }) => {
+        const stamp = Date.now();
+        await seedDirectory(`Ref target ${stamp}`);
+        await signIn(page);
+        await createDocument(page, `Refs ${stamp}`);
+
+        await type(page, `See /reference Ref target ${stamp}`);
+        // The index is written by a queued job, so the row may not be findable for a moment. Typing
+        // is what re-runs the search, and a repeated space-and-back is the cheapest way to do it.
+        const option = page.locator(".cm-tooltip-autocomplete li", { hasText: `Ref target ${stamp}` });
+        await expect(async () => {
+            await page.keyboard.press("Space");
+            await page.keyboard.press("Backspace");
+            await expect(option).toHaveCount(1, { timeout: 1500 });
+        }).toPass({ timeout: 20_000 });
+        await option.click();
+
+        const badge = shown(page).getByTestId("note-reference").first();
+        await expect(badge).toBeVisible();
+        await expect(badge).toContainText(`Ref target ${stamp}`);
+        // A badge, not an embedded container: nothing of the directory itself is mounted.
+        await expect(shown(page).locator(".cm-note-embed-block")).toHaveCount(0);
+    });
+
     test("shows two people editing one document, with cursors", async ({ browser }) => {
         test.setTimeout(60_000);
         const first = await browser.newContext();

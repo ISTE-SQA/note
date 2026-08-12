@@ -189,7 +189,7 @@ async function convertOne(ctx: ContainerContext, view: EditorView): Promise<bool
         changes: {
             from: still.from,
             to: still.to,
-            insert: encodeEmbed({ containerId, mode: "embed", editable: false })
+            insert: encodeEmbed({ containerId, mode: "embed" })
         },
         userEvent: "input.table.import"
     });

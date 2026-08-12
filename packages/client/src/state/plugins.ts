@@ -393,6 +393,14 @@ const containerApi: ContainerApi = {
     update: (id, patch) => api.updateContainer(id, patch),
     move: (id, request) => api.moveContainer(id, request),
     remove: (id) => api.deleteContainer(id),
+    async search(query, options) {
+        const response = await api.search({
+            q: query,
+            ...(options?.types && { type: options.types }),
+            limit: options?.limit ?? 10
+        });
+        return response.hits.map((hit) => ({ id: hit.containerId, type: hit.type, title: hit.title }));
+    },
     onChanged(listener) {
         return connection.on((message) => {
             if (message.channel === "system" && message.type === "containerChanged") {
@@ -437,6 +445,34 @@ const embedSheet = new CSSStyleSheet();
 embedSheet.replaceSync(`
     :host { display: block; }
     .note-embedded-root, .note-embedded { block-size: 100%; min-inline-size: 0; }
+
+    /*
+     * A reference: the container as a badge inside a sentence (§7.1). Sized in \`em\` throughout so it
+     * rides the text it sits in rather than a fixed size chosen against one font — and \`inline-flex\`
+     * on the host too, because the badge is a word in a line, not a block that happens to be short.
+     */
+    :host(.note-reference-host) { display: inline; }
+    .note-reference {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.3em;
+        max-inline-size: 22em;
+        padding: 0.05em 0.45em 0.1em 0.35em;
+        border: 1px solid var(--border);
+        border-radius: 0.5em;
+        background: var(--muted);
+        color: var(--foreground);
+        font: inherit;
+        font-size: 0.9em;
+        line-height: 1.5;
+        vertical-align: baseline;
+        cursor: pointer;
+    }
+    .note-reference:hover { background: var(--accent); color: var(--accent-foreground); }
+    .note-reference:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+    .note-reference-icon { inline-size: 0.9em; block-size: 0.9em; flex: none; color: var(--muted-foreground); }
+    .note-reference-title { min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .note-reference-denied { color: var(--muted-foreground); cursor: default; }
     .note-embedded-message {
         margin: 0;
         padding: 0.75rem 1rem;
@@ -618,12 +654,15 @@ const ui: UiApi = {
         // isolation every container instance gets, and the embedder cannot style what it embeds.
         const root = element.shadowRoot ?? element.attachShadow({ mode: "open" });
         root.adoptedStyleSheets = [embedSheet];
+        // A shadow host is `display: block` by default here; a reference is a word in a sentence.
+        element.classList.toggle("note-reference-host", options?.mode === "reference");
 
         // Marked on the element the caller owns rather than passed to what is mounted inside it: the
         // frame is drawn by the *host* — the editor's `.cm-note-embed` rule — and it is drawn around
         // this element, which the embedded container cannot reach from inside its shadow root. The
         // same answer goes in as a prop, because the caption belongs to whatever the frame contains.
-        const chrome = await embedChromeFor(containerId);
+        // A reference is a badge, and a badge is never in a card: it sits inside a sentence.
+        const chrome = options?.mode === "reference" ? "none" : await embedChromeFor(containerId);
         element.dataset.noteEmbedChrome = chrome;
         const readonly = options?.readonly === true;
 

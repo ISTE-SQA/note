@@ -108,24 +108,65 @@
  * screen wide. Past that the scroller above takes over, which is why nothing here caps the table.
  */
 .note-table table {
-    border-collapse: collapse;
+    /*
+     * `separate`, not `collapse`: a collapsed border is shared between two cells and belongs to
+     * neither, so a corner radius on the cells at the edge of the grid is ignored outright. Separated
+     * borders with no spacing draw the same single-pixel grid — each cell owning its right and bottom
+     * edge, the first row and column supplying the two outer ones — and the corners can then be
+     * rounded like every other card in the product.
+     */
+    border-collapse: separate;
+    border-spacing: 0;
     width: max-content;
     max-width: 100%;
 }
 
 .note-table td,
 .note-table th {
-    border: 1px solid var(--border, currentColor);
+    border: 0 solid var(--border, currentColor);
+    border-right-width: 1px;
+    border-bottom-width: 1px;
     padding: 0;
     vertical-align: top;
     position: relative;
 }
 
-/* The control strip and the row gutter are chrome, not grid: no borders, no background. */
+/*
+ * The grid's outer top and left edges. Matched on `[data-cell]` — the attribute only a *content* cell
+ * carries — because `tr:first-child td` also catches the row's grip, which is chrome standing outside
+ * the grid: it grew a top border and drew a stray centimetre of line past the table's corner.
+ */
+.note-table tbody tr:first-child td[data-cell] {
+    border-top-width: 1px;
+}
+
+.note-table tbody td[data-cell]:first-child {
+    border-left-width: 1px;
+}
+
+/* The control strip and the row gutter are chrome, not grid: no borders, no background. Last, so it
+   wins over the edge rules above — a grip in the first row would otherwise grow a top border. */
 .note-table thead th,
 .note-table .note-table-rowgrip {
-    border: none;
+    border-width: 0;
     background: none;
+}
+
+/*
+ * The four corners, marked by `TableView` rather than found by position: the last cell in a row is
+ * not the last `<td>` in it, because the row's grip follows it.
+ */
+.note-table .note-table-corner-tl {
+    border-top-left-radius: var(--radius, 0.625rem);
+}
+.note-table .note-table-corner-tr {
+    border-top-right-radius: var(--radius, 0.625rem);
+}
+.note-table .note-table-corner-bl {
+    border-bottom-left-radius: var(--radius, 0.625rem);
+}
+.note-table .note-table-corner-br {
+    border-bottom-right-radius: var(--radius, 0.625rem);
 }
 
 .note-table .note-table-head {

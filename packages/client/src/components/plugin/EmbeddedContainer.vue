@@ -51,7 +51,19 @@ const location = computed(() =>
         .join(" / ")
 );
 
-const captioned = computed(() => props.chrome !== "none" && state.value === "ready" && !!container.value);
+const captioned = computed(
+    () => props.chrome !== "none" && props.mode !== "reference" && state.value === "ready" && !!container.value
+);
+
+/**
+ * A **reference** (§7.1): the container as a badge — its icon, its name, and a click that opens it.
+ *
+ * Drawn here rather than by whoever asked for it, which is the point of `reference` being a render
+ * mode: the icon comes from the type registry, the title from the container row, the access decision
+ * from the same fetch as every other embed, and the click from the shell's one door. A host needs an
+ * id and an element, and gets a badge that matches every other badge in the product.
+ */
+const isReference = computed(() => props.mode === "reference");
 
 onMounted(async () => {
     try {
@@ -62,6 +74,9 @@ onMounted(async () => {
         // reader whether a container they cannot see exists.
         state.value = "denied";
         return;
+    }
+    if (isReference.value) {
+        ensureIcons();
     }
     if (props.chrome !== "none") {
         ensureIcons();
@@ -74,7 +89,24 @@ onMounted(async () => {
 </script>
 
 <template>
-    <div class="note-embedded">
+    <!-- A reference: one badge, and nothing of the container itself. -->
+    <button
+        v-if="isReference && state === 'ready'"
+        v-tooltip="`Open ${container?.title || 'Untitled'}`"
+        type="button"
+        class="note-reference"
+        data-testid="note-reference"
+        @click="openContainer(containerId)"
+    >
+        <component :is="icon" class="note-reference-icon" aria-hidden="true" />
+        <span class="note-reference-title">{{ container?.title || "Untitled" }}</span>
+    </button>
+    <span v-else-if="isReference && state === 'denied'" class="note-reference note-reference-denied">
+        Not available
+    </span>
+    <span v-else-if="isReference" class="note-reference note-reference-denied">…</span>
+
+    <div v-else class="note-embedded">
         <!--
             A button, not a heading with a link in it: the whole strip is the target, and its one
             action is the shell's one door — open this container in a tab (§6.3).

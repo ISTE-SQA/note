@@ -17,7 +17,14 @@ export function permissionAtLeast(actual: PermissionLevel | undefined, required:
     return permissionLevels.indexOf(actual) >= permissionLevels.indexOf(required);
 }
 
-export const renderModes = ["full", "embed", "sidebar"] as const;
+/**
+ * How a container is being asked to appear. `full` is a tab, `embed` is inside somebody else's page,
+ * `sidebar` is a listing — and `reference` is the odd one out: a badge naming the container, which
+ * the **shell** draws itself. A plugin is never asked to render it, because what a reference looks
+ * like is a property of the product rather than of the thing referred to; it is a render mode all the
+ * same, so that a host with an id and an element needs no second API to show one.
+ */
+export const renderModes = ["full", "embed", "sidebar", "reference"] as const;
 export type RenderMode = (typeof renderModes)[number];
 
 /**

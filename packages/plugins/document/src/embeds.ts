@@ -1,7 +1,7 @@
 export { tableImport } from "./table-import.js";
 
-import type { SlashCommand } from "@note/editor-document";
-import { encodeEmbed } from "@note/editor-model";
+import type { SlashCommand, SlashResult } from "@note/editor-document";
+import { encodeEmbed, type EmbedMode } from "@note/editor-model";
 import type { ContainerContext } from "@note/plugin-api";
 import { CONTAINER_DRAG_TYPE } from "@note/protocol";
 import type { Extension } from "@codemirror/state";
@@ -38,7 +38,7 @@ export function embedCommands(ctx: ContainerContext): SlashCommand[] {
                     parentId: ctx.containerId,
                     title: "Table"
                 });
-                const text = `${encodeEmbed({ containerId: container.id, mode: "embed", editable: false })}\n`;
+                const text = `${encodeEmbed({ containerId: container.id, mode: "embed" })}\n`;
                 view.dispatch({
                     changes: { from, insert: text },
                     selection: { anchor: from + text.length },
@@ -50,25 +50,71 @@ export function embedCommands(ctx: ContainerContext): SlashCommand[] {
         {
             id: "embed",
             label: "Embed a container",
-            keywords: ["link", "reference", "insert"],
+            detail: "type to search",
+            keywords: ["insert", "container", "table", "document"],
+            /**
+             * Bare `/embed` still opens the picker — sometimes you know the container by where it is
+             * rather than by its name, and the picker is a tree. Typing after it searches instead,
+             * inline in the same menu, which is the common case (see {@link SlashCommand.search}).
+             */
             async apply(view, from, to) {
                 // Cleared first: the picker is a modal, and leaving `/embed` on screen behind it
                 // looks like the command failed.
                 view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
                 const containerId = await ctx.ui.pickContainer({ title: "Embed a container" });
-                if (!containerId) {
-                    return;
+                if (containerId) {
+                    insertRef(view, from, from, containerId, "embed");
                 }
-                const text = encodeEmbed({ containerId, mode: "embed", editable: false });
-                view.dispatch({
-                    changes: { from, insert: text },
-                    selection: { anchor: from + text.length },
-                    scrollIntoView: true
-                });
-                view.focus();
-            }
+            },
+            search: (query) => findContainers(ctx, query, "embed")
+        },
+        {
+            id: "reference",
+            label: "Reference a container",
+            detail: "type to search",
+            keywords: ["link", "mention", "badge", "@"],
+            async apply(view, from, to) {
+                view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
+                const containerId = await ctx.ui.pickContainer({ title: "Reference a container" });
+                if (containerId) {
+                    insertRef(view, from, from, containerId, "link");
+                }
+            },
+            search: (query) => findContainers(ctx, query, "link")
         }
     ];
+}
+
+/**
+ * The results behind `/embed …` and `/reference …`.
+ *
+ * The two differ only in what picking one writes: an embed renders the container where it stands, a
+ * reference is a badge naming it (§7.1). Both are `!embed[…]` in the source — one syntax, one
+ * backlink table, one thing for the server to mirror.
+ */
+async function findContainers(ctx: ContainerContext, query: string, mode: EmbedMode): Promise<SlashResult[]> {
+    const hits = await ctx.containers.search(query, { limit: 8 });
+    return hits
+        .filter((hit) => hit.id !== ctx.containerId)
+        .map((hit) => ({
+            id: hit.id,
+            label: hit.title || "Untitled",
+            detail: hit.type,
+            apply: (view: EditorView, from: number, to: number) => insertRef(view, from, to, hit.id, mode)
+        }));
+}
+
+function insertRef(view: EditorView, from: number, to: number, containerId: string, mode: EmbedMode): void {
+    // An embed is a block and goes on a line of its own; a reference is a word and stays in the
+    // sentence it was typed into.
+    const encoded = encodeEmbed({ containerId, mode });
+    const text = mode === "embed" ? `${encoded}\n` : `${encoded} `;
+    view.dispatch({
+        changes: { from, to, insert: text },
+        selection: { anchor: from + text.length },
+        scrollIntoView: true
+    });
+    view.focus();
 }
 
 /**
@@ -101,7 +147,7 @@ export function containerDrop(): Extension {
             // sentence, which is also what makes the live-preview widget render full width.
             const prefix = line.text.slice(0, at - line.from).trim() === "" ? "" : "\n";
             const suffix = line.text.slice(at - line.from).trim() === "" ? "\n" : "\n";
-            const text = `${prefix}${encodeEmbed({ containerId, mode: "embed", editable: false })}${suffix}`;
+            const text = `${prefix}${encodeEmbed({ containerId, mode: "embed" })}${suffix}`;
 
             view.dispatch({
                 changes: { from: at, insert: text },

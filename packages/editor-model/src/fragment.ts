@@ -68,8 +68,7 @@ export function parseFragment(payload: string): NoteFragment | null {
         ) {
             embeds.push({
                 containerId: (ref as EmbedRef).containerId,
-                mode: (ref as EmbedRef).mode,
-                editable: (ref as EmbedRef).editable === true
+                mode: (ref as EmbedRef).mode
             });
         }
     }

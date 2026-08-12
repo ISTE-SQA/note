@@ -15,7 +15,7 @@ import {
     type Grid
 } from "./model";
 import { bindGrid } from "./useGrid";
-import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
+import { embedExitEvent, type ContainerContext, type DocumentHandle } from "@note/plugin-api";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watchEffect, type Directive, type Ref } from "vue";
 
 /**
@@ -193,6 +193,20 @@ const menuColumn = computed(() =>
  */
 const root = ref<HTMLElement>();
 
+/**
+ * The cells a host may hand the caret to when the user arrows into the table: the first and the last.
+ * Read by the embedding document through `data-note-embed-entry`; see `@note/plugin-api`.
+ */
+function entryEdge(rowIndex: number, columnIndex: number): "start" | "end" | undefined {
+    if (rowIndex === 0 && columnIndex === 0) {
+        return "start";
+    }
+    if (rowIndex === rows.value.length - 1 && columnIndex === columns.value.length - 1) {
+        return "end";
+    }
+    return undefined;
+}
+
 function move(row: number, column: number, step: Step, column0: number, event: KeyboardEvent): void {
     const lastColumn = columns.value.length - 1;
     let target: { row: number; column: number };
@@ -232,6 +246,17 @@ function move(row: number, column: number, step: Step, column0: number, event: K
         return;
     }
     if (target.row < 0 || target.row > rows.value.length - 1 || target.column < 0 || target.column > lastColumn) {
+        // Off the top or the bottom of the grid: tell whatever this table is embedded in, which takes
+        // the caret if it has somewhere to put it (`@note/plugin-api`'s embed navigation). Nothing
+        // happens when the table stands on its own — the event is fired into a document that is not
+        // listening, and the keystroke stays the browser's.
+        if (step === "up" || step === "down") {
+            const exit = embedExitEvent(step === "up" ? "start" : "end");
+            root.value?.dispatchEvent(exit);
+            if (exit.defaultPrevented) {
+                event.preventDefault();
+            }
+        }
         return;
     }
     event.preventDefault();
@@ -348,9 +373,18 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
                             v-for="(column, columnIndex) in columns"
                             :key="column.id"
                             :data-cell="`${rowIndex}-${columnIndex}`"
+                            :data-note-embed-entry="entryEdge(rowIndex, columnIndex)"
                             :class="{
                                 'note-table-head': headerRow && rowIndex === 0,
-                                'note-table-hot': hotColumn === column.id || hotRow === row.id
+                                'note-table-hot': hotColumn === column.id || hotRow === row.id,
+                                // The four corners of the grid, named so the stylesheet can round
+                                // them. Named here rather than found with `:first-child` because the
+                                // last cell in a row is not the last `<td>` — the row's grip is.
+                                'note-table-corner-tl': rowIndex === 0 && columnIndex === 0,
+                                'note-table-corner-tr': rowIndex === 0 && columnIndex === columns.length - 1,
+                                'note-table-corner-bl': rowIndex === rows.length - 1 && columnIndex === 0,
+                                'note-table-corner-br':
+                                    rowIndex === rows.length - 1 && columnIndex === columns.length - 1
                             }"
                         >
                             <TableCell

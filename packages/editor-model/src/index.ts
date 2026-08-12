@@ -6,6 +6,7 @@
 export * from "./ast.js";
 export * from "./dialect.js";
 export * from "./embeds.js";
+export * from "./format.js";
 export * from "./fragment.js";
 export * from "./html.js";
 export * from "./text.js";

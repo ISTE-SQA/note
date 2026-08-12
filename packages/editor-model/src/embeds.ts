@@ -13,29 +13,13 @@ export type EmbedMode = "embed" | "link";
 export interface EmbedRef {
     containerId: string;
     mode: EmbedMode;
-    /**
-     * Whether the embedded container may be edited where it sits.
-     *
-     * Off unless it was turned on, and that is the useful default in both directions: an embed is
-     * usually in a paragraph to be *read*, and a live editor two lines into somebody's prose is a
-     * place to change a document by accident. Turning it on is a per-embed decision, made from the
-     * embed's own menu and written here — so it travels with the text, copies when the text is
-     * copied, and is the same for everyone reading the document.
-     *
-     * A reading surface still clamps it: `UiApi.embed`'s `readonly` is a floor, not a grant, and no
-     * flag in a document makes a container editable by somebody who may not edit it.
-     */
-    editable: boolean;
 }
 
-/** `embed` (render the target) is the default; `link` (show a chip) is the opt-in. */
+/** `embed` (render the target) is the default; `link` (a reference badge) is the opt-in. */
 const DEFAULT_MODE: EmbedMode = "embed";
 
 export function encodeEmbed(ref: EmbedRef): string {
-    // `edit` is written only when it is on. The default has to stay spelled the way every document
-    // already on disk spells it, or opening a file would rewrite every embed in it.
-    const options = ref.editable ? `mode=${ref.mode},edit=on` : `mode=${ref.mode}`;
-    return `!embed[${ref.containerId}]{${options}}`;
+    return `!embed[${ref.containerId}]{mode=${ref.mode}}`;
 }
 
 /** Options are `key=value` pairs; unknown keys are ignored so older clients survive new ones. */
@@ -53,10 +37,12 @@ function readOptions(options: string): Map<string, string> {
 function refFromOptions(containerId: string, options: string): EmbedRef {
     const values = readOptions(options);
     const mode = values.get("mode");
+    // Unknown options are dropped rather than kept: `edit=on` was written by a build that let an
+    // embed be read-only, which is not a thing an embedded container is any more — what is embedded
+    // in a page is part of the page, and part of a page you can edit is editable.
     return {
         containerId,
-        mode: mode === "embed" || mode === "link" ? mode : DEFAULT_MODE,
-        editable: values.get("edit") === "on"
+        mode: mode === "embed" || mode === "link" ? mode : DEFAULT_MODE
     };
 }
 

@@ -16,6 +16,13 @@ export { highlightsSettled } from "./render/CodeBlock.vue";
 export { editorSetup, type EditorSetupOptions } from "./editor/setup.js";
 export { livePreview, type LivePreviewOptions } from "./editor/live-preview.js";
 export { clipboard } from "./editor/clipboard.js";
-export { slashCommands, defaultSlashCommands, insert, CARET, type SlashCommand } from "./editor/slash.js";
+export {
+    slashCommands,
+    defaultSlashCommands,
+    insert,
+    CARET,
+    type SlashCommand,
+    type SlashResult
+} from "./editor/slash.js";
 export { CONTENT, bridgePresence, createEphemeralStore, documentText, peerColorClass } from "./editor/collab.js";
 export type { EmbedRenderer } from "./editor/widgets.js";

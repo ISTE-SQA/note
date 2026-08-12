@@ -35,9 +35,7 @@ const hoverField = StateField.define<HoverValue>({
                     decorations:
                         effect.value == null
                             ? Decoration.none
-                            : Decoration.set([
-                                  Decoration.line({ class: "cm-note-code-hovered" }).range(effect.value)
-                              ])
+                            : Decoration.set([Decoration.line({ class: "cm-note-code-hovered" }).range(effect.value)])
                 };
             }
         }

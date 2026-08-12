@@ -1,5 +1,12 @@
 import { syntaxTree } from "@codemirror/language";
-import { StateEffect, StateField, type ChangeSpec, type EditorState, type Extension, type Range } from "@codemirror/state";
+import {
+    StateEffect,
+    StateField,
+    type ChangeSpec,
+    type EditorState,
+    type Extension,
+    type Range
+} from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 

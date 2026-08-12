@@ -25,6 +25,8 @@ export const manifest = {
             // gained by allowing `file` inside `file` — a file has no children.
             creatableIn: ["directory", "document"],
             requiresConfiguration: false,
+            // A file is a thing: bytes with a preview, not somewhere to put containers.
+            structural: false,
             capabilities: [
                 {
                     name: "file.create",

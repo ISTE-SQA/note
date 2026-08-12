@@ -79,6 +79,8 @@ export const manifest = {
             icon: "flask-conical",
             creatableIn: ["directory"],
             requiresConfiguration: false,
+            // The probe renders itself; it is not a place in the tree.
+            structural: false,
             capabilities: []
             // No `agentSchema`: the agent has no business creating fixtures.
         }

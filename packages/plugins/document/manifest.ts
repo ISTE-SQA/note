@@ -22,6 +22,8 @@ export const manifest = {
             icon: "file-text",
             creatableIn: ["directory", "document"],
             requiresConfiguration: false,
+            // A document is a thing, not a place: it holds text of its own and renders it.
+            structural: false,
             capabilities: [],
             crdt: { schema: "document@1" },
             agentSchema: {

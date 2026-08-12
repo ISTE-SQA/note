@@ -21,6 +21,9 @@ export const manifest = {
             icon: "table",
             creatableIn: ["directory", "document", "table"],
             requiresConfiguration: false,
+            // A table is a thing, not a place. The containers it holds live in its cells,
+            // not as a tree hanging off it.
+            structural: false,
             capabilities: [
                 {
                     name: "table.fromCells",

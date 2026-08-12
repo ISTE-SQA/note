@@ -53,9 +53,7 @@ export interface RowMeta {
     id: string;
 }
 
-export type CellBlock =
-    | { id: string; kind: "text"; text: string }
-    | { id: string; kind: "embed"; containerId: string };
+export type CellBlock = { id: string; kind: "text"; text: string } | { id: string; kind: "embed"; containerId: string };
 
 export interface Grid {
     columns: ColumnMeta[];
@@ -284,10 +282,7 @@ export function setCellText(doc: LoroDoc, rowId: string, columnId: string, block
         prefix++;
     }
     let suffix = 0;
-    while (
-        suffix < shortest - prefix &&
-        current[current.length - 1 - suffix] === next[next.length - 1 - suffix]
-    ) {
+    while (suffix < shortest - prefix && current[current.length - 1 - suffix] === next[next.length - 1 - suffix]) {
         suffix++;
     }
 

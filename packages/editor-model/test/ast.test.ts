@@ -79,9 +79,13 @@ describe("blocks", () => {
         });
     });
 
-    it("reads fenced code without a language and indented code", () => {
+    it("reads fenced code without a language", () => {
         expect(only("```\nplain\n```")).toMatchObject({ kind: "code", value: "plain" });
-        expect(only("    indented\n    lines")).toMatchObject({ kind: "code", value: "indented\nlines" });
+    });
+
+    it("reads an indented block as the paragraph it looks like", () => {
+        // Indented code is not in the dialect: four spaces are how people line prose up.
+        expect(only("    indented\n    lines")).toMatchObject({ kind: "paragraph" });
     });
 
     it("reads tables with alignment", () => {

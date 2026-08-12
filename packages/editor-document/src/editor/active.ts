@@ -39,7 +39,7 @@ import type { SyntaxNode } from "@lezer/common";
  */
 
 /** Block constructs that reveal as a whole. Outermost wins: code inside a quote reveals the quote. */
-const BLOCK_UNITS = new Set(["Blockquote", "FencedCode", "CodeBlock", "Table"]);
+const BLOCK_UNITS = new Set(["Blockquote", "FencedCode", "Table"]);
 
 const setFocus = StateEffect.define<boolean>();
 

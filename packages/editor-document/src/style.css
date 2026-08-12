@@ -102,6 +102,15 @@
     color: var(--muted-foreground, inherit);
 }
 
+/*
+ * Source showing: the `>` marks are the quote marker, so the bar would be saying it twice — and the
+ * indent that comes with it would push the source out of line with the prose above and below.
+ */
+.cm-note-host .cm-line.cm-note-quote-source {
+    border-left-width: 0;
+    padding-left: 0;
+}
+
 .cm-note-host .cm-line.cm-note-codeblock {
     background: var(--muted, rgb(0 0 0 / 4%));
     font-family: ui-monospace, "SFMono-Regular", "Menlo", monospace;
@@ -121,6 +130,27 @@
     padding-bottom: 0.5rem;
     border-bottom-left-radius: var(--radius, 0.625rem);
     border-bottom-right-radius: var(--radius, 0.625rem);
+}
+
+/*
+ * A collapsed fence is not a blank line of code.
+ *
+ * The line has to stay — the document has one there, and deleting it from the view would put every
+ * position below it out of step — but it does not have to be a line *high*. Zeroing the line box and
+ * paying the space back as padding turns each fence into the block's top and bottom margin, which is
+ * what a rendered code block looks like. The top strip is deeper because the header sits in it.
+ */
+.cm-note-host .cm-line.cm-note-fence-hidden {
+    font-size: 0;
+    line-height: 0;
+}
+
+.cm-note-host .cm-line.cm-note-codeblock-open.cm-note-fence-hidden {
+    padding-top: 1.2rem;
+}
+
+.cm-note-host .cm-line.cm-note-codeblock-close.cm-note-fence-hidden {
+    padding-bottom: 0.6rem;
 }
 
 /*

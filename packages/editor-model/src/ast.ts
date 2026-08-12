@@ -421,8 +421,7 @@ function blockFromNode(node: SyntaxNode, source: string): Block | null {
         case "BulletList":
         case "OrderedList":
             return listBlock(node, source);
-        case "FencedCode":
-        case "CodeBlock": {
+        case "FencedCode": {
             const info = textOf(childNamed(node, "CodeInfo"), source).trim();
             return {
                 kind: "code",

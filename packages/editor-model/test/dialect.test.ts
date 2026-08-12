@@ -23,8 +23,13 @@ function node(source: string, name: string): { from: number; to: number } {
 }
 
 describe("the dialect", () => {
-    it("is gfm plus the embed", () => {
-        expect(noteMarkdownExtensions).toHaveLength(5);
+    it("is gfm plus the embed, minus indented code", () => {
+        expect(noteMarkdownExtensions).toHaveLength(6);
+    });
+
+    it("does not parse indented code — four spaces are prose", () => {
+        expect(nodeNames("    not code\n    still not code")).not.toContain("CodeBlock");
+        expect(nodeNames("```\ncode\n```")).toContain("FencedCode");
     });
 
     it("parses tables, task lists, strikethrough and autolinks", () => {

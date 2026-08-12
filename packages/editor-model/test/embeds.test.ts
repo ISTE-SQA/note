@@ -84,8 +84,8 @@ describe("findEmbeds", () => {
         expect(findEmbeds(`write \`!embed[${ID}]\` to embed`)).toEqual([]);
     });
 
-    it("does not see an embed inside an indented code block", () => {
-        expect(findEmbeds(`    !embed[${ID}]`)).toEqual([]);
+    it("sees an indented embed — four spaces no longer make a code block", () => {
+        expect(findEmbeds(`    !embed[${ID}]`)).toHaveLength(1);
     });
 
     it("does not see an escaped embed", () => {

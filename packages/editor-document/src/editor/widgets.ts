@@ -1,4 +1,4 @@
-import { WidgetType } from "@codemirror/view";
+import { type EditorView, WidgetType } from "@codemirror/view";
 import { astToHtml, toAst, type EmbedRef } from "@note/editor-model";
 
 /**
@@ -7,6 +7,21 @@ import { astToHtml, toAst, type EmbedRef } from "@note/editor-model";
  * Every widget here is plain DOM. That is deliberate — a widget is rebuilt whenever the decoration
  * set is, which is on every keystroke, so anything with a mount cost has to survive `eq()` rather
  * than be cheap to recreate. `eq()` is therefore the important method in this file, not `toDOM()`.
+ *
+ * ## `ignoreEvent` is the other method that matters
+ *
+ * `WidgetType.ignoreEvent()` returns **true** by default — "ignore all events" — which means a widget
+ * that does not override it is a hole in the document that swallows every click. The cursor cannot be
+ * put in it, and any `EditorView.domEventHandlers` registered for it never fire, because CodeMirror
+ * discards the event before it reaches them. Every widget below therefore states its answer
+ * explicitly, and there are only two:
+ *
+ * - **Stand-ins for source text** — the bullet, the checkbox, the rule, the image — say `false`.
+ *   They are rendered markdown and clicking them means "put me in this text".
+ * - **Chrome and other people's DOM** — the embed, the drag grip, the code header, the table — say
+ *   `true` and handle what they need themselves. An embed's clicks belong to the container inside it;
+ *   the grip and the header are controls; the table maps the click to the cell you actually hit,
+ *   which CodeMirror could not do because it sees one opaque block.
  */
 
 /** Renders another container inline. Supplied by the host — `ContainerContext.ui.embed`. */
@@ -27,6 +42,10 @@ export class BulletWidget extends WidgetType {
         span.className = "cm-note-bullet";
         span.textContent = "•";
         return span;
+    }
+
+    override ignoreEvent(): boolean {
+        return false;
     }
 }
 
@@ -79,6 +98,15 @@ export class CheckboxWidget extends WidgetType {
         input.setAttribute("aria-hidden", "true");
         input.tabIndex = -1;
         return input;
+    }
+
+    /**
+     * False, and the checkbox does not work without it: `toggleTask` is an
+     * `EditorView.domEventHandlers` handler, and CodeMirror drops events from a widget that ignores
+     * them before any handler runs. Ticking a box did nothing at all while this was the default.
+     */
+    override ignoreEvent(): boolean {
+        return false;
     }
 }
 
@@ -156,6 +184,10 @@ export class RuleWidget extends WidgetType {
         wrapper.appendChild(document.createElement("hr"));
         return wrapper;
     }
+
+    override ignoreEvent(): boolean {
+        return false;
+    }
 }
 
 export class ImageWidget extends WidgetType {
@@ -177,6 +209,10 @@ export class ImageWidget extends WidgetType {
         image.alt = this.alt;
         return image;
     }
+
+    override ignoreEvent(): boolean {
+        return false;
+    }
 }
 
 /**
@@ -196,15 +232,84 @@ export class TableWidget extends WidgetType {
         return other.source === this.source;
     }
 
-    override toDOM(): HTMLElement {
+    override toDOM(view: EditorView): HTMLElement {
         const wrapper = document.createElement("div");
         wrapper.className = "cm-note-table";
         // `astToHtml` escapes text and rejects dangerous URLs; this is the same renderer the export
         // path and the clipboard's `text/html` flavour use, so a table cannot look one way here and
         // another way in a PDF.
         wrapper.innerHTML = astToHtml(toAst(this.source));
+
+        // Rendered rows map to source lines one for one, skipping the `| --- |` delimiter: the
+        // header is line 0 and body row *n* is line *n + 1*. That correspondence is what lets a click
+        // land in the cell it was aimed at instead of at the end of the table.
+        const offsets = cellOffsets(this.source);
+        wrapper.querySelectorAll("tr").forEach((row, index) => {
+            const cells = offsets[index === 0 ? 0 : index + 1] ?? [];
+            row.querySelectorAll("th, td").forEach((cell, column) => {
+                const offset = cells[column];
+                if (offset != null) {
+                    cell.setAttribute("data-note-offset", String(offset));
+                }
+            });
+        });
+
+        wrapper.addEventListener("mousedown", (event) => {
+            const cell = (event.target as HTMLElement | null)?.closest?.("[data-note-offset]");
+            const offset = cell ? Number(cell.getAttribute("data-note-offset")) : 0;
+            // `posAtDOM` rather than a stored offset: the table's position changes with every edit
+            // above it, and holding it in the widget would mean rebuilding this on every keystroke.
+            const base = view.posAtDOM(wrapper);
+            event.preventDefault();
+            view.focus();
+            view.dispatch({
+                selection: { anchor: Math.min(base + offset, base + this.source.length) },
+                userEvent: "select.pointer"
+            });
+        });
         return wrapper;
     }
+
+    /**
+     * True — and the click handling above is why.
+     *
+     * Left to CodeMirror, a click anywhere in the table resolves to one position for the whole
+     * replaced range, so every cell put the cursor in the same place. It sees a block; only this
+     * widget knows the grid inside it.
+     */
+    override ignoreEvent(): boolean {
+        return true;
+    }
+}
+
+/**
+ * The offset of each cell's content, per source line, relative to the start of the table.
+ *
+ * GFM rows are `|`-separated and line-based, so this is a scan rather than a parse. The pipes that
+ * open and close a row are delimiters, not empty cells at either end, and a `\|` is content.
+ */
+function cellOffsets(source: string): number[][] {
+    const rows: number[][] = [];
+    let lineStart = 0;
+    for (const line of source.split("\n")) {
+        const cells: number[] = [];
+        let start = line.startsWith("|") ? 1 : 0;
+        for (let i = start; i <= line.length; i++) {
+            const end = i === line.length;
+            if (!end && !(line[i] === "|" && line[i - 1] !== "\\")) {
+                continue;
+            }
+            const text = line.slice(start, i);
+            // A trailing `|` closes the last cell rather than opening an empty one.
+            if (!(end && text.trim() === "" && line[i - 1] === "|")) {
+                cells.push(lineStart + start + (text.length - text.trimStart().length));
+            }
+            start = i + 1;
+        }
+        rows.push(cells);
+        lineStart += line.length + 1;
+    }
+    return rows;
 }
 
 /**

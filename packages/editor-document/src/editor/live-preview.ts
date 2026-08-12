@@ -226,15 +226,26 @@ function decorate(
     if (name === "Blockquote") {
         for (let pos = node.from; pos <= node.to;) {
             const line = state.doc.lineAt(pos);
-            out.push(Decoration.line({ class: "cm-note-quote" }).range(line.from));
+            // The bar stands in for the `>` marks. While they are showing it would be saying the
+            // same thing twice, and the indent it comes with shifts the source sideways.
+            const active = lineIsActive(state, line.from);
+            out.push(
+                Decoration.line({ class: active ? "cm-note-quote cm-note-quote-source" : "cm-note-quote" }).range(
+                    line.from
+                )
+            );
             pos = line.to + 1;
         }
         return;
     }
 
-    if (name === "FencedCode" || name === "CodeBlock") {
+    if (name === "FencedCode") {
         const first = state.doc.lineAt(node.from).number;
         const last = state.doc.lineAt(node.to).number;
+        // A collapsed fence keeps its line — the document still has one there — but not its height:
+        // it becomes the block's padding instead of a blank row of code. Revealed, it is a line of
+        // source like any other.
+        const collapsed = !lineIsActive(state, node.from);
         for (let number = first; number <= last; number++) {
             const line = state.doc.line(number);
             const classes = ["cm-note-codeblock"];
@@ -244,11 +255,12 @@ function decorate(
             if (number === last) {
                 classes.push("cm-note-codeblock-close");
             }
+            if (collapsed && (number === first || number === last)) {
+                classes.push("cm-note-fence-hidden");
+            }
             out.push(Decoration.line({ class: classes.join(" ") }).range(line.from));
         }
-        if (name === "FencedCode") {
-            fences(node, state, out);
-        }
+        fences(node, state, out);
         // Do not descend. The generic `HIDDEN_MARKS` rule would hide every `CodeMark` in the block,
         // including the backticks of the fence, which `fences` handles per line instead — and the
         // highlighter's tokens inside `CodeText` are not ours to decorate.

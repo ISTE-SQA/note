@@ -97,8 +97,28 @@ export const Embed: MarkdownConfig = {
     ]
 };
 
-/** GFM minus nothing, plus the embed. Exported so a smaller surface (chat compose) can subset it. */
-export const noteMarkdownExtensions: MarkdownExtension[] = [Table, TaskList, Strikethrough, Autolink, Embed];
+/**
+ * Indented code is removed from the dialect.
+ *
+ * It is the one CommonMark block that has no syntax of its own — four spaces, which is also how a
+ * person indents a wrapped list item, a continuation line, or a paragraph they are lining up by eye.
+ * Every one of those turns silently into a grey monospace box, and there is no mark on screen to
+ * point at and delete. Fenced code says what it is, so nothing is lost but the accidents.
+ *
+ * Existing documents are unaffected in the only way that matters: the text is still there, and now
+ * renders as the paragraph it looks like.
+ */
+const NoIndentedCode: MarkdownExtension = { remove: ["IndentedCode"] };
+
+/** GFM minus indented code, plus the embed. Subset it for a smaller surface (chat compose). */
+export const noteMarkdownExtensions: MarkdownExtension[] = [
+    Table,
+    TaskList,
+    Strikethrough,
+    Autolink,
+    Embed,
+    NoIndentedCode
+];
 
 export const noteMarkdownParser: MarkdownParser = parser.configure(noteMarkdownExtensions);
 

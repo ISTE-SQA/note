@@ -1,4 +1,5 @@
 import type { EmbedRenderer } from "../editor/widgets.js";
+import CodeBlock from "./CodeBlock.vue";
 import EmbedHost from "./EmbedHost.vue";
 import type { Block, Inline } from "@note/editor-model";
 import { h, type VNode } from "vue";
@@ -62,9 +63,7 @@ function renderBlock(block: Block, options: RenderOptions, key: number): VNode {
                 )
             );
         case "code":
-            return h("pre", { key }, [
-                h("code", { class: block.language ? `language-${block.language}` : undefined }, block.value)
-            ]);
+            return h(CodeBlock, { key, code: block.value, language: block.language });
         case "embed":
             return h(EmbedHost, {
                 key,

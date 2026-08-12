@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { MarkdownView, documentText } from "@note/editor-document";
+import { MarkdownView, documentText, highlightsSettled } from "@note/editor-document";
 import { toAst, type Block, type Inline } from "@note/editor-model";
 import type { ContainerContext } from "@note/plugin-api";
-import { onMounted, ref } from "vue";
+import { nextTick, onMounted, ref } from "vue";
 
 /**
  * The exportable projection (§5, D13): what the render service loads to turn a document into a PDF,
@@ -83,6 +83,12 @@ onMounted(async () => {
         })
     );
     titles.value = resolved;
+
+    // The code blocks are on screen only after the source has been rendered, and each fetches its
+    // grammar before it can colour anything. Waiting for the render and then for the grammars is the
+    // difference between a PDF with highlighted code and one that caught the plain text.
+    await nextTick();
+    await highlightsSettled();
 
     ready.value = true;
 });

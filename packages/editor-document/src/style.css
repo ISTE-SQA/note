@@ -449,7 +449,15 @@
  * so a host that does know its theme can override the eight of them and nothing else.
  */
 
-.cm-note-host {
+/*
+ * On both roots, because both render code. The editor gets its tokens from CodeMirror and the
+ * renderer highlights the same parse with the same `HighlightStyle` (see `render/CodeBlock.vue`), so
+ * the classes are identical — but a custom property is only visible below the element that declares
+ * it, and while this said `.cm-note-host` alone every token in an embed, an agent answer and an
+ * export resolved to nothing and came out flat grey.
+ */
+.cm-note-host,
+.note-markdown {
     --cm-note-keyword: oklch(58% 0.19 305);
     --cm-note-string: oklch(55% 0.14 150);
     --cm-note-comment: oklch(60% 0.03 260);

@@ -285,7 +285,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                     </ContextMenuItem>
                     <ContextMenuItem :disabled="!pasteLinkAllowed" @select="pasteLinkHere">
                         <Link2 class="size-4 text-muted-foreground" />
-                        Paste as link
+                        Paste reference
                     </ContextMenuItem>
                 </ContextMenuContent>
             </ContextMenu>

@@ -22,6 +22,8 @@ const documentType = "document";
 const fileType = "file";
 /** The agent's chats (§8.1, ADR 0009): a transcript is text, and a conversation is worth finding. */
 const chatType = "chat";
+/** A second name for something indexed elsewhere; see {@link SearchService.index}. */
+const linkType = "link";
 /** The `blob_reference` role holding a file container's own bytes, as opposed to a thumbnail. */
 const contentRole = "content";
 
@@ -285,9 +287,13 @@ export class SearchService {
             .where(eq(containers.id, containerId))
             .limit(1);
 
-        if (!row || row.deletedAt) {
+        if (!row || row.deletedAt || row.type === linkType) {
             // A container in the trash is not findable. It is not gone either, so the row comes back
             // the moment it is restored and reindexed rather than being some third state in here.
+            //
+            // A **link** is never findable: it has no title and no content of its own, and the thing
+            // it points at is indexed under its own name. Two hits for one container, one of which
+            // opens the same view, is a worse result list.
             await this.db.delete(searchDocuments).where(eq(searchDocuments.containerId, containerId));
             return;
         }

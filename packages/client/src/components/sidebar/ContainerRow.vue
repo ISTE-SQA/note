@@ -600,7 +600,7 @@ async function place(outcome: { parentId: string; link: boolean }, dragged: stri
                 </ContextMenuItem>
                 <ContextMenuItem :disabled="!pasteLinkAllowed" @select="pasteLinkHere">
                     <Link2 class="size-4 text-muted-foreground" />
-                    Paste as link
+                    Paste reference
                 </ContextMenuItem>
                 <ContextMenuSeparator />
                 <ContextMenuItem :disabled="!canEdit || linkTo !== null" @select="renameFromMenu">

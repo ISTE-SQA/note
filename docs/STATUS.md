@@ -541,6 +541,38 @@ elsewhere (that is what `eq` is for) and a position captured when it was built h
 and nothing here makes a container editable by somebody who may not edit it. Inline embeds have no
 menu — a chip inside a sentence has nowhere to put a button and nothing to gain from being editable.
 
+### Containment, links, and one drop meaning one thing
+
+A container type now says **where it may live** (`creatableIn`, which was already there and now
+governs moves as well as creates) and **what it will hold** (`contains`, new). Both ends have to
+agree. The three rules that motivated it are all one-sided, which is why one list could not have
+expressed them: a table belongs in a document, a chat belongs in a `chats` folder, and a `chats`
+folder holds nothing but chats. `chats` is a new built-in type — the agent's folder used to be a
+directory found by its title — and migration 0007 converts the one every account already has.
+
+A drop the rules refuse is not a dead end. A type marked `referencable` leaves a **link**: the new
+built-in type, a real row with a `link_target_id`, its own place among its siblings and its own ACL,
+and nothing else of its own — title, icon, children, content and what a click opens are all the
+target's, resolved when the row is drawn. `ContainerHost` resolves a link before it mounts anything,
+so a tab, an embed and a sidebar click all get the target without any of them knowing. Links follow
+their target into the trash and back out, a link to a link collapses to what that one points at, and
+they are never indexed (the target already is).
+
+That made the sidebar's **cut / copy / paste / paste reference** possible, because each of the four is
+just a containment question with a different verb. Copy is **shallow** — the container's own content
+and none of its children — so a copied page embeds the same containers rather than a second set of
+them, and `copyable` is false for the types where even that is meaningless (a chat, a file, a
+directory). The clipboard is the sidebar's own; nothing crosses to or from the system one.
+
+Two drag behaviours changed with it. The insertion point is now a **line between two rows** rather
+than an inset shadow on one edge of one — a row is a rounded rectangle, so an edge shadow curves round
+its corners and reads as half a border. And a container dropped into the layout does **exactly one
+thing**: a tab strip takes it as a tab where it was dropped, a pane's border strip splits, and the
+middle of the body goes to whatever is open there — a document takes it as an embed (`acceptsEmbeds`),
+anything else opens a tab. The pane decides on the capture phase and stops the event when the answer
+is its own; before that, dropping on the edge of an open document split the window _and_ left an embed
+behind.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |

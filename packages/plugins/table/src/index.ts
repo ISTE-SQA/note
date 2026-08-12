@@ -26,6 +26,13 @@ const table: ContainerTypeImpl = {
     },
 
     /**
+     * No card. A table embedded in a document is part of that document, not a window onto another
+     * one, and it has borders of its own — a frame around it is a second frame around the first.
+     * Editing is unaffected: the grid is mounted and live either way.
+     */
+    embedChrome: "none",
+
+    /**
      * The text projection (§5), tab-separated by row.
      *
      * Tabs rather than pipes: this is what search indexes and what the agent reads, and a pipe would

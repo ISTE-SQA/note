@@ -9,6 +9,15 @@
  * rendered preview of a *markdown* table, which is now only ever an import artefact.
  */
 
+/*
+ * The row gutter is inside the table, which costs the grid a grip's width of indent against the
+ * prose around it.
+ *
+ * Pulling it into the left margin aligns the two and was tried; it puts the grip outside the
+ * editor's content box, where an ancestor clips it and the control cannot be clicked at all. A
+ * handle in the margin needs the *editor* to reserve margin for it, which is a change to the
+ * document layout rather than to this table. An indent is the cheaper wrong thing.
+ */
 .note-table {
     --note-table-grip: 1.25rem;
     display: flex;

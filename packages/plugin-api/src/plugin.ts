@@ -62,6 +62,18 @@ export interface ContainerTypeImpl {
      */
     render(mode: RenderMode): Component;
     /**
+     * How a host frames this type when it is embedded. Defaults to `card`.
+     *
+     * A card — a border, a corner radius, a title strip — says "this is a different container", which
+     * is right for an embedded document or a file and wrong for anything that is *part of the page it
+     * is on*. A table already looks like a table; putting it in a box makes it look like a screenshot
+     * of one, and adds a second frame around content that has borders of its own.
+     *
+     * `none` does not change how the instance behaves — it is mounted, live and editable either way.
+     * It only tells the host not to draw around it.
+     */
+    embedChrome?: "card" | "none";
+    /**
      * Children for the hierarchical sidebar. Async and incremental on purpose: expanding a mail
      * account must not block on fetching every folder. Omitted when SQL children are the whole story,
      * which is the case for anything whose children are real containers.

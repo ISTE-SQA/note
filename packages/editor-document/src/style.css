@@ -440,6 +440,22 @@
     overflow: hidden;
 }
 
+/*
+ * Some container types are not windows onto somewhere else — a table is part of the page it is on,
+ * and it has borders of its own, so a card around it is a second frame around the first. The host
+ * sets `data-note-embed-chrome="none"` on the element it mounted into, from the type's
+ * `embedChrome`; the editor only has to stop drawing.
+ *
+ * `overflow: visible` matters as much as the border: a menu or a handle belonging to the embedded
+ * container is clipped by the card, and the card is exactly what is being removed.
+ */
+.cm-note-embed[data-note-embed-chrome="none"],
+.note-embed[data-note-embed-chrome="none"] {
+    border: none;
+    border-radius: 0;
+    overflow: visible;
+}
+
 .note-embed {
     margin: 0.5rem 0;
 }

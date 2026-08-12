@@ -47,12 +47,18 @@ function renderBlock(block: Block, options: RenderOptions, key: number): VNode {
                     class: block.items.some((item) => item.checked !== undefined) ? "note-tasks" : undefined
                 },
                 block.items.map((item, itemKey) =>
-                    h("li", { key: itemKey, class: item.checked === undefined ? undefined : "note-task" }, [
-                        ...(item.checked === undefined
-                            ? []
-                            : [h("input", { type: "checkbox", checked: item.checked, disabled: true })]),
-                        ...renderBlocks(item.children, options)
-                    ])
+                    item.checked === undefined
+                        ? h("li", { key: itemKey }, renderBlocks(item.children, options))
+                        : // The body is wrapped, and it has to be. An item's content is *blocks* — a
+                          // paragraph, possibly a nested list under it — so a bare checkbox followed
+                          // by a `<p>` puts the text on the line below the box it belongs to. The
+                          // wrapper makes the row two things instead of one plus however many blocks
+                          // the item happens to have, which is what lets the checkbox sit beside the
+                          // whole of its content rather than above it.
+                          h("li", { key: itemKey, class: "note-task" }, [
+                              h("input", { type: "checkbox", checked: item.checked, disabled: true }),
+                              h("div", { class: "note-task-body" }, renderBlocks(item.children, options))
+                          ])
                 )
             );
         case "code":

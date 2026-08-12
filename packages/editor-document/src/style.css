@@ -677,9 +677,52 @@
     list-style: decimal;
 }
 
+/*
+ * A list item's content is blocks, and a one-paragraph item is still a paragraph — so every item
+ * carried the browser's default `1em` above and below its own text, and a three-item list read as
+ * three separate paragraphs with bullets. The item *is* the paragraph here; the spacing between items
+ * belongs to the list.
+ */
+.note-markdown li > p {
+    margin: 0;
+}
+
+.note-markdown li + li {
+    margin-top: 0.2em;
+}
+
+/* A nested list, or a second paragraph, still needs air between it and the line above. */
+.note-markdown li > * + * {
+    margin-top: 0.3em;
+}
+
 .note-markdown .note-tasks {
     list-style: none;
     padding-left: 0.2em;
+}
+
+/*
+ * The checkbox sits beside its text, not above it.
+ *
+ * `align-items: baseline` rather than `center`: an item whose text wraps to three lines would
+ * otherwise centre the box against the whole block and leave it floating beside the second line. The
+ * baseline keeps it on the first, where the eye expects it, whatever the item's height.
+ */
+.note-markdown .note-task {
+    display: flex;
+    align-items: baseline;
+    gap: 0.45em;
+}
+
+.note-markdown .note-task > input {
+    flex: none;
+    accent-color: var(--primary, currentColor);
+}
+
+/* `min-width: 0` so a long word or a wide code span shortens instead of pushing the row open. */
+.note-markdown .note-task-body {
+    flex: 1 1 auto;
+    min-width: 0;
 }
 
 .note-markdown blockquote {

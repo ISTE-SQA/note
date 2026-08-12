@@ -442,3 +442,10 @@ deployment/desktop.
   two clients opening the same document cannot both convert it. Pasted HTML tables still arrive as
   pipes from `htmlToMarkdown` — that is the input to the importer, and the last place a `|` means
   anything.
+- **An embed never shows its source, unlike every other construct.** Live preview reveals markup when
+  the caret reaches it because that is how you edit the markup — but an embed's source is
+  `!embed[<uuid>]{mode=embed}`, which nobody types or reads. Revealing it meant the container you had
+  just inserted appeared as a line of raw markup and stayed that way until you moved the caret, and
+  the same for any paste ending in an embed; `e2e/documents.spec.ts` was pressing Enter to work
+  around it. Embeds are atomic ranges, so the caret steps over the whole thing and one Backspace
+  deletes it. Rules still reveal — `---` is three characters a person actually edits.

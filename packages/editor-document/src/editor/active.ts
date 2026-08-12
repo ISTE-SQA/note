@@ -34,8 +34,12 @@ import type { SyntaxNode } from "@lezer/common";
  *   independent items, not one construct; revealing all of them because the cursor is in one would
  *   put every `-` and every `**` in a fifty-item list on screen at once. Items stay line-based.
  *
- * Block *widgets* — an embed, a rule — are separate again: a widget cannot be half-replaced, so it
- * reveals as a node via {@link rangeIsActive}.
+ * ## 3. Some things never reveal
+ *
+ * A rule reveals like prose does — `---` is three characters a person types and edits. An embed does
+ * not reveal at all, because its source is a uuid; see the note on `blockEmbed` in
+ * `live-preview.ts`. That is a decision about the construct rather than about the cursor, so it
+ * lives there and not here.
  */
 
 /** Block constructs that reveal as a whole. Outermost wins: code inside a quote reveals the quote. */
@@ -95,17 +99,6 @@ export function lineIsActive(state: EditorState, pos: number): boolean {
     }
     const unit = activeUnit(state, pos);
     return rangesTouch(state, unit.from, unit.to);
-}
-
-/**
- * True when any selection range touches `[from, to]`.
- *
- * Touching includes the boundaries: a cursor sitting immediately after a widget is "in" it, so that
- * pressing Left at the start of the line after an embed reveals the embed instead of stepping over
- * something invisible.
- */
-export function rangeIsActive(state: EditorState, from: number, to: number): boolean {
-    return state.field(focusField, false) ? rangesTouch(state, from, to) : false;
 }
 
 function rangesTouch(state: EditorState, from: number, to: number): boolean {

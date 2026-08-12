@@ -1,4 +1,4 @@
-import { focusChanged, lineIsActive, rangeIsActive } from "./active.js";
+import { focusChanged, lineIsActive } from "./active.js";
 import {
     BulletWidget,
     CheckboxWidget,
@@ -162,6 +162,23 @@ function embedIsBlock(node: SyntaxNodeRef, state: EditorState): boolean {
     return line.text.trim() === state.doc.sliceString(node.from, node.to).trim();
 }
 
+/**
+ * An embed does not reveal its source, and it is the one construct that does not.
+ *
+ * Everything else live preview hides is markup *around* content you might want to change: the `##`
+ * of a heading, the `>` of a quote, the fences of a code block. Put the cursor there and the marks
+ * come back, because that is how you edit them. An embed has no content of its own — it is
+ * `!embed[019ff718-3a5e-7524-b39a-4ff21aeeb9d8]{mode=embed}`, a uuid nobody types, edits or reads —
+ * so revealing it shows the implementation and hides the thing.
+ *
+ * It bit hardest right after inserting one: the caret is left on the embed's line, so the container
+ * that was just embedded appeared as a line of raw markup and stayed that way until the caret was
+ * moved somewhere else. The same happened to every paste that ended with an embed.
+ *
+ * Deleting one still works, and works better: the replacement is an atomic range, so the caret steps
+ * over the whole embed and a single Backspace takes all of it. There was never a case for editing
+ * the uuid by hand.
+ */
 function blockEmbed(
     node: SyntaxNodeRef,
     state: EditorState,
@@ -173,9 +190,6 @@ function blockEmbed(
         return false;
     }
     const line = state.doc.lineAt(node.from);
-    if (rangeIsActive(state, line.from, line.to)) {
-        return false;
-    }
     out.push(
         Decoration.replace({
             widget: new EmbedWidget(ref, options.embed, true),
@@ -408,7 +422,7 @@ function inlineEmbed(
         return false;
     }
     const ref = decodeEmbed(state.doc.sliceString(node.from, node.to));
-    if (!ref || rangeIsActive(state, node.from, node.to)) {
+    if (!ref) {
         return false;
     }
     out.push(Decoration.replace({ widget: new EmbedWidget(ref, options.embed, false) }).range(node.from, node.to));

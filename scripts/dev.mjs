@@ -19,8 +19,12 @@ const processes = [
     // The plugins are served from a separate origin in development too, so the asset proxy and the
     // CSP are exercised here rather than only in production. Each plugin rebuilds on change.
     { name: "plugins", color: "[33m", command: "npm", args: ["run", "dev:plugins"] },
+    // The render service (D13). Chromium is launched on the first job, not at startup, so an
+    // instance nobody exports from costs a Node process and nothing else.
+    { name: "render", color: "[35m", command: "npm", args: ["run", "dev:render"] },
     { name: "directory", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-directory", "dev"] },
     { name: "document", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-document", "dev"] },
+    { name: "file", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-file", "dev"] },
     { name: "probe", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-probe", "dev"] }
 ];
 

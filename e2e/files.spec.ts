@@ -1,0 +1,218 @@
+import { expect, request as playwrightRequest, test, type APIRequestContext, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+/**
+ * Milestone 4's acceptance criterion, whole: *upload a PDF, see it, find its text through search, and
+ * export a document containing that PDF to PDF from a background job with no browser open.*
+ *
+ * Every part of that sentence is load-bearing, so nothing here is faked:
+ *
+ * - the upload is a real browser computing a real SHA-256 and PUTting real bytes to rustfs through a
+ *   presigned URL, which the platform then reads back and verifies (ADR 0005);
+ * - the text comes out of the PDF on the server, with no browser involved;
+ * - the search runs through the palette, over the index, filtered by the ACL;
+ * - and the export is rendered by the render service's own Chromium, in its own process, from a queue.
+ *
+ * The fixture is a hand-written 730-byte PDF carrying the word `zibblefrump`, which exists so that a
+ * search assertion cannot pass by accident.
+ */
+
+const adminEmail = process.env.SEED_ADMIN_EMAIL ?? "admin@note.local";
+const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "devadmin-password";
+const serverUrl = process.env.SERVER_URL ?? "http://127.0.0.1:8080";
+const pluginOrigin = process.env.PLUGIN_ORIGIN ?? "http://127.0.0.1:4310";
+
+const fixtureBytes = readFileSync(fileURLToPath(new URL("./fixtures/sample.pdf", import.meta.url)));
+
+/**
+ * The fixture under a name unique to this run.
+ *
+ * The bytes are always the same, which is the point: the second upload of them takes the
+ * deduplicating path (ADR 0005) and never touches the bucket at all. The *name* has to differ,
+ * because attaching a file renames its container — so a fixed name would leave every test's container
+ * called `sample.pdf` and no assertion able to tell them apart.
+ */
+function upload(name: string) {
+    return { name, mimeType: "application/pdf", buffer: fixtureBytes };
+}
+
+async function adminApi(): Promise<{ api: APIRequestContext; token: string }> {
+    const api = await playwrightRequest.newContext({ baseURL: serverUrl });
+    const response = await api.post("/api/auth/login", { data: { email: adminEmail, password: adminPassword } });
+    expect(response.ok(), "the seeded admin must be able to log in").toBeTruthy();
+    const { accessToken } = (await response.json()) as { accessToken: string };
+    return { api, token: accessToken };
+}
+
+async function signIn(page: Page): Promise<void> {
+    await page.goto("/login");
+    await page.getByLabel("Email").fill(adminEmail);
+    await page.getByLabel("Password").fill(adminPassword);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/$/);
+}
+
+function row(page: Page, title: string) {
+    return page.getByRole("treeitem", { name: title, exact: true }).locator("[data-slot=container-row]").first();
+}
+
+/** Creates a container of any type under Home, through the API, and returns its id. */
+async function createContainer(
+    api: APIRequestContext,
+    token: string,
+    type: string,
+    title: string
+): Promise<{ id: string }> {
+    const roots = await api.get("/api/containers/roots", { headers: { authorization: `Bearer ${token}` } });
+    expect(roots.ok()).toBeTruthy();
+    const [home] = (await roots.json()) as { id: string }[];
+    const created = await api.post("/api/containers", {
+        headers: { authorization: `Bearer ${token}` },
+        data: { type, parentId: home!.id, title }
+    });
+    expect(created.ok(), `creating a ${type} returned ${created.status()}`).toBeTruthy();
+    return (await created.json()) as { id: string };
+}
+
+test.describe("files, search and export", () => {
+    test.beforeAll(async () => {
+        const { api, token } = await adminApi();
+        for (const name of ["file", "document"]) {
+            const response = await api.post("/api/plugins", {
+                headers: { authorization: `Bearer ${token}` },
+                data: { url: `${pluginOrigin}/${name}` }
+            });
+            expect(response.ok(), `installing the ${name} plugin returned ${response.status()}`).toBeTruthy();
+        }
+        await api.dispose();
+    });
+
+    test("uploads a PDF from the browser and renders it", async ({ page }) => {
+        const { api, token } = await adminApi();
+        const title = `Report ${Date.now()}.pdf`;
+        await createContainer(api, token, "file", title);
+        await api.dispose();
+
+        await signIn(page);
+        await expect(row(page, "Home")).toBeVisible();
+        await row(page, "Home").getByRole("button").first().click();
+        await row(page, title).click();
+
+        // Nothing is attached yet, so the container shows its drop zone.
+        await expect(page.getByTestId("file-dropzone")).toBeVisible({ timeout: 15_000 });
+        await page.getByTestId("file-input").setInputFiles(upload(title));
+
+        // The viewer replacing the drop zone means the whole of ADR 0005 happened: the browser hashed
+        // the bytes, the platform presigned a PUT, the browser uploaded straight to the bucket, and
+        // the platform read the object back and agreed the digest was the one it was promised.
+        await expect(page.getByTestId("file-viewer")).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByTestId("file-pdf")).toBeVisible();
+        // pdf.js paints into a canvas, so "it rendered" is a canvas with a non-zero area.
+        const canvas = page.getByTestId("file-pdf").locator("canvas").first();
+        await expect(canvas).toBeVisible();
+        expect((await canvas.boundingBox())?.width ?? 0).toBeGreaterThan(50);
+    });
+
+    test("finds the text inside the uploaded PDF", async ({ page }) => {
+        const { api, token } = await adminApi();
+        const title = `Searchable ${Date.now()}.pdf`;
+        const container = await createContainer(api, token, "file", title);
+
+        await signIn(page);
+        await expect(row(page, "Home")).toBeVisible();
+        await row(page, "Home").getByRole("button").first().click();
+        await row(page, title).click();
+        await page.getByTestId("file-input").setInputFiles(upload(title));
+        await expect(page.getByTestId("file-viewer")).toBeVisible({ timeout: 30_000 });
+
+        // Extraction and indexing are both background jobs, so the query is retried rather than
+        // slept on. `zibblefrump` appears nowhere but inside those bytes: finding it means the server
+        // parsed the PDF itself, with no browser in the loop (Note.md §3.6).
+        await expect(async () => {
+            const response = await api.get("/api/search?q=zibblefrump", {
+                headers: { authorization: `Bearer ${token}` }
+            });
+            expect(response.ok()).toBeTruthy();
+            const { hits } = (await response.json()) as { hits: { containerId: string }[] };
+            expect(hits.map((hit) => hit.containerId)).toContain(container.id);
+        }).toPass({ timeout: 45_000, intervals: [500, 1000, 2000] });
+
+        await api.dispose();
+
+        // And the same query through the UI the user actually has: the palette, on the capture phase.
+        await page.keyboard.press("ControlOrMeta+k");
+        await expect(page.getByTestId("search-palette-input")).toBeVisible();
+        await page.getByTestId("search-palette-input").fill("zibblefrump");
+        await expect(page.getByTestId("search-hit").filter({ hasText: title })).toBeVisible({ timeout: 15_000 });
+    });
+
+    test("exports a document to PDF from a background job with no browser open", async ({ browser }) => {
+        const { api, token } = await adminApi();
+        const headers = { authorization: `Bearer ${token}` };
+
+        const fileTitle = `Embedded ${Date.now()}.pdf`;
+        const documentTitle = `Export ${Date.now()}`;
+        const file = await createContainer(api, token, "file", fileTitle);
+        const document = await createContainer(api, token, "document", documentTitle);
+
+        // The document's body is written the only way a document is ever written: by a person typing
+        // into it, through the CRDT. `!embed[<id>]` is the dialect's embed (ADR 0001), so this really
+        // is a document containing the PDF.
+        const authoring = await browser.newContext();
+        const page = await authoring.newPage();
+        await signIn(page);
+        await expect(row(page, "Home")).toBeVisible();
+        await row(page, "Home").getByRole("button").first().click();
+
+        await row(page, fileTitle).click();
+        await expect(page.getByTestId("file-dropzone")).toBeVisible({ timeout: 15_000 });
+        await page.getByTestId("file-input").setInputFiles(upload(fileTitle));
+        await expect(page.getByTestId("file-viewer")).toBeVisible({ timeout: 30_000 });
+
+        await row(page, documentTitle).click();
+        await expect(page.getByTestId("document-view")).toBeVisible({ timeout: 15_000 });
+        const editor = page.locator("[data-slot=note-editor] .cm-content");
+        await editor.locator(".cm-line").first().click();
+        await page.keyboard.type(`# Quarterly\n\nThe attachment:\n\n!embed[${file.id}]\n`);
+        // The embed has mounted, so the source has reached the server and settled there too.
+        await expect(page.locator("[data-note-embed]").first()).toBeVisible({ timeout: 20_000 });
+
+        // **Everything above is setup.** The browser is now gone, and what follows is the milestone's
+        // actual claim: an export runs to completion with nobody watching (Note.md D13).
+        await authoring.close();
+
+        const queued = await api.post(`/api/containers/${document.id}/export`, { headers, data: { format: "pdf" } });
+        expect(queued.status(), "an export request is accepted, not performed").toBe(202);
+        const job = (await queued.json()) as { id: string; status: string };
+        expect(job.status).toBe("queued");
+
+        // The render service is a separate process holding its own Chromium (ADR 0006). Nothing in
+        // this test opens a browser: the job is collected, rendered and reported entirely without one.
+        let finished: { status: string; blobId: string | null; error: string | null } = {
+            status: "queued",
+            blobId: null,
+            error: null
+        };
+        await expect(async () => {
+            const response = await api.get(`/api/exports/${job.id}`, { headers });
+            expect(response.ok()).toBeTruthy();
+            finished = (await response.json()) as typeof finished;
+            expect(["done", "failed"]).toContain(finished.status);
+        }).toPass({ timeout: 90_000, intervals: [1000, 2000, 3000] });
+
+        expect(finished.error, "the render must not have failed").toBeNull();
+        expect(finished.status).toBe("done");
+        expect(finished.blobId).not.toBeNull();
+
+        // And the bytes are a PDF. Fetched through the platform, which redirects to a presigned URL.
+        const link = await api.get(`/api/blobs/${finished.blobId}/link?containerId=${document.id}`, { headers });
+        expect(link.ok()).toBeTruthy();
+        const { url } = (await link.json()) as { url: string };
+        const bytes = await (await playwrightRequest.newContext()).get(url);
+        expect(bytes.ok()).toBeTruthy();
+        expect((await bytes.body()).subarray(0, 5).toString("latin1")).toBe("%PDF-");
+
+        await api.dispose();
+    });
+});

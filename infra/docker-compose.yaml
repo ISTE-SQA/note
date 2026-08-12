@@ -52,7 +52,10 @@ services:
     volumes:
       - rustfs-data:/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/ >/dev/null || exit 1"]
+      # Without `-f`, because an unauthenticated request to the S3 API answers 403 and `-f` turns
+      # that into a non-zero exit — which is why this container reported unhealthy for three
+      # milestones while working perfectly. What is being asked is whether the port answers at all.
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:9000/ || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 20

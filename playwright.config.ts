@@ -44,6 +44,15 @@ export default defineConfig({
             url: clientUrl,
             reuseExistingServer: !process.env.CI,
             timeout: 60_000
+        },
+        {
+            // The render service (D13). It holds a Chromium — launched on its first job, not here —
+            // and without it an export would sit in the queue forever, which is not a failure any
+            // assertion could tell apart from a slow one.
+            command: "npm run dev:render",
+            url: "http://127.0.0.1:8090/health",
+            reuseExistingServer: !process.env.CI,
+            timeout: 60_000
         }
     ]
 });

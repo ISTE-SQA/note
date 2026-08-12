@@ -1,0 +1,363 @@
+import { LoroMap, LoroMovableList, LoroText } from "loro-crdt";
+import type { LoroDoc } from "loro-crdt";
+
+/**
+ * The `table@1` CRDT schema, and every operation that mutates it.
+ *
+ * ## Why a table is not markdown
+ *
+ * A GFM table is a line of text with `|` between the cells, which makes the cell separator part of
+ * the content. Everything follows from that one mistake: a cell cannot contain a pipe without an
+ * escape, cannot contain a newline at all, and cannot contain anything that is not text. Widening a
+ * column means rewriting every row. Two people editing different cells of the same row are editing
+ * the same line and conflict.
+ *
+ * Here the structure *is* structure. A cell is a container, not a span of a line, so a pipe is a
+ * pipe, a newline is a newline, and nothing anywhere needs escaping.
+ *
+ * ## The shape
+ *
+ * ```
+ * columns : MovableList<Map{ id, align }>
+ * rows    : MovableList<Map{ id }>
+ * cells   : Map<"<rowId>/<columnId>", MovableList<Block>>
+ * meta    : Map{ headerRow }
+ *
+ * Block   : Map{ id, kind: "text",  text: Text }
+ *         | Map{ id, kind: "embed", containerId }
+ * ```
+ *
+ * Cells are keyed by *row and column id* rather than stored as a list of lists, and that is the load
+ * bearing decision. Two people inserting a column at the same time both add one, and every existing
+ * cell still names the column it belongs to; with nested lists their inserts would interleave and
+ * shift half the grid sideways. It also means an empty cell costs nothing — a missing key *is* the
+ * empty cell — and that deleting a column cannot leave rows of different lengths behind.
+ *
+ * A cell holds a *list of blocks* rather than a string, which is how a cell can contain a container.
+ * Text blocks are `LoroText`, so two people typing in the same cell merge per character the way they
+ * do in a document; an embed block is a reference, exactly as `!embed[…]` is in markdown.
+ *
+ * `loro-crdt` is imported for real here rather than as a type. The classes are needed to *construct*
+ * nested containers, and ADR 0004 has the build rewrite the specifier to the shell's single WASM
+ * instance, which is the same thing it does for Vue.
+ */
+
+export type CellAlign = "left" | "center" | "right";
+
+export interface ColumnMeta {
+    id: string;
+    align?: CellAlign;
+}
+
+export interface RowMeta {
+    id: string;
+}
+
+export type CellBlock =
+    | { id: string; kind: "text"; text: string }
+    | { id: string; kind: "embed"; containerId: string };
+
+export interface Grid {
+    columns: ColumnMeta[];
+    rows: RowMeta[];
+    /** Keyed `"<rowId>/<columnId>"`. A missing key is an empty cell. */
+    cells: Record<string, CellBlock[]>;
+    headerRow: boolean;
+}
+
+const COLUMNS = "columns";
+const ROWS = "rows";
+const CELLS = "cells";
+const META = "meta";
+
+export function cellKey(rowId: string, columnId: string): string {
+    return `${rowId}/${columnId}`;
+}
+
+function newId(): string {
+    return crypto.randomUUID().slice(0, 8);
+}
+
+function columnList(doc: LoroDoc): LoroMovableList {
+    return doc.getMovableList(COLUMNS);
+}
+
+function rowList(doc: LoroDoc): LoroMovableList {
+    return doc.getMovableList(ROWS);
+}
+
+function cellMap(doc: LoroDoc): LoroMap {
+    return doc.getMap(CELLS);
+}
+
+/**
+ * The whole grid as plain data.
+ *
+ * `toJSON` resolves nested containers recursively, so one call is the entire read path — which is
+ * what makes the view a pure function of the document rather than a second copy of it that has to be
+ * kept in step.
+ */
+export function readGrid(doc: LoroDoc): Grid {
+    const json = doc.toJSON() as {
+        columns?: ColumnMeta[];
+        rows?: RowMeta[];
+        cells?: Record<string, CellBlock[]>;
+        meta?: { headerRow?: boolean };
+    };
+    return {
+        columns: json.columns ?? [],
+        rows: json.rows ?? [],
+        cells: json.cells ?? {},
+        headerRow: json.meta?.headerRow !== false
+    };
+}
+
+export function isEmpty(doc: LoroDoc): boolean {
+    return columnList(doc).length === 0 && rowList(doc).length === 0;
+}
+
+/** Reads a cell's blocks without going through the whole document. */
+export function readCell(doc: LoroDoc, rowId: string, columnId: string): CellBlock[] {
+    const list = cellMap(doc).get(cellKey(rowId, columnId));
+    return list instanceof LoroMovableList ? (list.toJSON() as CellBlock[]) : [];
+}
+
+// --- structure ---------------------------------------------------------------------------------
+
+function insertColumn(doc: LoroDoc, index: number): string {
+    const id = newId();
+    const column = columnList(doc).insertContainer(index, new LoroMap());
+    column.set("id", id);
+    return id;
+}
+
+function insertRow(doc: LoroDoc, index: number): string {
+    const id = newId();
+    const row = rowList(doc).insertContainer(index, new LoroMap());
+    row.set("id", id);
+    return id;
+}
+
+/** A blank grid. Called once, when a table container is created. */
+export function initialise(doc: LoroDoc, size: { rows: number; columns: number } = { rows: 3, columns: 3 }): void {
+    if (!isEmpty(doc)) {
+        return;
+    }
+    for (let index = 0; index < size.columns; index++) {
+        insertColumn(doc, index);
+    }
+    for (let index = 0; index < size.rows; index++) {
+        insertRow(doc, index);
+    }
+    doc.getMap(META).set("headerRow", true);
+    doc.commit();
+}
+
+export function addColumn(doc: LoroDoc, index?: number): string {
+    const id = insertColumn(doc, index ?? columnList(doc).length);
+    doc.commit();
+    return id;
+}
+
+export function addRow(doc: LoroDoc, index?: number): string {
+    const id = insertRow(doc, index ?? rowList(doc).length);
+    doc.commit();
+    return id;
+}
+
+export function removeColumn(doc: LoroDoc, columnId: string): void {
+    const columns = columnList(doc);
+    const index = (columns.toJSON() as ColumnMeta[]).findIndex((column) => column.id === columnId);
+    if (index < 0) {
+        return;
+    }
+    columns.delete(index, 1);
+    // The cells go with it. Leaving them would be a slow leak of orphaned text that nothing can ever
+    // show again, and would resurrect itself if a column id were ever reused.
+    for (const row of rowList(doc).toJSON() as RowMeta[]) {
+        cellMap(doc).delete(cellKey(row.id, columnId));
+    }
+    doc.commit();
+}
+
+export function removeRow(doc: LoroDoc, rowId: string): void {
+    const rows = rowList(doc);
+    const index = (rows.toJSON() as RowMeta[]).findIndex((row) => row.id === rowId);
+    if (index < 0) {
+        return;
+    }
+    rows.delete(index, 1);
+    for (const column of columnList(doc).toJSON() as ColumnMeta[]) {
+        cellMap(doc).delete(cellKey(rowId, column.id));
+    }
+    doc.commit();
+}
+
+export function moveRow(doc: LoroDoc, from: number, to: number): void {
+    if (from !== to) {
+        rowList(doc).move(from, to);
+        doc.commit();
+    }
+}
+
+export function moveColumn(doc: LoroDoc, from: number, to: number): void {
+    if (from !== to) {
+        columnList(doc).move(from, to);
+        doc.commit();
+    }
+}
+
+export function setAlign(doc: LoroDoc, columnId: string, align: CellAlign): void {
+    const columns = columnList(doc);
+    const index = (columns.toJSON() as ColumnMeta[]).findIndex((column) => column.id === columnId);
+    const column = index < 0 ? null : columns.get(index);
+    if (column instanceof LoroMap) {
+        column.set("align", align);
+        doc.commit();
+    }
+}
+
+export function setHeaderRow(doc: LoroDoc, headerRow: boolean): void {
+    doc.getMap(META).set("headerRow", headerRow);
+    doc.commit();
+}
+
+// --- cell content ------------------------------------------------------------------------------
+
+function blocksOf(doc: LoroDoc, rowId: string, columnId: string): LoroMovableList {
+    return cellMap(doc).getOrCreateContainer(cellKey(rowId, columnId), new LoroMovableList());
+}
+
+function appendBlock(blocks: LoroMovableList, kind: "text" | "embed"): LoroMap {
+    const block = blocks.pushContainer(new LoroMap());
+    block.set("id", newId());
+    block.set("kind", kind);
+    return block;
+}
+
+/**
+ * The cell's text container: the block with this id, or — when the caller has none, which is every
+ * caller that did not already read the cell — the first text block there is.
+ *
+ * Falling back to *append* instead would give a cell a second text field every time something wrote
+ * to it without naming a block, and only the first would ever be shown again.
+ */
+function textBlockAt(blocks: LoroMovableList, blockId: string | null): LoroText | null {
+    for (let index = 0; index < blocks.length; index++) {
+        const block = blocks.get(index);
+        if (!(block instanceof LoroMap)) {
+            continue;
+        }
+        const matches = blockId === null ? block.get("kind") === "text" : block.get("id") === blockId;
+        if (matches) {
+            const text = block.get("text");
+            return text instanceof LoroText ? text : null;
+        }
+    }
+    return null;
+}
+
+/**
+ * Writes a cell's text as the smallest edit that gets there.
+ *
+ * Replacing the whole `LoroText` on every keystroke would be correct for one person and wrong for
+ * two: a wholesale delete-and-insert conflicts with every concurrent edit to the same cell, so the
+ * other person's typing disappears. Trimming the common prefix and suffix turns "the field now says
+ * this" back into the insertion or deletion it actually was, which is what the CRDT can merge.
+ */
+export function setCellText(doc: LoroDoc, rowId: string, columnId: string, blockId: string | null, next: string): void {
+    const blocks = blocksOf(doc, rowId, columnId);
+    let text = textBlockAt(blocks, blockId);
+    if (!text) {
+        const block = appendBlock(blocks, "text");
+        text = block.setContainer("text", new LoroText());
+    }
+
+    const current = text.toString();
+    if (current === next) {
+        return;
+    }
+
+    let prefix = 0;
+    const shortest = Math.min(current.length, next.length);
+    while (prefix < shortest && current[prefix] === next[prefix]) {
+        prefix++;
+    }
+    let suffix = 0;
+    while (
+        suffix < shortest - prefix &&
+        current[current.length - 1 - suffix] === next[next.length - 1 - suffix]
+    ) {
+        suffix++;
+    }
+
+    const removed = current.length - prefix - suffix;
+    if (removed > 0) {
+        text.delete(prefix, removed);
+    }
+    const inserted = next.slice(prefix, next.length - suffix);
+    if (inserted) {
+        text.insert(prefix, inserted);
+    }
+    doc.commit();
+}
+
+/** Puts a container in a cell. The cell keeps whatever text it already had. */
+export function addCellEmbed(doc: LoroDoc, rowId: string, columnId: string, containerId: string): void {
+    const block = appendBlock(blocksOf(doc, rowId, columnId), "embed");
+    block.set("containerId", containerId);
+    doc.commit();
+}
+
+export function removeBlock(doc: LoroDoc, rowId: string, columnId: string, blockId: string): void {
+    const blocks = blocksOf(doc, rowId, columnId);
+    for (let index = 0; index < blocks.length; index++) {
+        const block = blocks.get(index);
+        if (block instanceof LoroMap && block.get("id") === blockId) {
+            blocks.delete(index, 1);
+            doc.commit();
+            return;
+        }
+    }
+}
+
+/**
+ * Fills a blank table from a rectangle of plain strings — the import path.
+ *
+ * This is how a markdown table stops being one: the pipes are parsed once, on arrival, and from then
+ * on the grid is the document. Cell strings arrive already unescaped, so a `\|` that a person typed
+ * to mean a pipe becomes a pipe and never needs escaping again.
+ */
+export function fillFromCells(doc: LoroDoc, cells: string[][], options: { headerRow?: boolean } = {}): void {
+    const width = cells.reduce((widest, row) => Math.max(widest, row.length), 0);
+    const columnIds = Array.from({ length: width }, (_, index) => insertColumn(doc, index));
+    cells.forEach((row, rowIndex) => {
+        const rowId = insertRow(doc, rowIndex);
+        row.forEach((value, columnIndex) => {
+            const columnId = columnIds[columnIndex];
+            if (columnId && value !== "") {
+                const block = appendBlock(blocksOf(doc, rowId, columnId), "text");
+                block.setContainer("text", new LoroText()).insert(0, value);
+            }
+        });
+    });
+    doc.getMap(META).set("headerRow", options.headerRow !== false);
+    doc.commit();
+}
+
+// --- projections -------------------------------------------------------------------------------
+
+/** A cell's text blocks joined — what search, the agent and `toText` see. */
+export function cellText(blocks: CellBlock[] | undefined): string {
+    return (blocks ?? [])
+        .filter((block): block is Extract<CellBlock, { kind: "text" }> => block.kind === "text")
+        .map((block) => block.text)
+        .join(" ")
+        .trim();
+}
+
+export function gridToText(grid: Grid): string {
+    return grid.rows
+        .map((row) => grid.columns.map((column) => cellText(grid.cells[cellKey(row.id, column.id)])).join("\t"))
+        .join("\n");
+}

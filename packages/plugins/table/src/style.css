@@ -1,0 +1,285 @@
+/*
+ * The table container's styling.
+ *
+ * Plain CSS and design tokens, like the editor's: this is adopted into the shadow root the platform
+ * creates for each instance, so `--foreground`, `--border` and the rest are inherited across the
+ * boundary and the table follows the theme without knowing which one is on.
+ *
+ * Classes are `note-table-*`. The editor's `cm-note-table` is a different thing entirely — the
+ * rendered preview of a *markdown* table, which is now only ever an import artefact.
+ */
+
+.note-table {
+    --note-table-grip: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    color: var(--foreground, inherit);
+    font-size: 0.95rem;
+}
+
+.note-table-loading {
+    padding: 0.75rem;
+    color: var(--muted-foreground, inherit);
+    font-size: 0.9rem;
+}
+
+.note-table-scroll {
+    overflow-x: auto;
+}
+
+.note-table table {
+    border-collapse: collapse;
+    width: max-content;
+    min-width: 100%;
+}
+
+.note-table td,
+.note-table th {
+    border: 1px solid var(--border, currentColor);
+    padding: 0;
+    vertical-align: top;
+    position: relative;
+}
+
+/* The control strip and the row gutter are chrome, not grid: no borders, no background. */
+.note-table thead th,
+.note-table .note-table-corner,
+.note-table .note-table-rowgrip,
+.note-table .note-table-pad {
+    border: none;
+    background: none;
+}
+
+.note-table .note-table-head {
+    background: var(--muted, rgb(0 0 0 / 4%));
+    font-weight: 600;
+}
+
+.note-table .note-table-hot {
+    background: color-mix(in oklch, var(--primary, currentColor) 6%, transparent);
+}
+
+/* --- the cell ---------------------------------------------------------------------------------- */
+
+.note-table-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    min-width: 7rem;
+    max-width: 26rem;
+    padding: 0.3rem 0.45rem;
+}
+
+/*
+ * A textarea, so what comes back is exactly what was typed — no markup, nothing to escape.
+ * `field-sizing` handles the growth where it is supported; the component sets an explicit height
+ * everywhere else.
+ */
+.note-table-field {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: none;
+    outline: none;
+    resize: none;
+    overflow: hidden;
+    width: 100%;
+    min-height: 1.5em;
+    line-height: 1.45;
+    field-sizing: content;
+}
+
+.note-table-cell-header .note-table-field {
+    font-weight: 600;
+}
+
+.note-table-field:focus-visible {
+    outline: 2px solid var(--primary, currentColor);
+    outline-offset: 2px;
+    border-radius: 2px;
+}
+
+.note-table-embed {
+    position: relative;
+    border: 1px solid var(--border, currentColor);
+    border-radius: calc(var(--radius, 0.625rem) / 2);
+    overflow: hidden;
+}
+
+.note-table-embed-failed {
+    padding: 0.4rem 0.5rem;
+    color: var(--muted-foreground, inherit);
+    font-size: 0.85em;
+}
+
+.note-table-embed-remove,
+.note-table-embed-add {
+    position: absolute;
+    top: 0.15rem;
+    right: 0.15rem;
+    border: none;
+    background: none;
+    color: var(--muted-foreground, inherit);
+    cursor: pointer;
+    font-size: 0.85rem;
+    line-height: 1;
+    padding: 0.15rem 0.3rem;
+    border-radius: 3px;
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+
+.note-table-embed:hover .note-table-embed-remove,
+.note-table td:hover > .note-table-embed-add {
+    opacity: 0.7;
+}
+
+.note-table-embed-remove:hover,
+.note-table-embed-add:hover {
+    opacity: 1;
+    background: var(--muted, rgb(0 0 0 / 8%));
+}
+
+.note-table-embed-add {
+    top: auto;
+    bottom: 0.1rem;
+    right: 0.1rem;
+}
+
+/* --- row and column controls -------------------------------------------------------------------- */
+
+/* The gutter is exactly a grip wide, so a hovered row does not change the width of the grid. */
+.note-table-corner,
+.note-table-rowgrip {
+    width: var(--note-table-grip);
+    min-width: var(--note-table-grip);
+    vertical-align: middle;
+}
+
+.note-table-colgrip {
+    height: var(--note-table-grip);
+    text-align: center;
+}
+
+.note-table-grip,
+.note-table-add button,
+.note-table-footer button {
+    border: none;
+    background: none;
+    color: var(--muted-foreground, inherit);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.8rem;
+    line-height: 1;
+    padding: 0.15rem 0.25rem;
+    border-radius: 3px;
+}
+
+.note-table-grip {
+    opacity: 0;
+    transition: opacity 120ms ease;
+    width: 100%;
+}
+
+.note-table-grip.note-table-active,
+.note-table-grip:focus-visible {
+    opacity: 1;
+}
+
+.note-table-grip:hover,
+.note-table-add button:hover,
+.note-table-footer button:hover {
+    background: var(--muted, rgb(0 0 0 / 8%));
+    color: var(--foreground, inherit);
+}
+
+/* Fixed, and positioned by the component: the scroll container would otherwise clip it. */
+.note-table-menu {
+    position: fixed;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    min-width: 9rem;
+    padding: 0.25rem;
+    background: var(--popover, var(--background, white));
+    color: var(--popover-foreground, var(--foreground, inherit));
+    border: 1px solid var(--border, currentColor);
+    border-radius: var(--radius, 0.625rem);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+    text-align: left;
+}
+
+.note-table-menu button {
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 0.85rem;
+    text-align: left;
+    padding: 0.3rem 0.45rem;
+    border-radius: calc(var(--radius, 0.625rem) / 2);
+    cursor: pointer;
+}
+
+.note-table-menu button:hover:not(:disabled) {
+    background: var(--muted, rgb(0 0 0 / 8%));
+}
+
+.note-table-menu button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.note-table-menu-on::after {
+    content: " ✓";
+}
+
+.note-table-menu-danger {
+    color: var(--destructive, oklch(58% 0.22 27));
+}
+
+.note-table-menu-sep {
+    height: 1px;
+    margin: 0.25rem 0;
+    background: var(--border, currentColor);
+}
+
+/* --- footer ------------------------------------------------------------------------------------- */
+
+.note-table-footer {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 0.8rem;
+    color: var(--muted-foreground, inherit);
+}
+
+.note-table-footer label {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    cursor: pointer;
+}
+
+.note-table-size {
+    margin-left: auto;
+}
+
+/* --- export ------------------------------------------------------------------------------------- */
+
+.note-table-export {
+    border-collapse: collapse;
+}
+
+.note-table-export th,
+.note-table-export td {
+    border: 1px solid var(--border, currentColor);
+    padding: 0.3rem 0.6rem;
+    text-align: left;
+}
+
+.note-table-export-embed {
+    color: var(--muted-foreground, inherit);
+    font-style: italic;
+}

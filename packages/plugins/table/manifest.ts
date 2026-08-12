@@ -1,0 +1,43 @@
+import type { PluginManifest } from "@note/protocol";
+
+/**
+ * The table container type (`Note.md` §7.1).
+ *
+ * `crdt.schema` tells the platform what the document's bytes mean without loading this bundle:
+ * `table@1` is the shape in `src/model.ts` — a movable list of columns, one of rows, and a map of
+ * cells keyed by the pair. That is what lets the server derive a search projection server-side.
+ */
+export const manifest = {
+    id: "dev.note.table",
+    version: "0.1.0",
+    name: "Table",
+    description: "Tables with editable cells, row and column controls, and containers inside cells.",
+    icon: "table",
+    triggers: [],
+    containerTypes: [
+        {
+            type: "table",
+            name: "Table",
+            icon: "table",
+            creatableIn: ["directory", "document", "table"],
+            requiresConfiguration: false,
+            capabilities: [
+                {
+                    name: "table.fromCells",
+                    description: "Creates a table container from a rectangle of plain strings."
+                }
+            ],
+            crdt: { schema: "table@1" },
+            agentSchema: {
+                create: {
+                    type: "object",
+                    properties: {
+                        title: { type: "string" },
+                        rows: { type: "integer", minimum: 1 },
+                        columns: { type: "integer", minimum: 1 }
+                    }
+                }
+            }
+        }
+    ]
+} satisfies PluginManifest;

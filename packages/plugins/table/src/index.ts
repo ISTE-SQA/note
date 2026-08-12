@@ -1,0 +1,120 @@
+import TableExport from "./TableExport.vue";
+import TableView from "./TableView.vue";
+import { addColumn, addRow, fillFromCells, gridToText, readGrid } from "./model.js";
+import "./style.css";
+import { manifest } from "../manifest.js";
+import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import type { Component } from "vue";
+
+/**
+ * The table container type (`Note.md` §7.1).
+ *
+ * A table is a container rather than a block of markdown because everything a person expects of a
+ * table needs structure that markdown does not have: a column you can delete without rewriting every
+ * row, a cell that can hold a diagram, and content that never has to be escaped. See `model.ts`.
+ */
+const table: ContainerTypeImpl = {
+    type: "table",
+
+    /**
+     * One component for `full` and `embed` alike — a table embedded in a document is the same grid,
+     * and editing it in place is the entire point of it being a container instead of a picture.
+     * `TableView` reads `ctx.permission` for whether the controls appear.
+     */
+    render(): Component {
+        return TableView;
+    },
+
+    /**
+     * The text projection (§5), tab-separated by row.
+     *
+     * Tabs rather than pipes: this is what search indexes and what the agent reads, and a pipe would
+     * suggest a markdown table that could be round-tripped, which this deliberately is not. Embedded
+     * containers contribute nothing — the platform indexes each of them under its own id, and
+     * repeating their words here would return the same document twice for one query.
+     */
+    async toText(ctx) {
+        const handle = await ctx.document(ctx.containerId);
+        await handle.ready;
+        return gridToText(readGrid(handle.doc));
+    },
+
+    async toExportable(): Promise<Component> {
+        return TableExport;
+    },
+
+    /**
+     * How a *markdown* table becomes a real one (§2.5).
+     *
+     * The document plugin owns markdown and knows a `| a | b |` when it parses one; this plugin owns
+     * `table@1` and knows how to fill it. Neither should import the other — a document must work with
+     * the table plugin uninstalled, and it does: `capabilities.get` returns undefined and the markdown
+     * table stays markdown. Routing through the platform is what keeps that true.
+     */
+    capabilities: [
+        {
+            name: "table.fromCells",
+            description: "Creates a table container from a rectangle of plain strings.",
+            argsSchema: {
+                type: "object",
+                required: ["cells"],
+                properties: {
+                    cells: { type: "array", items: { type: "array", items: { type: "string" } } },
+                    parentId: { type: "string" },
+                    title: { type: "string" },
+                    headerRow: { type: "boolean" }
+                }
+            },
+            async invoke(args, ctx) {
+                const { cells, parentId, title, headerRow } = args as {
+                    cells: string[][];
+                    parentId?: string | null;
+                    title?: string;
+                    headerRow?: boolean;
+                };
+                const container = await ctx.containers.create({
+                    type: "table",
+                    parentId: parentId ?? null,
+                    title: title ?? "Table"
+                });
+                const handle = await ctx.document(container.id);
+                await handle.ready;
+                fillFromCells(handle.doc, cells, { headerRow: headerRow !== false });
+                return { containerId: container.id };
+            }
+        }
+    ],
+
+    actions: [
+        {
+            id: "table.addRow",
+            label: "Add a row",
+            icon: "rows-3",
+            requires: "edit",
+            async run(ctx) {
+                const handle = await ctx.document(ctx.containerId);
+                await handle.ready;
+                addRow(handle.doc);
+            }
+        },
+        {
+            id: "table.addColumn",
+            label: "Add a column",
+            icon: "columns-3",
+            requires: "edit",
+            async run(ctx) {
+                const handle = await ctx.document(ctx.containerId);
+                await handle.ready;
+                addColumn(handle.doc);
+            }
+        }
+    ]
+};
+
+const plugin: NotePlugin = {
+    id: manifest.id,
+    containerTypes: [table]
+};
+
+export default plugin;
+export { fillFromCells, initialise, isEmpty, readGrid, type Grid } from "./model.js";

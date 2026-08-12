@@ -1,3 +1,5 @@
+export { tableImport } from "./table-import.js";
+
 import type { SlashCommand } from "@note/editor-document";
 import { encodeEmbed } from "@note/editor-model";
 import type { ContainerContext } from "@note/plugin-api";
@@ -16,6 +18,35 @@ import { EditorView } from "@codemirror/view";
 
 export function embedCommands(ctx: ContainerContext): SlashCommand[] {
     return [
+        {
+            id: "table",
+            label: "Table",
+            keywords: ["grid", "rows", "columns"],
+            /**
+             * Creating a table means creating a *container*, which is why this command cannot live in
+             * the editor's own list with the headings and the divider: those insert text, and this
+             * one needs the platform.
+             *
+             * The container is a child of the document it is inserted into, so it is carried along by
+             * the tree — a table has no life of its own away from the page it was made on, and
+             * leaving it at the root would fill the sidebar with orphans named "Table".
+             */
+            async apply(view, from, to) {
+                view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
+                const container = await ctx.containers.create({
+                    type: "table",
+                    parentId: ctx.containerId,
+                    title: "Table"
+                });
+                const text = `${encodeEmbed({ containerId: container.id, mode: "embed" })}\n`;
+                view.dispatch({
+                    changes: { from, insert: text },
+                    selection: { anchor: from + text.length },
+                    scrollIntoView: true
+                });
+                view.focus();
+            }
+        },
         {
             id: "embed",
             label: "Embed a container",

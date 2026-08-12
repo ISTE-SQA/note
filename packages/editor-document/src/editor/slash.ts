@@ -60,12 +60,8 @@ export const defaultSlashCommands: SlashCommand[] = [
     { id: "task", label: "Task list", keywords: ["todo", "checkbox"], apply: insert("- [ ] ") },
     { id: "quote", label: "Quote", keywords: ["blockquote"], apply: insert("> ") },
     { id: "code", label: "Code block", keywords: ["fence", "pre"], apply: insert(`\`\`\`\n${CARET}\n\`\`\``) },
-    {
-        id: "table",
-        label: "Table",
-        detail: "markdown",
-        apply: insert(`| ${CARET} |  |\n| --- | --- |\n|  |  |\n`)
-    },
+    // No table here. A table is a container (`@note/plugin-table`), so inserting one means creating
+    // it, which needs the host's `ContainerContext` — the command lives in `embedCommands` instead.
     { id: "rule", label: "Divider", keywords: ["hr", "horizontal"], apply: insert("---\n") }
 ];
 

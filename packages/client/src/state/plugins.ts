@@ -18,7 +18,8 @@ import { api, currentUser } from "@/state/auth";
 import { createCommandRegistry, unregisterCommandsOf } from "@/state/commands";
 import EmbeddedContainer from "@/components/plugin/EmbeddedContainer.vue";
 import { requestConfirmation } from "@/state/confirm";
-import { containersById, ensureContainer, select } from "@/state/containers";
+import { openContainer } from "@/components/search/navigate";
+import { containersById, ensureContainer } from "@/state/containers";
 import { requestContainer } from "@/state/picker";
 import type {
     BlobApi,
@@ -509,8 +510,9 @@ const ui: UiApi = {
     },
     confirm: (question, options) => requestConfirmation(question, options),
     open(containerId) {
-        // A tab today is the selection; Milestone 5 turns this into "open in the focused pane".
-        select(containerId);
+        // The shell's one door (§6.3): a permanent tab in the focused pane, not a preview — a plugin
+        // asking for a container is an intent, not a glance.
+        void openContainer(containerId);
     },
     async embed(containerId, element, options) {
         // Its own shadow root, one level inside the embedding plugin's: the embedded plugin gets the

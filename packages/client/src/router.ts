@@ -25,6 +25,19 @@ const routes: RouteRecordRaw[] = [
         component: () => import("@/views/ShellView.vue")
     },
     {
+        /**
+         * A container's deep link (Milestone 5). It renders the same shell — the view group, the rail
+         * and the panes are all still there — and asks it to open this container in the focused pane,
+         * which is what a link to a container means once there is more than one pane to open it in.
+         *
+         * The shell keeps this in step the other way too: activating a tab replaces the URL, so the
+         * address bar always names what is in front of you and a reload lands where you left off.
+         */
+        path: "/c/:id",
+        name: "container",
+        component: () => import("@/views/ShellView.vue")
+    },
+    {
         path: "/search",
         name: "search",
         component: () => import("@/views/SearchView.vue")
@@ -41,7 +54,6 @@ const routes: RouteRecordRaw[] = [
         meta: { public: true }
     },
     {
-        // Container routes land here in Milestone 1; until then anything unknown goes to the shell.
         path: "/:pathMatch(.*)*",
         redirect: { name: "shell" }
     }

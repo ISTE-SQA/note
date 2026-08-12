@@ -40,7 +40,10 @@ test.describe("authentication", () => {
 
     test("signing in reaches the shell and opens the socket", async ({ page }) => {
         await signIn(page);
-        await expect(page).toHaveURL(/\/$/);
+        // The shell itself, not a URL: a restored view group rewrites the address to the tab it puts
+        // in front of you, so "did we leave the login page" is the honest question here.
+        await expect(page).not.toHaveURL(/\/login/);
+        await expect(page.getByTestId("side-rail")).toBeVisible();
         await expect(page.getByText("Administrator")).toBeVisible();
         // The connection indicator only reports "Connected" once the server has sent `welcome`,
         // so this asserts the whole WebSocket handshake, not merely that a socket opened.
@@ -49,16 +52,19 @@ test.describe("authentication", () => {
 
     test("the session survives a reload", async ({ page }) => {
         await signIn(page);
-        await expect(page).toHaveURL(/\/$/);
+        await expect(page.getByTestId("side-rail")).toBeVisible();
 
         await page.reload();
-        await expect(page).toHaveURL(/\/$/);
+        // Not an assertion on the URL: since Milestone 5 the shell restores the view group it left
+        // off in and rewrites the address to `/c/<id>` for whatever tab that puts in front of you.
+        // What survives a reload is the *session*, and the account's name in the header is that.
         await expect(page.getByText("Administrator")).toBeVisible();
+        await expect(page.locator('[aria-label="Connected"]')).toBeVisible({ timeout: 10_000 });
     });
 
     test("the access token is never written to storage", async ({ page }) => {
         await signIn(page);
-        await expect(page).toHaveURL(/\/$/);
+        await expect(page.getByTestId("side-rail")).toBeVisible();
 
         const stored = await page.evaluate(() => ({
             local: JSON.stringify(window.localStorage),
@@ -97,7 +103,7 @@ test.describe("invitations", () => {
         await page.getByLabel("Repeat password").fill("a-sufficiently-long-password");
         await page.getByRole("button", { name: "Create account" }).click();
 
-        await expect(page).toHaveURL(/\/$/);
+        await expect(page.getByTestId("side-rail")).toBeVisible();
         await expect(page.getByText("Invited Person")).toBeVisible();
     });
 });

@@ -1,0 +1,436 @@
+import {
+    activateTab,
+    childrenOf,
+    closeTab,
+    findTab,
+    leaves,
+    moveTab,
+    normalize,
+    openTab,
+    paneShowing,
+    promoteTab,
+    rootOf,
+    setSizes,
+    splitPane,
+    tabCount,
+    type SplitDirection
+} from "@/lib/layout-tree";
+import { emptyLayout, validateLayout, type Layout, type LayoutTab } from "@note/protocol";
+import { describe, expect, it } from "vitest";
+
+/**
+ * The pane tree (Note.md §6.3). Everything interesting about the layout engine is in these pure
+ * functions, so this is where it is tested — the components on top of them do nothing but render
+ * what comes out and hand gestures back in.
+ *
+ * Two things are checked over and over on purpose. The **shape** after each operation, because a
+ * layout that renders one pane too many is a bug the user sees immediately; and the fact that the
+ * result is a tree `validateLayout()` accepts, because that is the contract the store relies on when
+ * it PATCHes without looking.
+ */
+
+/** Container ids are real-shaped, though nothing here parses them. */
+function container(n: number): string {
+    return `01912f00-0000-7000-8000-0000000000${n.toString(16).padStart(2, "0")}`;
+}
+
+/** Every assertion about a layout goes through here: a valid document is half of every expectation. */
+function valid(layout: Layout): Layout {
+    expect(validateLayout(layout)).toBeUndefined();
+    return layout;
+}
+
+function open(layout: Layout, n: number, options: { paneId?: string; preview?: boolean } = {}) {
+    const result = openTab(layout, container(n), options);
+    return { layout: valid(result.layout), tabId: result.tabId, paneId: result.paneId };
+}
+
+/** A single pane holding `count` tabs, and the ids they were given. */
+function withTabs(count: number): { layout: Layout; tabIds: string[] } {
+    let layout = emptyLayout("pane-root");
+    const tabIds: string[] = [];
+    for (let n = 0; n < count; n += 1) {
+        const result = open(layout, n);
+        layout = result.layout;
+        tabIds.push(result.tabId);
+    }
+    return { layout, tabIds };
+}
+
+function tabFor(layout: Layout, tabId: string): LayoutTab {
+    const found = findTab(layout, tabId);
+    expect(found).toBeDefined();
+    return found!.tab;
+}
+
+function containersIn(layout: Layout, paneId: string): string[] {
+    return leaves(layout)
+        .find((pane) => pane.id === paneId)!
+        .tabs.map((tab) => tab.containerId);
+}
+
+describe("openTab", () => {
+    it("opens into the focused pane and shows what it opened", () => {
+        const { layout, tabId } = open(emptyLayout("pane-root"), 1);
+
+        expect(leaves(layout)).toHaveLength(1);
+        expect(layout.nodes[0].tabs).toHaveLength(1);
+        expect(layout.nodes[0].activeTabId).toBe(tabId);
+        expect(layout.activeNodeId).toBe("pane-root");
+    });
+
+    it("activates the tab a container already has rather than opening a second one", () => {
+        const first = open(emptyLayout("pane-root"), 1);
+        const second = open(first.layout, 2);
+        const again = open(second.layout, 1);
+
+        expect(again.tabId).toBe(first.tabId);
+        expect(tabCount(again.layout)).toBe(2);
+        expect(again.layout.nodes[0].activeTabId).toBe(first.tabId);
+    });
+
+    it("replaces the pane's preview tab in place, which is what makes it a preview tab", () => {
+        let layout = open(emptyLayout("pane-root"), 1).layout;
+        const previewed = open(layout, 2, { preview: true });
+        layout = previewed.layout;
+        const replacing = open(layout, 3, { preview: true });
+        layout = replacing.layout;
+
+        // Three containers were opened and two tabs exist: the second preview took the first's slot,
+        // rather than accumulating beside it.
+        expect(containersIn(layout, "pane-root")).toEqual([container(1), container(3)]);
+        expect(findTab(layout, previewed.tabId)).toBeUndefined();
+        expect(tabFor(layout, replacing.tabId).preview).toBe(true);
+        expect(layout.nodes[0].activeTabId).toBe(replacing.tabId);
+    });
+
+    it("leaves a preview tab alone when the next open is a permanent one", () => {
+        const previewed = open(emptyLayout("pane-root"), 1, { preview: true });
+        const kept = open(previewed.layout, 2);
+
+        expect(containersIn(kept.layout, "pane-root")).toEqual([container(1), container(2)]);
+        expect(tabFor(kept.layout, previewed.tabId).preview).toBe(true);
+    });
+
+    it("settles the italics when the same container is opened permanently", () => {
+        const previewed = open(emptyLayout("pane-root"), 1, { preview: true });
+        const again = open(previewed.layout, 1, { preview: false });
+
+        expect(again.tabId).toBe(previewed.tabId);
+        expect(tabFor(again.layout, previewed.tabId).preview).toBe(false);
+    });
+
+    it("opens into the pane it was told to, wherever the focus is", () => {
+        const { layout, tabIds } = withTabs(2);
+        // Splitting focuses the new pane, so an open without a pane id would land there.
+        const split = splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[1]));
+        const other = open(valid(split.layout), 9, { paneId: "pane-root" });
+
+        expect(containersIn(other.layout, "pane-root")).toEqual([container(0), container(9)]);
+        expect(other.paneId).toBe("pane-root");
+        expect(other.layout.activeNodeId).toBe("pane-root");
+    });
+});
+
+describe("promoteTab", () => {
+    it("turns a preview tab into a permanent one and leaves everything else alone", () => {
+        const previewed = open(emptyLayout("pane-root"), 1, { preview: true });
+        const promoted = valid(promoteTab(previewed.layout, previewed.tabId));
+
+        expect(tabFor(promoted, previewed.tabId).preview).toBe(false);
+        // A later preview open now has nothing to replace, so it opens beside it.
+        const next = open(promoted, 2, { preview: true });
+        expect(containersIn(next.layout, "pane-root")).toEqual([container(1), container(2)]);
+    });
+
+    it("is a no-op for a tab that is already permanent", () => {
+        const { layout, tabIds } = withTabs(1);
+        expect(promoteTab(layout, tabIds[0])).toBe(layout);
+    });
+});
+
+describe("activateTab and focus", () => {
+    it("shows the named tab and focuses its pane", () => {
+        const { layout, tabIds } = withTabs(3);
+        const activated = valid(activateTab(layout, "pane-root", tabIds[0]));
+
+        expect(activated.nodes[0].activeTabId).toBe(tabIds[0]);
+        expect(activated.activeNodeId).toBe("pane-root");
+    });
+
+    it("finds the pane a container is showing", () => {
+        const { layout, tabIds } = withTabs(2);
+        const split = valid(splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[1])).layout);
+
+        expect(paneShowing(split, container(0))?.id).toBe("pane-root");
+        expect(paneShowing(split, container(1))?.id).toBe(split.activeNodeId);
+        expect(paneShowing(split, container(9))).toBeUndefined();
+    });
+});
+
+describe("closeTab", () => {
+    it("shows the tab on the right, and the one on the left at the end of the strip", () => {
+        const { layout, tabIds } = withTabs(3);
+
+        const middle = valid(closeTab(activateTab(layout, "pane-root", tabIds[1]), "pane-root", tabIds[1]));
+        expect(middle.nodes[0].activeTabId).toBe(tabIds[2]);
+
+        const last = valid(closeTab(layout, "pane-root", tabIds[2]));
+        expect(last.nodes[0].activeTabId).toBe(tabIds[1]);
+    });
+
+    it("keeps the only pane when its last tab goes, rather than leaving nothing to open into", () => {
+        const { layout, tabIds } = withTabs(1);
+        const closed = valid(closeTab(layout, "pane-root", tabIds[0]));
+
+        expect(leaves(closed)).toHaveLength(1);
+        expect(tabCount(closed)).toBe(0);
+        expect(closed.activeNodeId).toBe(leaves(closed)[0].id);
+    });
+
+    it("removes the emptied pane and collapses the split that held it", () => {
+        const { layout, tabIds } = withTabs(2);
+        const split = splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[1]));
+        const twoPanes = valid(split.layout);
+        expect(leaves(twoPanes)).toHaveLength(2);
+        expect(rootOf(twoPanes)!.direction).toBe("row");
+
+        const closed = valid(closeTab(twoPanes, split.paneId, tabIds[1]));
+
+        // The pane went, and with it the split: one child is not a split, it is just the child.
+        expect(leaves(closed)).toHaveLength(1);
+        expect(closed.nodes).toHaveLength(1);
+        const survivor = rootOf(closed)!;
+        expect(survivor.id).toBe("pane-root");
+        expect(survivor.direction).toBeNull();
+        expect(survivor.parentId).toBeNull();
+        expect(survivor.tabs.map((tab) => tab.containerId)).toEqual([container(0)]);
+    });
+
+    it("leaves the panes either side alone when a middle pane empties", () => {
+        const { layout, tabIds } = withTabs(3);
+        const right = splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[1]));
+        const middle = splitPane(right.layout, right.paneId, "left", tabFor(right.layout, tabIds[2]));
+        const three = valid(middle.layout);
+        expect(leaves(three)).toHaveLength(3);
+
+        const closed = valid(closeTab(three, middle.paneId, tabIds[2]));
+        expect(leaves(closed).map((pane) => pane.id)).toEqual(["pane-root", right.paneId]);
+        expect(rootOf(closed)!.direction).toBe("row");
+    });
+});
+
+describe("moveTab", () => {
+    it("reorders within one strip", () => {
+        const { layout, tabIds } = withTabs(3);
+        const moved = valid(moveTab(layout, tabIds[2], "pane-root", 0));
+
+        expect(containersIn(moved, "pane-root")).toEqual([container(2), container(0), container(1)]);
+        expect(moved.nodes[0].activeTabId).toBe(tabIds[2]);
+    });
+
+    it("moves between panes, at the index asked for", () => {
+        const { layout, tabIds } = withTabs(3);
+        const split = splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[2]));
+        const two = valid(split.layout);
+
+        const moved = valid(moveTab(two, tabIds[0], split.paneId, 0));
+
+        expect(containersIn(moved, split.paneId)).toEqual([container(0), container(2)]);
+        expect(containersIn(moved, "pane-root")).toEqual([container(1)]);
+        expect(moved.activeNodeId).toBe(split.paneId);
+    });
+
+    it("promotes a preview tab, because dragging one means keeping it", () => {
+        const first = open(emptyLayout("pane-root"), 1);
+        const previewed = open(first.layout, 2, { preview: true });
+        const moved = valid(moveTab(previewed.layout, previewed.tabId, "pane-root", 0));
+
+        expect(tabFor(moved, previewed.tabId).preview).toBe(false);
+    });
+
+    it("prunes the pane it emptied", () => {
+        const { layout, tabIds } = withTabs(2);
+        const split = splitPane(layout, "pane-root", "down", tabFor(layout, tabIds[1]));
+        const two = valid(split.layout);
+
+        const moved = valid(moveTab(two, tabIds[1], "pane-root", 1));
+
+        expect(leaves(moved)).toHaveLength(1);
+        expect(containersIn(moved, "pane-root")).toEqual([container(0), container(1)]);
+    });
+
+    it("ignores a tab or a pane that is not there", () => {
+        const { layout, tabIds } = withTabs(1);
+        expect(moveTab(layout, tabIds[0], "pane-nowhere", 0)).toBe(layout);
+        expect(moveTab(layout, "tab-nowhere", "pane-root", 0)).toBe(layout);
+    });
+});
+
+describe("splitPane", () => {
+    const cases: { direction: SplitDirection; axis: "row" | "column"; first: "created" | "origin" }[] = [
+        { direction: "left", axis: "row", first: "created" },
+        { direction: "right", axis: "row", first: "origin" },
+        { direction: "up", axis: "column", first: "created" },
+        { direction: "down", axis: "column", first: "origin" }
+    ];
+
+    for (const { direction, axis, first } of cases) {
+        it(`puts the new pane ${direction} of the one it split`, () => {
+            const { layout, tabIds } = withTabs(2);
+            const split = splitPane(layout, "pane-root", direction, tabFor(layout, tabIds[1]));
+            const result = valid(split.layout);
+
+            const root = rootOf(result)!;
+            expect(root.direction).toBe(axis);
+            const order = childrenOf(result, root.id).map((child) => child.id);
+            expect(order).toEqual(first === "created" ? [split.paneId, "pane-root"] : ["pane-root", split.paneId]);
+
+            // The tab moved rather than being copied, and it is what the new pane shows.
+            expect(containersIn(result, "pane-root")).toEqual([container(0)]);
+            expect(containersIn(result, split.paneId)).toEqual([container(1)]);
+            expect(result.activeNodeId).toBe(split.paneId);
+        });
+    }
+
+    it("inserts a sibling instead of nesting when the parent already runs along that axis", () => {
+        const { layout, tabIds } = withTabs(3);
+        const one = splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[1]));
+        const two = splitPane(one.layout, one.paneId, "right", tabFor(one.layout, tabIds[2]));
+        const result = valid(two.layout);
+
+        const root = rootOf(result)!;
+        expect(root.direction).toBe("row");
+        // Three panes in one row, not a row containing a row.
+        expect(childrenOf(result, root.id).map((child) => child.id)).toEqual(["pane-root", one.paneId, two.paneId]);
+        expect(result.nodes).toHaveLength(4);
+    });
+
+    it("nests a new split when the direction crosses the parent's axis", () => {
+        const { layout, tabIds } = withTabs(3);
+        const right = splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[1]));
+        const below = splitPane(right.layout, right.paneId, "down", tabFor(right.layout, tabIds[2]));
+        const result = valid(below.layout);
+
+        const root = rootOf(result)!;
+        expect(root.direction).toBe("row");
+        const [left, column] = childrenOf(result, root.id);
+        expect(left.id).toBe("pane-root");
+        expect(column.direction).toBe("column");
+        expect(childrenOf(result, column.id).map((child) => child.id)).toEqual([right.paneId, below.paneId]);
+    });
+
+    it("gives the two halves equal weights, and the panes beside them keep theirs", () => {
+        const { layout, tabIds } = withTabs(3);
+        const one = splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[1]));
+        const two = splitPane(one.layout, one.paneId, "right", tabFor(one.layout, tabIds[2]));
+        const result = valid(two.layout);
+
+        const sizes = childrenOf(result, rootOf(result)!.id).map((child) => child.size);
+        // 50/50 became 50/25/25, renormalised to sum to 100.
+        expect(sizes).toEqual([50, 25, 25]);
+    });
+
+    it("does nothing when asked to split a pane that is not there", () => {
+        const { layout, tabIds } = withTabs(1);
+        const split = splitPane(layout, "pane-nowhere", "right", tabFor(layout, tabIds[0]));
+        expect(leaves(split.layout)).toHaveLength(1);
+        expect(tabCount(split.layout)).toBe(1);
+    });
+});
+
+describe("setSizes", () => {
+    it("writes what a splitter drag produced", () => {
+        const { layout, tabIds } = withTabs(2);
+        const split = valid(splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[1])).layout);
+
+        const resized = valid(setSizes(split, rootOf(split)!.id, [70, 30]));
+        expect(childrenOf(resized, rootOf(resized)!.id).map((child) => child.size)).toEqual([70, 30]);
+    });
+
+    it("ignores a list that does not line up with the children, rather than guessing", () => {
+        const { layout, tabIds } = withTabs(2);
+        const split = valid(splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[1])).layout);
+
+        expect(setSizes(split, rootOf(split)!.id, [100])).toBe(split);
+        expect(setSizes(split, "pane-nowhere", [50, 50])).toBe(split);
+    });
+});
+
+describe("normalize", () => {
+    it("accepts what it produces, given a document that is nothing like a tree", () => {
+        const broken: Layout = {
+            nodes: [
+                { id: "a", parentId: null, direction: "row", size: 0, tabs: [], activeTabId: null },
+                { id: "b", parentId: "a", direction: null, size: -3, tabs: [], activeTabId: "gone" },
+                { id: "b", parentId: "a", direction: null, size: 1, tabs: [], activeTabId: null },
+                { id: "orphan", parentId: "nobody", direction: null, size: 1, tabs: [], activeTabId: null },
+                { id: "cycle-1", parentId: "cycle-2", direction: null, size: 1, tabs: [], activeTabId: null },
+                { id: "cycle-2", parentId: "cycle-1", direction: null, size: 1, tabs: [], activeTabId: null },
+                { id: "second-root", parentId: null, direction: null, size: 1, tabs: [], activeTabId: null }
+            ],
+            activeNodeId: "long-gone"
+        };
+
+        const repaired = valid(normalize(broken));
+
+        expect(repaired.nodes).toHaveLength(1);
+        expect(repaired.nodes[0].direction).toBeNull();
+        expect(repaired.activeNodeId).toBe(repaired.nodes[0].id);
+    });
+
+    it("drops a duplicate tab id and repairs an activeTabId that points at nothing", () => {
+        const shared: LayoutTab = { id: "tab-x", containerId: container(1), preview: false };
+        const layout: Layout = {
+            nodes: [
+                { id: "root", parentId: null, direction: "row", size: 1, tabs: [], activeTabId: null },
+                { id: "one", parentId: "root", direction: null, size: 1, tabs: [shared], activeTabId: "nope" },
+                { id: "two", parentId: "root", direction: null, size: 1, tabs: [{ ...shared }], activeTabId: "tab-x" }
+            ],
+            activeNodeId: "root"
+        };
+
+        const repaired = valid(normalize(layout));
+
+        // The second copy went, which emptied that pane, which collapsed the split.
+        expect(repaired.nodes).toHaveLength(1);
+        expect(repaired.nodes[0].id).toBe("one");
+        expect(repaired.nodes[0].activeTabId).toBe("tab-x");
+    });
+
+    it("never leaves a split holding tabs", () => {
+        const layout: Layout = {
+            nodes: [
+                {
+                    id: "root",
+                    parentId: null,
+                    direction: "row",
+                    size: 1,
+                    tabs: [{ id: "tab-y", containerId: container(2), preview: false }],
+                    activeTabId: "tab-y"
+                },
+                { id: "one", parentId: "root", direction: null, size: 1, tabs: [], activeTabId: null },
+                {
+                    id: "two",
+                    parentId: "root",
+                    direction: null,
+                    size: 1,
+                    tabs: [{ id: "tab-z", containerId: container(3), preview: false }],
+                    activeTabId: "tab-z"
+                }
+            ],
+            activeNodeId: "root"
+        };
+
+        const repaired = valid(normalize(layout));
+        expect(tabCount(repaired)).toBe(1);
+        expect(repaired.nodes[0].id).toBe("two");
+    });
+
+    it("is stable: normalising twice changes nothing the second time", () => {
+        const { layout, tabIds } = withTabs(3);
+        const split = splitPane(layout, "pane-root", "down", tabFor(layout, tabIds[2]));
+        const once = valid(normalize(split.layout));
+        expect(normalize(once)).toEqual(once);
+    });
+});

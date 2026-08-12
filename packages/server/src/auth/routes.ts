@@ -46,9 +46,10 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
                 rateLimit: {
                     // Keyed by address *and* account: credential stuffing targets one account from
                     // many addresses, and a shared office address must not lock everyone out because
-                    // one person is mistyping their password. Thirty a minute stops stuffing (which
-                    // needs thousands) without getting in the way of anything a human does.
-                    max: 30,
+                    // one person is mistyping their password. The ceiling is configuration rather
+                    // than a constant — see `LOGIN_RATE_LIMIT`, which the e2e run raises because it
+                    // signs one account in far more often than a person would.
+                    max: app.config.LOGIN_RATE_LIMIT,
                     timeWindow: "1 minute",
                     keyGenerator: (request: { ip: string; body?: unknown }) => {
                         const email = (request.body as { email?: string } | undefined)?.email ?? "";

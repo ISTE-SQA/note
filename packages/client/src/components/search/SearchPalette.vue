@@ -5,12 +5,11 @@ import { Command, CommandGroup, CommandItem, CommandList } from "@/components/ui
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { logger } from "@/lib/logger";
-import { authStatus } from "@/state/auth";
 import { commands, type ShellCommand } from "@/state/commands";
 import { createSearchController, ensureContainerTypes, paletteOpen, paletteSeed } from "@/state/search";
 import { ArrowRight, CornerDownLeft, Loader2, Search, Terminal } from "@lucide/vue";
 import { ListboxFilter } from "reka-ui";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
 /**
@@ -84,34 +83,15 @@ watch(paletteOpen, (open) => {
 });
 
 /**
- * Ctrl/Cmd-K, on the capture phase at the window, which is the shell (§2.4.4). A plugin's editor is
- * mounted in a shadow root and CodeMirror binds Ctrl-K itself; a bubbling listener would therefore
- * never see the key at all. Capture means the shell gets first refusal on its own shortcut, and the
- * propagation is stopped so the editor does not also act on it.
+ * Ctrl/Cmd-K used to be bound here, with its own capture-phase listener. Milestone 5 moved it to
+ * `lib/shell-bindings.ts`, on the shell's one keybinding layer — which matters because two capture
+ * listeners on the same window both fire (`stopPropagation` does not stop a sibling), so a palette
+ * that kept its own binding would have toggled twice per press and never opened at all.
+ *
+ * The guard that went with it — not while signed out, where the palette is still mounted over the
+ * login view and Ctrl-K belongs to the browser — is now the binding's `when`.
  */
-function onKeydown(event: KeyboardEvent): void {
-    if (event.key !== "k" && event.key !== "K") {
-        return;
-    }
-    if (!event.ctrlKey && !event.metaKey) {
-        return;
-    }
-    if (authStatus.value !== "authenticated") {
-        // The palette is mounted beside the other shell dialogs, which means it is also alive over the
-        // login view. Searching from there would only produce a 401 and steal the browser's own Ctrl-K.
-        return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    paletteOpen.value = !paletteOpen.value;
-}
-
-onMounted(() => {
-    window.addEventListener("keydown", onKeydown, true);
-});
-
 onBeforeUnmount(() => {
-    window.removeEventListener("keydown", onKeydown, true);
     controller.dispose();
 });
 

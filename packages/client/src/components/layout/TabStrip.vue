@@ -1,0 +1,234 @@
+<script setup lang="ts">
+import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
+import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
+import { logger } from "@/lib/logger";
+import { containersById, ensureContainer } from "@/state/containers";
+import { activateTab, closeTab, draggingTabId, layoutTabDragType, moveTab, promoteTab } from "@/state/layout";
+import type { LayoutNode, LayoutTab } from "@note/protocol";
+import { X } from "@lucide/vue";
+import { computed, ref, watch } from "vue";
+
+/**
+ * One pane's tab strip (Note.md §6.3).
+ *
+ * The behaviours worth naming, all of them VS Code's:
+ *
+ * - A **preview tab** is italic. Double-clicking it — or dragging it anywhere — makes it permanent.
+ * - Middle-click closes, because that is what people's hands already do.
+ * - A tab can be dragged within its strip to reorder, onto another pane's strip to move, and onto the
+ *   edge of a pane's body to split (that half is in `EditorPane.vue`, which owns the body).
+ *
+ * The drag idiom is the sidebar's, deliberately: a custom MIME flavour so nothing else mistakes the
+ * drag for its own, plus a shared ref, because `dataTransfer.getData` reads as empty during
+ * `dragover` and the drop indicator has to be drawn before the drop.
+ */
+const props = defineProps<{ pane: LayoutNode; focused: boolean }>();
+
+ensureIcons();
+
+/** Which tab the pointer is on, and which side of it the tab would land. */
+const dropTarget = ref<{ tabId: string; after: boolean } | undefined>(undefined);
+/** Set while the pointer is past the last tab, where a drop appends. */
+const dropAtEnd = ref(false);
+
+const tabs = computed(() => props.pane.tabs);
+
+// --- titles -----------------------------------------------------------------------------------
+
+/**
+ * A layout is restored before the sidebar has listed anything, so most tabs name a container the
+ * cache has never seen. Asked for once each: a container that cannot be read is not going to start
+ * being readable because the strip re-rendered.
+ */
+const requested = new Set<string>();
+
+watch(
+    tabs,
+    (current) => {
+        for (const tab of current) {
+            if (containersById.has(tab.containerId) || requested.has(tab.containerId)) {
+                continue;
+            }
+            requested.add(tab.containerId);
+            void ensureContainer(tab.containerId).catch((error) => {
+                logger.warn("could not load the container behind a tab", tab.containerId, error);
+            });
+        }
+    },
+    { immediate: true, deep: true }
+);
+
+function titleOf(tab: LayoutTab): string {
+    return containersById.get(tab.containerId)?.title || "Untitled";
+}
+
+function iconOf(tab: LayoutTab) {
+    return resolveIcon(containersById.get(tab.containerId)?.icon);
+}
+
+// --- interaction ------------------------------------------------------------------------------
+
+function onMiddleClick(event: MouseEvent, tab: LayoutTab): void {
+    if (event.button === 1) {
+        event.preventDefault();
+        closeTab(props.pane.id, tab.id);
+    }
+}
+
+// --- drag and drop ----------------------------------------------------------------------------
+
+function onDragStart(event: DragEvent, tab: LayoutTab): void {
+    draggingTabId.value = tab.id;
+    event.dataTransfer?.setData(layoutTabDragType, tab.id);
+    event.dataTransfer?.setData("text/plain", titleOf(tab));
+    if (event.dataTransfer) {
+        // `move`, not `copyMove`: a tab is one place a container is open, and dropping it somewhere
+        // else moves that place. Copying would open the same container twice by accident.
+        event.dataTransfer.effectAllowed = "move";
+    }
+}
+
+function onDragEnd(): void {
+    draggingTabId.value = undefined;
+    clearIndicator();
+}
+
+function clearIndicator(): void {
+    dropTarget.value = undefined;
+    dropAtEnd.value = false;
+}
+
+function accepts(event: DragEvent): boolean {
+    return draggingTabId.value !== undefined || (event.dataTransfer?.types.includes(layoutTabDragType) ?? false);
+}
+
+function onDragOverTab(event: DragEvent, tab: LayoutTab): void {
+    if (!accepts(event)) {
+        return;
+    }
+    // Without preventDefault the browser treats the strip as a non-target and never fires `drop`.
+    event.preventDefault();
+    if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "move";
+    }
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    dropAtEnd.value = false;
+    dropTarget.value = { tabId: tab.id, after: rect.width > 0 && event.clientX - rect.left > rect.width / 2 };
+}
+
+/** The empty run after the last tab: a drop there appends, which is also the whole-strip fallback. */
+function onDragOverStrip(event: DragEvent): void {
+    if (!accepts(event)) {
+        return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "move";
+    }
+    dropTarget.value = undefined;
+    dropAtEnd.value = true;
+}
+
+/**
+ * `moveTab` counts the target's tabs with the dragged one already removed, so the index is computed
+ * the same way — otherwise dragging a tab one place to the right inside its own strip moves it two.
+ */
+function indexForDrop(): number {
+    const dragged = draggingTabId.value;
+    const remaining = tabs.value.filter((tab) => tab.id !== dragged);
+    const target = dropTarget.value;
+    if (!target) {
+        return remaining.length;
+    }
+    const index = remaining.findIndex((tab) => tab.id === target.tabId);
+    return index < 0 ? remaining.length : index + (target.after ? 1 : 0);
+}
+
+function onDrop(event: DragEvent): void {
+    const tabId = draggingTabId.value ?? event.dataTransfer?.getData(layoutTabDragType);
+    if (!tabId) {
+        clearIndicator();
+        return;
+    }
+    event.preventDefault();
+    const index = indexForDrop();
+    clearIndicator();
+    draggingTabId.value = undefined;
+    moveTab(tabId, props.pane.id, index);
+}
+</script>
+
+<template>
+    <div
+        class="flex h-9 shrink-0 items-stretch border-b bg-muted/40"
+        data-testid="layout-tab-strip"
+        :data-pane-id="pane.id"
+        :data-focused="focused || undefined"
+        @dragover="onDragOverStrip"
+        @dragleave="clearIndicator"
+        @drop="onDrop"
+    >
+        <ScrollArea class="min-w-0 flex-1">
+            <!-- `w-max` so the strip scrolls rather than squeezing the tabs, `min-w-full` so the run
+                 past the last tab still stretches across the pane and can be dropped on. -->
+            <div class="flex w-max min-w-full items-stretch">
+                <div
+                    v-for="tab in tabs"
+                    :key="tab.id"
+                    class="group relative flex h-9 max-w-52 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 border-r px-3 text-sm select-none"
+                    :class="[
+                        tab.id === pane.activeTabId
+                            ? focused
+                                ? 'bg-background text-foreground shadow-[inset_0_2px_0_0_var(--primary)]'
+                                : 'bg-background text-muted-foreground'
+                            : 'text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground',
+                        dropTarget?.tabId === tab.id &&
+                            (dropTarget.after
+                                ? 'shadow-[inset_-2px_0_0_0_var(--primary)]'
+                                : 'shadow-[inset_2px_0_0_0_var(--primary)]'),
+                        draggingTabId === tab.id && 'opacity-50'
+                    ]"
+                    data-testid="layout-tab"
+                    :data-tab-id="tab.id"
+                    :data-container-id="tab.containerId"
+                    :data-active="tab.id === pane.activeTabId || undefined"
+                    :data-preview="tab.preview || undefined"
+                    :title="titleOf(tab)"
+                    draggable="true"
+                    @click="activateTab(pane.id, tab.id)"
+                    @dblclick="promoteTab(tab.id)"
+                    @mousedown="onMiddleClick($event, tab)"
+                    @dragstart="onDragStart($event, tab)"
+                    @dragend="onDragEnd"
+                    @dragover.stop="onDragOverTab($event, tab)"
+                    @drop.stop="onDrop"
+                >
+                    <component :is="iconOf(tab)" class="size-4 shrink-0" />
+                    <span class="truncate" :class="tab.preview && 'italic'">{{ titleOf(tab) }}</span>
+                    <button
+                        type="button"
+                        class="ml-1 flex size-4 shrink-0 items-center justify-center rounded-sm opacity-0 hover:bg-accent-foreground/10 focus-visible:opacity-100 group-hover:opacity-100"
+                        :class="tab.id === pane.activeTabId && 'opacity-100'"
+                        :aria-label="`Close ${titleOf(tab)}`"
+                        data-testid="layout-tab-close"
+                        :data-tab-id="tab.id"
+                        @click.stop="closeTab(pane.id, tab.id)"
+                        @mousedown.stop
+                        @dblclick.stop
+                    >
+                        <X class="size-3.5" />
+                    </button>
+                </div>
+
+                <!-- The run past the last tab, wide enough to be a target of its own. -->
+                <div
+                    class="min-w-8 flex-1"
+                    :class="dropAtEnd && 'shadow-[inset_2px_0_0_0_var(--primary)]'"
+                    @dragover.stop="onDragOverStrip"
+                    @drop.stop="onDrop"
+                />
+            </div>
+            <ScrollBar orientation="horizontal" />
+        </ScrollArea>
+    </div>
+</template>

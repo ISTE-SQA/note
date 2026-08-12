@@ -2,13 +2,14 @@
 import AccountSection from "@/components/settings/AccountSection.vue";
 import AdminSection from "@/components/settings/AdminSection.vue";
 import GeneralSection from "@/components/settings/GeneralSection.vue";
+import NotificationsSection from "@/components/settings/NotificationsSection.vue";
 import PluginsSection from "@/components/settings/PluginsSection.vue";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { currentUser } from "@/state/auth";
 import { settingsOpen, settingsSection, type SettingsSection } from "@/state/settings";
-import { Puzzle, Settings, Shield, User } from "@lucide/vue";
+import { Bell, Puzzle, Settings, Shield, User } from "@lucide/vue";
 import { computed, type Component } from "vue";
 
 /**
@@ -24,6 +25,7 @@ import { computed, type Component } from "vue";
  * change what — a member's shell loads plugins, so the section is meaningful to them even though
  * every mutation on it is an administrator's.
  */
+
 interface SectionEntry {
     key: SettingsSection;
     label: string;
@@ -34,6 +36,7 @@ interface SectionEntry {
 
 const allSections: SectionEntry[] = [
     { key: "general", label: "General", icon: Settings, component: GeneralSection },
+    { key: "notifications", label: "Notifications", icon: Bell, component: NotificationsSection },
     { key: "account", label: "Account", icon: User, component: AccountSection },
     { key: "plugins", label: "Plugins", icon: Puzzle, component: PluginsSection },
     { key: "admin", label: "Admin", icon: Shield, component: AdminSection, adminOnly: true }

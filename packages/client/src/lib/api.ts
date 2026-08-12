@@ -9,13 +9,20 @@ import type {
     Invite,
     InviteCreateRequest,
     MoveContainerRequest,
+    Notification,
+    NotificationEmitRequest,
+    NotificationListResponse,
+    NotificationMute,
     Plugin,
     PluginRuntime,
     SearchQuery,
     SearchResponse,
     UpdateContainerRequest,
     UpdatePluginRequest,
-    User
+    User,
+    ViewGroup,
+    ViewGroupCreateRequest,
+    ViewGroupUpdateRequest
 } from "@note/protocol";
 
 /**
@@ -69,6 +76,12 @@ interface RequestOptions {
     /** Set for the refresh call itself, which must not recurse into refreshing. */
     skipAuth?: boolean;
     signal?: AbortSignal;
+    /**
+     * Lets the request outlive the page (fetch's own flag). The layout store sets it for the save it
+     * flushes while the tab is closing — without it the browser cancels the request as it unloads, and
+     * the last thing the user did before leaving is the one thing that does not survive the reload.
+     */
+    keepalive?: boolean;
 }
 
 export class ApiClient {
@@ -315,6 +328,90 @@ export class ApiClient {
         return this.request<SearchResponse>(`/api/search?${params.toString()}`, { signal });
     }
 
+    // --- view groups (§6.1, §6.3) -------------------------------------------------------------------
+
+    /** Every view group this user has, pinned and open alike, in rail order. */
+    async listViewGroups(): Promise<ViewGroup[]> {
+        return this.request<ViewGroup[]>("/api/view-groups");
+    }
+
+    async createViewGroup(request: ViewGroupCreateRequest = {}): Promise<ViewGroup> {
+        return this.request<ViewGroup>("/api/view-groups", { method: "POST", body: request });
+    }
+
+    /**
+     * Patches name, icon, pinned/open state or the whole layout. The layout engine calls this on a
+     * debounce — every splitter drag would otherwise be a request — so `keepalive` matters here more
+     * than anywhere else on this client: see {@link ApiClient.request}'s `keepalive` option, which the
+     * layout store sets when the page is going away with a save still pending.
+     */
+    async updateViewGroup(id: string, patch: ViewGroupUpdateRequest, options: { keepalive?: boolean } = {}) {
+        return this.request<ViewGroup>(`/api/view-groups/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: patch,
+            ...(options.keepalive === true && { keepalive: true })
+        });
+    }
+
+    async deleteViewGroup(id: string): Promise<void> {
+        await this.request<void>(`/api/view-groups/${encodeURIComponent(id)}`, { method: "DELETE" });
+    }
+
+    /** Moves a group after another one in the rail, or to the front when `afterId` is null. */
+    async reorderViewGroup(id: string, afterId: string | null): Promise<ViewGroup> {
+        return this.request<ViewGroup>(`/api/view-groups/${encodeURIComponent(id)}/reorder`, {
+            method: "POST",
+            body: { afterId }
+        });
+    }
+
+    // --- notifications (§9) -------------------------------------------------------------------------
+
+    async listNotifications(
+        options: { unreadOnly?: boolean; limit?: number; before?: string } = {}
+    ): Promise<NotificationListResponse> {
+        const query = new URLSearchParams();
+        if (options.unreadOnly) {
+            query.set("unreadOnly", "true");
+        }
+        if (options.limit !== undefined) {
+            query.set("limit", String(options.limit));
+        }
+        if (options.before) {
+            query.set("before", options.before);
+        }
+        const suffix = query.size > 0 ? `?${query.toString()}` : "";
+        return this.request<NotificationListResponse>(`/api/notifications${suffix}`);
+    }
+
+    /**
+     * Emits one. A plugin's *backend* is the usual caller and uses its service token through the SDK;
+     * this exists for the shell's own notices and for a browser plugin notifying the person looking at
+     * it — with a user token the server refuses to address anybody else.
+     */
+    async emitNotification(request: NotificationEmitRequest): Promise<Notification> {
+        return this.request<Notification>("/api/notifications", { method: "POST", body: request });
+    }
+
+    async markNotificationsRead(request: { ids?: string[]; all?: boolean }): Promise<{ unreadCount: number }> {
+        return this.request<{ unreadCount: number }>("/api/notifications/read", { method: "POST", body: request });
+    }
+
+    async deleteNotification(id: string): Promise<{ unreadCount: number }> {
+        return this.request<{ unreadCount: number }>(`/api/notifications/${encodeURIComponent(id)}`, {
+            method: "DELETE"
+        });
+    }
+
+    async listNotificationMutes(): Promise<NotificationMute[]> {
+        return this.request<NotificationMute[]>("/api/notifications/mutes");
+    }
+
+    /** Replaces the whole set — the settings dialog edits a list, not individual rules. */
+    async setNotificationMutes(mutes: NotificationMute[]): Promise<NotificationMute[]> {
+        return this.request<NotificationMute[]>("/api/notifications/mutes", { method: "PUT", body: { mutes } });
+    }
+
     // --- plugin registry --------------------------------------------------------------------------
 
     /**
@@ -372,7 +469,8 @@ export class ApiClient {
                 // The refresh cookie is httpOnly and same-site; it rides along automatically.
                 credentials: "include",
                 ...(options.body !== undefined && { body: JSON.stringify(options.body) }),
-                ...(options.signal && { signal: options.signal })
+                ...(options.signal && { signal: options.signal }),
+                ...(options.keepalive === true && { keepalive: true })
             });
         } catch (error) {
             throw new ApiRequestError("network", "Cannot reach the server", 0, {

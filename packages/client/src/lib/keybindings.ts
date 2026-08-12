@@ -1,0 +1,541 @@
+import { logger } from "@/lib/logger";
+import { commands as shellCommands, type ShellCommand } from "@/state/commands";
+import { computed, shallowReactive, watch, type ComputedRef } from "vue";
+
+/**
+ * The shell's global keybinding layer (Note.md §2.4.4, PLAN Milestone 5.3).
+ *
+ * One `keydown` listener, on the window, on the **capture phase**. That is the whole point of the
+ * module: a container view is mounted inside a shadow root and its editor binds keys itself —
+ * CodeMirror takes Ctrl-K — so a bubbling listener would never see the key at all. Capture means the
+ * shell gets first refusal on its own shortcuts, and a match stops propagation so the plugin does not
+ * also act on it. A plugin's editor can therefore never swallow a global shortcut.
+ *
+ * The matcher is kept separate from the listener, and works over a {@link KeyboardEventLike} rather
+ * than a `KeyboardEvent`, because the unit tests run in the `node` environment where there is no DOM
+ * at all. `installKeybindings` is the only part of this file that knows what a window is, and even it
+ * takes the target as an argument.
+ *
+ * Nothing here knows what any binding *does*. The shell registers `shell.palette`, `shell.agent` and
+ * the rest itself; plugins get theirs from the commands they register.
+ */
+
+/** The shape the matcher needs. A real `KeyboardEvent` satisfies it. */
+export interface KeyboardEventLike {
+    key: string;
+    /** Physical key, when the platform gave us one. Used to rescue `Alt+1` on layouts that remap it. */
+    code?: string;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    shiftKey: boolean;
+    altKey: boolean;
+    repeat: boolean;
+    /** `DOMHighResTimeStamp`, used to time double-taps. Falls back to the wall clock when absent. */
+    timeStamp?: number;
+}
+
+export interface Keybinding {
+    /** Unique. Registering the same id twice replaces the earlier binding. */
+    id: string;
+    /** `"Mod+K"`, `"Mod+Shift+P"`, `"Shift Shift"`, `"Alt+1"`. See {@link parseKeys}. */
+    keys: string;
+    /** Shown in settings and in the palette. */
+    label: string;
+    /** `"shell"` for the shell's own bindings, otherwise the plugin's id. Decides precedence. */
+    ownerId: string;
+    /** Checked before the binding is considered a match; a `false` guard lets the next candidate have it. */
+    when?: () => boolean;
+    run(event: KeyboardEventLike): void;
+}
+
+/** The owner whose bindings win every conflict. */
+export const shellOwnerId = "shell";
+
+/** How long a second tap has to arrive within to count as a double-tap. */
+export const doubleTapWindowMs = 400;
+
+/** Lets a caller — a test, mostly — say which platform to resolve `Mod` and the labels for. */
+export interface PlatformOptions {
+    mac?: boolean;
+}
+
+/**
+ * Shallow on purpose: a deep `reactive` map hands back a proxy of every binding, and then a disposer
+ * can no longer tell whether the entry it stored is still the entry it registered.
+ */
+const registered = shallowReactive(new Map<string, Keybinding>());
+
+/**
+ * Everything registered, in the order the matcher considers it: the shell first, then plugins in
+ * registration order. The settings list renders this, so what it shows is also what would win.
+ */
+export const bindings: ComputedRef<Keybinding[]> = computed(() => byPrecedence([...registered.values()]));
+
+/** Registers a binding and hands back its disposer. */
+export function registerBinding(binding: Keybinding): () => void {
+    if (registered.has(binding.id)) {
+        // Replacing rather than refusing: a hot-reloaded plugin or a remounted shell view registering
+        // again should end up with one live binding, not a dead one shadowing the new one.
+        logger.warn("keybinding re-registered", binding.id);
+    }
+    if (!parseKeys(binding.keys)) {
+        logger.warn("keybinding has unparsable keys", binding.id, binding.keys);
+    }
+    registered.set(binding.id, binding);
+    return () => {
+        // Only if it is still ours: a later registration under the same id owns the slot now.
+        if (registered.get(binding.id) === binding) {
+            registered.delete(binding.id);
+        }
+    };
+}
+
+/** Drops everything an owner registered. Called when a plugin is unloaded, upgraded or disabled. */
+export function unregisterBindingsOf(ownerId: string): void {
+    for (const [id, binding] of registered) {
+        if (binding.ownerId === ownerId) {
+            registered.delete(id);
+        }
+    }
+}
+
+/**
+ * Keeps a binding per key a command declares (§2.4.4's "plugins declare the keys they consume").
+ *
+ * The commands are the plugin's own registrations, so the bindings carry the plugin's `ownerId` and
+ * are therefore matched only after every shell binding: if a plugin claims `Mod+K`, the palette still
+ * opens and the plugin's command does not run.
+ *
+ * Returns a disposer that stops watching and drops the bindings it made.
+ */
+export function bindPluginCommands(source: ComputedRef<ShellCommand[]> = shellCommands): () => void {
+    let disposers: (() => void)[] = [];
+
+    function clear(): void {
+        for (const dispose of disposers) {
+            dispose();
+        }
+        disposers = [];
+    }
+
+    const stop = watch(
+        source,
+        (list) => {
+            // Rebuilt wholesale rather than diffed: the list changes when a plugin loads or unloads,
+            // which is rare, and a diff here would be a second place for a stale binding to hide.
+            clear();
+            for (const command of list) {
+                (command.keys ?? []).forEach((keys, index) => {
+                    disposers.push(
+                        registerBinding({
+                            id: `command:${command.ownerId}:${command.id}${index > 0 ? `:${index}` : ""}`,
+                            keys,
+                            label: command.label,
+                            ownerId: command.ownerId,
+                            run: () => {
+                                void runCommand(command);
+                            }
+                        })
+                    );
+                });
+            }
+        },
+        { immediate: true }
+    );
+
+    return () => {
+        stop();
+        clear();
+    };
+}
+
+async function runCommand(command: ShellCommand): Promise<void> {
+    try {
+        await command.run();
+    } catch (error) {
+        // A plugin's command throwing must not take the shell's key handling with it.
+        logger.warn("command shortcut failed", command.ownerId, command.id, error);
+    }
+}
+
+/**
+ * Attaches the one listener. `target` is injectable so the tests can hand it something that is not a
+ * window; nothing else about the shell's behaviour changes with it.
+ */
+export function installKeybindings(target: EventTarget = window): () => void {
+    function onKeydown(event: Event): void {
+        const keyEvent = event as KeyboardEvent;
+        if (typeof keyEvent.key !== "string") {
+            return;
+        }
+        const binding = matchBinding(keyEvent, bindings.value);
+        if (!binding) {
+            return;
+        }
+        // Both, always: `preventDefault` stops the browser's own Ctrl-K, `stopPropagation` stops the
+        // plugin's editor further down from ever being offered the key.
+        keyEvent.preventDefault();
+        keyEvent.stopPropagation();
+        try {
+            binding.run(keyEvent);
+        } catch (error) {
+            logger.warn("keybinding failed", binding.id, error);
+        }
+    }
+
+    function onBlur(): void {
+        // A half-finished double-tap must not survive the user leaving the window and coming back.
+        resetKeybindingState();
+    }
+
+    target.addEventListener("keydown", onKeydown, true);
+    target.addEventListener("blur", onBlur);
+
+    return () => {
+        target.removeEventListener("keydown", onKeydown, true);
+        target.removeEventListener("blur", onBlur);
+    };
+}
+
+/**
+ * The binding this event fires, if any. Shell bindings are considered before every other owner's,
+ * whatever order the candidates arrive in, and a binding whose `when` says no is skipped so a
+ * lower-precedence candidate can still have the key.
+ *
+ * Not free of side effects: this is where the double-tap state machine advances, so every event the
+ * layer sees must be passed through here exactly once.
+ */
+export function matchBinding(
+    event: KeyboardEventLike,
+    candidates: Keybinding[],
+    options: PlatformOptions = {}
+): Keybinding | undefined {
+    if (event.repeat) {
+        // Auto-repeat is one long press. Every global shortcut is an action — open the palette, close
+        // the tab — and repeating those while a key is held is never what was meant.
+        return undefined;
+    }
+
+    const mac = options.mac ?? isMacPlatform();
+    const doubleTapped = advanceTapState(event);
+
+    for (const binding of byPrecedence(candidates)) {
+        const parsed = parseKeys(binding.keys);
+        if (!parsed) {
+            continue;
+        }
+        const hit =
+            parsed.kind === "doubleTap"
+                ? doubleTapped !== undefined && doubleTapped === modifierKeyName(parsed.modifier, mac)
+                : chordMatches(parsed, event, mac);
+        if (hit && allowed(binding)) {
+            return binding;
+        }
+    }
+    return undefined;
+}
+
+function allowed(binding: Keybinding): boolean {
+    try {
+        return binding.when?.() ?? true;
+    } catch (error) {
+        // A guard that throws is not a licence to fire a global shortcut on an unknown state.
+        logger.warn("keybinding guard failed", binding.id, error);
+        return false;
+    }
+}
+
+/** Shell first, then everyone else in registration order. `sort` is stable, so ties keep that order. */
+function byPrecedence(candidates: Keybinding[]): Keybinding[] {
+    return [...candidates].sort((a, b) => rank(a) - rank(b));
+}
+
+function rank(binding: Keybinding): number {
+    return binding.ownerId === shellOwnerId ? 0 : 1;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Double-tap                                                                 */
+/* -------------------------------------------------------------------------- */
+
+/** The modifier tapped once, waiting for its second tap. */
+let pendingTap: { key: string; at: number } | undefined;
+
+/** Forgets a half-finished double-tap. The installer calls it on blur; tests call it between cases. */
+export function resetKeybindingState(): void {
+    pendingTap = undefined;
+}
+
+/**
+ * The IntelliJ double-tap (§6.1's agent shortcut), as a three-rule state machine:
+ *
+ * 1. A press of anything that is not a bare modifier clears the pending tap — that is what makes
+ *    `Shift+A` then `Shift` a first tap rather than a second one. So does a modifier pressed while
+ *    another modifier is held, which is a chord in progress, not a tap.
+ * 2. A bare modifier press matching the pending tap within {@link doubleTapWindowMs} completes it,
+ *    and clears the state so a third tap starts over rather than firing again.
+ * 3. Anything else becomes the new pending tap.
+ *
+ * Auto-repeat never gets here — {@link matchBinding} drops repeats before calling — because a held
+ * key is one press however many events it produces.
+ */
+function advanceTapState(event: KeyboardEventLike): string | undefined {
+    const own = modifierFlag(event.key);
+    if (!own) {
+        pendingTap = undefined;
+        return undefined;
+    }
+    if (heldOtherModifier(event, own)) {
+        pendingTap = undefined;
+        return undefined;
+    }
+
+    const at = event.timeStamp ?? Date.now();
+    const elapsed = at - (pendingTap?.at ?? 0);
+    if (pendingTap && pendingTap.key === event.key && elapsed >= 0 && elapsed <= doubleTapWindowMs) {
+        pendingTap = undefined;
+        return event.key;
+    }
+    pendingTap = { key: event.key, at };
+    return undefined;
+}
+
+type ModifierFlag = "ctrlKey" | "altKey" | "shiftKey" | "metaKey";
+
+const modifierFlags: Record<string, ModifierFlag> = {
+    Control: "ctrlKey",
+    Alt: "altKey",
+    Shift: "shiftKey",
+    Meta: "metaKey"
+};
+
+/** The event flag a modifier key press raises itself, or `undefined` if this is not a modifier key. */
+function modifierFlag(key: string): ModifierFlag | undefined {
+    return modifierFlags[key];
+}
+
+function heldOtherModifier(event: KeyboardEventLike, own: ModifierFlag): boolean {
+    return (["ctrlKey", "altKey", "shiftKey", "metaKey"] as const).some((flag) => flag !== own && event[flag]);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Key strings                                                                */
+/* -------------------------------------------------------------------------- */
+
+export type ModifierToken = "Mod" | "Control" | "Alt" | "Shift" | "Meta";
+
+export interface Chord {
+    kind: "chord";
+    modifiers: ModifierToken[];
+    /** As written, for the label. */
+    key: string;
+    /** Lowercased, for matching. */
+    lower: string;
+}
+
+export interface DoubleTap {
+    kind: "doubleTap";
+    modifier: ModifierToken;
+}
+
+export type ParsedKeys = Chord | DoubleTap;
+
+const modifierTokens: Record<string, ModifierToken> = {
+    mod: "Mod",
+    ctrl: "Control",
+    control: "Control",
+    alt: "Alt",
+    option: "Alt",
+    opt: "Alt",
+    shift: "Shift",
+    meta: "Meta",
+    cmd: "Meta",
+    command: "Meta",
+    super: "Meta",
+    win: "Meta"
+};
+
+const parsedCache = new Map<string, ParsedKeys | undefined>();
+
+/**
+ * `"Mod+Shift+P"` → a chord; `"Shift Shift"` → a double-tap. Space separates taps, `+` separates a
+ * chord's parts. Anything else — an empty string, three taps, two different modifiers in sequence —
+ * is not a key string this layer can honour, and parses to `undefined` rather than to something that
+ * silently never fires.
+ */
+export function parseKeys(keys: string): ParsedKeys | undefined {
+    if (parsedCache.has(keys)) {
+        return parsedCache.get(keys);
+    }
+    const parsed = parseUncached(keys);
+    parsedCache.set(keys, parsed);
+    return parsed;
+}
+
+function parseUncached(keys: string): ParsedKeys | undefined {
+    const taps = keys.trim().split(/\s+/).filter(Boolean);
+    if (taps.length === 2 && taps[0]!.toLowerCase() === taps[1]!.toLowerCase()) {
+        const modifier = modifierTokens[taps[0]!.toLowerCase()];
+        return modifier ? { kind: "doubleTap", modifier } : undefined;
+    }
+    if (taps.length !== 1) {
+        return undefined;
+    }
+
+    const parts = taps[0]!.split("+").filter(Boolean);
+    const key = parts.pop();
+    if (!key) {
+        return undefined;
+    }
+    const modifiers: ModifierToken[] = [];
+    for (const part of parts) {
+        const modifier = modifierTokens[part.toLowerCase()];
+        if (!modifier) {
+            return undefined;
+        }
+        modifiers.push(modifier);
+    }
+    // `"Shift"` on its own is a chord whose key is a modifier; the press raises that flag itself, so
+    // it has to be required rather than forbidden.
+    const own = modifierTokens[key.toLowerCase()];
+    if (own && !modifiers.includes(own)) {
+        modifiers.push(own);
+    }
+    return { kind: "chord", modifiers, key, lower: key.toLowerCase() };
+}
+
+function chordMatches(chord: Chord, event: KeyboardEventLike, mac: boolean): boolean {
+    const required = new Set(chord.modifiers.map((modifier) => modifierFlagOf(modifier, mac)));
+    for (const flag of ["ctrlKey", "altKey", "shiftKey", "metaKey"] as const) {
+        if (event[flag] !== required.has(flag)) {
+            return false;
+        }
+    }
+    return keyMatches(chord, event);
+}
+
+/**
+ * `event.key` compared case-insensitively — a bare `k` and a shifted `K` are the same chord, and
+ * whether Shift is part of it was already settled by the modifier flags. `event.code` is the fallback
+ * for the case where the layout or the platform rewrote the character: Alt+1 arrives as `¡` on a US
+ * mac layout, but the physical key is still `Digit1`.
+ */
+function keyMatches(chord: Chord, event: KeyboardEventLike): boolean {
+    if (event.key.toLowerCase() === chord.lower) {
+        return true;
+    }
+    if (chord.lower === "space" && event.key === " ") {
+        return true;
+    }
+    if (chord.lower === "esc" && event.key.toLowerCase() === "escape") {
+        return true;
+    }
+    if (!event.code || chord.lower.length !== 1) {
+        return false;
+    }
+    if (chord.lower >= "a" && chord.lower <= "z") {
+        return event.code === `Key${chord.lower.toUpperCase()}`;
+    }
+    if (chord.lower >= "0" && chord.lower <= "9") {
+        return event.code === `Digit${chord.lower}`;
+    }
+    return false;
+}
+
+/** `Mod` is Meta on macOS and Control everywhere else. Nothing else about a chord is platform-dependent. */
+function modifierFlagOf(modifier: ModifierToken, mac: boolean): ModifierFlag {
+    switch (modifier) {
+        case "Mod":
+            return mac ? "metaKey" : "ctrlKey";
+        case "Control":
+            return "ctrlKey";
+        case "Alt":
+            return "altKey";
+        case "Shift":
+            return "shiftKey";
+        case "Meta":
+            return "metaKey";
+    }
+}
+
+/** The `KeyboardEvent.key` value a modifier press carries. */
+function modifierKeyName(modifier: ModifierToken, mac: boolean): string {
+    switch (modifier) {
+        case "Mod":
+            return mac ? "Meta" : "Control";
+        default:
+            return modifier;
+    }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Labels                                                                     */
+/* -------------------------------------------------------------------------- */
+
+const macSymbols: Record<ModifierFlag, string> = {
+    ctrlKey: "⌃",
+    altKey: "⌥",
+    shiftKey: "⇧",
+    metaKey: "⌘"
+};
+
+const names: Record<ModifierFlag, string> = {
+    ctrlKey: "Ctrl",
+    altKey: "Alt",
+    shiftKey: "Shift",
+    metaKey: "Meta"
+};
+
+/** Apple's order, which is also a readable order on Windows and Linux. */
+const displayOrder: ModifierFlag[] = ["ctrlKey", "altKey", "shiftKey", "metaKey"];
+
+const keyLabels: Record<string, string> = {
+    escape: "Esc",
+    esc: "Esc",
+    arrowup: "↑",
+    arrowdown: "↓",
+    arrowleft: "←",
+    arrowright: "→",
+    " ": "Space"
+};
+
+/**
+ * `"Mod+K"` → `"⌘K"` on macOS, `"Ctrl+K"` elsewhere; `"Shift Shift"` → `"⇧ ⇧"` / `"Shift Shift"`.
+ * A key string this module cannot parse is handed back untouched — better a raw string in the
+ * settings list than a confident wrong label.
+ */
+export function formatKeys(keys: string, options: PlatformOptions = {}): string {
+    const mac = options.mac ?? isMacPlatform();
+    const parsed = parseKeys(keys);
+    if (!parsed) {
+        return keys;
+    }
+    if (parsed.kind === "doubleTap") {
+        const tap = formatModifier(modifierFlagOf(parsed.modifier, mac), mac);
+        return `${tap} ${tap}`;
+    }
+
+    const flags = new Set(parsed.modifiers.map((modifier) => modifierFlagOf(modifier, mac)));
+    const parts = displayOrder.filter((flag) => flags.has(flag)).map((flag) => formatModifier(flag, mac));
+    // A chord whose key *is* a modifier would otherwise print it twice.
+    if (!modifierTokens[parsed.lower]) {
+        parts.push(keyLabel(parsed));
+    }
+    // Mac shortcuts are written as one run of symbols; everywhere else the separator is what makes
+    // "Ctrl+Shift+P" readable at all.
+    return parts.join(mac ? "" : "+");
+}
+
+function formatModifier(flag: ModifierFlag, mac: boolean): string {
+    return mac ? macSymbols[flag] : names[flag];
+}
+
+function keyLabel(chord: Chord): string {
+    return keyLabels[chord.lower] ?? (chord.key.length === 1 ? chord.key.toUpperCase() : chord.key);
+}
+
+function isMacPlatform(): boolean {
+    // `navigator.platform` is deprecated but is what the rest of the shell already reads, and the
+    // alternatives are either behind a permissions prompt or a user-agent string.
+    return typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
+}

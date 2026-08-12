@@ -86,6 +86,13 @@ const configSchema = z
         RENDER_SERVICE_TOKEN: z.string().default(""),
 
         AUTH_SECRET: z.string().min(8),
+        /**
+         * Login attempts per minute, counted per address **and** account. Thirty stops credential
+         * stuffing (which needs thousands) without getting in the way of anything a human does — and
+         * it is a number rather than a constant because one thing in this repository is neither:
+         * the end-to-end suite signs the same account in a few dozen times a minute, on purpose.
+         */
+        LOGIN_RATE_LIMIT: z.coerce.number().int().min(5).max(10_000).default(30),
         /** Access token lifetime in seconds. Short by design: the refresh cookie is the durable credential. */
         ACCESS_TOKEN_TTL: z.coerce.number().int().min(60).max(3600).default(900),
         /** Refresh token lifetime in seconds. Rotated on every use. */

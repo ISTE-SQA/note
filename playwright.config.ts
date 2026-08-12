@@ -37,7 +37,15 @@ export default defineConfig({
             command: "npm run dev:server",
             url: "http://127.0.0.1:8080/api/health",
             reuseExistingServer: !process.env.CI,
-            timeout: 60_000
+            timeout: 60_000,
+            /**
+             * The suite signs the seeded admin in once per test — dozens of times a minute, from one
+             * address, which is precisely the shape `/api/auth/login`'s rate limit exists to refuse.
+             * Raised here rather than worked around in the tests, because the tests are honest about
+             * what they do and the limit is policy. Note that `reuseExistingServer` means a server you
+             * already had running keeps its own value.
+             */
+            env: { ...process.env, LOGIN_RATE_LIMIT: "1000" }
         },
         {
             command: "npm run dev:client",

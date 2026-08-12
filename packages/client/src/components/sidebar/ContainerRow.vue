@@ -24,10 +24,10 @@ import {
     move as moveContainer,
     remove as removeContainer,
     rename as renameContainer,
-    select as selectContainer,
     selectedContainerId,
     toggleExpanded
 } from "@/state/containers";
+import { openContainer } from "@/components/search/navigate";
 import { wouldCreateCycle } from "@note/container-model";
 import { permissionAtLeast, type Container } from "@note/protocol";
 import { ChevronRight, Loader2 } from "@lucide/vue";
@@ -68,7 +68,10 @@ function open(): void {
     if (renaming.value) {
         return;
     }
-    selectContainer(props.container.id);
+    // A **preview** tab (§6.3): clicking down the tree is how a person looks for something, and it
+    // must not leave twenty tabs behind. The tab becomes permanent when it is edited, double-clicked
+    // or dragged — the VS Code rule.
+    void openContainer(props.container.id, { preview: true });
 }
 
 function toggle(): void {
@@ -168,7 +171,8 @@ async function createChild(descriptor: ContainerTypeDescriptor): Promise<void> {
     keepFocusOnClose.value = true;
     const created = await createContainer(props.container.id, descriptor.type, `New ${descriptor.label}`);
     if (created) {
-        selectContainer(created.id);
+        // Permanent, not a preview: a container somebody just made is one they meant to work in.
+        void openContainer(created.id);
         requestRename(created.id);
     } else {
         keepFocusOnClose.value = false;

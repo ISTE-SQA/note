@@ -1,0 +1,461 @@
+import { ApiRequestError } from "@/lib/api";
+import { logger } from "@/lib/logger";
+import { shellEvents } from "@/lib/shell-events";
+// A namespace import, unusually for this codebase: the store's own exports are `closeTab`,
+// `moveTab`, `setSizes` and friends — the same names the pure module uses — and aliasing eight of
+// them one by one reads far worse than `tree.` at the call site.
+import * as tree from "@/lib/layout-tree";
+import { api } from "@/state/auth";
+import { compareSiblings } from "@note/container-model";
+import { emptyLayout, validateLayout, type Layout, type ViewGroup, type ViewGroupUpdateRequest } from "@note/protocol";
+import { computed, reactive, ref, type ComputedRef } from "vue";
+import { toast } from "vue-sonner";
+
+/**
+ * View groups and the pane layout inside the active one (Note.md §6.1, §6.3), as a module-scope
+ * singleton in the same style as `state/containers.ts`: plain refs, no store framework.
+ *
+ * The division of labour is the thing to keep in mind when changing this file. Every structural
+ * decision lives in `lib/layout-tree.ts`, which is pure and tested; this module owns exactly three
+ * concerns the tree functions must never learn about:
+ *
+ * - **Which group is active**, and what happens to a group that has just lost its last tab (§6.1).
+ * - **Persistence.** A mutation is applied locally and *then* written back, coalesced on a debounce.
+ *   A splitter drag emits a layout per frame; none of them may become a request, and the last one
+ *   must survive the tab being closed — hence {@link flushLayout} and the `keepalive` listeners.
+ * - **Failure.** The same `report()` toast-and-log as the container store.
+ */
+
+/** How long a burst of mutations is allowed to coalesce before it is written back. */
+const saveDelay = 600;
+
+const groupsById = reactive(new Map<string, ViewGroup>());
+const activeId = ref<string | undefined>(undefined);
+
+export const viewGroups: ComputedRef<ViewGroup[]> = computed(() => [...groupsById.values()].sort(compareSiblings));
+export const openGroups: ComputedRef<ViewGroup[]> = computed(() => viewGroups.value.filter((group) => group.open));
+export const savedGroups: ComputedRef<ViewGroup[]> = computed(() => viewGroups.value.filter((group) => group.pinned));
+
+export const activeGroupId = activeId;
+export const activeGroup: ComputedRef<ViewGroup | undefined> = computed(() =>
+    activeId.value ? groupsById.get(activeId.value) : undefined
+);
+export const activeLayout: ComputedRef<Layout | undefined> = computed(() => activeGroup.value?.layout);
+
+/** The pane an "open here" without a pane id lands in, and the one the tab strip draws as focused. */
+export const activePaneId: ComputedRef<string | undefined> = computed(() => {
+    const layout = activeLayout.value;
+    return layout ? tree.activePane(layout)?.id : undefined;
+});
+
+/** False until the first listing has resolved — the shell shows a skeleton rather than an empty state. */
+export const layoutReady = ref(false);
+
+/**
+ * The tab currently being dragged, and the flavour it rides in. Both are ephemeral shell state
+ * rather than part of the document, and both are shared between the tab strip that started the drag
+ * and the pane body that may end it, exactly as `components/sidebar/state.ts` does for rows.
+ *
+ * The ref exists *as well as* the MIME type because `dataTransfer.getData` returns nothing during
+ * `dragover` — the flavour is all a drop target can see there, and the payload has to come from here.
+ */
+export const layoutTabDragType = "application/x-note-layout-tab";
+export const draggingTabId = ref<string | undefined>(undefined);
+
+// --- loading ----------------------------------------------------------------------------------------
+
+let loading: Promise<void> | undefined;
+
+/**
+ * Fetches the user's view groups once, whoever asks first. Concurrent callers share the promise —
+ * the shell, the side rail and the first `openInLayout` all want this and none of them coordinate.
+ */
+export function ensureViewGroupsLoaded(): Promise<void> {
+    loading ??= load();
+    return loading;
+}
+
+async function load(): Promise<void> {
+    try {
+        for (const group of await api.listViewGroups()) {
+            adopt(group);
+        }
+    } catch (error) {
+        // Cleared so that a later caller retries: an empty shell is not a state to be stuck in.
+        loading = undefined;
+        report("Could not load your layouts", error);
+        layoutReady.value = true;
+        return;
+    }
+
+    const restored = mostRecent(openGroups.value);
+    if (restored) {
+        activeId.value = restored.id;
+    } else if (viewGroups.value.length === 0) {
+        await createViewGroup();
+    } else {
+        // Everything this user has is a closed saved layout; reopen the one they used last.
+        await activateViewGroup(mostRecent(viewGroups.value)!.id);
+    }
+    layoutReady.value = true;
+}
+
+function mostRecent(groups: readonly ViewGroup[]): ViewGroup | undefined {
+    return [...groups].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))[0];
+}
+
+// --- view groups ------------------------------------------------------------------------------------
+
+export async function createViewGroup(
+    options: { name?: string; pinned?: boolean; activate?: boolean } = {}
+): Promise<ViewGroup | undefined> {
+    try {
+        const created = await api.createViewGroup({
+            name: options.name ?? "Workspace",
+            ...(options.pinned === true && { pinned: true }),
+            // Sent rather than left to the server so that the pane id is one this session generated
+            // and can be handed straight back to the tree functions.
+            layout: emptyLayout(tree.nextNodeId())
+        });
+        adopt(created);
+        if (options.activate !== false) {
+            // Set locally, not through `activateViewGroup`: creating a group already stamps
+            // `lastActiveAt` server-side, and a PATCH one millisecond after the POST says nothing.
+            activeId.value = created.id;
+        }
+        return created;
+    } catch (error) {
+        report("Could not create a layout", error);
+        return undefined;
+    }
+}
+
+export async function activateViewGroup(id: string): Promise<void> {
+    const group = groupsById.get(id);
+    if (!group) {
+        return;
+    }
+    activeId.value = id;
+    if (group.open && sameSecond(group.lastActiveAt)) {
+        // Switching back and forth between two groups must not be a PATCH per click.
+        return;
+    }
+    groupsById.set(id, { ...group, open: true, lastActiveAt: new Date().toISOString() });
+    const patch: ViewGroupUpdateRequest = group.open ? { active: true } : { open: true, active: true };
+    try {
+        adopt(await api.updateViewGroup(id, patch));
+    } catch (error) {
+        report("Could not switch to that layout", error);
+    }
+}
+
+function sameSecond(timestamp: string): boolean {
+    return Date.now() - Date.parse(timestamp) < 1000;
+}
+
+/**
+ * Closes a group the way §6.1 asks: a pinned one is a *saved* layout and survives with its tabs
+ * intact, an unpinned one is gone for good. Either way the shell always has a group to show, so the
+ * last one closing immediately produces a fresh one.
+ */
+export async function closeViewGroup(id: string): Promise<void> {
+    const group = groupsById.get(id);
+    if (!group) {
+        return;
+    }
+    // A saved layout closing with a debounced write still pending has to take that write with it —
+    // it is about to stop being rendered, so nothing else will ever schedule it again.
+    const unsaved = group.pinned && dirty.has(id) && validateLayout(group.layout) === undefined;
+    cancelSave(id);
+    if (group.pinned) {
+        groupsById.set(id, { ...group, open: false });
+    } else {
+        groupsById.delete(id);
+    }
+    if (activeId.value === id) {
+        activeId.value = undefined;
+        await succeed(id);
+    }
+    try {
+        if (group.pinned) {
+            adopt(await api.updateViewGroup(id, { open: false, ...(unsaved && { layout: group.layout }) }));
+        } else {
+            await api.deleteViewGroup(id);
+        }
+    } catch (error) {
+        report("Could not close that layout", error);
+    }
+}
+
+export async function deleteViewGroup(id: string): Promise<void> {
+    if (!groupsById.has(id)) {
+        return;
+    }
+    cancelSave(id);
+    groupsById.delete(id);
+    if (activeId.value === id) {
+        activeId.value = undefined;
+        await succeed(id);
+    }
+    try {
+        await api.deleteViewGroup(id);
+    } catch (error) {
+        report("Could not delete that layout", error);
+    }
+}
+
+/** Picks what to show once `closed` is gone: the most recently used open group, or a new one. */
+async function succeed(closed: string): Promise<void> {
+    const next = mostRecent(openGroups.value.filter((group) => group.id !== closed));
+    if (next) {
+        await activateViewGroup(next.id);
+    } else {
+        await createViewGroup();
+    }
+}
+
+export async function saveViewGroupAsPinned(id: string): Promise<void> {
+    await patchGroup(id, { pinned: true }, (group) => ({ ...group, pinned: true }), "Could not save that layout");
+}
+
+export async function renameViewGroup(id: string, name: string): Promise<void> {
+    await patchGroup(id, { name }, (group) => ({ ...group, name }), "Could not rename that layout");
+}
+
+export async function setViewGroupIcon(id: string, icon: string | null): Promise<void> {
+    await patchGroup(id, { icon }, (group) => ({ ...group, icon }), "Could not change that icon");
+}
+
+/** Optimistic, with a rollback: none of these can fail structurally, and the rail must not lag. */
+async function patchGroup(
+    id: string,
+    patch: ViewGroupUpdateRequest,
+    apply: (group: ViewGroup) => ViewGroup,
+    message: string
+): Promise<void> {
+    const group = groupsById.get(id);
+    if (!group) {
+        return;
+    }
+    groupsById.set(id, apply(group));
+    try {
+        adopt(await api.updateViewGroup(id, patch));
+    } catch (error) {
+        groupsById.set(id, group);
+        report(message, error);
+    }
+}
+
+// --- tabs and panes ---------------------------------------------------------------------------------
+
+/**
+ * Opens a container in the active group. A container that is already open somewhere is revealed
+ * there rather than opened a second time, unless the caller names a pane.
+ */
+export function openInLayout(containerId: string, options: { preview?: boolean; paneId?: string } = {}): void {
+    if (!activeGroup.value) {
+        // Something asked to open a container before the shell finished loading — a deep link, or a
+        // sidebar click on a fast connection. Wait for the groups rather than dropping it.
+        void ensureViewGroupsLoaded().then(() => {
+            if (activeGroup.value) {
+                openInLayout(containerId, options);
+            }
+        });
+        return;
+    }
+    mutate(activeId.value, (layout) => {
+        const paneId = options.paneId ?? tree.paneShowing(layout, containerId)?.id;
+        return tree.openTab(layout, containerId, { ...options, ...(paneId !== undefined && { paneId }) }).layout;
+    });
+}
+
+export function closeTab(paneId: string, tabId: string): void {
+    mutate(activeId.value, (layout) => tree.closeTab(layout, paneId, tabId));
+}
+
+export function activateTab(paneId: string, tabId: string): void {
+    mutate(activeId.value, (layout) => tree.activateTab(layout, paneId, tabId));
+}
+
+export function promoteTab(tabId: string): void {
+    mutate(activeId.value, (layout) => tree.promoteTab(layout, tabId));
+}
+
+export function moveTab(tabId: string, toPaneId: string, index: number): void {
+    mutate(activeId.value, (layout) => tree.moveTab(layout, tabId, toPaneId, index));
+}
+
+export function splitWithTab(paneId: string, direction: tree.SplitDirection, tabId: string): void {
+    mutate(activeId.value, (layout) => {
+        const found = tree.findTab(layout, tabId);
+        return found ? tree.splitPane(layout, paneId, direction, found.tab).layout : layout;
+    });
+}
+
+export function focusPane(paneId: string): void {
+    mutate(activeId.value, (layout) => tree.focusPane(layout, paneId));
+}
+
+export function setSizes(parentId: string, sizes: number[]): void {
+    mutate(activeId.value, (layout) => tree.setSizes(layout, parentId, sizes));
+}
+
+/** The keybinding layer's entry point: close whatever the focused pane is showing. */
+export function closeActiveTab(): void {
+    const layout = activeLayout.value;
+    const pane = layout ? tree.activePane(layout) : undefined;
+    if (pane?.activeTabId) {
+        closeTab(pane.id, pane.activeTabId);
+    }
+}
+
+/**
+ * Applies one tree operation to a group and schedules the write-back.
+ *
+ * The §6.1 rule lives here rather than in any single operation, because *any* of them can be the one
+ * that empties a group — closing the last tab, dragging it into another group's pane later, or a
+ * container being deleted underneath it.
+ */
+function mutate(groupId: string | undefined, apply: (layout: Layout) => Layout): void {
+    const group = groupId ? groupsById.get(groupId) : undefined;
+    if (!group) {
+        return;
+    }
+    const next = apply(group.layout);
+    if (next === group.layout) {
+        return;
+    }
+    const emptied = tree.tabCount(group.layout) > 0 && tree.tabCount(next) === 0;
+    groupsById.set(group.id, { ...group, layout: next });
+    if (emptied && !group.pinned) {
+        // A view group closes when its last tab does. Saving the empty layout first would be a
+        // request for a row that is about to be deleted.
+        void closeViewGroup(group.id);
+        return;
+    }
+    schedule(group.id);
+}
+
+/**
+ * A container that no longer exists — deleted, or no longer readable by this user — cannot stay on
+ * screen, and its tab is meaningless in every group, not just the visible one.
+ */
+shellEvents.on("container.deleted", ({ containerId }) => {
+    for (const group of [...groupsById.values()]) {
+        const doomed = group.layout.nodes.flatMap((node) =>
+            node.tabs
+                .filter((tab) => tab.containerId === containerId)
+                .map((tab) => ({ paneId: node.id, tabId: tab.id }))
+        );
+        if (doomed.length > 0) {
+            mutate(group.id, (layout) =>
+                doomed.reduce((current, { paneId, tabId }) => tree.closeTab(current, paneId, tabId), layout)
+            );
+        }
+    }
+});
+
+// --- persistence ------------------------------------------------------------------------------------
+
+const timers = new Map<string, ReturnType<typeof setTimeout>>();
+const dirty = new Set<string>();
+/** Per group, so that two write-backs of the same layout can never land out of order. */
+const inFlight = new Map<string, Promise<void>>();
+
+function schedule(id: string): void {
+    dirty.add(id);
+    const pending = timers.get(id);
+    if (pending !== undefined) {
+        clearTimeout(pending);
+    }
+    timers.set(
+        id,
+        setTimeout(() => {
+            timers.delete(id);
+            void save(id);
+        }, saveDelay)
+    );
+}
+
+function cancelSave(id: string): void {
+    const pending = timers.get(id);
+    if (pending !== undefined) {
+        clearTimeout(pending);
+        timers.delete(id);
+    }
+    dirty.delete(id);
+}
+
+function save(id: string, options: { keepalive?: boolean } = {}): Promise<void> {
+    if (!dirty.delete(id)) {
+        return inFlight.get(id) ?? Promise.resolve();
+    }
+    const group = groupsById.get(id);
+    if (!group) {
+        return Promise.resolve();
+    }
+    const layout = group.layout;
+    const problem = validateLayout(layout);
+    if (problem) {
+        // A bug in the layout engine. Reporting it here — where the tree that caused it is still in
+        // memory — is worth much more than the 400 the server would answer with in half a second.
+        logger.error("refusing to save a layout that is not a tree", problem, layout);
+        return Promise.resolve();
+    }
+
+    const run = async (): Promise<void> => {
+        try {
+            adopt(await api.updateViewGroup(id, { layout }, options));
+        } catch (error) {
+            // Deliberately not requeued: the next mutation schedules its own save with a newer
+            // document, and retrying a stale one forever is how a broken layout becomes permanent.
+            report("Could not save your layout", error);
+        }
+    };
+    const queued = (inFlight.get(id) ?? Promise.resolve()).then(run, run);
+    inFlight.set(id, queued);
+    return queued;
+}
+
+/**
+ * Writes every pending change now. Called on the way out of the page with `keepalive`, which is what
+ * lets a fetch outlive the document that started it — an ordinary request is cancelled on unload,
+ * and the last thing the user did would be the one thing that did not survive the reload.
+ */
+export async function flushLayout(options: { keepalive?: boolean } = {}): Promise<void> {
+    for (const [id, pending] of timers) {
+        clearTimeout(pending);
+        timers.delete(id);
+    }
+    await Promise.all([...dirty].map((id) => save(id, options)));
+}
+
+document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+        void flushLayout({ keepalive: true });
+    }
+});
+
+// `pagehide` rather than `beforeunload`: it is the one that fires on mobile Safari, and the one that
+// fires when the page goes into the back/forward cache instead of being torn down.
+window.addEventListener("pagehide", () => {
+    void flushLayout({ keepalive: true });
+});
+
+// --- internals --------------------------------------------------------------------------------------
+
+/**
+ * Writes a group from the server into the cache. A group with an unsaved layout keeps the local one:
+ * the response we are adopting was serialised before our debounce fired, and letting it win would
+ * undo the change the user is looking at.
+ */
+function adopt(group: ViewGroup): void {
+    const local = dirty.has(group.id) ? groupsById.get(group.id)?.layout : undefined;
+    groupsById.set(group.id, local ? { ...group, layout: local } : group);
+}
+
+function report(message: string, error: unknown): void {
+    logger.warn(message, error);
+    const detail = error instanceof ApiRequestError ? error.message : undefined;
+    toast.error(message, detail ? { description: detail } : undefined);
+}

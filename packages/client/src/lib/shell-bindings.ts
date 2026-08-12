@@ -1,0 +1,129 @@
+import { bindPluginCommands, installKeybindings, registerBinding, shellOwnerId } from "@/lib/keybindings";
+import { router } from "@/router";
+import { authStatus } from "@/state/auth";
+import { createCommandRegistry } from "@/state/commands";
+import { closeActiveTab, createViewGroup } from "@/state/layout";
+import { centreOpen } from "@/state/notifications";
+import { paletteOpen } from "@/state/search";
+import { openSettings } from "@/state/settings";
+import { requestAgentPanel, toggleSidebar } from "@/state/shell";
+
+/**
+ * What the shell itself binds, and what it puts in the palette (Note.md §6.1, §6.4, PLAN 5.3).
+ *
+ * Kept out of `ShellView.vue` because it is a list of decisions rather than a piece of layout, and
+ * because every entry is two things at once: a keyboard shortcut and a palette command. Registering
+ * them together is what keeps the palette's shortcut hints honest — there is one source for both.
+ *
+ * **Which chords are available is a smaller set than it looks.** A browser shortcut that the page
+ * cannot cancel is not ours to take, however natural it feels: `Mod+W` closes the browser tab and
+ * `Mod+Shift+N` opens a private window, and neither is stopped by `preventDefault`. So the two
+ * shell actions that would want them — close tab, new view group — sit on `Alt`, which nothing in a
+ * browser claims. `Mod+B`, `Mod+K` and `Mod+,` are safe and are the shortcuts people already have in
+ * their fingers from VS Code.
+ */
+
+const shellCommands = createCommandRegistry(shellOwnerId);
+
+/** Only while there is a session: these are all shell actions, and the login view has no shell. */
+const signedIn = () => authStatus.value === "authenticated";
+
+interface ShellAction {
+    id: string;
+    label: string;
+    keys: string;
+    run(): void | Promise<void>;
+}
+
+const actions: ShellAction[] = [
+    {
+        id: "palette",
+        label: "Search everything",
+        keys: "Mod+K",
+        run: () => {
+            paletteOpen.value = !paletteOpen.value;
+        }
+    },
+    {
+        id: "search",
+        label: "Search with filters",
+        keys: "Mod+Shift+F",
+        run: () => void router.push({ name: "search" })
+    },
+    {
+        /**
+         * §6.1's agent shortcut: double-tap Shift, IntelliJ style. Milestone 6 is what finally renders
+         * something for it; the state it sets, and the fact that the shell captures the tap before any
+         * plugin editor sees it, are this milestone's half.
+         */
+        id: "agent",
+        label: "Open the agent",
+        keys: "Shift Shift",
+        run: () => requestAgentPanel()
+    },
+    {
+        id: "toggleSidebar",
+        label: "Show or hide the sidebar",
+        keys: "Mod+B",
+        run: () => toggleSidebar()
+    },
+    {
+        id: "notifications",
+        label: "Notifications",
+        keys: "Alt+B",
+        run: () => {
+            centreOpen.value = !centreOpen.value;
+        }
+    },
+    {
+        id: "newViewGroup",
+        label: "New view group",
+        keys: "Alt+N",
+        run: () => void createViewGroup({ activate: true })
+    },
+    {
+        id: "closeTab",
+        label: "Close the current tab",
+        keys: "Alt+W",
+        run: () => closeActiveTab()
+    },
+    {
+        id: "settings",
+        label: "Settings",
+        keys: "Mod+,",
+        run: () => openSettings()
+    }
+];
+
+/**
+ * Installs the capture-phase listener, the shell's own bindings, their palette entries, and the bridge
+ * that gives plugin-declared command keys their (lower-priority) bindings. Returns one disposer.
+ */
+export function installShellBindings(): () => void {
+    const disposers = [installKeybindings(), bindPluginCommands()];
+
+    for (const action of actions) {
+        disposers.push(
+            registerBinding({
+                id: `shell.${action.id}`,
+                keys: action.keys,
+                label: action.label,
+                ownerId: shellOwnerId,
+                when: signedIn,
+                run: () => void action.run()
+            }),
+            shellCommands.register({
+                id: action.id,
+                label: action.label,
+                keys: [action.keys],
+                run: action.run
+            })
+        );
+    }
+
+    return () => {
+        for (const dispose of disposers) {
+            dispose();
+        }
+    };
+}

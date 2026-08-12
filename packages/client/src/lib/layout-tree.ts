@@ -1,0 +1,552 @@
+import { emptyLayout, type Layout, type LayoutNode, type LayoutTab } from "@note/protocol";
+
+/**
+ * The pane tree, as pure functions (Note.md §6.3).
+ *
+ * Every export here takes a {@link Layout} and returns a new one; nothing is mutated, nothing is
+ * reactive and nothing does I/O. That is what makes the interesting half of the layout engine —
+ * preview tabs, splitting, pruning — testable in the `node` environment, and it is why the store in
+ * `state/layout.ts` is nothing but "apply one of these, then save on a debounce".
+ *
+ * The document is flat (see `@note/protocol`'s `layout.ts`): a node names its parent, and the order
+ * of the children of a split is their order in `nodes`. Two consequences run through this file:
+ *
+ * - Inserting a pane means inserting it *next to its sibling in the array*, never appending.
+ * - Every operation ends in {@link normalize}, which is the only place that repairs the document.
+ *   A caller therefore cannot leave behind an empty pane, a one-child split or a dangling
+ *   `activeTabId`, whatever it does — and `validateLayout()` accepts whatever comes out.
+ */
+
+/**
+ * Ids only have to be unique inside one view group, but a group is loaded from the server with ids a
+ * previous session generated, so a bare counter would eventually collide with itself after a reload.
+ * The per-session prefix costs six characters and removes the whole question.
+ */
+const session = Math.random().toString(36).slice(2, 8);
+let counter = 0;
+
+export function nextNodeId(): string {
+    counter += 1;
+    return `pane-${session}-${counter}`;
+}
+
+export function nextTabId(): string {
+    counter += 1;
+    return `tab-${session}-${counter}`;
+}
+
+/** Where a split puts the new pane, named the way the user thinks about it rather than by axis. */
+export type SplitDirection = "left" | "right" | "up" | "down";
+
+export interface OpenTabOptions {
+    /** Which pane to open in. The layout's active pane when absent. */
+    paneId?: string;
+    /** Opens as VS Code's italic tab: it replaces the pane's current preview tab rather than joining it. */
+    preview?: boolean;
+    /** Only for restoring a tab whose id has to survive — a fresh one is generated otherwise. */
+    tabId?: string;
+}
+
+// --- reading ----------------------------------------------------------------------------------------
+
+export function rootOf(layout: Layout): LayoutNode | undefined {
+    return layout.nodes.find((node) => node.parentId === null);
+}
+
+/** The children of a split, in the order they are laid out. */
+export function childrenOf(layout: Layout, id: string): LayoutNode[] {
+    return layout.nodes.filter((node) => node.parentId === id);
+}
+
+/** Every pane, in visual (depth-first) order — which is also tab-cycling and focus order. */
+export function leaves(layout: Layout): LayoutNode[] {
+    const root = rootOf(layout);
+    if (!root) {
+        return layout.nodes.filter((node) => node.direction === null);
+    }
+    const found: LayoutNode[] = [];
+    const stack: LayoutNode[] = [root];
+    // Bounded by the node count: a malformed document is normalised, not trusted, but reading one
+    // must not hang either.
+    for (let steps = 0; stack.length > 0 && steps <= layout.nodes.length; steps += 1) {
+        const node = stack.pop()!;
+        if (node.direction === null) {
+            found.push(node);
+        } else {
+            stack.push(...childrenOf(layout, node.id).reverse());
+        }
+    }
+    return found;
+}
+
+export function paneById(layout: Layout, paneId: string): LayoutNode | undefined {
+    const node = layout.nodes.find((candidate) => candidate.id === paneId);
+    return node?.direction === null ? node : undefined;
+}
+
+export function findTab(layout: Layout, tabId: string): { pane: LayoutNode; tab: LayoutTab } | undefined {
+    for (const pane of layout.nodes) {
+        const tab = pane.tabs.find((candidate) => candidate.id === tabId);
+        if (tab) {
+            return { pane, tab };
+        }
+    }
+    return undefined;
+}
+
+/**
+ * The pane a container is open in, preferring one where it is the *visible* tab: "reveal what is
+ * already open" should not activate a background tab in some other pane when one is on screen.
+ */
+export function paneShowing(layout: Layout, containerId: string): LayoutNode | undefined {
+    let fallback: LayoutNode | undefined;
+    for (const pane of leaves(layout)) {
+        const tab = pane.tabs.find((candidate) => candidate.containerId === containerId);
+        if (!tab) {
+            continue;
+        }
+        if (pane.activeTabId === tab.id) {
+            return pane;
+        }
+        fallback ??= pane;
+    }
+    return fallback;
+}
+
+/** The pane that "open here" means: the active one, or the first if the document does not say. */
+export function activePane(layout: Layout): LayoutNode | undefined {
+    const named = layout.activeNodeId ? paneById(layout, layout.activeNodeId) : undefined;
+    return named ?? leaves(layout)[0];
+}
+
+export function tabCount(layout: Layout): number {
+    return layout.nodes.reduce((total, node) => total + node.tabs.length, 0);
+}
+
+// --- mutation ---------------------------------------------------------------------------------------
+
+/**
+ * Opens a container, and returns the tab it ended up in — which may be one that already existed.
+ *
+ * The preview rule is the whole point of the function: a preview open *replaces* the target pane's
+ * preview tab, keeping its position, so single-clicking through a folder leaves one tab behind
+ * instead of twenty.
+ */
+export function openTab(layout: Layout, containerId: string, options: OpenTabOptions = {}): OpenResult {
+    // Normalised first so that there is certainly a pane to open into, whatever was handed in.
+    const base = normalize(layout);
+    const draft = draftOf(base);
+    const pane = options.paneId ? leafIn(draft, options.paneId) : activePaneIn(draft);
+    if (!pane) {
+        return { layout: base, tabId: "", paneId: base.activeNodeId ?? "" };
+    }
+
+    const existing = pane.tabs.find((tab) => tab.containerId === containerId);
+    if (existing) {
+        // Already here: activate it. An explicitly permanent open also settles the italics, which is
+        // how "single click, then edit" turns a preview tab into a kept one.
+        if (options.preview === false) {
+            existing.preview = false;
+        }
+        pane.activeTabId = existing.id;
+        draft.activeNodeId = pane.id;
+        return { layout: finish(draft), tabId: existing.id, paneId: pane.id };
+    }
+
+    const tab: LayoutTab = {
+        id: options.tabId ?? nextTabId(),
+        containerId,
+        preview: options.preview === true
+    };
+    const replacing = tab.preview ? pane.tabs.findIndex((candidate) => candidate.preview) : -1;
+    if (replacing >= 0) {
+        pane.tabs.splice(replacing, 1, tab);
+    } else {
+        pane.tabs.push(tab);
+    }
+    pane.activeTabId = tab.id;
+    draft.activeNodeId = pane.id;
+    return { layout: finish(draft), tabId: tab.id, paneId: pane.id };
+}
+
+export interface OpenResult {
+    layout: Layout;
+    /** The tab the container ended up in — an existing one when it was already open there. */
+    tabId: string;
+    /** The pane that tab is in, which is also the layout's focused pane afterwards. */
+    paneId: string;
+}
+
+export interface SplitResult {
+    layout: Layout;
+    /** The pane that was created. */
+    paneId: string;
+}
+
+/** Preview → permanent. Double-clicking a tab, editing in it, or dragging it anywhere. */
+export function promoteTab(layout: Layout, tabId: string): Layout {
+    const draft = draftOf(layout);
+    const found = findTabIn(draft, tabId);
+    if (!found || !found.tab.preview) {
+        return layout;
+    }
+    found.tab.preview = false;
+    return finish(draft);
+}
+
+export function activateTab(layout: Layout, paneId: string, tabId: string): Layout {
+    const draft = draftOf(layout);
+    const pane = leafIn(draft, paneId);
+    if (!pane || !pane.tabs.some((tab) => tab.id === tabId)) {
+        return layout;
+    }
+    pane.activeTabId = tabId;
+    draft.activeNodeId = pane.id;
+    return finish(draft);
+}
+
+/**
+ * Closes one tab. The pane then shows its right-hand neighbour, or its left-hand one at the end of
+ * the strip — VS Code's rule, and the one that makes closing several tabs in a row feel stationary.
+ */
+export function closeTab(layout: Layout, paneId: string, tabId: string): Layout {
+    const draft = draftOf(layout);
+    const pane = leafIn(draft, paneId);
+    if (!pane) {
+        return layout;
+    }
+    const index = pane.tabs.findIndex((tab) => tab.id === tabId);
+    if (index < 0) {
+        return layout;
+    }
+    pane.tabs.splice(index, 1);
+    if (pane.activeTabId === tabId) {
+        pane.activeTabId = (pane.tabs[index] ?? pane.tabs[index - 1])?.id ?? null;
+    }
+    return finish(draft);
+}
+
+/**
+ * Moves a tab to `index` within `toPaneId`. Reordering inside one strip and dragging into another
+ * pane are deliberately the same call: to the tree they are the same edit, and having two entry
+ * points would mean two places to get the promotion and the pruning right.
+ *
+ * `index` counts the target pane's tabs **with the moved tab already taken out**, which is what a
+ * drop indicator between two visible tabs means.
+ */
+export function moveTab(layout: Layout, tabId: string, toPaneId: string, index: number): Layout {
+    const draft = draftOf(layout);
+    const target = leafIn(draft, toPaneId);
+    if (!target) {
+        return layout;
+    }
+    const tab = detachTab(draft, tabId);
+    if (!tab) {
+        return layout;
+    }
+    // Dragging a tab is one of the gestures that says "I mean to keep this open".
+    tab.preview = false;
+    target.tabs.splice(Math.max(0, Math.min(index, target.tabs.length)), 0, tab);
+    target.activeTabId = tab.id;
+    draft.activeNodeId = target.id;
+    return finish(draft);
+}
+
+/**
+ * Splits `paneId` and puts `tab` in the new half. If the tab is already open somewhere it is moved,
+ * not copied — dropping a tab on a pane edge is a move, and two tabs with one id is a document the
+ * server would reject anyway.
+ *
+ * A split along the parent's own axis just inserts a sibling; only a split *across* it needs a new
+ * intermediate node. That is what keeps a row of four panes a row of four panes rather than a
+ * right-leaning chain of pairs.
+ */
+export function splitPane(layout: Layout, paneId: string, direction: SplitDirection, tab: LayoutTab): SplitResult {
+    const base = normalize(layout);
+    const draft = draftOf(base);
+    const pane = leafIn(draft, paneId);
+    if (!pane) {
+        return { layout: base, paneId };
+    }
+    detachTab(draft, tab.id);
+
+    const axis = direction === "left" || direction === "right" ? "row" : "column";
+    const before = direction === "left" || direction === "up";
+    const created: LayoutNode = {
+        id: nextNodeId(),
+        parentId: pane.parentId,
+        direction: null,
+        size: 50,
+        tabs: [{ ...tab, preview: false }],
+        activeTabId: tab.id
+    };
+
+    const parent = pane.parentId ? draft.nodes.find((node) => node.id === pane.parentId) : undefined;
+    const index = draft.nodes.indexOf(pane);
+    if (parent && parent.direction === axis) {
+        // The new pane takes half of the one it was dropped on, so the panes either side keep theirs.
+        pane.size = pane.size / 2;
+        created.size = pane.size;
+        draft.nodes.splice(before ? index : index + 1, 0, created);
+    } else {
+        const split: LayoutNode = {
+            id: nextNodeId(),
+            parentId: pane.parentId,
+            direction: axis,
+            size: pane.size,
+            tabs: [],
+            activeTabId: null
+        };
+        pane.parentId = split.id;
+        pane.size = 50;
+        created.parentId = split.id;
+        // The split takes the pane's slot among its own siblings; the two halves go inside it, in the
+        // order the direction asked for.
+        draft.nodes.splice(index, 0, split);
+        draft.nodes.splice(before ? index + 1 : index + 2, 0, created);
+    }
+
+    draft.activeNodeId = created.id;
+    return { layout: finish(draft), paneId: created.id };
+}
+
+/** Writes the sizes a splitter drag produced. Anything that does not line up is ignored, not guessed. */
+export function setSizes(layout: Layout, parentId: string, sizes: readonly number[]): Layout {
+    const draft = draftOf(layout);
+    const children = draft.nodes.filter((node) => node.parentId === parentId);
+    if (children.length !== sizes.length) {
+        return layout;
+    }
+    let changed = false;
+    children.forEach((child, index) => {
+        const size = sanitizeSize(sizes[index]);
+        changed ||= size !== child.size;
+        child.size = size;
+    });
+    return changed ? finish(draft) : layout;
+}
+
+/** Moves the focus — which pane a keyboard shortcut or an "open here" without a pane id means. */
+export function focusPane(layout: Layout, paneId: string): Layout {
+    if (layout.activeNodeId === paneId || !paneById(layout, paneId)) {
+        return layout;
+    }
+    return finish({ nodes: draftOf(layout).nodes, activeNodeId: paneId });
+}
+
+// --- normalisation ----------------------------------------------------------------------------------
+
+/**
+ * The repair pass, and the last thing every mutation above does.
+ *
+ * It drops what a tree cannot have (orphans, cycles, a second root), removes panes that no longer
+ * hold anything, collapses splits down to their last child, renormalises sibling sizes and points
+ * `activeTabId` and `activeNodeId` at things that exist. Its contract is that whatever it returns is
+ * accepted by `validateLayout()`, so the store can save it without a second thought.
+ */
+export function normalize(layout: Layout): Layout {
+    return finish(draftOf(layout));
+}
+
+interface Draft {
+    nodes: LayoutNode[];
+    activeNodeId: string | null;
+}
+
+function draftOf(layout: Layout): Draft {
+    return {
+        nodes: layout.nodes.map((node) => ({ ...node, tabs: node.tabs.map((tab) => ({ ...tab })) })),
+        activeNodeId: layout.activeNodeId
+    };
+}
+
+function finish(draft: Draft): Layout {
+    let nodes = dedupe(draft.nodes);
+    nodes = reachable(nodes);
+    nodes = prune(nodes);
+    if (nodes.length === 0) {
+        // Everything was empty. A view group always has one pane to open into, even when it is bare.
+        return emptyLayout(nextNodeId());
+    }
+    repair(nodes);
+
+    const layout: Layout = { nodes, activeNodeId: draft.activeNodeId };
+    // A split is never the focused node: focus is "where the next tab opens", and only a pane can
+    // answer that. Anything else falls back to the first pane in visual order.
+    const panes = leaves(layout);
+    const focused = panes.find((pane) => pane.id === layout.activeNodeId);
+    layout.activeNodeId = (focused ?? panes[0])?.id ?? null;
+    return layout;
+}
+
+/** Duplicate node and tab ids are both things `validateLayout()` refuses; the first one wins. */
+function dedupe(nodes: LayoutNode[]): LayoutNode[] {
+    const nodeIds = new Set<string>();
+    const tabIds = new Set<string>();
+    const kept: LayoutNode[] = [];
+    for (const node of nodes) {
+        if (nodeIds.has(node.id)) {
+            continue;
+        }
+        nodeIds.add(node.id);
+        node.tabs = node.tabs.filter((tab) => {
+            if (tabIds.has(tab.id)) {
+                return false;
+            }
+            tabIds.add(tab.id);
+            return true;
+        });
+        kept.push(node);
+    }
+    return kept;
+}
+
+/**
+ * Keeps only what hangs off the root. Orphans, second roots and cycles all fail the same test —
+ * their ancestry does not end at the root — so one walk deals with all three.
+ */
+function reachable(nodes: LayoutNode[]): LayoutNode[] {
+    if (nodes.length === 0) {
+        return nodes;
+    }
+    const root = nodes.find((node) => node.parentId === null) ?? nodes[0];
+    root.parentId = null;
+
+    const alive = new Set<string>([root.id]);
+    // One pass per level at worst, and the list is at most 64 nodes long.
+    for (let round = 0; round < nodes.length; round += 1) {
+        let grew = false;
+        for (const node of nodes) {
+            if (!alive.has(node.id) && node.parentId !== null && alive.has(node.parentId)) {
+                alive.add(node.id);
+                grew = true;
+            }
+        }
+        if (!grew) {
+            break;
+        }
+    }
+    return nodes.filter((node) => alive.has(node.id));
+}
+
+/**
+ * Removes empty panes and splits that no longer earn their place. One change per pass, repeated
+ * until nothing moves: a collapse can expose the next one, and the list is short enough that being
+ * obviously correct beats being clever.
+ */
+function prune(nodes: LayoutNode[]): LayoutNode[] {
+    let current = nodes;
+    for (let round = 0; round < nodes.length * 2 + 2; round += 1) {
+        let changed = false;
+        for (const split of current) {
+            if (split.direction === null) {
+                continue;
+            }
+            const children = current.filter((node) => node.parentId === split.id);
+            const empty = children.find((child) => child.direction === null && child.tabs.length === 0);
+            if (empty) {
+                current = current.filter((node) => node !== empty);
+                changed = true;
+                break;
+            }
+            if (children.length === 0) {
+                current = current.filter((node) => node !== split);
+                changed = true;
+                break;
+            }
+            if (children.length === 1) {
+                const only = children[0];
+                only.parentId = split.parentId;
+                only.size = split.size;
+                // The survivor has to take the split's *place* in the list, or it would end up in the
+                // wrong position among what used to be the split's siblings.
+                const index = current.indexOf(split);
+                current = current.filter((node) => node !== split && node !== only);
+                current.splice(index > current.length ? current.length : index, 0, only);
+                changed = true;
+                break;
+            }
+        }
+        if (!changed) {
+            break;
+        }
+    }
+    return current;
+}
+
+function repair(nodes: LayoutNode[]): void {
+    for (const node of nodes) {
+        node.size = sanitizeSize(node.size);
+        if (node.direction !== null) {
+            // A split holding tabs is the one structural error that cannot be fixed by pointing at
+            // something else, and it only happens if a caller wrote to the wrong node.
+            node.tabs = [];
+            node.activeTabId = null;
+            continue;
+        }
+        if (node.activeTabId === null || !node.tabs.some((tab) => tab.id === node.activeTabId)) {
+            node.activeTabId = node.tabs[0]?.id ?? null;
+        }
+    }
+
+    // Sizes are relative weights, so rescaling a sibling group to 100 changes nothing on screen and
+    // keeps the numbers readable after a pane has been removed from the middle of a row.
+    for (const split of nodes) {
+        if (split.direction === null) {
+            continue;
+        }
+        const children = nodes.filter((node) => node.parentId === split.id);
+        const total = children.reduce((sum, child) => sum + child.size, 0);
+        if (total <= 0) {
+            continue;
+        }
+        for (const child of children) {
+            child.size = sanitizeSize(Math.round((child.size / total) * 100_000) / 1000);
+        }
+    }
+}
+
+function sanitizeSize(size: number): number {
+    if (!Number.isFinite(size) || size <= 0) {
+        return 1;
+    }
+    return Math.min(1000, Math.max(0.001, size));
+}
+
+// --- draft helpers ----------------------------------------------------------------------------------
+
+function leafIn(draft: Draft, paneId: string): LayoutNode | undefined {
+    const node = draft.nodes.find((candidate) => candidate.id === paneId);
+    return node?.direction === null ? node : undefined;
+}
+
+function activePaneIn(draft: Draft): LayoutNode | undefined {
+    const named = draft.activeNodeId ? leafIn(draft, draft.activeNodeId) : undefined;
+    return named ?? draft.nodes.find((node) => node.direction === null);
+}
+
+function findTabIn(draft: Draft, tabId: string): { pane: LayoutNode; tab: LayoutTab } | undefined {
+    for (const pane of draft.nodes) {
+        const tab = pane.tabs.find((candidate) => candidate.id === tabId);
+        if (tab) {
+            return { pane, tab };
+        }
+    }
+    return undefined;
+}
+
+/** Takes a tab out of whichever pane holds it, leaving that pane showing a sensible neighbour. */
+function detachTab(draft: Draft, tabId: string): LayoutTab | undefined {
+    for (const pane of draft.nodes) {
+        const index = pane.tabs.findIndex((tab) => tab.id === tabId);
+        if (index < 0) {
+            continue;
+        }
+        const [tab] = pane.tabs.splice(index, 1);
+        if (pane.activeTabId === tabId) {
+            pane.activeTabId = (pane.tabs[index] ?? pane.tabs[index - 1])?.id ?? null;
+        }
+        return tab;
+    }
+    return undefined;
+}

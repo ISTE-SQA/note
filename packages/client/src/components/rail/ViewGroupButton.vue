@@ -1,0 +1,179 @@
+<script setup lang="ts">
+import IconPickerDialog from "@/components/rail/IconPickerDialog.vue";
+import { resolveIcon } from "@/components/sidebar/icons";
+import { Button } from "@/components/ui/button";
+import {
+    ContextMenu,
+    ContextMenuContent,
+    ContextMenuItem,
+    ContextMenuSeparator,
+    ContextMenuTrigger
+} from "@/components/ui/context-menu";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { requestConfirmation } from "@/state/confirm";
+import {
+    activateViewGroup,
+    activeGroupId,
+    closeViewGroup,
+    deleteViewGroup,
+    renameViewGroup,
+    saveViewGroupAsPinned,
+    setViewGroupIcon
+} from "@/state/layout";
+import type { ViewGroup } from "@note/protocol";
+import { computed, ref } from "vue";
+
+/**
+ * One view group on the side rail (Note.md §6.1).
+ *
+ * The spec asks for two highlights, not one: the **current** group — the one whose layout is on screen
+ * — wears the primary colour, and a group that is merely **open** is marked more quietly. A pinned
+ * group that is closed is neither, and is rendered as a plain tile: it is a saved layout waiting to be
+ * opened, and dressing it like an open one would make the rail unreadable.
+ */
+const props = defineProps<{ group: ViewGroup }>();
+
+const isCurrent = computed(() => activeGroupId.value === props.group.id);
+const displayName = computed(() => props.group.name.trim() || "Untitled");
+
+/**
+ * The icon, or the first letter of the name. A letter beats a generic fallback glyph here: every
+ * untitled-icon group would otherwise be the same tile, and the rail's whole job is telling them apart.
+ */
+const icon = computed(() => (props.group.icon ? resolveIcon(props.group.icon) : undefined));
+const initial = computed(() => [...displayName.value][0]?.toUpperCase() ?? "?");
+
+/**
+ * Named in the accessible label and exposed as `data-group-state` for the end-to-end tests — not as
+ * `data-state`, which the context menu trigger already owns on this element.
+ */
+const stateLabel = computed(() => {
+    if (isCurrent.value) {
+        return "current";
+    }
+    return props.group.open ? "open" : "saved";
+});
+
+function activate(): void {
+    void activateViewGroup(props.group.id);
+}
+
+// --- context menu -------------------------------------------------------------------------------
+
+function savePinned(): void {
+    void saveViewGroupAsPinned(props.group.id);
+}
+
+function close(): void {
+    void closeViewGroup(props.group.id);
+}
+
+async function remove(): Promise<void> {
+    const confirmed = await requestConfirmation(`Delete “${displayName.value}”?`, {
+        description: "The view group and its layout are removed. The containers in its tabs are untouched.",
+        confirmLabel: "Delete"
+    });
+    if (confirmed) {
+        await deleteViewGroup(props.group.id);
+    }
+}
+
+// --- rename -------------------------------------------------------------------------------------
+
+/**
+ * A dialog rather than the sidebar's inline box. The rail is one icon wide; an `Input` in it would be
+ * about four characters of visible text, which is not a rename, it is a guess.
+ */
+const renaming = ref(false);
+const draft = ref("");
+
+function startRename(): void {
+    draft.value = props.group.name;
+    renaming.value = true;
+}
+
+function commitRename(): void {
+    const name = draft.value.trim();
+    renaming.value = false;
+    if (name.length > 0 && name !== props.group.name) {
+        void renameViewGroup(props.group.id, name);
+    }
+}
+
+// --- icon ---------------------------------------------------------------------------------------
+
+const pickingIcon = ref(false);
+
+function chooseIcon(name: string | null): void {
+    void setViewGroupIcon(props.group.id, name);
+}
+</script>
+
+<template>
+    <ContextMenu>
+        <Tooltip>
+            <ContextMenuTrigger as-child>
+                <TooltipTrigger as-child>
+                    <button
+                        type="button"
+                        :class="
+                            cn(
+                                'flex size-10 shrink-0 items-center justify-center rounded-lg text-sm font-medium',
+                                'transition-colors focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none',
+                                isCurrent
+                                    ? 'bg-primary text-primary-foreground'
+                                    : group.open
+                                      ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+                                      : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+                            )
+                        "
+                        :aria-label="`${displayName} view group (${stateLabel})`"
+                        :aria-current="isCurrent ? 'true' : undefined"
+                        data-testid="rail-view-group"
+                        :data-group-id="group.id"
+                        :data-group-state="stateLabel"
+                        :data-pinned="group.pinned || undefined"
+                        @click="activate"
+                    >
+                        <component :is="icon" v-if="icon" class="size-5" />
+                        <span v-else aria-hidden="true">{{ initial }}</span>
+                    </button>
+                </TooltipTrigger>
+            </ContextMenuTrigger>
+            <TooltipContent side="right">{{ displayName }}</TooltipContent>
+        </Tooltip>
+
+        <ContextMenuContent class="w-56">
+            <ContextMenuItem :disabled="group.pinned" @select="savePinned">Save as pinned layout</ContextMenuItem>
+            <ContextMenuItem @select="startRename">Rename…</ContextMenuItem>
+            <ContextMenuItem @select="pickingIcon = true">Change icon…</ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem variant="destructive" @select="remove">Delete</ContextMenuItem>
+            <ContextMenuItem :disabled="!group.open" @select="close">Close</ContextMenuItem>
+        </ContextMenuContent>
+    </ContextMenu>
+
+    <Dialog v-model:open="renaming">
+        <DialogContent class="sm:max-w-sm" data-testid="rail-rename-dialog">
+            <DialogHeader>
+                <DialogTitle>Rename view group</DialogTitle>
+            </DialogHeader>
+            <Input
+                v-model="draft"
+                aria-label="View group name"
+                autofocus
+                data-testid="rail-rename-input"
+                @keydown.enter.prevent="commitRename"
+            />
+            <DialogFooter>
+                <Button variant="ghost" @click="renaming = false">Cancel</Button>
+                <Button data-testid="rail-rename-save" @click="commitRename">Rename</Button>
+            </DialogFooter>
+        </DialogContent>
+    </Dialog>
+
+    <IconPickerDialog v-model:open="pickingIcon" :icon="group.icon" :group-name="displayName" @select="chooseIcon" />
+</template>

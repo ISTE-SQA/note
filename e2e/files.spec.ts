@@ -8,8 +8,9 @@ import { fileURLToPath } from "node:url";
  *
  * Every part of that sentence is load-bearing, so nothing here is faked:
  *
- * - the upload is a real browser computing a real SHA-256 and PUTting real bytes to rustfs through a
- *   presigned URL, which the platform then reads back and verifies (ADR 0005);
+ * - the upload is a real browser computing a real SHA-256 and PUTting real bytes to the platform,
+ *   which hashes them on their way into rustfs and refuses them if the digest does not match what was
+ *   promised (ADR 0005, ADR 0007);
  * - the text comes out of the PDF on the server, with no browser involved;
  * - the search runs through the palette, over the index, filtered by the ACL;
  * - and the export is rendered by the render service's own Chromium, in its own process, from a queue.
@@ -50,7 +51,9 @@ async function signIn(page: Page): Promise<void> {
     await page.getByLabel("Email").fill(adminEmail);
     await page.getByLabel("Password").fill(adminPassword);
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/$/);
+    // The shell, not a URL: a restored view group rewrites the address to `/c/<id>` for whatever tab
+    // it puts in front of you, so waiting for the rail is what "we are in the shell" means now.
+    await expect(page.getByTestId("side-rail")).toBeVisible();
 }
 
 function row(page: Page, title: string) {
@@ -104,8 +107,8 @@ test.describe("files, search and export", () => {
         await page.getByTestId("file-input").setInputFiles(upload(title));
 
         // The viewer replacing the drop zone means the whole of ADR 0005 happened: the browser hashed
-        // the bytes, the platform presigned a PUT, the browser uploaded straight to the bucket, and
-        // the platform read the object back and agreed the digest was the one it was promised.
+        // the bytes, PUT them to this origin, and the platform hashed them again on their way into the
+        // bucket and agreed the digest was the one it had been promised (ADR 0007).
         await expect(page.getByTestId("file-viewer")).toBeVisible({ timeout: 30_000 });
         await expect(page.getByTestId("file-pdf")).toBeVisible();
         // pdf.js paints into a canvas, so "it rendered" is a canvas with a non-zero area.

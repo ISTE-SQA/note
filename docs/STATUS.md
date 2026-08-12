@@ -451,9 +451,11 @@ deployment/desktop.
 - **Plugin manifests are not compiled by `build:plugins`** — `vite build` does not typecheck — which is
   how four of the five went months without compiling after `structural` became required. The root
   `npm run typecheck` now runs each plugin's own typecheck; keep new plugins in that list.
-- **The document editor is debugged in a separate workbench**, `../editor-lab`, a git worktree of this
-  repo on the `editor-lab` branch served on :8042 with no server, database or auth. It carries
-  fixtures for the awkward cases, a two-tab collaboration probe, and the click-drift check above.
+- **The editor workbench is gone.** `../editor-lab` — a worktree of this repo served on :8042 with no
+  server, database or auth — carried the awkward-case fixtures, a two-tab collaboration probe and the
+  click-drift check, and was removed once the editor work it existed for was done. Its unit tests
+  moved into the packages they cover before it went. Nothing in this repo depends on it; the loss is
+  the click-drift check, which had no home here because it needs a browser and a dev server.
 - **Rebuilding a plugin breaks the running instance until you sync it.** The registry fetches a
   manifest once, at install time, and stores it; a plugin build content-hashes its entry, and
   `emptyOutDir` deletes the old one. The instance then asks for a file that is gone, the plugin 404s,
@@ -484,3 +486,29 @@ deployment/desktop.
   the same for any paste ending in an embed; `e2e/documents.spec.ts` was pressing Enter to work
   around it. Embeds are atomic ranges, so the caret steps over the whole thing and one Backspace
   deletes it. Rules still reveal — `---` is three characters a person actually edits.
+- **Custom properties are the only thing that crosses a shadow boundary.** A plugin's stylesheet is
+  adopted into its shadow root, where the shell's `.dark` class is unreachable — no selector can see
+  it — so a stylesheet in `editor-document` cannot ask which theme is on. What does get in is
+  inheritance: `--foreground` and friends declared on `:root` are readable inside every shadow tree.
+  The code-token palette therefore lives in `client/src/index.css` under `:root` and `.dark`, and
+  `editor-document/style.css` only reads it with a mid-lightness fallback for hosts that set nothing.
+  Declaring a fallback *as a property* on `.cm-note-host` is the trap: a local declaration shadows the
+  inherited one, so the host's palette is silently overridden on exactly the elements it was for.
+- **A container embedded in a reading surface is read-only, and only the host can say so.** An
+  embedded container has no way to know what it is mounted inside, so `permission` was the only signal
+  and by that measure an embedded table is as editable as one in its own tab — it offered grips, an
+  add-row button and editable cells inside a document being read. `UiApi.embed` takes `readonly`;
+  `EmbedHost` (the read-only renderer) passes it, the editor's widget does not, which is what keeps a
+  table editable in place in a document being written. It clamps `ctx.permission` to `view` and never
+  grants anything: the API still decides.
+- **CodeMirror base themes cannot be beaten from an adopted stylesheet.** Their selectors are three
+  and four classes deep (`.ͼ1 .cm-tooltip.cm-tooltip-autocomplete > ul > li`) and CodeMirror injects
+  them into the same shadow root as a `<style>` element — and a shadow root's *adopted* sheets are
+  ordered before its own, so an equally specific rule in `style.css` loses every tie. `EditorView.theme`
+  is mounted after every base theme by construction; that is where the slash menu's look lives.
+- **The rendered markdown path is a second renderer, and it drifts.** `render/nodes.ts` is what an
+  embed, an agent answer and a PDF export go through, and three separate bugs in one session came from
+  it having quietly fallen behind the editor: code blocks with no highlighting at all, task items
+  where the checkbox and its text were on different lines, and list items carrying a paragraph's
+  margins. When something changes in how the editor draws markdown, check whether the renderer draws
+  it the same way — `MarkdownView` is not exercised by opening a document in a tab.

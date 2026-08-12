@@ -28,6 +28,13 @@ const document: ContainerTypeImpl = {
     },
 
     /**
+     * A container dropped on an open document becomes an embed in it, at the point it was dropped
+     * (`embeds.ts`). The shell needs to know before the drop, so it can leave the middle of the pane
+     * alone and offer a split from the border only.
+     */
+    acceptsEmbeds: true,
+
+    /**
      * The text projection (§5) — for the search index, the agent, and export.
      *
      * It is the markdown source with its markup removed, which is nearly free because the source *is*

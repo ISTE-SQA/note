@@ -471,6 +471,189 @@ describe("query parsing", () => {
     });
 });
 
+describe("containment", () => {
+    /**
+     * The rules of §2.3, from both ends. Only the built-in types are used: an integration app has no
+     * plugins installed, and these four — directory, chats, chat, link — are the floor every instance
+     * has, which is also where the interesting one-sided cases live.
+     */
+    it("refuses a child the parent will not take, and a parent the child will not go in", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const folder = await service.create(owner.id, {
+            type: "chats",
+            parentId: root.id,
+            title: "Chats",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+
+        // The child's half: a chat lives in a chats folder and nowhere else.
+        await expect(
+            service.create(owner.id, {
+                type: "chat",
+                parentId: root.id,
+                title: "Loose chat",
+                icon: null,
+                config: null,
+                linkTo: null
+            })
+        ).rejects.toThrow(/cannot be put inside/i);
+
+        // The parent's half: a chats folder holds chats and nothing else.
+        await expect(
+            service.create(owner.id, {
+                type: "directory",
+                parentId: folder.id,
+                title: "Not a chat",
+                icon: null,
+                config: null,
+                linkTo: null
+            })
+        ).rejects.toThrow(/cannot be put inside/i);
+    });
+
+    it("applies the same rule to a move as to a create", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const folder = await service.create(owner.id, {
+            type: "chats",
+            parentId: root.id,
+            title: "Chats",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        const chat = await service.create(owner.id, {
+            type: "chat",
+            parentId: folder.id,
+            title: "A chat",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+
+        await expect(service.move(owner.id, chat.id, { parentId: root.id })).rejects.toThrow(/cannot be put inside/i);
+    });
+
+    it("takes a link where the container itself may not go, and collapses a link to a link", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const folder = await service.create(owner.id, {
+            type: "chats",
+            parentId: root.id,
+            title: "Chats",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        const chat = await service.create(owner.id, {
+            type: "chat",
+            parentId: folder.id,
+            title: "A chat",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+
+        const link = await service.create(owner.id, {
+            type: "link",
+            parentId: root.id,
+            title: "",
+            icon: null,
+            config: null,
+            linkTo: chat.id
+        });
+        expect(link.linkTo).toBe(chat.id);
+
+        // A link to a link points at what that one points at: a chain cannot grow a dangling middle.
+        const second = await service.create(owner.id, {
+            type: "link",
+            parentId: root.id,
+            title: "",
+            icon: null,
+            config: null,
+            linkTo: link.id
+        });
+        expect(second.linkTo).toBe(chat.id);
+
+        // And the parent's half still applies to links: a chats folder holds chats, not links to
+        // things that are not chats.
+        const directory = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Somewhere",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        await expect(
+            service.create(owner.id, {
+                type: "link",
+                parentId: folder.id,
+                title: "",
+                icon: null,
+                config: null,
+                linkTo: directory.id
+            })
+        ).rejects.toThrow(/cannot be put inside/i);
+    });
+
+    it("sends a link to the trash with its target, and brings it back with it", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const folder = await service.create(owner.id, {
+            type: "chats",
+            parentId: root.id,
+            title: "Chats",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        const chat = await service.create(owner.id, {
+            type: "chat",
+            parentId: folder.id,
+            title: "A chat",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        const link = await service.create(owner.id, {
+            type: "link",
+            parentId: root.id,
+            title: "",
+            icon: null,
+            config: null,
+            linkTo: chat.id
+        });
+
+        await service.remove(owner.id, chat.id);
+        expect((await service.get(owner.id, link.id)).deletedAt).not.toBeNull();
+
+        await service.restore(owner.id, chat.id);
+        expect((await service.get(owner.id, link.id)).deletedAt).toBeNull();
+    });
+
+    it("refuses to copy a type whose content is not its own to duplicate", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const folder = await service.create(owner.id, {
+            type: "chats",
+            parentId: root.id,
+            title: "Chats",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        const chat = await service.create(owner.id, {
+            type: "chat",
+            parentId: folder.id,
+            title: "A chat",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+
+        await expect(service.copy(owner.id, chat.id, { parentId: folder.id })).rejects.toThrow(/cannot be copied/i);
+    });
+});
+
 describe("hasChildren", () => {
     it("is truthful on every response that carries a container, not only on listings", async () => {
         const root = await service.ensureUserRoot(owner.id);

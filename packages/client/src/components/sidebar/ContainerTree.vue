@@ -11,16 +11,19 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ContainerTypeDescriptor } from "@/lib/api";
-import { ensureContainerTypesLoaded } from "@/state/container-types";
+import { canContain, ensureContainerTypesLoaded, isReferencable } from "@/state/container-types";
+import { canPaste, canPasteLink, clipboardTitle, paste, pasteLink } from "@/state/clipboard";
 import {
+    containersById,
     homeContainer,
+    link as linkContainer,
     loadRoots,
     move as moveContainer,
     sharedRoots,
     topLevel,
     topLevelPending
 } from "@/state/containers";
-import { Plus } from "@lucide/vue";
+import { ClipboardPaste, Link2, Plus } from "@lucide/vue";
 import { permissionAtLeast } from "@note/protocol";
 import { computed, onMounted, ref } from "vue";
 import ContainerRow from "./ContainerRow.vue";
@@ -94,6 +97,23 @@ async function createAtTopLevel(descriptor: ContainerTypeDescriptor): Promise<vo
     }
 }
 
+// --- pasting at the top level ---------------------------------------------------------------------
+
+const pasteAllowed = computed(() => canPaste(homeContainer.value?.id));
+const pasteLinkAllowed = computed(() => canPasteLink(homeContainer.value?.id));
+
+async function pasteHere(): Promise<void> {
+    if (homeContainer.value) {
+        await paste(homeContainer.value.id);
+    }
+}
+
+async function pasteLinkHere(): Promise<void> {
+    if (homeContainer.value) {
+        await pasteLink(homeContainer.value.id);
+    }
+}
+
 // --- dropping on the top level ------------------------------------------------------------------
 
 const droppingHere = ref(false);
@@ -125,11 +145,31 @@ function onDragOver(event: DragEvent): void {
     if (container && draggingId.value && topLevel.value.some((item) => item.id === draggingId.value)) {
         return;
     }
+    if (container && draggingId.value && !outcomeFor(draggingId.value)) {
+        return;
+    }
     event.preventDefault();
     if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = external ? "copy" : "move";
+        const linking = !external && draggingId.value !== undefined && outcomeFor(draggingId.value)?.link === true;
+        event.dataTransfer.dropEffect = external || linking ? "copy" : "move";
     }
     droppingHere.value = true;
+}
+
+/**
+ * What dropping something on the top level would do — the same two-outcome rule the rows apply
+ * (§2.3): a move when this directory will hold it, a link when it will not and the type allows one.
+ */
+function outcomeFor(dragged: string): { link: boolean } | undefined {
+    const source = containersById.get(dragged);
+    if (canContain(homeContainer.value?.type, source?.type)) {
+        return { link: false };
+    }
+    const linked = source?.linkTo !== undefined && source.linkTo !== null;
+    if (!linked && !isReferencable(source?.type)) {
+        return undefined;
+    }
+    return canContain(homeContainer.value?.type, "link") ? { link: true } : undefined;
 }
 
 function onDragLeave(): void {
@@ -152,9 +192,16 @@ async function onDrop(event: DragEvent): Promise<void> {
 
     const dragged = draggingId.value ?? event.dataTransfer?.getData(containerDragType);
     draggingId.value = undefined;
-    if (dragged) {
-        await moveContainer(dragged, home.id);
+    const outcome = dragged ? outcomeFor(dragged) : undefined;
+    if (!dragged || !outcome) {
+        return;
     }
+    if (outcome.link) {
+        const source = containersById.get(dragged);
+        await linkContainer(source?.linkTo ?? dragged, home.id);
+        return;
+    }
+    await moveContainer(dragged, home.id);
 }
 </script>
 
@@ -232,6 +279,14 @@ async function onDrop(event: DragEvent): Promise<void> {
                             </div>
                         </ContextMenuSubContent>
                     </ContextMenuSub>
+                    <ContextMenuItem :disabled="!pasteAllowed" @select="pasteHere">
+                        <ClipboardPaste class="size-4 text-muted-foreground" />
+                        {{ clipboardTitle ? `Paste “${clipboardTitle}”` : "Paste" }}
+                    </ContextMenuItem>
+                    <ContextMenuItem :disabled="!pasteLinkAllowed" @select="pasteLinkHere">
+                        <Link2 class="size-4 text-muted-foreground" />
+                        Paste as link
+                    </ContextMenuItem>
                 </ContextMenuContent>
             </ContextMenu>
         </ScrollArea>

@@ -149,16 +149,17 @@ afterAll(async () => {
 });
 
 describe("a chat is a container", () => {
-    it("puts a chat in a Chats directory and names it after the first prompt", async () => {
+    it("puts a chat in its Chats folder and names it after the first prompt", async () => {
         const chat = await chats.create(owner.id, {});
         const container = await containers.get(owner.id, chat.containerId);
         expect(container.type).toBe("chat");
         expect(container.title).toBe("New chat");
 
         // Not the private root: a conversation per question would fill the top level of the sidebar.
+        // And a `chats` rather than a directory — the one type a chat is allowed to live in (§2.3).
         const parent = await containers.get(owner.id, container.parentId!);
         expect(parent.title).toBe("Chats");
-        expect(parent.type).toBe("directory");
+        expect(parent.type).toBe("chats");
 
         await turn(chat.containerId, "echo Remember the milk");
 
@@ -172,13 +173,15 @@ describe("a chat is a container", () => {
     });
 
     it("adopts a chat container created through the ordinary container API", async () => {
-        const root = await containers.ensureUserRoot(owner.id);
+        // In a chats folder, because that is the only place the containment rules allow one.
+        const home = await containers.get(owner.id, (await chats.create(owner.id, {})).containerId);
         const container = await containers.create(owner.id, {
             type: "chat",
-            parentId: root.id,
+            parentId: home.parentId!,
             title: "Made in the sidebar",
             icon: null,
-            config: null
+            config: null,
+            linkTo: null
         });
         const transcript = await chats.transcript(owner.id, container.id);
         expect(transcript.nodes).toEqual([]);

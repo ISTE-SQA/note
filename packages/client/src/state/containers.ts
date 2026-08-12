@@ -312,6 +312,42 @@ export async function create(parentId: string, type: string, title: string): Pro
     }
 }
 
+/**
+ * Duplicates a container into another one — what pasting something that was copied does. Shallow:
+ * see the server's `ContainerService.copy`, which is where the rule and its reasons live.
+ */
+export async function copy(id: string, parentId: string, index?: number): Promise<void> {
+    try {
+        const created = await api.copyContainer(id, index === undefined ? { parentId } : { parentId, index });
+        cache(created);
+        expanded.add(parentId);
+        await loadChildren(parentId, true);
+    } catch (error) {
+        report("Could not copy that container", error);
+    }
+}
+
+/**
+ * Puts a **link** to a container somewhere else in the tree (§2.3) — what dropping a chat into a
+ * directory does, where moving it is not allowed.
+ *
+ * Created and then moved, in two calls, because creation appends: a link dropped between two rows
+ * belongs where it was dropped. The second call is skipped when there is nowhere in particular to be.
+ */
+export async function link(targetId: string, parentId: string, index?: number): Promise<void> {
+    try {
+        const created = await api.createContainer({ parentId, type: "link", title: "", linkTo: targetId });
+        cache(created);
+        if (index !== undefined) {
+            cache(await api.moveContainer(created.id, { parentId, index }));
+        }
+        expanded.add(parentId);
+        await loadChildren(parentId, true);
+    } catch (error) {
+        report("Could not link that container", error);
+    }
+}
+
 /** Renaming is optimistic: it cannot fail structurally, and the row must not lag the keystroke. */
 export async function rename(id: string, title: string): Promise<void> {
     const existing = containersById.get(id);

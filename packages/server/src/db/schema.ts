@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
     bigint,
     bigserial,
@@ -202,6 +203,14 @@ export const containers = pgTable(
         ownerId: uuid("owner_id")
             .notNull()
             .references(() => users.id, { onDelete: "restrict" }),
+        /**
+         * Set on a **link**: a container that is a second name for another one, somewhere else in the
+         * tree (§2.3). The row is real — it has a parent, a place among its siblings and an ACL of its
+         * own — and everything else about it, its title, its icon and its content, is the target's.
+         *
+         * `on delete cascade`: a link to something that no longer exists is not a link, it is a hole.
+         */
+        linkTargetId: uuid("link_target_id").references((): AnyPgColumn => containers.id, { onDelete: "cascade" }),
         /** Type-specific settings for `requiresConfiguration` types (mail account, wiki URL, chat login). */
         config: jsonb("config"),
         /** False breaks ACL inheritance: the container's own grants become the complete set. */
@@ -219,7 +228,11 @@ export const containers = pgTable(
         // The sidebar and the trash both filter on it, and almost every row is null.
         index("container_deleted_idx")
             .on(table.deletedAt)
-            .where(sql`deleted_at is not null`)
+            .where(sql`deleted_at is not null`),
+        // Read when a container is deleted, to find the links that pointed at it. Also almost all null.
+        index("container_link_target_idx")
+            .on(table.linkTargetId)
+            .where(sql`link_target_id is not null`)
     ]
 );
 

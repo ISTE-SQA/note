@@ -54,9 +54,36 @@ export function isStructural(type: string | undefined): boolean {
 
 /** The types a "New…" menu may offer under a parent of the given type. */
 export function creatableIn(parentType: string): ContainerTypeDescriptor[] {
-    return containerTypes.value.filter(
-        (descriptor) => descriptor.creatableIn.includes("*") || descriptor.creatableIn.includes(parentType)
-    );
+    return containerTypes.value.filter((descriptor) => descriptor.offered && canContain(parentType, descriptor.type));
+}
+
+/**
+ * Whether a container of one type may live directly inside another (Note.md §2.3).
+ *
+ * Both ends have to agree — the child names the parents it goes in, the parent names the children it
+ * takes — and this is the client's copy of that rule, used to decide what a drag is offering before
+ * the drop happens. The server checks the same thing on create and on move; a disagreement here shows
+ * up as a drop that is offered and then refused, never as a tree that breaks the rule.
+ *
+ * An unknown type on either end is permitted rather than refused: the listing may not have landed
+ * yet, and a shell that has not finished loading should not start telling people where things go.
+ */
+export function canContain(parentType: string | undefined, childType: string | undefined): boolean {
+    const parent = describeType(parentType);
+    const child = describeType(childType);
+    const goes = !child || child.creatableIn.includes("*") || child.creatableIn.includes(parentType ?? "");
+    const takes = !parent || parent.contains.includes("*") || parent.contains.includes(childType ?? "");
+    return goes && takes;
+}
+
+/** Whether a link to a container of this type may be put where the container itself may not go. */
+export function isReferencable(type: string | undefined): boolean {
+    return describeType(type)?.referencable ?? false;
+}
+
+/** Whether a container of this type may be duplicated by copy-paste. */
+export function isCopyable(type: string | undefined): boolean {
+    return describeType(type)?.copyable ?? false;
 }
 
 let inFlight: Promise<void> | undefined;

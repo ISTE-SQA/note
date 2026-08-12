@@ -83,6 +83,17 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const crdt = new CrdtService(db, server.log);
     const containerTypes = new ContainerTypeRegistry(db, server.log);
     const containerService = new ContainerService(db, acl, containerTypes, server.log);
+    // What a copied container's content is: the source's documents, exported whole and imported into
+    // the new container's. Wired here rather than injected, so the container service keeps knowing
+    // nothing about the CRDT service (and the CRDT service nothing about containment).
+    containerService.onCopyContent(async (fromId, toId) => {
+        for (const kind of ["content", "tree"] as const) {
+            const snapshot = await crdt.exportFrom(fromId, kind, undefined);
+            if (snapshot.length > 0) {
+                await crdt.applyUpdate(toId, kind, snapshot, "server");
+            }
+        }
+    });
     const documentProjection = new DocumentProjection(db, crdt, acl, containerService, server.log);
     const pluginRegistry = new PluginRegistry(db, server.log);
     const jobs: Jobs = await BullJobs.connect(config, server.log);

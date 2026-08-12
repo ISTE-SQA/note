@@ -7,6 +7,7 @@ import type {
     ChatTranscript,
     Container,
     ContainerPage,
+    CopyContainerRequest,
     CreateChatRequest,
     CreateContainerRequest,
     ErrorCode,
@@ -72,8 +73,16 @@ export interface ContainerTypeDescriptor {
     requiresConfiguration: boolean;
     /** Pure structure: a container of containers, with no view to open. See `state/container-types`. */
     structural: boolean;
-    /** Parent types this may be created in; `"*"` means anywhere the user may edit. */
+    /** Parent types this may live under, created or moved; `"*"` means anywhere the user may edit. */
     creatableIn: string[];
+    /** Child types this one will hold; `"*"` means anything the child's own rule allows. */
+    contains: string[];
+    /** Whether a "New…" menu offers it. A link is placeable everywhere and offered nowhere. */
+    offered: boolean;
+    /** Whether a link to this type may be placed where the type itself may not go. */
+    referencable: boolean;
+    /** Whether a container of this type may be duplicated. */
+    copyable: boolean;
 }
 
 export interface ApiClientOptions {
@@ -279,6 +288,13 @@ export class ApiClient {
 
     async updateContainer(id: string, patch: UpdateContainerRequest): Promise<Container> {
         return this.request<Container>(`/api/containers/${encodeURIComponent(id)}`, { method: "PATCH", body: patch });
+    }
+
+    async copyContainer(id: string, request: CopyContainerRequest): Promise<Container> {
+        return this.request<Container>(`/api/containers/${encodeURIComponent(id)}/copy`, {
+            method: "POST",
+            body: request
+        });
     }
 
     async moveContainer(id: string, request: MoveContainerRequest): Promise<Container> {

@@ -2,6 +2,7 @@ import { appendAfter, between } from "@note/container-model";
 import type {
     Container,
     ContainerPage,
+    CopyContainerRequest,
     CreateContainerRequest,
     MoveContainerRequest,
     PermissionLevel,
@@ -25,6 +26,9 @@ import type { ContainerTypeRegistry } from "./registry.js";
  * because the moment one exists everything drifts towards using it. Which of the two rules applies is
  * decided inside the guard, so the methods below are one code path rather than two.
  */
+
+/** The one type that points somewhere else instead of holding something. See {@link linkTarget}. */
+const linkType = "link";
 
 export interface ContainerChangeEvent {
     containerId: string;
@@ -189,6 +193,7 @@ export class ContainerService {
         if (typeof actor !== "string") {
             this.acl.requireServiceType(actor.service, descriptor.type);
         }
+        const linkTargetId = await this.linkTarget(actor, request, descriptor.type);
 
         // Ownership of a service-created container (D9). `owner_id` is `not null` and a service is not
         // a person, so a container a service creates is owned by *the owner of its parent*. That is the
@@ -218,7 +223,8 @@ export class ContainerService {
                 title: request.title,
                 icon: request.icon ?? descriptor.icon,
                 ownerId,
-                config: request.config
+                config: request.config,
+                linkTargetId
             })
             .returning();
 
@@ -244,6 +250,33 @@ export class ContainerService {
         }
         this.emit({ containerId, parentId: updated.parentId, change: "updated" });
         return toDto(updated, permission, await this.hasChildren(containerId));
+    }
+
+    /**
+     * Validates the target of a link, and refuses one anywhere else (§2.3).
+     *
+     * Three rules, each with a reason: only a `link` carries one, because a container that is both a
+     * thing and a pointer to a thing has two answers to every question about it; the target must be
+     * readable, because a link to something you cannot open would tell you it exists; and a link to a
+     * link is collapsed to what that one points at, so a chain can never grow a cycle or a dangling
+     * middle.
+     */
+    private async linkTarget(actor: Actor, request: CreateContainerRequest, type: string): Promise<string | null> {
+        if (type !== linkType) {
+            if (request.linkTo) {
+                throw badRequest(`A ${type} cannot be a link`);
+            }
+            return null;
+        }
+        if (!request.linkTo) {
+            throw badRequest("A link needs something to point at");
+        }
+        await this.acl.requireActor(actor, request.linkTo, "view");
+        const target = await this.row(request.linkTo);
+        if (target.deletedAt) {
+            throw conflict("Cannot link to a deleted container");
+        }
+        return target.linkTargetId ?? target.id;
     }
 
     /**
@@ -314,6 +347,56 @@ export class ContainerService {
         return toDto(moved, permission, await this.hasChildren(containerId));
     }
 
+    /**
+     * Duplicates a container — the sidebar's copy-and-paste (§2.3).
+     *
+     * **Shallow, deliberately.** The copy gets the original's row and its CRDT content, and none of
+     * its children. A document's embeds are part of its text, so the copy embeds the same containers
+     * the original does: one page about two things rather than a second set of the things. Deep-copy
+     * would have to rewrite every embed in the source as it went, and a "copy" that quietly makes six
+     * more containers is not what the menu item says.
+     *
+     * Which types may be copied at all is the type's own answer (`copyable`): a chat is a record of
+     * what was said, a file is bytes that belong to one upload, and a directory is a place whose whole
+     * content is what is in it — none of the three has a meaningful shallow copy.
+     */
+    async copy(actor: Actor, containerId: string, request: CopyContainerRequest): Promise<Container> {
+        await this.acl.requireActor(actor, containerId, "view");
+        const source = await this.row(containerId);
+        if (source.deletedAt) {
+            throw conflict("Cannot copy a deleted container");
+        }
+        const descriptor = await this.types.describeType(source.type);
+        if (!descriptor.copyable) {
+            throw badRequest(`A ${descriptor.label} cannot be copied`);
+        }
+
+        const created = await this.create(actor, {
+            type: source.type,
+            parentId: request.parentId,
+            title: source.title,
+            icon: source.icon,
+            config: (source.config as Record<string, unknown> | null) ?? null,
+            linkTo: null
+        });
+        await this.copyContent?.(containerId, created.id);
+        if (request.index !== undefined) {
+            return this.move(actor, created.id, { parentId: request.parentId, index: request.index });
+        }
+        return created;
+    }
+
+    /**
+     * Copies a container's CRDT documents. Set once by the app: the content lives in a service this
+     * one knows nothing about, and injecting it here keeps the containment rules and the permission
+     * checks above in the one place that owns them.
+     */
+    private copyContent: ((fromId: string, toId: string) => Promise<void>) | undefined;
+
+    onCopyContent(copy: (fromId: string, toId: string) => Promise<void>): void {
+        this.copyContent = copy;
+    }
+
     /** Soft delete: the container goes to the trash, and so does everything beneath it. */
     async remove(actor: Actor, containerId: string): Promise<void> {
         await this.acl.requireActor(actor, containerId, "edit");
@@ -326,7 +409,13 @@ export class ContainerService {
                 select c.id from ${containers} c join subtree on c.parent_id = subtree.id
             )
             update ${containers} set deleted_at = now(), updated_at = now()
-            where id in (select id from subtree) and deleted_at is null
+            where id in (
+                select id from subtree
+                -- The links that point into what is being deleted go with it. A link is a second name
+                -- for something, and a second name for something in the trash is a row that opens
+                -- nothing. They are ordinary rows in the trash themselves, restored below.
+                union select id from ${containers} where link_target_id in (select id from subtree)
+            ) and deleted_at is null
         `);
         const row = await this.row(containerId);
         this.emit({ containerId, parentId: row.parentId, change: "deleted" });
@@ -341,7 +430,10 @@ export class ContainerService {
                 select c.id from ${containers} c join subtree on c.parent_id = subtree.id
             )
             update ${containers} set deleted_at = null, updated_at = now()
-            where id in (select id from subtree)
+            where id in (
+                select id from subtree
+                union select id from ${containers} where link_target_id in (select id from subtree)
+            )
         `);
         const row = await this.row(containerId);
         this.emit({ containerId, parentId: row.parentId, change: "restored" });
@@ -448,6 +540,7 @@ export function toDto(row: ContainerRow, permission: PermissionLevel, hasChildre
         icon: row.icon,
         ownerId: row.ownerId,
         config: (row.config as Record<string, unknown> | null) ?? null,
+        linkTo: row.linkTargetId,
         hasChildren,
         permission,
         createdAt: row.createdAt.toISOString(),

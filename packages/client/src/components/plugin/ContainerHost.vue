@@ -80,7 +80,17 @@ let disposeContext: (() => void) | undefined;
 /** Guards the deferred teardown in `fail` against a retry that has already started a new instance. */
 let generation = 0;
 
-const container = computed(() => containersById.get(props.containerId));
+/**
+ * What this host is actually showing.
+ *
+ * A **link** is a second name for a container that lives somewhere else (§2.3), so what gets mounted
+ * is what it points at — resolved here, in the one place every door leads through, rather than at
+ * each of them. A tab restored from a saved layout, an embed written by a drag, and a click in the
+ * sidebar all arrive with an id and none of them should have to ask whether it is a real one.
+ */
+const containerId = computed(() => containersById.get(props.containerId)?.linkTo ?? props.containerId);
+
+const container = computed(() => containersById.get(containerId.value));
 
 /**
  * A structural container asked for as a whole pane: a directory in a tab, from a layout saved before
@@ -178,7 +188,7 @@ function mountInstance(): void {
     // Read back by `UiApi.embed` walking up through the shadow roots: it is how the shell knows which
     // containers are already open above an embed, and therefore how a document that embeds itself is
     // stopped before it mounts forever.
-    point.dataset.noteContainer = props.containerId;
+    point.dataset.noteContainer = containerId.value;
     applyTheme(point);
     shadow.append(point);
     mountPoint = point;
@@ -232,7 +242,7 @@ function prepare(
     try {
         const context = createContainerContext({
             pluginId,
-            containerId: props.containerId,
+            containerId: containerId.value,
             mode: props.mode,
             readonly: props.readonly === true,
             root
@@ -250,7 +260,7 @@ function fail(pluginId: string, mine: number, error: unknown, info?: string): vo
     if (mine !== generation) {
         return;
     }
-    logger.error(`plugin ${pluginId} failed to render ${props.containerId}`, info ?? "", error);
+    logger.error(`plugin ${pluginId} failed to render ${containerId.value}`, info ?? "", error);
     failure.value = { pluginId, message: error instanceof Error ? error.message : String(error) };
     // Deferred: unmounting from inside Vue's own error path re-enters the renderer it is already
     // unwinding. By the next tick the failure card is what the user is looking at anyway.
@@ -299,7 +309,7 @@ onBeforeUnmount(() => {
     teardown();
 });
 
-watch([() => props.containerId, () => props.mode, registration, epoch], () => {
+watch([containerId, () => props.mode, registration, epoch], () => {
     mountInstance();
 });
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DropLine from "@/components/DropLine.vue";
 import {
     ContextMenu,
     ContextMenuContent,
@@ -13,13 +14,24 @@ import { vTooltip } from "@/state/tooltip";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ContainerTypeDescriptor } from "@/lib/api";
-import { isStructural } from "@/state/container-types";
+import { canContain, isCopyable, isReferencable, isStructural } from "@/state/container-types";
+import {
+    canPaste,
+    canPasteLink,
+    clipboardTitle,
+    copy as copyToClipboard,
+    cut as cutToClipboard,
+    paste,
+    pasteLink
+} from "@/state/clipboard";
 import {
     childrenOf,
     containersById,
+    ensureContainer,
     expanded,
     isExpandable,
     loadingChildren,
+    link as linkContainer,
     move as moveContainer,
     remove as removeContainer,
     rename as renameContainer,
@@ -30,7 +42,7 @@ import {
 import { openContainer } from "@/components/search/navigate";
 import { wouldCreateCycle } from "@note/container-model";
 import { permissionAtLeast, type Container } from "@note/protocol";
-import { ChevronRight, Loader2, Pencil, Plus, Trash2 } from "@lucide/vue";
+import { ChevronRight, ClipboardPaste, Copy, Link2, Loader2, Pencil, Plus, Scissors, Trash2 } from "@lucide/vue";
 import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vue";
 import { creatableTypes, createInto } from "./create";
 import { resolveIcon } from "./icons";
@@ -53,13 +65,36 @@ import { carriesExternalFiles, uploadFilesInto } from "./uploads";
  */
 const props = defineProps<{ container: Container; depth: number }>();
 
-const isOpen = computed(() => expanded.has(props.container.id));
-const children = computed(() => childrenOf(props.container.id));
-const childrenPending = computed(() => loadingChildren.has(props.container.id));
-const expandable = computed(() => isExpandable(props.container));
+/**
+ * A **link** row (§2.3): a second name for a container that lives somewhere else. Its place in the
+ * tree is its own; everything else about it — the title, the icon, the children, what a click opens —
+ * belongs to the container it points at, which is what {@link subject} resolves to.
+ */
+const linkTo = computed(() => props.container.linkTo);
+const target = computed(() => (linkTo.value ? containersById.get(linkTo.value) : undefined));
+const subject = computed(() => target.value ?? props.container);
+/** The id the *tree* is about: children, expansion and opening all follow the target through a link. */
+const treeId = computed(() => linkTo.value ?? props.container.id);
+
+// A link arrives with nothing but an id to point at; the row is drawn from what it points at.
+watch(
+    linkTo,
+    (id) => {
+        if (id && !containersById.has(id)) {
+            void ensureContainer(id).catch(() => undefined);
+        }
+    },
+    { immediate: true }
+);
+
+const isOpen = computed(() => expanded.has(treeId.value));
+const children = computed(() => childrenOf(treeId.value));
+const childrenPending = computed(() => loadingChildren.has(treeId.value));
+const expandable = computed(() => isExpandable(subject.value));
 const isSelected = computed(() => selectedContainerId.value === props.container.id);
 const canEdit = computed(() => permissionAtLeast(props.container.permission, "edit"));
-const icon = computed(() => resolveIcon(props.container.icon));
+const icon = computed(() => resolveIcon(subject.value.icon));
+const title = computed(() => (linkTo.value ? (target.value?.title ?? "") : props.container.title));
 const isDragging = computed(() => draggingId.value === props.container.id);
 
 /**
@@ -67,7 +102,7 @@ const isDragging = computed(() => draggingId.value === props.container.id);
  * holds things and has nothing of its own to show, so there is no view to open and no tab to put it
  * in; the row is a place in the tree rather than a document.
  */
-const structural = computed(() => isStructural(props.container.type));
+const structural = computed(() => isStructural(subject.value.type));
 
 // --- opening and expanding --------------------------------------------------------------------
 
@@ -80,13 +115,13 @@ function open(): void {
         // the tree repeating itself in a worse place; the contents are already one chevron away, and
         // making the whole row that chevron is what "the top level is a directory" means further down.
         select(props.container.id);
-        toggleExpanded(props.container.id);
+        toggleExpanded(treeId.value);
         return;
     }
     // A **preview** tab (§6.3): clicking down the tree is how a person looks for something, and it
     // must not leave twenty tabs behind. The tab becomes permanent when it is edited, double-clicked
     // or dragged — the VS Code rule.
-    void openContainer(props.container.id, { preview: true });
+    void openContainer(treeId.value, { preview: true });
 }
 
 /**
@@ -99,11 +134,11 @@ function openPermanently(): void {
     if (renaming.value || structural.value) {
         return;
     }
-    void openContainer(props.container.id);
+    void openContainer(treeId.value);
 }
 
 function toggle(): void {
-    toggleExpanded(props.container.id);
+    toggleExpanded(treeId.value);
 }
 
 // --- inline rename ----------------------------------------------------------------------------
@@ -190,7 +225,7 @@ watch(
 // --- context menu -----------------------------------------------------------------------------
 
 /** What may be created in here — a property of this container's *type*, not of this container. */
-const types = computed<ContainerTypeDescriptor[]>(() => creatableTypes(props.container.type));
+const types = computed<ContainerTypeDescriptor[]>(() => creatableTypes(subject.value.type));
 
 /**
  * Closing the menu normally returns focus to the row that opened it. When the menu item's job was to
@@ -208,8 +243,32 @@ function onCloseAutoFocus(event: Event): void {
 
 async function createChild(descriptor: ContainerTypeDescriptor): Promise<void> {
     keepFocusOnClose.value = true;
-    if (!(await createInto(props.container.id, descriptor))) {
+    if (!(await createInto(treeId.value, descriptor))) {
         keepFocusOnClose.value = false;
+    }
+}
+
+// --- clipboard ----------------------------------------------------------------------------------
+
+/**
+ * Cut, copy and the two pastes, as this row answers them. A paste lands *inside* a row that holds
+ * things and *beside* one that does not: a document is not a place, and offering to paste into one
+ * would be offering something that cannot happen.
+ */
+const pasteInto = computed(() => (structural.value ? treeId.value : props.container.parentId) ?? undefined);
+const canCopy = computed(() => isCopyable(subject.value.type) && linkTo.value === null);
+const pasteAllowed = computed(() => canPaste(pasteInto.value));
+const pasteLinkAllowed = computed(() => canPasteLink(pasteInto.value));
+
+async function pasteHere(): Promise<void> {
+    if (pasteInto.value) {
+        await paste(pasteInto.value);
+    }
+}
+
+async function pasteLinkHere(): Promise<void> {
+    if (pasteInto.value) {
+        await pasteLink(pasteInto.value);
     }
 }
 
@@ -257,24 +316,50 @@ function onDragEnd(): void {
  * own descendant is not a target at all.
  */
 function isValidDrop(position: DropPosition, dragged: string): boolean {
-    if (dragged === props.container.id) {
-        return false;
+    return dropInto(position, dragged) !== undefined;
+}
+
+/**
+ * What a drop here would actually do, or nothing if it would do nothing.
+ *
+ * Two outcomes, and which one it is comes from the containment rules (§2.3) rather than from the
+ * gesture: a container the destination will hold is **moved** into it, and one it will not — a chat
+ * outside its folder, a table outside a document — leaves a **link** instead, if its type allows one.
+ * Deciding it here rather than at the drop means the row can say which of the two it is offering
+ * before the mouse comes up.
+ */
+function dropInto(position: DropPosition, dragged: string): { parentId: string; link: boolean } | undefined {
+    if (dragged === props.container.id || dragged === treeId.value) {
+        return undefined;
     }
-    const parentId = position === "inside" ? props.container.id : props.container.parentId;
+    // A link is a leaf wherever it appears: dropping *into* one would mean dropping into whatever it
+    // points at, several folders away, which is not what the row under the pointer says.
+    const parentId = position === "inside" ? (linkTo.value ? undefined : props.container.id) : props.container.parentId;
     if (!parentId) {
         // A shared root: there is no parent to reorder within, and its place among the other roots is
         // somebody else's business. Dropping *into* it is still offered, which is the branch above.
-        return false;
+        return undefined;
     }
     const source = containersById.get(dragged);
     if (source && !permissionAtLeast(source.permission, "edit")) {
-        return false;
+        return undefined;
     }
     const parent = containersById.get(parentId);
     if (parent && !permissionAtLeast(parent.permission, "edit")) {
-        return false;
+        return undefined;
     }
-    return !wouldCreateCycle(dragged, parentId, containersById);
+    if (wouldCreateCycle(dragged, parentId, containersById)) {
+        return undefined;
+    }
+    if (canContain(parent?.type, source?.type)) {
+        return { parentId, link: false };
+    }
+    // Already a link: it goes where links go, which its own type answers rather than its target's.
+    const linked = source?.linkTo !== undefined && source.linkTo !== null;
+    if (!linked && !isReferencable(source?.type)) {
+        return undefined;
+    }
+    return canContain(parent?.type, "link") ? { parentId, link: true } : undefined;
 }
 
 function positionFor(event: DragEvent): DropPosition | undefined {
@@ -326,7 +411,10 @@ function onDragOver(event: DragEvent): void {
     // Without preventDefault the browser treats the row as a non-target and never fires `drop`.
     event.preventDefault();
     if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = "move";
+        // A drop that leaves a link behind is a `copy` — the container itself does not go anywhere,
+        // and the pointer says so before the mouse comes up.
+        const outcome = draggingId.value ? dropInto(position, draggingId.value) : undefined;
+        event.dataTransfer.dropEffect = outcome?.link ? "copy" : "move";
     }
 }
 
@@ -355,25 +443,30 @@ async function onDrop(event: DragEvent): Promise<void> {
     if (!dragged || !position) {
         return;
     }
-
-    if (position === "inside") {
-        await moveContainer(dragged, props.container.id);
+    const outcome = dropInto(position, dragged);
+    if (!outcome) {
         return;
     }
 
-    const parentId = props.container.parentId;
-    if (!parentId) {
+    if (position === "inside") {
+        await place(outcome, dragged);
         return;
     }
     // The server computes the sort key against the siblings *without* the moved container, so the
     // index has to be counted the same way.
-    const siblings = childrenOf(parentId).filter((sibling) => sibling.id !== dragged);
+    const siblings = childrenOf(outcome.parentId).filter((sibling) => sibling.id !== dragged);
     const targetIndex = siblings.findIndex((sibling) => sibling.id === props.container.id);
-    if (targetIndex < 0) {
-        await moveContainer(dragged, parentId);
+    await place(outcome, dragged, targetIndex < 0 ? undefined : targetIndex + (position === "after" ? 1 : 0));
+}
+
+/** Carries out what {@link dropInto} decided: a move, or a link where a move is not allowed. */
+async function place(outcome: { parentId: string; link: boolean }, dragged: string, index?: number): Promise<void> {
+    if (outcome.link) {
+        const source = containersById.get(dragged);
+        await linkContainer(source?.linkTo ?? dragged, outcome.parentId, index);
         return;
     }
-    await moveContainer(dragged, parentId, position === "before" ? targetIndex : targetIndex + 1);
+    await moveContainer(dragged, outcome.parentId, index);
 }
 </script>
 
@@ -384,22 +477,20 @@ async function onDrop(event: DragEvent): Promise<void> {
     -->
     <div
         role="treeitem"
-        :aria-label="container.title || 'Untitled'"
+        :aria-label="title || 'Untitled'"
         :aria-expanded="expandable ? isOpen : undefined"
         :aria-level="depth + 1"
     >
         <ContextMenu>
             <ContextMenuTrigger as-child>
                 <div
-                    v-tooltip="container.title"
+                    v-tooltip="title"
                     data-slot="container-row"
                     class="group relative flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm select-none hover:bg-accent/75"
                     :class="[
                         isSelected && 'bg-accent text-accent-foreground',
                         isDragging && 'opacity-50',
-                        (dropPosition === 'inside' || droppingFiles) && 'ring-1 ring-brand ring-inset',
-                        dropPosition === 'before' && 'shadow-[inset_0_2px_0_0_var(--brand)]',
-                        dropPosition === 'after' && 'shadow-[inset_0_-2px_0_0_var(--brand)]'
+                        (dropPosition === 'inside' || droppingFiles) && 'ring-1 ring-brand ring-inset'
                     ]"
                     :data-container-id="container.id"
                     :data-dropping-files="droppingFiles || undefined"
@@ -412,17 +503,26 @@ async function onDrop(event: DragEvent): Promise<void> {
                     @dragleave="onDragLeave"
                     @drop="onDrop"
                 >
+                    <DropLine
+                        v-if="dropPosition === 'before' || dropPosition === 'after'"
+                        orientation="horizontal"
+                        :side="dropPosition === 'before' ? 'start' : 'end'"
+                    />
+
+                    <!-- Only a row that has something in it gets a chevron, and only that row pays for
+                         one: a blank square holding the column open on every leaf indents the whole
+                         tree by a chevron it does not have. Rows at one level line up by their text
+                         when they are all leaves, which is the common case. -->
                     <button
                         v-if="expandable"
                         type="button"
                         class="-mx-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
-                        :aria-label="isOpen ? `Collapse ${container.title}` : `Expand ${container.title}`"
+                        :aria-label="isOpen ? `Collapse ${title}` : `Expand ${title}`"
                         @click.stop="toggle"
                         @dblclick.stop
                     >
                         <ChevronRight class="size-4 transition-transform" :class="isOpen && 'rotate-90'" />
                     </button>
-                    <span v-else class="-mx-0.5 size-4 shrink-0" />
 
                     <component :is="icon" class="size-4 shrink-0 text-muted-foreground" />
 
@@ -438,7 +538,16 @@ async function onDrop(event: DragEvent): Promise<void> {
                         @keydown.esc.prevent="cancelRename"
                         @blur="onBlur"
                     />
-                    <span v-else class="truncate">{{ container.title || "Untitled" }}</span>
+                    <span v-else class="truncate">{{ title || "Untitled" }}</span>
+
+                    <!-- A link says so at the end of the row: the title and the icon are the target's,
+                         so without this the row is indistinguishable from the container itself. -->
+                    <Link2
+                        v-if="linkTo"
+                        class="ml-auto size-3.5 shrink-0 text-muted-foreground"
+                        aria-label="Link"
+                        data-testid="container-link-badge"
+                    />
 
                     <Loader2
                         v-if="childrenPending"
@@ -477,7 +586,24 @@ async function onDrop(event: DragEvent): Promise<void> {
                     </ContextMenuSubContent>
                 </ContextMenuSub>
                 <ContextMenuSeparator />
-                <ContextMenuItem :disabled="!canEdit" @select="renameFromMenu">
+                <ContextMenuItem :disabled="!canEdit" @select="cutToClipboard(container.id)">
+                    <Scissors class="size-4 text-muted-foreground" />
+                    Cut
+                </ContextMenuItem>
+                <ContextMenuItem :disabled="!canCopy" @select="copyToClipboard(container.id)">
+                    <Copy class="size-4 text-muted-foreground" />
+                    Copy
+                </ContextMenuItem>
+                <ContextMenuItem :disabled="!pasteAllowed" @select="pasteHere">
+                    <ClipboardPaste class="size-4 text-muted-foreground" />
+                    {{ clipboardTitle ? `Paste “${clipboardTitle}”` : "Paste" }}
+                </ContextMenuItem>
+                <ContextMenuItem :disabled="!pasteLinkAllowed" @select="pasteLinkHere">
+                    <Link2 class="size-4 text-muted-foreground" />
+                    Paste as link
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem :disabled="!canEdit || linkTo !== null" @select="renameFromMenu">
                     <Pencil class="size-4 text-muted-foreground" />
                     Rename
                 </ContextMenuItem>

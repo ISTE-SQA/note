@@ -43,6 +43,12 @@ export const containerSchema = z.object({
     /** Type-specific settings for containers that must be configured on creation (mail account, wiki URL). */
     config: z.record(z.string(), z.unknown()).nullable(),
     /**
+     * Set on a **link**: the container this row is a second name for. A link has a place in the tree
+     * of its own and nothing else — its title, its icon and its content are the target's, so the
+     * client resolves them from the target rather than reading them here.
+     */
+    linkTo: idSchema.nullable(),
+    /**
      * Whether the sidebar should offer an expander. Cheap to compute for local children; for plugins
      * that page their children (mail, chat) it is a claim, not a promise, and expanding may yield none.
      */
@@ -61,7 +67,13 @@ export const createContainerRequestSchema = z.object({
     parentId: idSchema.nullable(),
     title: z.string().max(1000).default(""),
     icon: z.string().max(120).nullable().default(null),
-    config: z.record(z.string(), z.unknown()).nullable().default(null)
+    config: z.record(z.string(), z.unknown()).nullable().default(null),
+    /**
+     * Makes this a link to another container instead of a container of its own. Only `type: "link"`
+     * takes one, and the target must be readable by whoever is asking: a link is a way to reach
+     * something, and one to something you cannot read is a way to find out that it exists.
+     */
+    linkTo: idSchema.nullable().default(null)
 });
 
 export type CreateContainerRequest = z.infer<typeof createContainerRequestSchema>;
@@ -88,6 +100,19 @@ export const moveContainerRequestSchema = z.object({
 });
 
 export type MoveContainerRequest = z.infer<typeof moveContainerRequestSchema>;
+
+/**
+ * Duplicating a container — the sidebar's copy-and-paste. Shallow by design: the copy has the
+ * original's content and none of its children, so a copied page embeds the same containers the
+ * original does rather than a second set of them nobody asked for.
+ */
+export const copyContainerRequestSchema = z.object({
+    parentId: idSchema,
+    /** Index among the new parent's children. Omitted means "append". */
+    index: z.number().int().min(0).optional()
+});
+
+export type CopyContainerRequest = z.infer<typeof copyContainerRequestSchema>;
 
 /**
  * `z.coerce.boolean()` is a trap for query strings: it applies JavaScript truthiness, so the string

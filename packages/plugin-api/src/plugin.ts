@@ -74,6 +74,16 @@ export interface ContainerTypeImpl {
      */
     embedChrome?: "card" | "none";
     /**
+     * Whether a container of this type takes an **embed dropped into its body**: dragging a sidebar
+     * row onto an open document puts the container in the text where it landed.
+     *
+     * The shell reads it to decide what its pane does with such a drop. A type that takes embeds keeps
+     * its middle for itself and only its border strip splits the pane; one that does not gives the
+     * whole body to the pane, and a drop anywhere in it opens a tab. Either way exactly one thing
+     * happens — a drop that both split the window and inserted an embed was doing two people's work.
+     */
+    acceptsEmbeds?: boolean;
+    /**
      * Children for the hierarchical sidebar. Async and incremental on purpose: expanding a mail
      * account must not block on fetching every folder. Omitted when SQL children are the whole story,
      * which is the case for anything whose children are real containers.

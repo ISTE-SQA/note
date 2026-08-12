@@ -45,6 +45,12 @@ export interface OpenTabOptions {
     preview?: boolean;
     /** Only for restoring a tab whose id has to survive — a fresh one is generated otherwise. */
     tabId?: string;
+    /**
+     * Where in the strip the tab goes. Set when the user chose the place — a container dropped
+     * *between* two tabs — and left out otherwise, which appends and lets the rules below decide
+     * whether it replaces a preview or a start tab instead.
+     */
+    index?: number;
 }
 
 // --- reading ----------------------------------------------------------------------------------------
@@ -169,7 +175,11 @@ export function openTab(layout: Layout, containerId: string, options: OpenTabOpt
         (candidate) => blankKindOf(candidate) === "start" && candidate.id === pane.activeTabId
     );
     const replacing = previewIndex >= 0 ? previewIndex : startIndex;
-    if (replacing >= 0) {
+    if (options.index !== undefined) {
+        // An asked-for place beats both rules: somebody dropped this tab between two others, and
+        // swallowing a preview tab elsewhere in the strip is not what they pointed at.
+        pane.tabs.splice(Math.max(0, Math.min(options.index, pane.tabs.length)), 0, tab);
+    } else if (replacing >= 0) {
         pane.tabs.splice(replacing, 1, tab);
     } else {
         pane.tabs.push(tab);

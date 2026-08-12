@@ -23,6 +23,12 @@ export const manifest = {
             // Directories nest inside directories and nothing else; the root of a user's tree is one
             // and is created by the platform, not from this list.
             creatableIn: ["directory"],
+            // The tree's one type that holds anything.
+            contains: ["*"],
+            referencable: true,
+            // Copying a place means copying everything in it, and copy is shallow (see
+            // `ContainerService.copy`). An empty directory named "Notes (copy)" is not what anyone asked for.
+            copyable: false,
             requiresConfiguration: false,
             // The tree's structural type, and the reason the flag exists: a directory *is* its
             // contents, so opening one in a tab could only ever show the sidebar again, one level

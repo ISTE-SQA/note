@@ -62,7 +62,7 @@ const maxTextChars = 20_000;
 
 export async function buildTools(deps: ToolDeps): Promise<AgentTool[]> {
     const creatable = (await deps.types.knownTypes()).filter(
-        (descriptor) => descriptor.creatableIn.length > 0 && !descriptor.requiresConfiguration
+        (descriptor) => descriptor.offered && !descriptor.requiresConfiguration
     );
 
     return [
@@ -234,7 +234,8 @@ export async function buildTools(deps: ToolDeps): Promise<AgentTool[]> {
                     parentId: requireId(args.parentId),
                     title: String(args.title ?? "Untitled").slice(0, 200),
                     icon: null,
-                    config: null
+                    config: null,
+                    linkTo: null
                 });
                 const content = typeof args.content === "string" ? args.content : "";
                 if (content) {

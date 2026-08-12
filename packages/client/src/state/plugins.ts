@@ -122,6 +122,15 @@ export function containerTypeFor(type: string | undefined): RegisteredContainerT
     return type === undefined ? undefined : byContainerType.get(type);
 }
 
+/**
+ * Whether a container of this type takes a container dropped into its body as an **embed** — a
+ * document does. Answered from the loaded plugin, so it is `false` until the plugin is there, which
+ * is the safe way round: the pane then behaves as it does for everything else.
+ */
+export function acceptsEmbeds(type: string | undefined): boolean {
+    return containerTypeFor(type)?.impl.acceptsEmbeds === true;
+}
+
 /** What the registry claims provides a container type, even when that plugin failed to load. */
 export function declaringPluginFor(type: string | undefined): { pluginId: string; name: string } | undefined {
     return type === undefined ? undefined : declaredBy.get(type);

@@ -152,6 +152,11 @@ test.describe("the shell", () => {
         await expect(page.locator("[data-liveness-probe='1']")).toContainText("still here");
     });
 
+    /**
+     * One drop, one outcome (§6.3). A document takes a container dropped into its body as an *embed*,
+     * so the pane keeps only its border strip for splitting — and a drop that splits must not also
+     * leave an embed behind, which is what the count at the end is watching.
+     */
     test("opens a container dragged out of the sidebar, and splits on an edge", async ({ page }) => {
         await resetLayout(admin);
         const first = `Dragged A ${Date.now()}`;
@@ -164,16 +169,30 @@ test.describe("the shell", () => {
         await row(page, first).click();
         await expect(page.getByTestId("layout-tab")).toHaveCount(1);
 
-        // Dropped on the middle of the pane: a second tab beside the first, in the same pane.
-        const pane = page.getByTestId("layout-pane").first();
-        await row(page, second).dragTo(pane, { targetPosition: { x: 400, y: 250 } });
+        // Dropped on the tab strip: a second tab beside the first, where it was dropped.
+        await row(page, second).dragTo(page.getByTestId("layout-tab-strip").first());
         await expect(page.getByTestId("layout-tab")).toHaveCount(2);
         await expect(tab(page, second)).toBeVisible();
 
-        // Dropped near an edge: a new pane, which is the only way to make one with a pointer.
+        // Dropped in the middle of the document: an embed in the text, and no third tab.
+        await tab(page, first).click();
+        const pane = page.getByTestId("layout-pane").first();
+        const editor = page.locator("[data-testid=layout-instance][data-visible] .cm-content");
+        await expect(editor).toBeVisible();
+        // Well inside the body: the border strip that splits is narrow over a document, and the
+        // first line of an empty one is inside it.
+        await row(page, second).dragTo(editor, { targetPosition: { x: 300, y: 300 } });
+        await expect(page.locator(".cm-note-embed-block")).toHaveCount(1);
+        await expect(page.getByTestId("layout-tab")).toHaveCount(2);
+
+        // Dropped near an edge: a new pane, which is the only way to make one with a pointer — and
+        // still one embed in the document, because the drop went to the pane rather than through it.
+        // Counted per pane: the split opens the same document again, so the second view draws the
+        // same one embed.
         const box = (await pane.boundingBox())!;
-        await row(page, first).dragTo(pane, { targetPosition: { x: box.width - 12, y: box.height / 2 } });
+        await row(page, first).dragTo(pane, { targetPosition: { x: box.width - 6, y: box.height / 2 } });
         await expect(page.getByTestId("layout-pane")).toHaveCount(2);
+        await expect(pane.locator(".cm-note-embed-block")).toHaveCount(1);
     });
 
     test("resizes the sidebar by its edge, and collapses it past the threshold", async ({ page }) => {

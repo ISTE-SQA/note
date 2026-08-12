@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DropLine from "@/components/DropLine.vue";
+import { containerDragType, draggingId } from "@/components/sidebar/state";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { logger } from "@/lib/logger";
@@ -10,6 +12,7 @@ import {
     layoutTabDragType,
     moveTab,
     openBlankTab,
+    openInLayout,
     promoteTab
 } from "@/state/layout";
 import { vTooltip } from "@/state/tooltip";
@@ -126,18 +129,32 @@ function clearIndicator(): void {
     dropAtEnd.value = false;
 }
 
-function accepts(event: DragEvent): boolean {
-    return draggingTabId.value !== undefined || (event.dataTransfer?.types.includes(layoutTabDragType) ?? false);
+/**
+ * What the drag is carrying, if the strip takes it: a **tab** from any strip, or a **row** from the
+ * sidebar, which opens here as a tab of its own. The ids come from the shell-wide refs rather than
+ * from `dataTransfer`, whose `getData` reads as empty during `dragover` — the flavour is all that is
+ * legible there, and the indicator has to be drawn long before the drop.
+ */
+function payloadOf(event: DragEvent): { kind: "tab" | "container"; id: string } | undefined {
+    const types = event.dataTransfer?.types ?? [];
+    if (draggingTabId.value !== undefined || types.includes(layoutTabDragType)) {
+        return draggingTabId.value ? { kind: "tab", id: draggingTabId.value } : undefined;
+    }
+    if (draggingId.value !== undefined || types.includes(containerDragType)) {
+        return draggingId.value ? { kind: "container", id: draggingId.value } : undefined;
+    }
+    return undefined;
 }
 
 function onDragOverTab(event: DragEvent, tab: LayoutTab): void {
-    if (!accepts(event)) {
+    const payload = payloadOf(event);
+    if (!payload) {
         return;
     }
     // Without preventDefault the browser treats the strip as a non-target and never fires `drop`.
     event.preventDefault();
     if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = "move";
+        event.dataTransfer.dropEffect = effectFor(payload);
     }
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     dropAtEnd.value = false;
@@ -146,15 +163,40 @@ function onDragOverTab(event: DragEvent, tab: LayoutTab): void {
 
 /** The empty run after the last tab: a drop there appends, which is also the whole-strip fallback. */
 function onDragOverStrip(event: DragEvent): void {
-    if (!accepts(event)) {
+    const payload = payloadOf(event);
+    if (!payload) {
         return;
     }
     event.preventDefault();
     if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = "move";
+        event.dataTransfer.dropEffect = effectFor(payload);
     }
     dropTarget.value = undefined;
     dropAtEnd.value = true;
+}
+
+/**
+ * Which side of a tab the insertion line goes on, if it belongs to this tab at all. A drop past the
+ * last tab appends, and the line for it sits after that tab rather than out beyond the `+` button,
+ * which is where the empty run actually starts.
+ */
+function lineFor(tab: LayoutTab): "start" | "end" | undefined {
+    if (dropTarget.value?.tabId === tab.id) {
+        return dropTarget.value.after ? "end" : "start";
+    }
+    if (dropAtEnd.value && tab.id === tabs.value[tabs.value.length - 1]?.id) {
+        return "end";
+    }
+    return undefined;
+}
+
+/**
+ * A tab moves; a sidebar row is *copied* into a tab — the container stays where it is in the tree.
+ * A drop target whose `dropEffect` is outside the drag's `effectAllowed` is refused silently, which
+ * is why this has to agree with what `ContainerRow` and `TabStrip` allow when the drag starts.
+ */
+function effectFor(payload: { kind: "tab" | "container" }): "move" | "copy" {
+    return payload.kind === "container" ? "copy" : "move";
 }
 
 /**
@@ -173,16 +215,26 @@ function indexForDrop(): number {
 }
 
 function onDrop(event: DragEvent): void {
-    const tabId = draggingTabId.value ?? event.dataTransfer?.getData(layoutTabDragType);
-    if (!tabId) {
+    const payload = payloadOf(event);
+    if (!payload) {
         clearIndicator();
         return;
     }
     event.preventDefault();
+    // The pane below is a drop target too, and a row dropped on the strip must not also open in
+    // whatever the pane decided its zone was.
+    event.stopPropagation();
     const index = indexForDrop();
     clearIndicator();
+    if (payload.kind === "container") {
+        draggingId.value = undefined;
+        // Permanent, not a preview: dropping something on a strip is asking for it to stay, and the
+        // place it was dropped is the place it goes.
+        openInLayout(payload.id, { paneId: props.pane.id, preview: false, index });
+        return;
+    }
     draggingTabId.value = undefined;
-    moveTab(tabId, props.pane.id, index);
+    moveTab(payload.id, props.pane.id, index);
 }
 </script>
 
@@ -213,10 +265,6 @@ function onDrop(event: DragEvent): void {
                                 ? 'bg-accent text-accent-foreground'
                                 : 'bg-accent/50 text-muted-foreground'
                             : 'text-foreground hover:bg-accent/75',
-                        dropTarget?.tabId === tab.id &&
-                            (dropTarget.after
-                                ? 'shadow-[inset_-2px_0_0_0_var(--brand)]'
-                                : 'shadow-[inset_2px_0_0_0_var(--brand)]'),
                         draggingTabId === tab.id && 'opacity-50'
                     ]"
                     data-testid="layout-tab"
@@ -233,6 +281,8 @@ function onDrop(event: DragEvent): void {
                     @dragover.stop="onDragOverTab($event, tab)"
                     @drop.stop="onDrop"
                 >
+                    <DropLine v-if="lineFor(tab)" orientation="vertical" :side="lineFor(tab)!" />
+
                     <component :is="iconOf(tab)" class="size-4 shrink-0" />
                     <span class="truncate" :class="tab.preview && 'italic'">{{ titleOf(tab) }}</span>
                     <button
@@ -266,12 +316,7 @@ function onDrop(event: DragEvent): void {
                 </Tooltip>
 
                 <!-- The run past the last tab, wide enough to be a target of its own. -->
-                <div
-                    class="min-w-8 flex-1 self-stretch rounded-md"
-                    :class="dropAtEnd && 'shadow-[inset_2px_0_0_0_var(--brand)]'"
-                    @dragover.stop="onDragOverStrip"
-                    @drop.stop="onDrop"
-                />
+                <div class="min-w-8 flex-1 self-stretch" @dragover.stop="onDragOverStrip" @drop.stop="onDrop" />
             </div>
             <ScrollBar orientation="horizontal" />
         </ScrollArea>

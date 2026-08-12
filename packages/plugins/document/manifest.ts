@@ -21,6 +21,10 @@ export const manifest = {
             name: "Document",
             icon: "file-text",
             creatableIn: ["directory", "document"],
+            // What a document holds is what is embedded in it, and that is anything.
+            contains: ["*"],
+            referencable: true,
+            copyable: true,
             requiresConfiguration: false,
             // A document is a thing, not a place: it holds text of its own and renders it.
             structural: false,

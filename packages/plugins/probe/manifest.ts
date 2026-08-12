@@ -78,6 +78,9 @@ export const manifest = {
             name: "Probe",
             icon: "flask-conical",
             creatableIn: ["directory"],
+            contains: [],
+            referencable: false,
+            copyable: false,
             requiresConfiguration: false,
             // The probe renders itself; it is not a place in the tree.
             structural: false,

@@ -21,10 +21,24 @@ export interface ContainerTypeDescriptor {
     /** Default lucide icon name. */
     icon: string;
     /**
-     * Parent types this may be created in. `"*"` means anywhere the user has edit permission; an
-     * empty list means it is never created through the UI (only by its plugin).
+     * Parent types a container of this type may live under — created *or* moved. `"*"` means anywhere
+     * the user has edit permission; an empty list means it is never placed through the UI (only by
+     * its plugin). See {@link contains} for the other half of the rule.
      */
     creatableIn: string[];
+    /** Child types this one will hold. `"*"` means anything the child's own rule allows. */
+    contains: string[];
+    /**
+     * Whether a "New…" menu offers it. Not the same question as whether it may be placed: a `link`
+     * goes anywhere its parent will take one and is never *asked* for, it is made by dropping
+     * something. For a plugin's types the two answers coincide — an empty `creatableIn` is how a
+     * manifest says "only my own code creates these" — and this is derived from it.
+     */
+    offered: boolean;
+    /** Whether a link to this type may be placed where the type itself may not go. */
+    referencable: boolean;
+    /** Whether a container of this type may be duplicated. */
+    copyable: boolean;
     /** Types that need a configuration step before they exist (mail account, wiki URL). */
     requiresConfiguration: boolean;
     /**
@@ -38,11 +52,12 @@ export interface ContainerTypeDescriptor {
  * The floor: the types the **platform itself** provides, which are therefore present on a fresh
  * instance with no plugins installed at all.
  *
- * There are two, and they are here for different reasons. A `directory` is what the tree is made of —
- * the seed script creates one before any plugin exists. A `chat` is the AI agent (§8), which the spec
- * makes a core platform feature rather than a plugin: its content is a message tree the server owns,
- * its tools are the platform's own API, and a plugin could not be given the one thing it would need
- * (the user's whole ACL) without breaking the rule that no plugin ever gets it.
+ * A `directory` is what the tree is made of — the seed script creates one before any plugin exists. A
+ * `chat` is the AI agent (§8), which the spec makes a core platform feature rather than a plugin: its
+ * content is a message tree the server owns, its tools are the platform's own API, and a plugin could
+ * not be given the one thing it would need (the user's whole ACL) without breaking the rule that no
+ * plugin ever gets it. `chats` is the folder chats live in, and `link` is a second name for a
+ * container that lives somewhere else — both are core for the same reason the chat is.
  */
 const builtIn: ContainerTypeDescriptor[] = [
     {
@@ -51,6 +66,27 @@ const builtIn: ContainerTypeDescriptor[] = [
         label: "Directory",
         icon: "folder",
         creatableIn: ["directory"],
+        contains: ["*"],
+        offered: true,
+        referencable: true,
+        // Copying a place means copying everything in it, and copy is shallow (see
+        // `ContainerService.copy`). An empty directory named after a full one helps nobody.
+        copyable: false,
+        requiresConfiguration: false,
+        structural: true
+    },
+    {
+        type: "chats",
+        pluginId: "note.core",
+        label: "Chats",
+        icon: "sparkles",
+        creatableIn: ["directory"],
+        // The one thing it is for. A folder that collects conversations and then also holds three
+        // documents and a spreadsheet is a directory that happens to be called Chats.
+        contains: ["chat"],
+        offered: true,
+        referencable: true,
+        copyable: false,
         requiresConfiguration: false,
         structural: true
     },
@@ -58,8 +94,31 @@ const builtIn: ContainerTypeDescriptor[] = [
         type: "chat",
         pluginId: "note.core",
         label: "Chat",
-        icon: "bot",
-        creatableIn: ["directory"],
+        icon: "sparkles",
+        creatableIn: ["chats"],
+        contains: [],
+        offered: true,
+        // A conversation is often *about* something, and belongs next to it as well as in the folder
+        // it was started from. That second place is a link.
+        referencable: true,
+        // A transcript is a record of what was said. A duplicate of it is a record of nothing.
+        copyable: false,
+        requiresConfiguration: false,
+        structural: false
+    },
+    {
+        type: "link",
+        pluginId: "note.core",
+        label: "Link",
+        icon: "link",
+        // Anywhere the parent will take one — which is the parent's `contains` rule, checked the same
+        // way as for anything else, so a chats folder refuses a link to a document like it refuses the
+        // document. It is never in a "New…" menu: a link is made by dropping something, not by asking.
+        creatableIn: ["*"],
+        contains: [],
+        offered: false,
+        referencable: false,
+        copyable: false,
         requiresConfiguration: false,
         structural: false
     }
@@ -118,6 +177,12 @@ export class ContainerTypeRegistry {
                     label: declared.name,
                     icon: declared.icon,
                     creatableIn: declared.creatableIn,
+                    contains: declared.contains,
+                    // An empty `creatableIn` is a manifest saying "only my own code creates these",
+                    // which is the same sentence as "do not offer it".
+                    offered: declared.creatableIn.length > 0,
+                    referencable: declared.referencable,
+                    copyable: declared.copyable,
                     requiresConfiguration: declared.requiresConfiguration,
                     structural: declared.structural
                 });
@@ -142,15 +207,38 @@ export class ContainerTypeRegistry {
 
     /** The types the sidebar may offer under a parent of the given type. */
     async creatableIn(parentType: string): Promise<ContainerTypeDescriptor[]> {
+        const parent = (await this.ready()).get(parentType);
         return (await this.knownTypes()).filter(
-            (descriptor) => descriptor.creatableIn.includes("*") || descriptor.creatableIn.includes(parentType)
+            (descriptor) => descriptor.offered && this.allows(descriptor, parent, parentType)
         );
     }
 
+    /**
+     * Both halves of the containment rule (§2.3): the child says where it goes, the parent says what
+     * it takes, and a placement needs both. An unknown parent type — a plugin that was disabled since
+     * its containers were made — only has to satisfy the child's half, so a tree with a missing plugin
+     * in it stays usable.
+     */
+    private allows(
+        child: ContainerTypeDescriptor,
+        parent: ContainerTypeDescriptor | undefined,
+        parentType: string
+    ): boolean {
+        const goes = child.creatableIn.includes("*") || child.creatableIn.includes(parentType);
+        const takes = !parent || parent.contains.includes("*") || parent.contains.includes(child.type);
+        return goes && takes;
+    }
+
+    /**
+     * Refuses a placement that breaks either half. Called on create and on move alike: "where may this
+     * live" is one question, and a move that lands somewhere a create would have been refused would
+     * leave the tree in a state the rules say cannot exist.
+     */
     async assertCreatableIn(type: string, parentType: string): Promise<ContainerTypeDescriptor> {
         const descriptor = await this.describeType(type);
-        if (!descriptor.creatableIn.includes("*") && !descriptor.creatableIn.includes(parentType)) {
-            throw badRequest(`A ${descriptor.label} cannot be created inside a ${parentType}`);
+        const parent = (await this.ready()).get(parentType);
+        if (!this.allows(descriptor, parent, parentType)) {
+            throw badRequest(`A ${descriptor.label} cannot be put inside a ${parent?.label ?? parentType}`);
         }
         return descriptor;
     }

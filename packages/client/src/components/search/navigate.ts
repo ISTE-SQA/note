@@ -17,7 +17,10 @@ import { toast } from "vue-sonner";
  * `preview` is VS Code's italic tab: a glance replaces the last glance, while anything the user asked
  * for by name stays. The sidebar passes `true`; a followed link does not.
  */
-export async function openContainer(containerId: string, options: { preview?: boolean } = {}): Promise<void> {
+export async function openContainer(
+    containerId: string,
+    options: { preview?: boolean; keepSelection?: boolean } = {}
+): Promise<void> {
     let container;
     try {
         container = await ensureContainer(containerId);
@@ -33,7 +36,18 @@ export async function openContainer(containerId: string, options: { preview?: bo
     }
     // Keeps the sidebar's highlight in step. The layout owns what is *shown*; the selection is still
     // what the tree draws a highlight on and what its context menu acts on.
-    select(containerId);
+    if (!options.keepSelection) {
+        select(containerId);
+    }
+    /**
+     * A **link** (§2.3) is a way to reach something, so following one opens what it points at. The
+     * highlight stays on the row that was clicked — that is where the user is in the tree, and moving
+     * it to a target three folders away would scroll the sidebar out from under them.
+     */
+    if (container.linkTo) {
+        await openContainer(container.linkTo, { ...options, keepSelection: true });
+        return;
+    }
     // Every way in comes through here, which is why the shortlist the start page offers is recorded
     // here too: one call site, one count per open, however the user got here.
     rememberOpened(containerId);

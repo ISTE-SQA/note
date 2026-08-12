@@ -4,6 +4,7 @@ import {
     containerAclSchema,
     containerPageSchema,
     containerSchema,
+    copyContainerRequestSchema,
     createContainerRequestSchema,
     idSchema,
     moveContainerRequestSchema,
@@ -134,6 +135,23 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         async (request) => containers.move(actorOf(request), request.params.id, request.body)
     );
 
+    routes.post(
+        "/api/containers/:id/copy",
+        {
+            preHandler: app.requireUserOrService,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                body: copyContainerRequestSchema,
+                response: { 201: containerSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            const created = await containers.copy(actorOf(request), request.params.id, request.body);
+            return reply.code(201).send(created);
+        }
+    );
+
     routes.delete(
         "/api/containers/:id",
         {
@@ -241,10 +259,14 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         icon: z.string(),
         requiresConfiguration: z.boolean(),
         structural: z.boolean(),
-        // Sent so the client can answer "what may be created here" for every level of the tree from
-        // one listing, instead of a request per menu. The filtering it does with this is cosmetic:
-        // `assertCreatableIn` on the create route is what actually decides.
-        creatableIn: z.array(z.string())
+        // Sent so the client can answer "what may be put here" for every level of the tree from one
+        // listing, instead of a request per menu. The filtering it does with these is cosmetic:
+        // `assertCreatableIn` on the create and move routes is what actually decides.
+        creatableIn: z.array(z.string()),
+        contains: z.array(z.string()),
+        offered: z.boolean(),
+        referencable: z.boolean(),
+        copyable: z.boolean()
     });
 
     routes.get(
@@ -268,7 +290,11 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 icon: descriptor.icon,
                 requiresConfiguration: descriptor.requiresConfiguration,
                 structural: descriptor.structural,
-                creatableIn: descriptor.creatableIn
+                creatableIn: descriptor.creatableIn,
+                contains: descriptor.contains,
+                offered: descriptor.offered,
+                referencable: descriptor.referencable,
+                copyable: descriptor.copyable
             }));
         }
     );

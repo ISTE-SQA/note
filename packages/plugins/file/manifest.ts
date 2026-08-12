@@ -24,6 +24,11 @@ export const manifest = {
             // it is the gesture §6.2 asks for, and an embed needs a container to point at. Nothing is
             // gained by allowing `file` inside `file` — a file has no children.
             creatableIn: ["directory", "document"],
+            contains: [],
+            referencable: true,
+            // A copy of a file would be a second row pointing at the same bytes in object storage,
+            // and whichever of the two was deleted first would take them. Upload it again.
+            copyable: false,
             requiresConfiguration: false,
             // A file is a thing: bytes with a preview, not somewhere to put containers.
             structural: false,

@@ -19,7 +19,13 @@ export const manifest = {
             type: "table",
             name: "Table",
             icon: "table",
-            creatableIn: ["directory", "document", "table"],
+            // A table belongs to the page it is on. One sitting loose in a directory is a
+            // spreadsheet nobody named, and the tree fills up with them.
+            creatableIn: ["document"],
+            // Cells are content, not a place to hang containers.
+            contains: [],
+            referencable: false,
+            copyable: true,
             requiresConfiguration: false,
             // A table is a thing, not a place. The containers it holds live in its cells,
             // not as a tree hanging off it.

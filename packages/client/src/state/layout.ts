@@ -351,7 +351,10 @@ async function patchGroup(
  * Opens a container in the active group. A container that is already open somewhere is revealed
  * there rather than opened a second time, unless the caller names a pane.
  */
-export function openInLayout(containerId: string, options: { preview?: boolean; paneId?: string } = {}): void {
+export function openInLayout(
+    containerId: string,
+    options: { preview?: boolean; paneId?: string; index?: number } = {}
+): void {
     if (!activeGroup.value) {
         // Something asked to open a container before the shell finished loading — a deep link, or a
         // sidebar click on a fast connection. Wait for the groups rather than dropping it.

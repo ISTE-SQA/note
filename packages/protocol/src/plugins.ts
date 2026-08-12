@@ -52,10 +52,37 @@ export const containerTypeManifestSchema = z.object({
     /** Lucide icon name. */
     icon: z.string().min(1).max(120).default("box"),
     /**
-     * Parent types this may be created in. `"*"` means anywhere the user may edit; an empty list
-     * means the type is never offered in the UI and is only created by its own plugin.
+     * Parent types a container of this type may live under — where it may be **created**, and equally
+     * where it may be **moved**. `"*"` means anywhere the user may edit; an empty list means the type
+     * is never placed by hand and is only created by its own plugin.
+     *
+     * Containment is declared from both ends and both have to agree: this says where a type may go,
+     * {@link contains} says what a type will take. Two rules rather than one because the interesting
+     * cases are one-sided — a table belongs in a document and nowhere else, whatever a directory is
+     * willing to hold; a chats folder holds chats and nothing else, whatever a document is willing to
+     * be put in.
      */
     creatableIn: z.array(z.string().min(1).max(120)).default([]),
+    /**
+     * Child types this type will hold. `"*"` — the default — means anything the other end allows.
+     * An empty list means nothing: a leaf, whose content is its own rather than a place in the tree.
+     */
+    contains: z.array(z.string().min(1).max(120)).default(["*"]),
+    /**
+     * Whether a **link** to a container of this type may be put somewhere a container of this type
+     * may not go. Dragging a chat into a directory does not move the chat out of its folder — it
+     * leaves a link to it, which is how one conversation appears next to the work it is about.
+     *
+     * Off by default: a link is a second name for something, and a type that has not thought about
+     * what that means for its content should not acquire one by accident.
+     */
+    referencable: z.boolean().default(false),
+    /**
+     * Whether a container of this type may be **copied**: duplicated by the sidebar's copy-paste, and
+     * offered as something to copy at all. Off for types whose content is not theirs to duplicate —
+     * a chat is a record of what was said, and a second copy of it is a record of nothing.
+     */
+    copyable: z.boolean().default(true),
     /** Types that need a configuration step before the container exists (mail account, wiki URL). */
     requiresConfiguration: z.boolean().default(false),
     /**

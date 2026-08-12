@@ -36,8 +36,9 @@ import type { Logger } from "../logger.js";
 /** The container type a chat is. Core, not a plugin — §8 makes the agent a platform feature. */
 export const chatContainerType = "chat";
 
-/** The directory a chat started from the agent panel lands in. */
+/** The folder a chat started from the agent panel lands in, and the type that folder is. */
 const chatHomeTitle = "Chats";
+const chatHomeType = "chats";
 
 /** What a chat is called before its first prompt names it. */
 const untitledChat = "New chat";
@@ -86,33 +87,34 @@ export class ChatService {
             parentId,
             title: request.title ?? untitledChat,
             icon: null,
-            config: null
+            config: null,
+            linkTo: null
         });
         const [row] = await this.db.insert(chats).values({ containerId: container.id }).returning();
         return this.toDto(row!, container.title);
     }
 
     /**
-     * The `Chats` directory in the user's private root, made on first use.
+     * The `Chats` folder in the user's private root, made on first use.
      *
-     * Find-or-create by title, which is deliberately loose: if somebody renames or moves it, the next
-     * chat starts a new one rather than chasing it. A directory the platform *owns* would need a flag
-     * on the container and a rule that it cannot be renamed, and a folder people are not allowed to
-     * tidy is worse than an occasional second folder.
+     * Found by **type** rather than by name: a `chats` container is the one thing a chat is allowed to
+     * live in (§2.3), so renaming it to "Conversations" moves nothing and the next chat still lands
+     * there. Only the first one made is named — after that the name is whatever its owner wants.
      */
     private async home(userId: string): Promise<{ id: string }> {
         const root = await this.containers.ensureUserRoot(userId);
         const children = await this.containers.children(userId, root.id, { limit: 200, includeDeleted: false });
-        const existing = children.items.find((child) => child.type === "directory" && child.title === chatHomeTitle);
+        const existing = children.items.find((child) => child.type === chatHomeType);
         if (existing) {
             return existing;
         }
         return this.containers.create(userId, {
-            type: "directory",
+            type: chatHomeType,
             parentId: root.id,
             title: chatHomeTitle,
-            icon: "bot",
-            config: null
+            icon: null,
+            config: null,
+            linkTo: null
         });
     }
 
@@ -235,7 +237,8 @@ export class ChatService {
             parentId: container.parentId,
             title: container.title,
             icon: null,
-            config: null
+            config: null,
+            linkTo: null
         });
         const [row] = await this.db
             .insert(chats)

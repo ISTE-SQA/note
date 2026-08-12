@@ -3,6 +3,8 @@ import DraftChat from "@/components/agent/DraftChat.vue";
 import TabStrip from "@/components/layout/TabStrip.vue";
 import ContainerHost from "@/components/plugin/ContainerHost.vue";
 import { containerDragType, draggingId } from "@/components/sidebar/state";
+import { acceptsEmbeds } from "@/state/plugins";
+import { containersById } from "@/state/containers";
 import StartPage from "@/components/start/StartPage.vue";
 import {
     activePaneId,
@@ -73,6 +75,34 @@ type DropZone = "left" | "right" | "up" | "down" | "center";
 
 const zone = ref<DropZone | undefined>(undefined);
 
+/**
+ * Whether what is on screen here takes a dropped container as an **embed** — a document does.
+ *
+ * It changes what the body's *middle* is for. Over a document the middle belongs to the document: the
+ * drop falls through to its editor and lands as an embed at the point it was dropped, and only a
+ * border strip splits the pane. Over anything else there is nothing underneath to take it, so the
+ * whole body is the pane's and a drop in the middle opens a tab.
+ */
+const embedding = computed(() => {
+    const active = props.pane.tabs.find((tab) => tab.id === props.pane.activeTabId);
+    const id = active?.containerId;
+    if (!id) {
+        return false;
+    }
+    const container = containersById.get(id);
+    return acceptsEmbeds(container?.linkTo ? containersById.get(container.linkTo)?.type : container?.type);
+});
+
+/**
+ * How much of the body is the split zone.
+ *
+ * A quarter of the pane per edge when the pane owns the whole body — generous, because there is
+ * nothing else the middle could be for. A narrow strip when something underneath wants the middle:
+ * enough to aim at, little enough that dropping "into the document" is the easy gesture and splitting
+ * the window is the deliberate one.
+ */
+const splitBand = computed(() => (embedding.value ? 0.08 : 0.25));
+
 /** What a drag is carrying, if it is something this pane knows how to accept. */
 function payloadOf(event: DragEvent): { kind: "tab" | "container"; id: string } | undefined {
     const types = event.dataTransfer?.types ?? [];
@@ -103,22 +133,38 @@ function zoneFor(event: DragEvent): DropZone {
         { zone: "down", distance: 1 - y }
     ];
     const nearest = edges.reduce((best, edge) => (edge.distance < best.distance ? edge : best));
-    return nearest.distance < 0.25 ? nearest.zone : "center";
+    return nearest.distance < splitBand.value ? nearest.zone : "center";
 }
 
+/**
+ * Both handlers run on the **capture** phase, before whatever is underneath sees the event.
+ *
+ * That is the whole mechanism behind "one drop, one outcome". A document's editor accepts a container
+ * drop as an embed, and it is a descendant of this body, so a drop on the edge of a pane showing one
+ * used to split the window *and* insert an embed. Here the pane decides first: an edge is its own and
+ * the event stops, a middle over something that embeds is not its at all and is let through
+ * untouched.
+ */
 function onDragOver(event: DragEvent): void {
     const payload = payloadOf(event);
     if (!payload) {
         return;
     }
+    const target = zoneFor(event);
+    if (target === "center" && embedding.value && payload.kind === "container") {
+        // The document's own drop handling takes it from here.
+        zone.value = undefined;
+        return;
+    }
     event.preventDefault();
+    event.stopPropagation();
     if (event.dataTransfer) {
         // A row dropped here opens a view of a container; it does not move the container in the tree,
         // and `copy` is what says so to the pointer. `ContainerRow` allows both effects for exactly
         // this reason — a target whose `dropEffect` is outside `effectAllowed` is silently refused.
         event.dataTransfer.dropEffect = payload.kind === "container" ? "copy" : "move";
     }
-    zone.value = zoneFor(event);
+    zone.value = target;
 }
 
 function onDragLeave(): void {
@@ -134,8 +180,8 @@ function onDrop(event: DragEvent): void {
         return;
     }
     event.preventDefault();
-    // Stopped here so the sidebar's own drop handling — which would *move* the container in the tree —
-    // never also sees a drop that landed in a pane.
+    // Stopped here so neither the container underneath nor the sidebar — which would *move* the
+    // container in the tree — also acts on a drop this pane has just dealt with.
     event.stopPropagation();
 
     if (payload.kind === "container") {
@@ -184,7 +230,12 @@ const zoneClass = computed(() => {
              whole of what a group with nothing in it has to say. -->
         <TabStrip v-if="pane.tabs.length > 0" :pane="pane" :focused="focused" />
 
-        <div class="relative min-h-0 flex-1" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
+        <div
+            class="relative min-h-0 flex-1"
+            @dragover.capture="onDragOver"
+            @dragleave="onDragLeave"
+            @drop.capture="onDrop"
+        >
             <!--
                 A `full` container view owns its own viewport, including its scrolling: it is inside a
                 shadow root and the shell cannot lay out what it cannot see.

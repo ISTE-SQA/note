@@ -21,6 +21,11 @@ export default defineConfig(
             "packages/client/dist/",
             "packages/client/src/components/ui/",
             "packages/server/drizzle/",
+            // Playwright's traces contain the bundled JavaScript of every page it recorded, so
+            // linting them means linting the whole application again — and a run that overlaps with
+            // a test run fails outright when a trace resource is deleted underneath it.
+            "test-results/",
+            "playwright-report/",
             "node_modules/"
         ]
     },

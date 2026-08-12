@@ -12,12 +12,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ContainerTypeDescriptor } from "@/lib/api";
-import { logger } from "@/lib/logger";
-import { api } from "@/state/auth";
 import {
     childrenOf,
     containersById,
-    create as createContainer,
     expanded,
     isExpandable,
     loadingChildren,
@@ -32,14 +29,14 @@ import { wouldCreateCycle } from "@note/container-model";
 import { permissionAtLeast, type Container } from "@note/protocol";
 import { ChevronRight, Loader2 } from "@lucide/vue";
 import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vue";
-import { toast } from "vue-sonner";
+import { creatableTypes, createInto } from "./create";
 import { resolveIcon } from "./icons";
 import {
     clearRenameRequest,
     containerDragType,
     draggingId,
+    pointerLeftRecently,
     renameRequestId,
-    requestRename,
     type DropPosition
 } from "./state";
 import { carriesExternalFiles, uploadFilesInto } from "./uploads";
@@ -72,6 +69,19 @@ function open(): void {
     // must not leave twenty tabs behind. The tab becomes permanent when it is edited, double-clicked
     // or dragged — the VS Code rule.
     void openContainer(props.container.id, { preview: true });
+}
+
+/**
+ * Double-click keeps the container open for good — the other half of the VS Code rule above, and the
+ * reason renaming is not on this gesture. A tree where double-clicking renames is a tree where the
+ * ordinary way to open something puts you in an edit box you did not ask for; rename lives on the
+ * context menu, where a destructive-ish action belongs.
+ */
+function openPermanently(): void {
+    if (renaming.value) {
+        return;
+    }
+    void openContainer(props.container.id);
 }
 
 function toggle(): void {
@@ -116,6 +126,33 @@ function commitRename(): void {
     }
 }
 
+/**
+ * Leaving the box commits — but only when it was the *user* who left it.
+ *
+ * A row is a live thing: a sibling arrives, a listing refreshes, the level re-sorts, and Vue moves
+ * this node in the DOM. Moving a node blurs whatever was focused inside it, with no new focus target
+ * and no gesture behind it. Treating that as "done typing" is what made a container created from the
+ * sidebar keep the placeholder name: you were three letters in when a `containerChanged` frame
+ * arrived, and the box committed "New document" and vanished.
+ *
+ * So a blur with nowhere to go and no recent click is read as the DOM moving, and the caret is taken
+ * back. Clicking somewhere unfocusable — the empty space below the tree — also lands here with no
+ * `relatedTarget`, which is why the click itself is what is checked rather than the target.
+ */
+function onBlur(event: FocusEvent): void {
+    const element = inputRef.value?.$el as HTMLInputElement | undefined;
+    const userLeft = event.relatedTarget !== null || pointerLeftRecently();
+    if (!userLeft && renaming.value && element?.isConnected) {
+        requestAnimationFrame(() => {
+            if (renaming.value) {
+                element.focus();
+            }
+        });
+        return;
+    }
+    commitRename();
+}
+
 function cancelRename(): void {
     renaming.value = false;
 }
@@ -143,14 +180,8 @@ async function onMenuToggle(isMenuOpen: boolean): Promise<void> {
         return;
     }
     typesPending.value = true;
-    try {
-        types.value = await api.listContainerTypes(props.container.type);
-    } catch (error) {
-        logger.warn("could not list container types", error);
-        toast.error("Could not load the list of container types");
-    } finally {
-        typesPending.value = false;
-    }
+    types.value = await creatableTypes(props.container.type);
+    typesPending.value = false;
 }
 
 /**
@@ -169,12 +200,7 @@ function onCloseAutoFocus(event: Event): void {
 
 async function createChild(descriptor: ContainerTypeDescriptor): Promise<void> {
     keepFocusOnClose.value = true;
-    const created = await createContainer(props.container.id, descriptor.type, `New ${descriptor.label}`);
-    if (created) {
-        // Permanent, not a preview: a container somebody just made is one they meant to work in.
-        void openContainer(created.id);
-        requestRename(created.id);
-    } else {
+    if (!(await createInto(props.container.id, descriptor))) {
         keepFocusOnClose.value = false;
     }
 }
@@ -228,7 +254,8 @@ function isValidDrop(position: DropPosition, dragged: string): boolean {
     }
     const parentId = position === "inside" ? props.container.id : props.container.parentId;
     if (!parentId) {
-        // Reordering roots would be a move to the top level, which the server refuses by design.
+        // A shared root: there is no parent to reorder within, and its place among the other roots is
+        // somebody else's business. Dropping *into* it is still offered, which is the branch above.
         return false;
     }
     const source = containersById.get(dragged);
@@ -357,21 +384,20 @@ async function onDrop(event: DragEvent): Promise<void> {
             <ContextMenuTrigger as-child>
                 <div
                     data-slot="container-row"
-                    class="group relative flex h-7 cursor-pointer items-center gap-1 rounded-md pr-1 text-sm select-none hover:bg-accent hover:text-accent-foreground"
+                    class="group relative flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm select-none hover:bg-accent/75"
                     :class="[
                         isSelected && 'bg-accent text-accent-foreground',
                         isDragging && 'opacity-50',
-                        (dropPosition === 'inside' || droppingFiles) && 'ring-1 ring-primary ring-inset',
-                        dropPosition === 'before' && 'shadow-[inset_0_2px_0_0_var(--primary)]',
-                        dropPosition === 'after' && 'shadow-[inset_0_-2px_0_0_var(--primary)]'
+                        (dropPosition === 'inside' || droppingFiles) && 'ring-1 ring-brand ring-inset',
+                        dropPosition === 'before' && 'shadow-[inset_0_2px_0_0_var(--brand)]',
+                        dropPosition === 'after' && 'shadow-[inset_0_-2px_0_0_var(--brand)]'
                     ]"
-                    :style="{ paddingLeft: `${depth * 12 + 4}px` }"
                     :data-container-id="container.id"
                     :data-dropping-files="droppingFiles || undefined"
                     :title="container.title"
                     draggable="true"
                     @click="open"
-                    @dblclick="startRename"
+                    @dblclick="openPermanently"
                     @dragstart="onDragStart"
                     @dragend="onDragEnd"
                     @dragover="onDragOver"
@@ -381,14 +407,14 @@ async function onDrop(event: DragEvent): Promise<void> {
                     <button
                         v-if="expandable"
                         type="button"
-                        class="flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent-foreground/10"
+                        class="-mx-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
                         :aria-label="isOpen ? `Collapse ${container.title}` : `Expand ${container.title}`"
                         @click.stop="toggle"
                         @dblclick.stop
                     >
-                        <ChevronRight class="size-3.5 transition-transform" :class="isOpen && 'rotate-90'" />
+                        <ChevronRight class="size-4 transition-transform" :class="isOpen && 'rotate-90'" />
                     </button>
-                    <span v-else class="size-4 shrink-0" />
+                    <span v-else class="-mx-0.5 size-4 shrink-0" />
 
                     <component :is="icon" class="size-4 shrink-0 text-muted-foreground" />
 
@@ -402,7 +428,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                         @dblclick.stop
                         @keydown.enter.prevent="commitRename"
                         @keydown.esc.prevent="cancelRename"
-                        @blur="commitRename"
+                        @blur="onBlur"
                     />
                     <span v-else class="truncate">{{ container.title || "Untitled" }}</span>
 
@@ -443,23 +469,20 @@ async function onDrop(event: DragEvent): Promise<void> {
             </ContextMenuContent>
         </ContextMenu>
 
-        <div v-if="isOpen" role="group">
+        <!--
+            Indentation is a nested box with a rule down its left edge, not a growing left padding.
+            Both line the rows up; only this one draws the branch, and a tree six levels deep is much
+            easier to read back out when each level says where it came from. It also means a row never
+            has to know how deep it is to look right — `depth` survives only for `aria-level`.
+        -->
+        <div v-if="isOpen" class="mt-0.5 ml-4 flex flex-col gap-0.5 border-l pl-2" role="group">
             <template v-if="childrenPending && children.length === 0">
-                <div
-                    v-for="placeholder in 2"
-                    :key="placeholder"
-                    class="flex h-7 items-center"
-                    :style="{ paddingLeft: `${(depth + 1) * 12 + 24}px` }"
-                >
+                <div v-for="placeholder in 2" :key="placeholder" class="flex h-8 items-center px-2">
                     <Skeleton class="h-3 w-24" />
                 </div>
             </template>
             <ContainerRow v-for="child in children" :key="child.id" :container="child" :depth="depth + 1" />
-            <p
-                v-if="!childrenPending && children.length === 0"
-                class="py-1 text-xs text-muted-foreground"
-                :style="{ paddingLeft: `${(depth + 1) * 12 + 24}px` }"
-            >
+            <p v-if="!childrenPending && children.length === 0" class="px-2 py-1 text-xs text-muted-foreground">
                 Empty
             </p>
         </div>

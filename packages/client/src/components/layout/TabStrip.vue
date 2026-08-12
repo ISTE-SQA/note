@@ -160,7 +160,7 @@ function onDrop(event: DragEvent): void {
 
 <template>
     <div
-        class="flex h-9 shrink-0 items-stretch border-b bg-muted/40"
+        class="flex h-10 shrink-0 items-center border-b"
         data-testid="layout-tab-strip"
         :data-pane-id="pane.id"
         :data-focused="focused || undefined"
@@ -169,23 +169,25 @@ function onDrop(event: DragEvent): void {
         @drop="onDrop"
     >
         <ScrollArea class="min-w-0 flex-1">
-            <!-- `w-max` so the strip scrolls rather than squeezing the tabs, `min-w-full` so the run
+            <!-- Tabs are pills in a row, not panels wedged into a bar: the pane below already has an
+                 edge of its own, and a second set of dividers above it only makes the window busier.
+                 `w-max` so the strip scrolls rather than squeezing the tabs, `min-w-full` so the run
                  past the last tab still stretches across the pane and can be dropped on. -->
-            <div class="flex w-max min-w-full items-stretch">
+            <div class="flex w-max min-w-full items-center gap-1 p-1.5">
                 <div
                     v-for="tab in tabs"
                     :key="tab.id"
-                    class="group relative flex h-9 max-w-52 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 border-r px-3 text-sm select-none"
+                    class="group relative flex h-7 max-w-52 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-transparent py-1 pr-1 pl-2 text-sm select-none"
                     :class="[
                         tab.id === pane.activeTabId
                             ? focused
-                                ? 'bg-background text-foreground shadow-[inset_0_2px_0_0_var(--primary)]'
-                                : 'bg-background text-muted-foreground'
-                            : 'text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground',
+                                ? 'bg-accent text-accent-foreground'
+                                : 'bg-accent/50 text-muted-foreground'
+                            : 'text-foreground hover:bg-accent/75',
                         dropTarget?.tabId === tab.id &&
                             (dropTarget.after
-                                ? 'shadow-[inset_-2px_0_0_0_var(--primary)]'
-                                : 'shadow-[inset_2px_0_0_0_var(--primary)]'),
+                                ? 'shadow-[inset_-2px_0_0_0_var(--brand)]'
+                                : 'shadow-[inset_2px_0_0_0_var(--brand)]'),
                         draggingTabId === tab.id && 'opacity-50'
                     ]"
                     data-testid="layout-tab"
@@ -222,8 +224,8 @@ function onDrop(event: DragEvent): void {
 
                 <!-- The run past the last tab, wide enough to be a target of its own. -->
                 <div
-                    class="min-w-8 flex-1"
-                    :class="dropAtEnd && 'shadow-[inset_2px_0_0_0_var(--primary)]'"
+                    class="min-w-8 flex-1 self-stretch rounded-md"
+                    :class="dropAtEnd && 'shadow-[inset_2px_0_0_0_var(--brand)]'"
                     @dragover.stop="onDragOverStrip"
                     @drop.stop="onDrop"
                 />

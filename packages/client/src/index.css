@@ -12,6 +12,8 @@
 
 @theme inline {
     --font-heading: var(--font-sans);
+    --color-brand: var(--brand);
+    --color-brand-foreground: var(--brand-foreground);
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -75,6 +77,16 @@
     --popover-foreground: oklch(0.13 0.028 261.692);
     --primary: oklch(0.21 0.034 264.665);
     --primary-foreground: oklch(0.985 0.002 247.839);
+    /*
+     * The identity colour, and the one thing in this file that is a decision rather than a default:
+     * `--primary` is shadcn's near-black, which is right for a submit button and wrong for "this is
+     * the group you are in". That state wants to be recognisable at a glance in a column of ten
+     * identical tiles, and it is worn as a tint (`bg-brand/15`) rather than a fill, so the rail reads
+     * as one surface with one thing lit up. Dark mode lightens it instead of reusing the same value:
+     * a tint of a mid blue on a near-black background is a smudge.
+     */
+    --brand: oklch(0.55 0.17 253);
+    --brand-foreground: oklch(0.985 0.002 247.839);
     --secondary: oklch(0.93 0.003 264.542);
     --secondary-foreground: oklch(0.21 0.034 264.665);
     --muted: oklch(0.93 0.003 264.542);
@@ -110,6 +122,8 @@
     --popover-foreground: oklch(0.985 0.002 247.839);
     --primary: oklch(0.928 0.006 264.531);
     --primary-foreground: oklch(0.21 0.034 264.665);
+    --brand: oklch(0.72 0.14 253);
+    --brand-foreground: oklch(0.21 0.034 264.665);
     --secondary: oklch(0.278 0.033 256.848);
     --secondary-foreground: oklch(0.985 0.002 247.839);
     --muted: oklch(0.278 0.033 256.848);

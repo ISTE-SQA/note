@@ -125,6 +125,13 @@ export function bindPluginCommands(source: ComputedRef<ShellCommand[]> = shellCo
             // which is rare, and a diff here would be a second place for a stale binding to hide.
             clear();
             for (const command of list) {
+                if (command.ownerId === shellOwnerId) {
+                    // The shell binds its own actions in `shell-bindings.ts`, with a `when` guard the
+                    // palette entry has no way to carry. Binding them a second time from here gave
+                    // every shell shortcut a twin — dead weight in the settings list, and a live
+                    // unguarded copy that fired on the login page, where there is no shell at all.
+                    continue;
+                }
                 (command.keys ?? []).forEach((keys, index) => {
                     disposers.push(
                         registerBinding({

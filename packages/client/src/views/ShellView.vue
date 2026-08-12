@@ -1,18 +1,12 @@
 <script setup lang="ts">
 import LayoutRoot from "@/components/layout/LayoutRoot.vue";
-import ConnectionBadge from "@/components/ConnectionBadge.vue";
 import SideRail from "@/components/rail/SideRail.vue";
 import SettingsDialog from "@/components/settings/SettingsDialog.vue";
 import ContainerTree from "@/components/sidebar/ContainerTree.vue";
-import { Button } from "@/components/ui/button";
 import { connection } from "@/lib/connection";
-import { currentUser, logout } from "@/state/auth";
 import { activeGroup, ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
 import { ensurePluginsLoaded } from "@/state/plugins";
-import { openPalette } from "@/state/search";
 import { sidebarVisible } from "@/state/shell";
-import { Moon, Search, SlidersHorizontal, Sun } from "@lucide/vue";
-import { useColorMode } from "@vueuse/core";
 import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { findTab, leaves } from "@/lib/layout-tree";
@@ -20,13 +14,13 @@ import { findTab, leaves } from "@/lib/layout-tree";
 /**
  * The shell (Note.md §6): the side rail, the hierarchical sidebar, and the pane layout in the middle.
  *
- * Milestone 5 replaced the single-container placeholder that stood here since Milestone 1. What is
- * left in this file is the arrangement and the two things that have to be true across all of it — the
- * socket is open, and the URL names what is in front of you.
+ * There is no title bar. Everything one used to hold has a better home — the theme is a preference
+ * and lives in settings, search and the account are rail buttons next to the other global doors, and
+ * the connection light belongs to the account tile that stands for the session. What was left was a
+ * row of chrome spending vertical space to say the product's own name back to the person using it.
  */
 const route = useRoute();
 const router = useRouter();
-const mode = useColorMode({ storageKey: "note.theme" });
 
 onMounted(() => {
     void connection.connect();
@@ -82,91 +76,21 @@ async function openDeepLink(): Promise<void> {
 }
 
 watch(() => route.params.id, openDeepLink);
-
-async function signOut(): Promise<void> {
-    connection.close();
-    await logout();
-    await router.replace({ name: "login" });
-}
-
-function toggleTheme(): void {
-    mode.value = mode.value === "dark" ? "light" : "dark";
-}
-
-/**
- * Shown on the search button. The shortcut itself is bound in `lib/shell-bindings.ts`; this only has
- * to name the key the way this platform's users expect to read it.
- */
-const shortcutLabel = computed(() =>
-    typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘K" : "Ctrl K"
-);
 </script>
 
 <template>
     <div class="flex h-full bg-background text-foreground">
         <SideRail />
 
-        <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-            <header class="flex h-12 shrink-0 items-center gap-3 border-b px-3">
-                <span class="font-semibold">Note</span>
-                <ConnectionBadge />
+        <div class="flex min-h-0 min-w-0 flex-1">
+            <!-- Toggled from the rail's mark and from Mod+B (§6.1). `v-if` rather than a width
+                 transition: the tree is a live subscription, and a hidden sidebar should not keep
+                 reacting to changes nobody can see. -->
+            <aside v-if="sidebarVisible" class="flex w-64 shrink-0 flex-col border-r" data-testid="shell-sidebar">
+                <ContainerTree />
+            </aside>
 
-                <!-- Shaped like a search box rather than an icon, because it is the primary way into
-                     the index and a box is what people look for. It opens the palette instead of
-                     taking input: there is only ever one search field, and it is the one with the
-                     keyboard bound to it. -->
-                <button
-                    type="button"
-                    class="ml-3 flex h-8 w-72 items-center gap-2 rounded-md border px-3 text-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                    data-testid="shell-search"
-                    @click="openPalette()"
-                >
-                    <Search class="size-4 shrink-0" />
-                    <span>Search everything</span>
-                    <kbd class="ml-auto text-xs tracking-widest">{{ shortcutLabel }}</kbd>
-                </button>
-
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Search with filters"
-                    data-testid="shell-search-full"
-                    @click="router.push({ name: 'search' })"
-                >
-                    <SlidersHorizontal class="size-4" />
-                </Button>
-
-                <div class="flex-1" />
-                <span class="text-sm text-muted-foreground" data-testid="shell-user">
-                    {{ currentUser?.displayName }}
-                </span>
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    :aria-label="mode === 'dark' ? 'Light theme' : 'Dark theme'"
-                    @click="toggleTheme"
-                >
-                    <Moon v-if="mode !== 'dark'" class="size-4" />
-                    <Sun v-else class="size-4" />
-                </Button>
-                <Button variant="outline" size="sm" @click="signOut">Sign out</Button>
-            </header>
-
-            <div class="flex min-h-0 flex-1">
-                <!-- Toggled from the rail's logo and from Mod+B (§6.1). `v-if` rather than a width
-                     transition: the tree is a live subscription, and a hidden sidebar should not keep
-                     reacting to changes nobody can see. -->
-                <aside v-if="sidebarVisible" class="flex w-64 shrink-0 flex-col border-r" data-testid="shell-sidebar">
-                    <div
-                        class="flex h-9 items-center px-3 text-xs font-medium uppercase tracking-wide text-muted-foreground"
-                    >
-                        Containers
-                    </div>
-                    <ContainerTree />
-                </aside>
-
-                <LayoutRoot class="min-h-0 min-w-0 flex-1" />
-            </div>
+            <LayoutRoot class="min-h-0 min-w-0 flex-1" />
         </div>
 
         <SettingsDialog />

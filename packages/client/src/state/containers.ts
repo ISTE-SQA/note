@@ -1,4 +1,4 @@
-import { api } from "@/state/auth";
+import { api, currentUser } from "@/state/auth";
 import { ApiRequestError } from "@/lib/api";
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
@@ -45,6 +45,40 @@ export const rootsPending = computed(() => rootsLoading.value && !rootsLoaded.va
 
 export const roots: ComputedRef<Container[]> = computed(() => resolve(rootIds.value));
 
+/**
+ * The user's own root (Note.md §3.2: "one private root per user plus shared roots").
+ *
+ * The sidebar does not draw it as a row. The spec says the top level *is* a directory container, and
+ * a directory you are inside is not a thing you click — it is the surface everything else sits on. So
+ * this container is the tree's floor: its children are the top level, dropping on the empty space
+ * below them moves something into it, and the sidebar's "New…" creates in it. Shown as a row it was
+ * an odd first step every path went through, named after nothing the user chose.
+ *
+ * Identified by owner rather than by position: `roots()` happens to return it first, but a list order
+ * is not a contract, and a shared root that sorted ahead of it would silently become "home".
+ */
+export const homeContainer: ComputedRef<Container | undefined> = computed(() =>
+    roots.value.find((root) => root.ownerId === currentUser.value?.id)
+);
+
+/** Roots that belong to somebody else and are shared with this user. They *are* drawn as rows. */
+export const sharedRoots: ComputedRef<Container[]> = computed(() =>
+    roots.value.filter((root) => root.id !== homeContainer.value?.id)
+);
+
+/** The top level of the sidebar: what is directly inside the private root. */
+export const topLevel: ComputedRef<Container[]> = computed(() =>
+    homeContainer.value ? childrenOf(homeContainer.value.id) : []
+);
+
+/** True while the top level itself is still arriving — the roots call, or the listing under home. */
+export const topLevelPending: ComputedRef<boolean> = computed(() => {
+    if (rootsPending.value || !homeContainer.value) {
+        return rootsLoading.value || !rootsLoaded.value;
+    }
+    return loadingChildren.has(homeContainer.value.id) && topLevel.value.length === 0;
+});
+
 /** The loaded children of a container, in tree order. Empty until it has been expanded once. */
 export function childrenOf(id: string): Container[] {
     return resolve(childIds.get(id) ?? []);
@@ -85,6 +119,15 @@ export async function loadRoots(): Promise<void> {
         }
         rootIds.value = items.map((item) => item.id);
         rootsLoaded.value = true;
+
+        // The private root is never drawn, so nobody will ever expand it — and an unexpanded root is
+        // an empty sidebar. Its one level is fetched here instead, which keeps every *other* level
+        // lazy exactly as §6.2 asks.
+        const home = items.find((item) => item.ownerId === currentUser.value?.id);
+        if (home) {
+            expanded.add(home.id);
+            await loadChildren(home.id, true);
+        }
     } catch (error) {
         report("Could not load the container tree", error);
     } finally {

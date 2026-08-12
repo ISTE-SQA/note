@@ -5,7 +5,7 @@ packages/**/dist
 # untracked for two milestones and a fresh clone did not build.
 /packages/*/lib/
 /packages/plugins/*/lib/
-packages/**/*.tsbuildinfo
+*.tsbuildinfo
 packages/client/dist
 .env
 .env.local

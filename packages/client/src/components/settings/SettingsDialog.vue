@@ -58,7 +58,7 @@ function show(key: SettingsSection): void {
 <template>
     <Dialog v-model:open="settingsOpen">
         <DialogContent
-            class="flex h-[34rem] max-h-[85vh] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+            class="flex h-[46rem] max-h-[92vh] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl"
             data-slot="settings-dialog"
         >
             <DialogHeader class="border-b px-5 py-3">
@@ -69,7 +69,7 @@ function show(key: SettingsSection): void {
             </DialogHeader>
 
             <div class="flex min-h-0 flex-1">
-                <nav class="flex w-44 shrink-0 flex-col gap-1 border-r p-2" aria-label="Settings sections">
+                <nav class="flex w-52 shrink-0 flex-col gap-1 border-r p-2" aria-label="Settings sections">
                     <button
                         v-for="section in sections"
                         :key="section.key"

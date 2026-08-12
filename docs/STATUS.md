@@ -191,6 +191,32 @@ by its own tests and by the server's integration tests rather than by a running 
 - Keybindings are not remappable and a collision between two bindings on one chord is resolved
   silently by precedence (shell first) rather than reported.
 
+### Shell design pass (after M5, from live use)
+
+- **The private root is no longer a row.** §3.2 makes the top level a directory container, so the
+  sidebar now _is_ that container: its children are the top level, the empty space below them is a
+  drop target that moves into it, and the header's `+` creates in it. `state/containers.ts` exports
+  `homeContainer` (found by owner, not by list position), `topLevel` and `sharedRoots`; shared roots
+  are still drawn as rows, because entering somebody else's tree is a decision.
+- **The title bar is gone.** Theme moved into settings, search and the account became rail buttons,
+  and the connection light became a line in the account menu. What was left was a row of chrome
+  saying the product's own name back to the person using it.
+- **A brand colour exists** (`--brand`, blue, lighter in dark mode). It marks the current view group
+  and nothing else in the chrome; `--primary` is shadcn's near-black and stays a button colour.
+- Sidebar rows and tabs follow mdeo-cloud's shapes: `h-8` rounded rows with a rule down each nesting
+  level instead of growing padding, and tabs as pills in a padded strip rather than full-height panels.
+- **Double-clicking a row opens the container permanently** (the other half of the preview-tab rule).
+  It used to start a rename, which put people in an edit box they had not asked for; rename is on the
+  context menu.
+- `npm run db:reset` empties content and the suite's `@example.test` accounts while keeping real
+  users, sessions and installed plugins. The e2e run writes into whatever database is configured, and
+  a few hundred assertion-named containers in the sidebar is what that looks like after a week.
+- **Two bugs found by looking at it**: every shell shortcut was registered twice — once by
+  `shell-bindings.ts` with its `when` guard, once by `bindPluginCommands` mirroring the same palette
+  command without one, so the twin also fired on the login view; and a reka `DropdownMenuTrigger
+as-child` wrapped around a `TooltipTrigger as-child` leaves the menu with no usable anchor and it
+  opens off-screen. Both fixed; the first has a regression test.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |
@@ -262,5 +288,9 @@ M6 agent · M7 diagrams · M8 integrations · M9 deployment/desktop.
 - Integration suites point `REDIS_URL` at a closed port so jobs run in-process and `jobs.idle()` is
   exact. A suite that uses the real Redis leaves jobs in the dev instance's queues for a real worker to
   pick up later — which is how a stale export job was found being retried against a stopped API.
+- **The end-to-end suite shares the development database.** It invites one `@example.test` account per
+  run and leaves its containers behind, both of which pile up in the sidebar and the admin list.
+  `npm run db:reset -- --yes` clears content and test accounts and keeps everything that makes the
+  instance yours. Objects in rustfs are left alone — that is `docker compose down -v`.
 - `Note.md` and `PLAN.md` live in the parent directory, outside this repository, and are therefore not
   version-controlled with the code that implements them.

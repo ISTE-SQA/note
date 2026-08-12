@@ -7,6 +7,7 @@ import {
     matchBinding,
     registerBinding,
     resetKeybindingState,
+    shellOwnerId,
     unregisterBindingsOf,
     type Keybinding,
     type KeyboardEventLike
@@ -245,6 +246,16 @@ describe("plugin-declared key consumption", () => {
         await nextTick();
         expect(bindings.value).toHaveLength(0);
 
+        stop();
+    });
+
+    it("registers nothing for the shell's own commands", () => {
+        // They are bound in `shell-bindings.ts`, together with the `when` guard that keeps them off
+        // the login view. A second, unguarded binding here would shadow nothing and fire everywhere.
+        const list = ref<ShellCommand[]>([command({ id: "palette", ownerId: shellOwnerId, keys: ["Mod+K"] })]);
+        const stop = bindPluginCommands(computed(() => list.value));
+
+        expect(bindings.value).toHaveLength(0);
         stop();
     });
 

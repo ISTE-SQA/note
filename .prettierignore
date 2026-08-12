@@ -6,3 +6,5 @@ packages/**/*.tsbuildinfo
 packages/client/src/components/ui
 packages/server/drizzle
 coverage
+test-results
+playwright-report

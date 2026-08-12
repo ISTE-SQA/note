@@ -30,7 +30,10 @@ import { computed, ref } from "vue";
  * One view group on the side rail (Note.md §6.1).
  *
  * The spec asks for two highlights, not one: the **current** group — the one whose layout is on screen
- * — wears the primary colour, and a group that is merely **open** is marked more quietly. A pinned
+ * — wears the brand colour, and a group that is merely **open** is marked more quietly with the
+ * neutral accent. Colour is the whole of the difference: no outline, no border. Both states are a
+ * tint rather than a fill, because at this size a filled tile reads as a button that wants pressing
+ * and what it has to say is "you are here". A pinned
  * group that is closed is neither, and is rendered as a plain tile: it is a saved layout waiting to be
  * opened, and dressing it like an open one would make the rail unreadable.
  */
@@ -122,12 +125,12 @@ function chooseIcon(name: string | null): void {
                         :class="
                             cn(
                                 'flex size-10 shrink-0 items-center justify-center rounded-lg text-sm font-medium',
-                                'transition-colors focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none',
+                                'transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                                 isCurrent
-                                    ? 'bg-primary text-primary-foreground'
+                                    ? 'bg-brand/20 text-brand'
                                     : group.open
-                                      ? 'bg-sidebar-accent text-sidebar-accent-foreground'
-                                      : 'text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+                                      ? 'bg-accent text-accent-foreground'
+                                      : 'text-foreground/70 hover:bg-accent hover:text-accent-foreground'
                             )
                         "
                         :aria-label="`${displayName} view group (${stateLabel})`"

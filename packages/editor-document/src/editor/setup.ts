@@ -1,4 +1,6 @@
+import { trackFocus } from "./active.js";
 import { clipboard } from "./clipboard.js";
+import { codeHover } from "./code-hover.js";
 import { livePreview } from "./live-preview.js";
 import { defaultSlashCommands, slashCommands, type SlashCommand } from "./slash.js";
 import type { EmbedRenderer } from "./widgets.js";
@@ -6,6 +8,7 @@ import { closeBrackets } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { syntaxHighlighting } from "@codemirror/language";
+import { languages } from "@codemirror/language-data";
 import { EditorState, type Extension } from "@codemirror/state";
 import {
     EditorView,
@@ -18,6 +21,7 @@ import {
 } from "@codemirror/view";
 import { noteMarkdownExtensions } from "@note/editor-model";
 import { markdownHighlight } from "./highlight.js";
+import { taskDrag } from "./task-drag.js";
 import { toggleTask } from "./tasks.js";
 
 /**
@@ -51,16 +55,23 @@ export interface EditorSetupOptions {
 export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
     const nativeHistory = options.nativeHistory ?? true;
     const extensions: Extension[] = [
+        trackFocus(),
         drawSelection(),
         dropCursor(),
         rectangularSelection(),
         highlightSpecialChars(),
         EditorView.lineWrapping,
-        markdown({ extensions: noteMarkdownExtensions }),
+        // `codeLanguages` is what makes a fenced block more than grey text: without it lezer leaves
+        // the fence's body as one `CodeText` token and there is nothing for the highlighter to
+        // colour. `languages` loads each grammar with a dynamic import the first time a block claims
+        // it, so a document with no code costs nothing.
+        markdown({ extensions: noteMarkdownExtensions, codeLanguages: languages }),
         syntaxHighlighting(markdownHighlight),
         livePreview(options.embed ? { embed: options.embed } : {}),
         clipboard(),
+        codeHover(),
         toggleTask(),
+        taskDrag(),
         closeBrackets(),
         keymap.of([...defaultKeymap, indentWithTab])
     ];

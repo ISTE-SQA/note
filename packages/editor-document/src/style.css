@@ -44,42 +44,147 @@
     padding: 0;
 }
 
-/* --- live preview: block structure ------------------------------------------------------------ */
+/*
+ * The caret.
+ *
+ * `drawSelection` sets `caret-color: transparent !important` on the content and draws its own
+ * `.cm-cursor` instead, and CodeMirror's base theme paints that one `solid black` unless the editor
+ * opts into `EditorView.darkTheme`. This editor does not — it follows the shell's tokens rather than
+ * CodeMirror's idea of light and dark — so without this rule the caret is black on a dark background
+ * and simply not there. Two pixels rather than 1.2: this is prose at 0.95rem, not code.
+ */
+.cm-note-host .cm-editor .cm-cursor,
+.cm-note-host .cm-editor .cm-dropCursor {
+    border-left: 2px solid var(--foreground, currentColor);
+    margin-left: -1px;
+}
+
+/* --- live preview: block structure ------------------------------------------------------------
+ *
+ * Every rule that puts space on a line is written `.cm-note-host .cm-line.cm-note-*` and uses
+ * *padding*, for two separate reasons that are each easy to trip over:
+ *
+ * - **Specificity.** The `padding: 0` reset above is `.cm-note-host .cm-line`, so a bare
+ *   `.cm-note-quote { padding-left }` loses to it and silently does nothing.
+ * - **Padding, never margin.** CodeMirror measures a line with `getBoundingClientRect`, which
+ *   excludes margin, and answers `posAtCoords` from those heights. A margin is therefore space the
+ *   height map cannot see: every heading pushes the map further out of step with the screen, and a
+ *   click lands a line low, then two, then three, further down the document.
+ */
 
 .cm-note-heading {
     font-weight: 650;
     line-height: 1.3;
 }
 
-.cm-note-h1 {
+.cm-note-host .cm-line.cm-note-h1 {
     font-size: 1.75em;
-    margin-top: 0.8em;
+    padding-top: 0.8em;
 }
-.cm-note-h2 {
+.cm-note-host .cm-line.cm-note-h2 {
     font-size: 1.45em;
-    margin-top: 0.7em;
+    padding-top: 0.7em;
 }
-.cm-note-h3 {
+.cm-note-host .cm-line.cm-note-h3 {
     font-size: 1.2em;
-    margin-top: 0.6em;
+    padding-top: 0.6em;
 }
-.cm-note-h4,
-.cm-note-h5,
-.cm-note-h6 {
+.cm-note-host .cm-line.cm-note-h4,
+.cm-note-host .cm-line.cm-note-h5,
+.cm-note-host .cm-line.cm-note-h6 {
     font-size: 1.05em;
-    margin-top: 0.5em;
+    padding-top: 0.5em;
 }
 
-.cm-note-quote {
+.cm-note-host .cm-line.cm-note-quote {
     border-left: 3px solid var(--border, currentColor);
     padding-left: 0.75rem;
     color: var(--muted-foreground, inherit);
 }
 
-.cm-note-codeblock {
+.cm-note-host .cm-line.cm-note-codeblock {
     background: var(--muted, rgb(0 0 0 / 4%));
     font-family: ui-monospace, "SFMono-Regular", "Menlo", monospace;
     font-size: 0.9em;
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+}
+
+.cm-note-host .cm-line.cm-note-codeblock-open {
+    position: relative;
+    padding-top: 0.5rem;
+    border-top-left-radius: var(--radius, 0.625rem);
+    border-top-right-radius: var(--radius, 0.625rem);
+}
+
+.cm-note-host .cm-line.cm-note-codeblock-close {
+    padding-bottom: 0.5rem;
+    border-bottom-left-radius: var(--radius, 0.625rem);
+    border-bottom-right-radius: var(--radius, 0.625rem);
+}
+
+/*
+ * The header of a collapsed fence: the language, and the copy button that takes its place on hover.
+ *
+ * Both sit in the same top-right corner and cross-fade, so nothing reflows when the pointer arrives
+ * and the block does not need to reserve room for a button that is usually not there. Absolute, so
+ * the opening line keeps the height CodeMirror measured for it.
+ */
+.cm-note-code-header {
+    position: absolute;
+    top: 0.35rem;
+    right: 0.6rem;
+    display: block;
+    line-height: 1.4;
+}
+
+.cm-note-code-lang,
+.cm-note-code-copy {
+    font-family: ui-monospace, "SFMono-Regular", "Menlo", monospace;
+    font-size: 0.7rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    transition: opacity 120ms ease;
+}
+
+.cm-note-code-lang {
+    display: block;
+    color: var(--muted-foreground, inherit);
+}
+
+.cm-note-code-copy {
+    position: absolute;
+    top: 0;
+    right: 0;
+    opacity: 0;
+    pointer-events: none;
+    cursor: pointer;
+    border: 1px solid var(--border, currentColor);
+    border-radius: calc(var(--radius, 0.625rem) / 2);
+    background: var(--background, transparent);
+    color: var(--muted-foreground, inherit);
+    padding: 0 0.4em;
+    font: inherit;
+    font-size: 0.7rem;
+    white-space: nowrap;
+}
+
+.cm-note-host .cm-line.cm-note-code-hovered .cm-note-code-lang {
+    opacity: 0;
+}
+
+.cm-note-host .cm-line.cm-note-code-hovered .cm-note-code-copy {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.cm-note-code-copy:hover {
+    color: var(--foreground, inherit);
+}
+
+.cm-note-code-copy.cm-note-code-copied {
+    color: var(--primary, inherit);
+    border-color: var(--primary, currentColor);
 }
 
 .cm-note-bullet {
@@ -91,6 +196,45 @@
     vertical-align: middle;
     margin-right: 0.35em;
     accent-color: var(--primary, currentColor);
+}
+
+/* --- reordering a task list ------------------------------------------------------------------- */
+
+/*
+ * The grip stands in the list mark's place, so it takes no horizontal space of its own and the text
+ * does not move when it appears. Hidden until the line is hovered, like every other affordance that
+ * would otherwise be permanent clutter down the left edge of a document.
+ */
+.cm-note-task-handle {
+    display: inline-block;
+    width: 1ch;
+    cursor: grab;
+    color: var(--muted-foreground, inherit);
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+
+.cm-note-host .cm-line:hover .cm-note-task-handle,
+.cm-note-task-handle:focus-visible {
+    opacity: 0.55;
+}
+
+.cm-note-task-handle:hover {
+    opacity: 1;
+    cursor: grabbing;
+}
+
+.cm-note-host .cm-line.cm-note-task-dragging {
+    opacity: 0.4;
+}
+
+/* The landing line. A box-shadow rather than a border: it adds no height for the height map to miss. */
+.cm-note-host .cm-line.cm-note-task-drop-before {
+    box-shadow: inset 0 2px 0 -1px var(--primary, currentColor);
+}
+
+.cm-note-host .cm-line.cm-note-task-drop-after {
+    box-shadow: inset 0 -2px 0 -1px var(--primary, currentColor);
 }
 
 .cm-note-rule {
@@ -136,16 +280,93 @@
     opacity: 0.65;
 }
 
+/* --- code tokens ------------------------------------------------------------------------------
+ *
+ * The design tokens say nothing about syntax colour, and this stylesheet is adopted into a shadow
+ * root where the shell's `.dark` class is out of reach, so the palette cannot be selected per theme
+ * the way the rest of the file is. Instead every hue sits near the middle of the lightness range,
+ * where it has contrast against both a white and a near-black background. Each is a custom property,
+ * so a host that does know its theme can override the eight of them and nothing else.
+ */
+
+.cm-note-host {
+    --cm-note-keyword: oklch(58% 0.19 305);
+    --cm-note-string: oklch(55% 0.14 150);
+    --cm-note-comment: oklch(60% 0.03 260);
+    --cm-note-number: oklch(58% 0.15 45);
+    --cm-note-type: oklch(58% 0.13 210);
+    --cm-note-function: oklch(58% 0.15 265);
+    --cm-note-variable: oklch(55% 0.08 320);
+    --cm-note-invalid: var(--destructive, oklch(58% 0.22 27));
+}
+
+.cm-note-keyword {
+    color: var(--cm-note-keyword);
+}
+.cm-note-string,
+.cm-note-regexp {
+    color: var(--cm-note-string);
+}
+.cm-note-comment {
+    color: var(--cm-note-comment);
+    font-style: italic;
+}
+.cm-note-number {
+    color: var(--cm-note-number);
+}
+.cm-note-type,
+.cm-note-tag {
+    color: var(--cm-note-type);
+}
+.cm-note-function {
+    color: var(--cm-note-function);
+}
+.cm-note-variable {
+    color: var(--cm-note-variable);
+}
+.cm-note-punctuation {
+    color: var(--muted-foreground, inherit);
+}
+.cm-note-invalid {
+    color: var(--cm-note-invalid);
+    text-decoration: underline wavy;
+}
+
+/*
+ * Inside a fence the tokens are the styling; the inline-code chip's background and padding would
+ * draw a box around every string literal.
+ */
+.cm-note-codeblock .cm-note-code {
+    background: none;
+    padding: 0;
+}
+
 .cm-note-image {
     max-width: 100%;
     border-radius: var(--radius, 0.625rem);
 }
 
+/*
+ * The table widget spaces itself with padding on the wrapper, not margin on the table — a block
+ * widget's height is measured the same way a line's is, and a margin would escape the measurement
+ * and put every click below the table on the wrong line. See the block-structure note above.
+ */
+.cm-note-table {
+    padding: 0.5rem 0;
+}
+
+.cm-note-table table {
+    margin: 0;
+}
+
 .cm-note-table table,
 .note-markdown table {
     border-collapse: collapse;
-    margin: 0.5rem 0;
     font-size: 0.95em;
+}
+
+.note-markdown table {
+    margin: 0.5rem 0;
 }
 
 .cm-note-table th,
@@ -171,13 +392,26 @@
     max-width: 100%;
 }
 
-.cm-note-embed-block,
+/*
+ * A block embed is two elements: an outer one that reserves the space with *padding*, and the card
+ * itself. One element with a margin would frame correctly and still put every click below it on the
+ * wrong line — see the block-structure note above.
+ */
+.cm-note-embed-block {
+    display: block;
+    padding: 0.5rem 0;
+}
+
+.cm-note-embed-block > .cm-note-embed,
 .note-embed {
     display: block;
     border: 1px solid var(--border, currentColor);
     border-radius: var(--radius, 0.625rem);
-    margin: 0.5rem 0;
     overflow: hidden;
+}
+
+.note-embed {
+    margin: 0.5rem 0;
 }
 
 .cm-note-embed-unmounted,

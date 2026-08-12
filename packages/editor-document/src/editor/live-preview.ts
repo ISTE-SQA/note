@@ -1,5 +1,14 @@
-import { lineIsActive, rangeIsActive } from "./active.js";
-import { BulletWidget, CheckboxWidget, EmbedWidget, ImageWidget, RuleWidget, TableWidget } from "./widgets.js";
+import { focusChanged, lineIsActive, rangeIsActive } from "./active.js";
+import {
+    BulletWidget,
+    CheckboxWidget,
+    CodeBlockHeaderWidget,
+    EmbedWidget,
+    ImageWidget,
+    RuleWidget,
+    TableWidget,
+    TaskHandleWidget
+} from "./widgets.js";
 import type { EmbedRenderer } from "./widgets.js";
 import { syntaxTree } from "@codemirror/language";
 import { type EditorState, type Extension, type Range, RangeSet, StateField } from "@codemirror/state";
@@ -67,7 +76,10 @@ export function livePreview(options: LivePreviewOptions = {}): Extension {
     const blocks = StateField.define<DecorationSet>({
         create: (state) => buildBlocks(state, options),
         update(value, transaction) {
-            if (!transaction.docChanged && !transaction.selection) {
+            // Focus counts as a change here: blurring hides every revealed construct, and a state
+            // field that only watched the document and the selection would keep showing the source
+            // of whatever line the cursor was left on.
+            if (!transaction.docChanged && !transaction.selection && !focusChanged(transaction.effects)) {
                 return value;
             }
             return buildBlocks(transaction.state, options);
@@ -89,7 +101,7 @@ export function livePreview(options: LivePreviewOptions = {}): Extension {
             }
 
             update(update: ViewUpdate): void {
-                if (update.docChanged || update.selectionSet || update.viewportChanged) {
+                if (update.docChanged || update.selectionSet || update.viewportChanged || update.focusChanged) {
                     this.decorations = buildInline(update.view, options);
                 }
             }
@@ -221,13 +233,25 @@ function decorate(
     }
 
     if (name === "FencedCode" || name === "CodeBlock") {
-        for (let pos = node.from; pos <= node.to;) {
-            const line = state.doc.lineAt(pos);
-            out.push(Decoration.line({ class: "cm-note-codeblock" }).range(line.from));
-            pos = line.to + 1;
+        const first = state.doc.lineAt(node.from).number;
+        const last = state.doc.lineAt(node.to).number;
+        for (let number = first; number <= last; number++) {
+            const line = state.doc.line(number);
+            const classes = ["cm-note-codeblock"];
+            if (number === first) {
+                classes.push("cm-note-codeblock-open");
+            }
+            if (number === last) {
+                classes.push("cm-note-codeblock-close");
+            }
+            out.push(Decoration.line({ class: classes.join(" ") }).range(line.from));
         }
-        // Do not descend: `CodeMark` inside a fence is the fence itself, and hiding it would make a
-        // code block indistinguishable from the paragraph above it.
+        if (name === "FencedCode") {
+            fences(node, state, out);
+        }
+        // Do not descend. The generic `HIDDEN_MARKS` rule would hide every `CodeMark` in the block,
+        // including the backticks of the fence, which `fences` handles per line instead — and the
+        // highlighter's tokens inside `CodeText` are not ours to decorate.
         return false;
     }
 
@@ -256,8 +280,18 @@ function decorate(
     }
 
     if (name === "ListMark") {
-        const parent = node.node.parent?.parent?.name;
-        if (parent === "BulletList" && !lineIsActive(state, node.from)) {
+        if (lineIsActive(state, node.from)) {
+            return;
+        }
+        // `ListItem(ListMark, Task(TaskMarker, …))` — a task item's marker is a checkbox, and GFM
+        // renders those lists without a bullet (`list-style: none`). Showing both is the markdown
+        // leaking through: the `-` is list syntax, not content, and the checkbox already says
+        // "item". Its slot becomes the drag grip instead — see `task-drag.ts`.
+        if (node.node.nextSibling?.name === "Task") {
+            out.push(Decoration.replace({ widget: new TaskHandleWidget() }).range(node.from, node.to));
+            return;
+        }
+        if (node.node.parent?.parent?.name === "BulletList") {
             out.push(Decoration.replace({ widget: new BulletWidget() }).range(node.from, node.to));
         }
         return;
@@ -287,7 +321,70 @@ function decorate(
         // A link's label stays, its `](https://…)` tail goes. That is the whole of what distinguishes
         // a rendered link from its source, and it falls out of hiding the marks rather than needing a
         // rule of its own.
-        out.push(hiddenMark.range(node.from, node.to));
+        out.push(hiddenMark.range(node.from, hideTo(state, name, node)));
+    }
+}
+
+/**
+ * How far a hidden mark reaches.
+ *
+ * `##` and `>` are separated from their content by a space that belongs to the *syntax*, not to the
+ * text — lezer leaves it out of the mark node, so hiding the mark alone leaves the space behind and
+ * every heading and every quoted line sits one space further right than the prose around it. It
+ * reads as a wonky indent that gets worse the larger the heading is, because the space is sized in
+ * the heading's own font.
+ */
+function hideTo(state: EditorState, name: string, node: SyntaxNodeRef): number {
+    if (name !== "HeaderMark" && name !== "QuoteMark") {
+        return node.to;
+    }
+    const line = state.doc.lineAt(node.from);
+    let to = node.to;
+    while (to < line.to && state.doc.sliceString(to, to + 1) === " ") {
+        to++;
+    }
+    return to;
+}
+
+/**
+ * The ``` lines of a fenced block, which are markup like any other and hide like any other.
+ *
+ * Per *line*, not per block: revealing the fences whenever the cursor is anywhere inside the code
+ * would shift the whole block by two lines as soon as you started typing in it. Put the cursor on the
+ * fence itself — where you go to change the language — and the backticks come back.
+ *
+ * The opening line keeps its height and shows the language instead, so the block still announces what
+ * it is; the closing line empties out and reads as the block's bottom padding.
+ */
+function fences(node: SyntaxNodeRef, state: EditorState, out: Range<Decoration>[]): void {
+    const marks: { from: number; to: number }[] = [];
+    let info = "";
+    for (let child = node.node.firstChild; child; child = child.nextSibling) {
+        if (child.name === "CodeInfo") {
+            info = state.doc.sliceString(child.from, child.to);
+        } else if (child.name === "CodeMark") {
+            marks.push({ from: child.from, to: child.to });
+        }
+    }
+    if (marks.length === 0) {
+        return;
+    }
+
+    const open = state.doc.lineAt(marks[0]!.from);
+    // An unterminated fence at the end of the document has only the opening mark, and its body runs
+    // to the end of the block.
+    const close = marks.length > 1 ? state.doc.lineAt(marks[marks.length - 1]!.from) : null;
+    const bodyEnd = close ? close.from - 1 : node.to;
+
+    if (!lineIsActive(state, open.from)) {
+        const body = open.to < bodyEnd ? state.doc.sliceString(open.to + 1, bodyEnd) : "";
+        out.push(
+            Decoration.replace({ widget: new CodeBlockHeaderWidget(info.trim(), body) }).range(open.from, open.to)
+        );
+    }
+
+    if (close && close.number !== open.number && !lineIsActive(state, close.from)) {
+        out.push(hiddenMark.range(close.from, close.to));
     }
 }
 

@@ -30,6 +30,35 @@ export class BulletWidget extends WidgetType {
     }
 }
 
+/**
+ * The grip that makes a task item draggable, standing in for the `-` of its list mark.
+ *
+ * It takes the mark's place rather than being added beside it: the `-` is list syntax with no
+ * meaning of its own once the checkbox is drawn (GFM renders task lists with `list-style: none`), and
+ * reusing its slot means the handle costs no horizontal space and the text does not shift when it
+ * appears on hover.
+ */
+export class TaskHandleWidget extends WidgetType {
+    override eq(): boolean {
+        return true;
+    }
+
+    override toDOM(): HTMLElement {
+        const span = document.createElement("span");
+        span.className = "cm-note-task-handle";
+        span.draggable = true;
+        span.setAttribute("aria-hidden", "true");
+        span.setAttribute("title", "Drag to reorder");
+        span.textContent = "⠿";
+        return span;
+    }
+
+    /** The drag is `taskDrag`'s, and the caret must not move to the mark when the grip is grabbed. */
+    override ignoreEvent(): boolean {
+        return true;
+    }
+}
+
 export class CheckboxWidget extends WidgetType {
     constructor(private readonly checked: boolean) {
         super();
@@ -50,6 +79,69 @@ export class CheckboxWidget extends WidgetType {
         input.setAttribute("aria-hidden", "true");
         input.tabIndex = -1;
         return input;
+    }
+}
+
+/**
+ * What a collapsed opening fence shows: the language, and a copy button in its place on hover.
+ *
+ * It stands in for the whole ```` ```ts ```` line rather than for the backticks alone, so the block
+ * gets a header instead of a stray "ts" floating above it. Both children are absolutely positioned
+ * into the top-right corner of the line and cross-fade, which is why the line keeps its height and
+ * the code below it does not move when the pointer arrives.
+ *
+ * The copy button writes the block's *source*, not the rendered text: what is on screen has had its
+ * fences hidden and, once a grammar is loaded, has been split into token spans.
+ */
+export class CodeBlockHeaderWidget extends WidgetType {
+    constructor(
+        private readonly language: string,
+        private readonly code: string
+    ) {
+        super();
+    }
+
+    override eq(other: CodeBlockHeaderWidget): boolean {
+        return other.language === this.language && other.code === this.code;
+    }
+
+    override toDOM(): HTMLElement {
+        const header = document.createElement("span");
+        header.className = "cm-note-code-header";
+
+        const language = document.createElement("span");
+        language.className = "cm-note-code-lang";
+        language.textContent = this.language;
+        header.appendChild(language);
+
+        const copy = document.createElement("button");
+        copy.className = "cm-note-code-copy";
+        copy.type = "button";
+        copy.textContent = "Copy";
+        copy.tabIndex = -1;
+        copy.addEventListener("click", (event) => {
+            event.preventDefault();
+            void navigator.clipboard
+                .writeText(this.code)
+                .then(() => {
+                    copy.textContent = "Copied";
+                    copy.classList.add("cm-note-code-copied");
+                    setTimeout(() => {
+                        copy.textContent = "Copy";
+                        copy.classList.remove("cm-note-code-copied");
+                    }, 1200);
+                })
+                .catch(() => {
+                    copy.textContent = "Failed";
+                });
+        });
+        header.appendChild(copy);
+        return header;
+    }
+
+    /** The header is chrome. Clicking it must not put the cursor in the fence and reveal the block. */
+    override ignoreEvent(): boolean {
+        return true;
     }
 }
 
@@ -143,22 +235,33 @@ export class EmbedWidget extends WidgetType {
 
     override toDOM(): HTMLElement {
         const host = document.createElement(this.block ? "div" : "span");
-        host.className = this.block ? "cm-note-embed cm-note-embed-block" : "cm-note-embed";
+        host.className = "cm-note-embed";
         host.setAttribute("data-note-embed", this.ref.containerId);
+
+        // A block embed is wrapped: the wrapper owns the vertical space as padding, the card owns the
+        // border. A margin on the card would be space CodeMirror's height map cannot see, and every
+        // click below the embed would land a line low.
+        let root = host;
+        if (this.block) {
+            root = document.createElement("div");
+            root.className = "cm-note-embed-block";
+            root.appendChild(host);
+        }
+
         if (!this.render) {
             // Standalone use — mail compose before a draft exists, a unit test, the render service
             // rendering a fragment with no shell around it. Showing the reference is more honest than
             // showing nothing, and it is what the source says anyway.
             host.textContent = `!embed[${this.ref.containerId}]`;
             host.classList.add("cm-note-embed-unmounted");
-            return host;
+            return root;
         }
         this.dispose = this.render(this.ref.containerId, host, { mode: "embed" });
         this.dispose.catch(() => {
             host.textContent = "This container could not be loaded.";
             host.classList.add("cm-note-embed-failed");
         });
-        return host;
+        return root;
     }
 
     override destroy(): void {

@@ -30,6 +30,18 @@ export function ensureIcons(): void {
         });
 }
 
+/**
+ * Starts the load if it has not started, and resolves when the set is in memory.
+ *
+ * Almost everything only needs {@link ensureIcons}: a row renders the fallback and re-renders when the
+ * chunk lands, because `registry` is reactive. The picker is the exception — it asks what icons
+ * *exist*, which is a question with no answer at all until the module is here.
+ */
+export function iconsReady(): Promise<void> {
+    ensureIcons();
+    return pending ?? Promise.resolve();
+}
+
 /** `file-text` → `FileText`, which is how lucide names its exports. */
 function exportName(name: string): string {
     return name
@@ -37,6 +49,43 @@ function exportName(name: string): string {
         .filter((part) => part.length > 0)
         .map((part) => part[0]!.toUpperCase() + part.slice(1))
         .join("");
+}
+
+/** The inverse: `FileText` → `file-text`, `Building2` → `building-2`, `AArrowDown` → `a-arrow-down`. */
+function wireName(exported: string): string {
+    return exported
+        .replace(/([A-Z])/g, "-$1")
+        .replace(/([0-9]+)/g, "-$1")
+        .replace(/-+/g, "-")
+        .replace(/^-/, "")
+        .toLowerCase();
+}
+
+/**
+ * Every icon there is, as the names that go on the wire, sorted.
+ *
+ * Read from lucide's own `icons` map rather than from the module's exports, which also carry the
+ * `Lucide`-prefixed aliases and the deprecated spellings — three names for one drawing would be three
+ * tiles in the picker. Empty until {@link ensureIcons} has resolved, like everything else here.
+ *
+ * The names are derived rather than listed, and the derivation is checked by round-tripping through
+ * {@link exportName}: a name this produces is a name {@link resolveIcon} can resolve, which is the
+ * only property that matters — whether it also matches lucide's published slug is their business.
+ */
+export function iconNames(): string[] {
+    const module = registry.value;
+    const icons = module?.icons;
+    if (!module || typeof icons !== "object" || icons === null) {
+        return [];
+    }
+    return (
+        Object.keys(icons)
+            .map(wireName)
+            // Checked against the module rather than against `resolveIcon`, whose "no" is the fallback —
+            // and the fallback is itself an icon (`file`), which would drop the one name that returns it.
+            .filter((name) => module[exportName(name)] !== undefined)
+            .sort()
+    );
 }
 
 export function resolveIcon(name: string | null | undefined): Component {

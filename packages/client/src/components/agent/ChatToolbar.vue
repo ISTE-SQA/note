@@ -10,7 +10,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { newChat, recentChats, refreshRecentChats, showChat } from "@/state/agent";
-import { History, Plus } from "@lucide/vue";
+import { vTooltip } from "@/state/tooltip";
+import { History, MessageSquare, Plus } from "@lucide/vue";
 
 /**
  * The two things the agent's tab can do that are not "say something": start a new conversation, and
@@ -39,26 +40,30 @@ async function showRecent(open: boolean): Promise<void> {
         </Tooltip>
 
         <DropdownMenu @update:open="showRecent">
-            <Tooltip>
-                <TooltipTrigger as-child>
-                    <DropdownMenuTrigger as-child>
-                        <Button variant="ghost" size="icon-sm" aria-label="Recent chats" data-testid="agent-history">
-                            <History />
-                        </Button>
-                    </DropdownMenuTrigger>
-                </TooltipTrigger>
-                <TooltipContent>Recent chats</TooltipContent>
-            </Tooltip>
+            <!-- One trigger on the button, and the label is the directive: two `as-child` primitives
+                 writing to the same element is what sent the rail's context menu off the top of the
+                 window (`ViewGroupButton`). -->
+            <DropdownMenuTrigger as-child>
+                <Button
+                    v-tooltip="'Recent chats'"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Recent chats"
+                    data-testid="agent-history"
+                >
+                    <History />
+                </Button>
+            </DropdownMenuTrigger>
             <DropdownMenuContent align="end" class="w-72">
                 <DropdownMenuLabel>Recent chats</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                     v-for="chat in recentChats"
                     :key="chat.containerId"
-                    class="truncate"
                     @select="showChat(chat.containerId)"
                 >
-                    {{ chat.title }}
+                    <MessageSquare class="size-4 shrink-0 text-muted-foreground" />
+                    <span class="truncate">{{ chat.title }}</span>
                 </DropdownMenuItem>
                 <p v-if="recentChats.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">No chats yet.</p>
             </DropdownMenuContent>

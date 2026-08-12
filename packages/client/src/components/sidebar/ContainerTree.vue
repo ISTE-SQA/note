@@ -20,6 +20,7 @@ import {
     topLevel,
     topLevelPending
 } from "@/state/containers";
+import { Plus } from "@lucide/vue";
 import { permissionAtLeast } from "@note/protocol";
 import { computed, onMounted, ref } from "vue";
 import ContainerRow from "./ContainerRow.vue";
@@ -208,15 +209,21 @@ async function onDrop(event: DragEvent): Promise<void> {
 
                 <ContextMenuContent class="w-56" data-testid="tree-menu" @close-auto-focus="onCloseAutoFocus">
                     <ContextMenuSub>
-                        <ContextMenuSubTrigger :disabled="!canEdit">New…</ContextMenuSubTrigger>
+                        <ContextMenuSubTrigger :disabled="!canEdit">
+                            <Plus class="size-4 text-muted-foreground" />
+                            New…
+                        </ContextMenuSubTrigger>
                         <ContextMenuSubContent class="w-52">
+                            <!-- The colour is explicit for the reason `ContainerRow`'s copy of this
+                                 menu explains: lucide's class names collide with the item's own
+                                 "leave a coloured icon alone" selector. -->
                             <ContextMenuItem
                                 v-for="descriptor in types"
                                 :key="descriptor.type"
                                 :disabled="descriptor.requiresConfiguration"
                                 @select="createAtTopLevel(descriptor)"
                             >
-                                <component :is="resolveIcon(descriptor.icon)" class="size-4" />
+                                <component :is="resolveIcon(descriptor.icon)" class="size-4 text-muted-foreground" />
                                 {{ descriptor.label }}
                             </ContextMenuItem>
                             <div v-if="types.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">

@@ -30,7 +30,7 @@ import {
 import { openContainer } from "@/components/search/navigate";
 import { wouldCreateCycle } from "@note/container-model";
 import { permissionAtLeast, type Container } from "@note/protocol";
-import { ChevronRight, Loader2 } from "@lucide/vue";
+import { ChevronRight, Loader2, Pencil, Plus, Trash2 } from "@lucide/vue";
 import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vue";
 import { creatableTypes, createInto } from "./create";
 import { resolveIcon } from "./icons";
@@ -449,15 +449,25 @@ async function onDrop(event: DragEvent): Promise<void> {
 
             <ContextMenuContent class="w-56" @close-auto-focus="onCloseAutoFocus">
                 <ContextMenuSub>
-                    <ContextMenuSubTrigger :disabled="!canEdit">New…</ContextMenuSubTrigger>
+                    <ContextMenuSubTrigger :disabled="!canEdit">
+                        <Plus class="size-4 text-muted-foreground" />
+                        New…
+                    </ContextMenuSubTrigger>
                     <ContextMenuSubContent class="w-52">
+                        <!--
+                            `text-muted-foreground` spelled out, on every one of these. The menu item
+                            mutes its icons with `[&_svg:not([class*='text-'])]`, and lucide puts the
+                            icon's own name in its class list — so `lucide-file-text` matched the
+                            escape hatch, and "Document" was the one entry in the list drawn in full
+                            black. The same trap waits for any icon with "text" in its name.
+                        -->
                         <ContextMenuItem
                             v-for="descriptor in types"
                             :key="descriptor.type"
                             :disabled="descriptor.requiresConfiguration"
                             @select="createChild(descriptor)"
                         >
-                            <component :is="resolveIcon(descriptor.icon)" class="size-4" />
+                            <component :is="resolveIcon(descriptor.icon)" class="size-4 text-muted-foreground" />
                             {{ descriptor.label }}
                         </ContextMenuItem>
                         <div v-if="types.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
@@ -466,8 +476,12 @@ async function onDrop(event: DragEvent): Promise<void> {
                     </ContextMenuSubContent>
                 </ContextMenuSub>
                 <ContextMenuSeparator />
-                <ContextMenuItem :disabled="!canEdit" @select="renameFromMenu">Rename</ContextMenuItem>
+                <ContextMenuItem :disabled="!canEdit" @select="renameFromMenu">
+                    <Pencil class="size-4 text-muted-foreground" />
+                    Rename
+                </ContextMenuItem>
                 <ContextMenuItem variant="destructive" :disabled="!canEdit" @select="deleteSelf">
+                    <Trash2 class="size-4" />
                     Delete
                 </ContextMenuItem>
             </ContextMenuContent>

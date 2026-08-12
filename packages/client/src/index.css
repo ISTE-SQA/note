@@ -119,6 +119,27 @@
     --sidebar-accent-foreground: oklch(0.21 0.034 264.665);
     --sidebar-border: oklch(0.928 0.006 264.531);
     --sidebar-ring: oklch(0.707 0.022 261.325);
+
+    /*
+     * Syntax colour for code, in the editor and in rendered markdown alike.
+     *
+     * It lives here rather than in `@note/editor-document` because that stylesheet is adopted into a
+     * shadow root, where the `.dark` class below is unreachable — a selector cannot cross the
+     * boundary, but an inherited custom property can, which is the same route every other token
+     * takes. The package ships mid-lightness fallbacks that work on either ground; these are the
+     * ones chosen for a ground we know.
+     *
+     * Lightness around 0.48 against a white page: dark enough to read at 0.9em, and far enough from
+     * `--foreground` that the coloured tokens are visibly the coloured ones.
+     */
+    --cm-note-keyword: oklch(0.48 0.2 305);
+    --cm-note-string: oklch(0.46 0.13 150);
+    --cm-note-comment: oklch(0.55 0.02 260);
+    --cm-note-number: oklch(0.5 0.15 45);
+    --cm-note-type: oklch(0.47 0.13 210);
+    --cm-note-function: oklch(0.48 0.17 265);
+    --cm-note-variable: oklch(0.45 0.09 320);
+    --cm-note-invalid: var(--destructive);
 }
 
 .dark {
@@ -156,6 +177,20 @@
     --sidebar-accent-foreground: oklch(0.985 0.002 247.839);
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.551 0.027 264.364);
+
+    /*
+     * The same hues lifted to ~0.8 lightness and pulled back in chroma. A colour that reads as
+     * "purple" on white is nearly black on `oklch(0.13)`, so this is not the light palette with a
+     * filter over it — the pairs share only their hue angle.
+     */
+    --cm-note-keyword: oklch(0.8 0.14 305);
+    --cm-note-string: oklch(0.8 0.13 150);
+    --cm-note-comment: oklch(0.62 0.02 260);
+    --cm-note-number: oklch(0.81 0.12 45);
+    --cm-note-type: oklch(0.8 0.1 210);
+    --cm-note-function: oklch(0.79 0.12 265);
+    --cm-note-variable: oklch(0.81 0.07 320);
+    --cm-note-invalid: oklch(0.7 0.19 27);
 }
 
 @layer base {

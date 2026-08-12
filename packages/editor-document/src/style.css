@@ -442,61 +442,52 @@
 
 /* --- code tokens ------------------------------------------------------------------------------
  *
- * The design tokens say nothing about syntax colour, and this stylesheet is adopted into a shadow
- * root where the shell's `.dark` class is out of reach, so the palette cannot be selected per theme
- * the way the rest of the file is. Instead every hue sits near the middle of the lightness range,
- * where it has contrast against both a white and a near-black background. Each is a custom property,
- * so a host that does know its theme can override the eight of them and nothing else.
+ * The eight token colours, as custom properties the *host* is expected to set.
+ *
+ * They cannot be chosen here. This stylesheet is adopted into a shadow root, where the shell's
+ * `.dark` class is out of reach — a selector cannot cross the boundary — so a rule written in this
+ * file has no way to ask which theme is on. What does cross is inheritance: a property declared on
+ * `:root` reaches every shadow tree below it, which is how `--foreground` and the rest already work.
+ * So the shell declares these for light and dark (`client/src/index.css`) and this file only reads
+ * them.
+ *
+ * The literals below are therefore *fallbacks*, not the palette: they are what a host that sets
+ * nothing gets — the lab, the render service, an editor embedded in something else — and they sit
+ * near the middle of the lightness range, which is legible on both grounds and ideal on neither.
+ * Declaring them as properties on `.cm-note-host` is what this used to do, and it was worse than
+ * useless: a value declared here *shadows* the inherited one, so the shell's palette was overridden
+ * by the compromise on every element that mattered.
  */
-
-/*
- * On both roots, because both render code. The editor gets its tokens from CodeMirror and the
- * renderer highlights the same parse with the same `HighlightStyle` (see `render/CodeBlock.vue`), so
- * the classes are identical — but a custom property is only visible below the element that declares
- * it, and while this said `.cm-note-host` alone every token in an embed, an agent answer and an
- * export resolved to nothing and came out flat grey.
- */
-.cm-note-host,
-.note-markdown {
-    --cm-note-keyword: oklch(58% 0.19 305);
-    --cm-note-string: oklch(55% 0.14 150);
-    --cm-note-comment: oklch(60% 0.03 260);
-    --cm-note-number: oklch(58% 0.15 45);
-    --cm-note-type: oklch(58% 0.13 210);
-    --cm-note-function: oklch(58% 0.15 265);
-    --cm-note-variable: oklch(55% 0.08 320);
-    --cm-note-invalid: var(--destructive, oklch(58% 0.22 27));
-}
 
 .cm-note-keyword {
-    color: var(--cm-note-keyword);
+    color: var(--cm-note-keyword, oklch(58% 0.19 305));
 }
 .cm-note-string,
 .cm-note-regexp {
-    color: var(--cm-note-string);
+    color: var(--cm-note-string, oklch(55% 0.14 150));
 }
 .cm-note-comment {
-    color: var(--cm-note-comment);
+    color: var(--cm-note-comment, oklch(60% 0.03 260));
     font-style: italic;
 }
 .cm-note-number {
-    color: var(--cm-note-number);
+    color: var(--cm-note-number, oklch(58% 0.15 45));
 }
 .cm-note-type,
 .cm-note-tag {
-    color: var(--cm-note-type);
+    color: var(--cm-note-type, oklch(58% 0.13 210));
 }
 .cm-note-function {
-    color: var(--cm-note-function);
+    color: var(--cm-note-function, oklch(58% 0.15 265));
 }
 .cm-note-variable {
-    color: var(--cm-note-variable);
+    color: var(--cm-note-variable, oklch(55% 0.08 320));
 }
 .cm-note-punctuation {
     color: var(--muted-foreground, inherit);
 }
 .cm-note-invalid {
-    color: var(--cm-note-invalid);
+    color: var(--cm-note-invalid, var(--destructive, oklch(58% 0.22 27)));
     text-decoration: underline wavy;
 }
 

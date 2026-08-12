@@ -1,0 +1,142 @@
+import { z } from "zod";
+import { idSchema } from "./ids.js";
+
+/**
+ * Notifications (Note.md §9). A plugin emits one through the platform; the platform persists it,
+ * deduplicates it and fans it out over the `notify` channel to the in-app centre.
+ *
+ * The emitter never addresses a socket, a browser or a device. It names a user and — almost always —
+ * a container, and that container is what the ACL guard checks before anything is stored: a plugin
+ * service may notify somebody about a container they can read, and about nothing else.
+ */
+
+/**
+ * A button on the notification. `open` is the only kind the shell can act on by itself; anything else
+ * is handed back to the plugin that emitted it, which is why `kind` is open text rather than an enum
+ * the platform would have to keep extending.
+ */
+export const notificationActionSchema = z.object({
+    id: z.string().min(1).max(64),
+    label: z.string().min(1).max(120),
+    kind: z.string().max(64).default("open")
+});
+
+export const notificationSchema = z.object({
+    id: idSchema,
+    /** The plugin id that emitted it, or `shell` for the platform's own. Half of the mute key. */
+    source: z.string().min(1).max(120),
+    /** The emitter's own classification (`mail.received`, `export.ready`). The other half. */
+    kind: z.string().min(1).max(120),
+    /** What it is about. Null only for notifications about the instance rather than about content. */
+    containerId: idSchema.nullable(),
+    title: z.string().min(1).max(200),
+    body: z.string().max(2000).nullable(),
+    actions: z.array(notificationActionSchema).max(4),
+    /** How many emissions this row has absorbed through {@link notificationEmitRequestSchema.dedupeKey}. */
+    count: z.number().int().min(1),
+    readAt: z.iso.datetime().nullable(),
+    createdAt: z.iso.datetime(),
+    updatedAt: z.iso.datetime()
+});
+
+export const notificationEmitRequestSchema = z.object({
+    /**
+     * Who it is for. Optional for a user token, where it defaults to the caller — a plugin's *frontend*
+     * may only ever notify the person looking at it. A service token must name one, and the platform
+     * checks that user's permission on `containerId` before it stores anything.
+     */
+    userId: idSchema.optional(),
+    containerId: idSchema.nullable().optional(),
+    kind: z.string().min(1).max(120),
+    title: z.string().min(1).max(200),
+    body: z.string().max(2000).optional(),
+    actions: z.array(notificationActionSchema).max(4).optional(),
+    /**
+     * The dedup key of §9. Two emissions with the same key for the same user are one row: the second
+     * bumps `count`, refreshes the text and marks it unread again. Absent means "never coalesce" —
+     * which is right for anything a person is meant to count, and wrong for a mailbox that syncs
+     * every minute.
+     */
+    dedupeKey: z.string().min(1).max(200).optional()
+});
+
+/** Same trap, same answer as `containers.ts`: `z.coerce.boolean()` turns the string "false" into true. */
+const queryBoolean = z
+    .union([z.boolean(), z.enum(["true", "false", "1", "0", ""])])
+    .transform((value) => value === true || value === "true" || value === "1");
+
+export const notificationListQuerySchema = z.object({
+    unreadOnly: queryBoolean.default(false),
+    limit: z.coerce.number().int().min(1).max(100).default(30),
+    /** Keyset cursor: the `createdAt` of the last item of the previous page. */
+    before: z.iso.datetime().optional()
+});
+
+export const notificationListResponseSchema = z.object({
+    items: z.array(notificationSchema),
+    /** Unread across everything, not just this page — it is what the rail badge shows. */
+    unreadCount: z.number().int().nonnegative(),
+    nextCursor: z.iso.datetime().nullable()
+});
+
+export const notificationReadRequestSchema = z
+    .object({
+        ids: z.array(idSchema).max(200).optional(),
+        /** Marks everything read. Ignores `ids` when set. */
+        all: z.boolean().optional()
+    })
+    .refine((value) => value.all === true || (value.ids?.length ?? 0) > 0, {
+        message: "Name some notifications, or all of them"
+    });
+
+/** What both the read and the delete route answer with: the badge's new number. */
+export const notificationCountSchema = z.object({
+    unreadCount: z.number().int().nonnegative()
+});
+
+/**
+ * One mute rule. `kind: "*"` mutes a whole plugin — which is what the settings dialog offers first,
+ * because "stop telling me about mail" is a more common thought than "stop telling me about mail I
+ * have already read somewhere else".
+ */
+export const notificationMuteSchema = z.object({
+    source: z.string().min(1).max(120),
+    kind: z.string().min(1).max(120).default("*")
+});
+
+export const notificationMutesSchema = z.object({
+    mutes: z.array(notificationMuteSchema).max(200)
+});
+
+export type Notification = z.infer<typeof notificationSchema>;
+export type NotificationAction = z.infer<typeof notificationActionSchema>;
+export type NotificationEmitRequest = z.infer<typeof notificationEmitRequestSchema>;
+export type NotificationListQuery = z.infer<typeof notificationListQuerySchema>;
+export type NotificationListResponse = z.infer<typeof notificationListResponseSchema>;
+export type NotificationMute = z.infer<typeof notificationMuteSchema>;
+
+// --- the `notify` channel ---------------------------------------------------------------------------
+
+/** A new (or re-raised) notification, pushed to every socket the recipient has open. */
+export const notificationEventSchema = z.object({
+    channel: z.literal("notify"),
+    type: z.literal("notification"),
+    notification: notificationSchema,
+    /** Unread total after this one, so the badge never has to ask. */
+    unreadCount: z.number().int().nonnegative()
+});
+
+/**
+ * Somebody read them — possibly in another tab, which is the whole point of pushing this. `all` and
+ * `ids` mirror the request that caused it.
+ */
+export const notificationsReadEventSchema = z.object({
+    channel: z.literal("notify"),
+    type: z.literal("notificationsRead"),
+    ids: z.array(idSchema),
+    all: z.boolean(),
+    unreadCount: z.number().int().nonnegative()
+});
+
+export type NotificationEvent = z.infer<typeof notificationEventSchema>;
+export type NotificationsReadEvent = z.infer<typeof notificationsReadEventSchema>;

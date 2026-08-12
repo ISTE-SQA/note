@@ -47,3 +47,4 @@ What this makes easy, what it makes hard, and what would have to change to rever
 | [0004](0004-plugin-runtime-and-mounting.md)            | Plugins share the shell's Vue runtime instead of bundling it                   | accepted |
 | [0005](0005-blob-storage-and-uploads.md)               | Presigned uploads, verified server-side; blobs are reached through a container | accepted |
 | [0006](0006-background-jobs-and-the-render-service.md) | BullMQ for background work; a container-scoped token for the render service    | accepted |
+| [0008](0008-the-shell-layout-document.md)              | The shell's layout is one flat document per view group, stored per user        | accepted |

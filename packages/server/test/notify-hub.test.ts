@@ -1,0 +1,156 @@
+import type { Notification } from "@note/protocol";
+import { describe, expect, it } from "vitest";
+import type { AuthPrincipal } from "../src/auth/principal.js";
+import type { BusListener, BusMessage } from "../src/ws/bus.js";
+import type { Connection, ConnectionRegistry } from "../src/ws/gateway.js";
+import { NotifyHub } from "../src/ws/notify.js";
+
+/**
+ * The `notify` channel's delivery rules (Note.md §9), which are short enough to state in one place:
+ * everything the recipient has open gets the frame, a render session does not, and every other
+ * instance hears about it exactly once.
+ *
+ * No database and no sockets: the hub's whole job is addressing, so what it is given is faked and
+ * what it does with it is the assertion.
+ */
+
+const notification: Notification = {
+    id: "019f0000-0000-7000-8000-000000000001",
+    source: "dev.note.mail",
+    kind: "mail.received",
+    containerId: "019f0000-0000-7000-8000-0000000000ff",
+    title: "3 new messages",
+    body: null,
+    actions: [],
+    count: 1,
+    readAt: null,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+};
+
+interface FakeConnection {
+    sent: unknown[];
+    principal: AuthPrincipal;
+}
+
+function connection(userId: string, scope?: { containerId: string }): FakeConnection & Connection {
+    const sent: unknown[] = [];
+    return {
+        sent,
+        principal: { userId, role: "member", familyId: "f", ...(scope && { scope }) },
+        sendRaw(message: unknown) {
+            sent.push(message);
+        }
+    } as unknown as FakeConnection & Connection;
+}
+
+function registry(connections: Record<string, Connection[]>): ConnectionRegistry {
+    return {
+        forUser: (userId: string) => connections[userId] ?? []
+    } as unknown as ConnectionRegistry;
+}
+
+class FakeBus {
+    readonly instanceId = "instance-under-test";
+    readonly published: BusMessage[] = [];
+    private listener: BusListener | undefined;
+
+    publish(topic: string, header: Record<string, unknown>): void {
+        this.published.push({ origin: this.instanceId, topic, header });
+    }
+
+    subscribe(listener: BusListener): () => void {
+        this.listener = listener;
+        return () => {
+            this.listener = undefined;
+        };
+    }
+
+    /** Plays a message in as if another instance had published it. */
+    arrive(message: BusMessage): void {
+        this.listener?.(message);
+    }
+
+    async close(): Promise<void> {
+        this.listener = undefined;
+    }
+}
+
+describe("the notify hub", () => {
+    it("delivers to every socket the recipient has open, and to nobody else's", () => {
+        const mine = [connection("user-1"), connection("user-1")];
+        const theirs = [connection("user-2")];
+        const bus = new FakeBus();
+        const hub = new NotifyHub(registry({ "user-1": mine, "user-2": theirs }), bus);
+
+        hub.announce({ userId: "user-1", notification, unreadCount: 4 });
+
+        for (const socket of mine) {
+            expect(socket.sent).toEqual([{ channel: "notify", type: "notification", notification, unreadCount: 4 }]);
+        }
+        expect(theirs[0]!.sent).toEqual([]);
+    });
+
+    /**
+     * A render token drives a headless browser that is photographing one container (ADR 0006). A
+     * notification pushed into that page would land in the exported PDF, which is the one place a
+     * person's private list of things has no business appearing.
+     */
+    it("skips a scoped render session", () => {
+        const socket = connection("user-1", { containerId: "019f0000-0000-7000-8000-0000000000ff" });
+        const hub = new NotifyHub(registry({ "user-1": [socket] }), new FakeBus());
+
+        hub.announce({ userId: "user-1", notification, unreadCount: 1 });
+        hub.announceRead({ userId: "user-1", ids: [notification.id], all: false, unreadCount: 0 });
+
+        expect(socket.sent).toEqual([]);
+    });
+
+    it("tells the other instances once, with the recipient named", () => {
+        const bus = new FakeBus();
+        const hub = new NotifyHub(registry({}), bus);
+
+        hub.announce({ userId: "user-1", notification, unreadCount: 2 });
+        hub.announceRead({ userId: "user-1", ids: [], all: true, unreadCount: 0 });
+
+        expect(bus.published.map((message) => message.topic)).toEqual(["notify.new", "notify.read"]);
+        expect(bus.published[0]!.header.userId).toBe("user-1");
+        expect(bus.published[1]!.header.frame).toEqual({
+            channel: "notify",
+            type: "notificationsRead",
+            ids: [],
+            all: true,
+            unreadCount: 0
+        });
+    });
+
+    it("delivers what another instance published, without republishing it", () => {
+        const socket = connection("user-1");
+        const bus = new FakeBus();
+        const hub = new NotifyHub(registry({ "user-1": [socket] }), bus);
+        hub.start();
+
+        const frame = { channel: "notify", type: "notification", notification, unreadCount: 9 };
+        bus.arrive({ origin: "some-other-instance", topic: "notify.new", header: { userId: "user-1", frame } });
+
+        expect(socket.sent).toEqual([frame]);
+        // Re-publishing what arrived is how a two-instance deployment turns one notification into an
+        // infinite loop, so the hub never does.
+        expect(bus.published).toEqual([]);
+    });
+
+    it("ignores traffic on other topics", () => {
+        const socket = connection("user-1");
+        const bus = new FakeBus();
+        const hub = new NotifyHub(registry({ "user-1": [socket] }), bus);
+        hub.start();
+
+        bus.arrive({
+            origin: "some-other-instance",
+            topic: "sync.update",
+            header: { containerId: "019f0000-0000-7000-8000-0000000000ff" }
+        });
+
+        expect(socket.sent).toEqual([]);
+    });
+});

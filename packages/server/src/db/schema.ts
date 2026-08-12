@@ -188,7 +188,13 @@ export const containers = pgTable(
         parentId: uuid("parent_id"),
         /** The root this container belongs to; equals `id` for a root. Makes subtree queries cheap. */
         rootId: uuid("root_id").notNull(),
-        /** Fractional index among siblings, mirrored from the tree CRDT. Compared as text. */
+        /**
+         * Fractional index among siblings, mirrored from the tree CRDT. Compared as text — and the
+         * column carries `COLLATE "C"`, applied by migration 0005, which drizzle-kit does not model
+         * and therefore never reverts. Without it Postgres's `en_US.utf8` sorts "a0" before "Zz"
+         * while JavaScript (and `compareSiblings`, and the fractional-indexing scheme itself) sorts
+         * them the other way round, so a "move to the front" landed at the back on the server.
+         */
         sortKey: text("sort_key").notNull(),
         title: text("title").notNull().default(""),
         icon: text("icon"),
@@ -448,6 +454,110 @@ export const exportJobs = pgTable(
     ]
 );
 
+// --- the shell: view groups and notifications --------------------------------------------------------
+
+/**
+ * One workspace of the side rail (Note.md §6.1, §6.3): a name, an icon, and the pane/tab tree the
+ * layout engine renders. Per user, because a layout is a way of working rather than a property of the
+ * containers in it — two people opening the same directory see their own arrangements.
+ *
+ * The layout is `jsonb` and is validated by `layoutSchema` before it is written. It is deliberately
+ * *not* normalised into pane and tab tables: nothing ever queries a pane, the whole document is read
+ * and written at once, and a split would otherwise be three statements instead of one column.
+ */
+export const viewGroups = pgTable(
+    "view_group",
+    {
+        id: uuid("id").primaryKey(),
+        userId: uuid("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        name: text("name").notNull().default(""),
+        /** A lucide icon name, resolved by the shell exactly as a container's icon is. */
+        icon: text("icon"),
+        /** Pinned is §6.1's "saved layout": it survives being closed. */
+        pinned: boolean("pinned").notNull().default(false),
+        /** Whether the rail lists it among the open groups. */
+        open: boolean("open").notNull().default(true),
+        /** Fractional index ordering the rail, same scheme — and same `COLLATE "C"` — as `container`. */
+        sortKey: text("sort_key").notNull(),
+        layout: jsonb("layout").notNull(),
+        /** Which group a fresh tab restores. Stamped when the client says it activated one. */
+        lastActiveAt: timestamp("last_active_at", { withTimezone: true }).notNull().defaultNow(),
+        createdAt,
+        updatedAt
+    },
+    (table) => [index("view_group_user_sort_idx").on(table.userId, table.sortKey)]
+);
+
+/**
+ * A notification (Note.md §9). Emitted by a plugin through the platform, persisted here, fanned out
+ * over the `notify` channel.
+ *
+ * Dedup is the unique index below: an emitter that syncs a mailbox every minute passes the same
+ * `dedupe_key`, and the second emission updates the first row — bumping `count`, refreshing the text
+ * and clearing `read_at` — instead of adding a line to a list nobody will then read. A key is opt-in,
+ * because "you have three new messages" and "three separate things happened" are both legitimate and
+ * only the emitter knows which one it means.
+ */
+export const notifications = pgTable(
+    "notification",
+    {
+        id: uuid("id").primaryKey(),
+        userId: uuid("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        /** Plugin id, or `shell` for the platform's own. With `kind`, the key a mute rule matches. */
+        source: text("source").notNull(),
+        kind: text("kind").notNull(),
+        /**
+         * What it is about. The permission on *this* is what the emitter had to satisfy, and deleting
+         * the container takes the notification with it — a row pointing at something the user can no
+         * longer open is noise at best and a title leak at worst.
+         */
+        containerId: uuid("container_id").references(() => containers.id, { onDelete: "cascade" }),
+        title: text("title").notNull(),
+        body: text("body"),
+        actions: jsonb("actions").notNull().default([]),
+        dedupeKey: text("dedupe_key"),
+        count: integer("count").notNull().default(1),
+        readAt: timestamp("read_at", { withTimezone: true }),
+        createdAt,
+        updatedAt
+    },
+    (table) => [
+        uniqueIndex("notification_dedupe_unique")
+            .on(table.userId, table.source, table.kind, table.dedupeKey)
+            .where(sql`dedupe_key is not null`),
+        // The centre lists one user's notifications newest first; the badge counts the unread ones.
+        index("notification_user_created_idx").on(table.userId, table.createdAt),
+        index("notification_user_unread_idx")
+            .on(table.userId)
+            .where(sql`read_at is null`)
+    ]
+);
+
+/**
+ * Per-plugin, per-kind mute (§9). `kind = '*'` mutes everything from that source, which is the coarse
+ * switch the settings dialog offers first.
+ *
+ * A muted emission is dropped rather than stored-and-hidden: the emitter is told it was accepted, and
+ * nothing accumulates for a user who has said they do not want it.
+ */
+export const notificationMutes = pgTable(
+    "notification_mute",
+    {
+        id: uuid("id").primaryKey(),
+        userId: uuid("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        source: text("source").notNull(),
+        kind: text("kind").notNull().default("*"),
+        createdAt
+    },
+    (table) => [uniqueIndex("notification_mute_unique").on(table.userId, table.source, table.kind)]
+);
+
 // --- plugins -----------------------------------------------------------------------------------------
 
 /**
@@ -492,3 +602,6 @@ export type BlobRow = typeof blobs.$inferSelect;
 export type BlobReferenceRow = typeof blobReferences.$inferSelect;
 export type SearchDocumentRow = typeof searchDocuments.$inferSelect;
 export type ExportJobRow = typeof exportJobs.$inferSelect;
+export type ViewGroupRow = typeof viewGroups.$inferSelect;
+export type NotificationRow = typeof notifications.$inferSelect;
+export type NotificationMuteRow = typeof notificationMutes.$inferSelect;

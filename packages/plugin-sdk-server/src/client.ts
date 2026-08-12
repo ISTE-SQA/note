@@ -4,6 +4,8 @@ import type {
     ContainerPage,
     CreateContainerRequest,
     MoveContainerRequest,
+    Notification,
+    NotificationEmitRequest,
     PluginIdentity,
     UpdateContainerRequest
 } from "@note/protocol";
@@ -171,6 +173,35 @@ export class PluginServiceClient {
     /** Soft delete: the container and its subtree go to the trash. */
     async deleteContainer(id: string, signal?: AbortSignal): Promise<void> {
         await this.request<void>(`/api/containers/${encodeURIComponent(id)}`, { method: "DELETE", signal });
+    }
+
+    // --- notifications (§9) -----------------------------------------------------------------------
+
+    /**
+     * Tells a user about something (Note.md §9). This is the only way a plugin reaches a person
+     * directly, and the platform bounds it: the container must be one this plugin owns the type of
+     * *and* one the recipient can read, so a notification can never carry more reach than the plugin
+     * already has.
+     *
+     * Resolves to `undefined` when the recipient has muted this source or kind — which is a success,
+     * not a failure, and is deliberately indistinguishable from delivery apart from the return value.
+     *
+     * `dedupeKey` is what stops a poller from turning into a list: emitting the same key again updates
+     * the row the user has not read yet instead of adding a second one.
+     */
+    async notify(
+        request: NotificationEmitRequest & { userId: string; containerId: string },
+        signal?: AbortSignal
+    ): Promise<Notification | undefined> {
+        return this.request<Notification | undefined>("/api/notifications", {
+            method: "POST",
+            body: request,
+            // Retrying an emit without a dedup key would tell somebody the same thing twice, so only
+            // the deduplicated form is safe to repeat — and for that form the platform collapses the
+            // repeat itself.
+            idempotent: request.dedupeKey !== undefined,
+            signal
+        });
     }
 
     // --- the retry loop ---------------------------------------------------------------------------

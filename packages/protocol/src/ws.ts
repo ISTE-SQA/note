@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "./ids.js";
+import { notificationEventSchema, notificationsReadEventSchema } from "./notifications.js";
 import { pluginChangedSchema, serviceHelloSchema, serviceWelcomeSchema } from "./plugins.js";
 import {
     containerChangedSchema,
@@ -99,7 +100,9 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
     presenceStateSchema,
     presenceLeftSchema,
     containerChangedSchema,
-    pluginChangedSchema
+    pluginChangedSchema,
+    notificationEventSchema,
+    notificationsReadEventSchema
 ]);
 
 export type ClientMessage = z.infer<typeof clientMessageSchema>;

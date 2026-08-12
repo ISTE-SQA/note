@@ -28,8 +28,12 @@ import { PluginRegistry } from "../plugins/registry.js";
 import { registerPluginRoutes } from "../plugins/routes.js";
 import { registerSearchRoutes } from "../search/routes.js";
 import { SearchService } from "../search/service.js";
+import { NotificationService } from "../shell/notifications.js";
+import { registerShellRoutes } from "../shell/routes.js";
+import { ViewGroupService } from "../shell/view-groups.js";
 import { RedisBus, type Bus } from "../ws/bus.js";
 import { ConnectionRegistry, registerWebSocketGateway } from "../ws/gateway.js";
+import { NotifyHub } from "../ws/notify.js";
 import { SyncHub } from "../ws/sync.js";
 import { registerErrorHandler } from "./error-handler.js";
 
@@ -79,6 +83,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const blobService = new BlobService(db, storage, acl, jobs, config, server.log);
     const searchService = new SearchService(db, acl, containerService, crdt, blobService, jobs, server.log);
     const exportService = new ExportService(db, acl, blobService, jobs, config, server.log);
+    const viewGroupService = new ViewGroupService(db);
+    const notificationService = new NotificationService(db, acl, server.log);
 
     server.decorate("config", config);
     server.decorate("db", db);
@@ -94,6 +100,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("blobService", blobService);
     server.decorate("searchService", searchService);
     server.decorate("exportService", exportService);
+    server.decorate("viewGroups", viewGroupService);
+    server.decorate("notifications", notificationService);
 
     await server.register(helmet, {
         // The API serves JSON and WebSocket upgrades only; the client is a separate origin in
@@ -132,9 +140,15 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const connections = new ConnectionRegistry();
     const bus: Bus = await RedisBus.connect(config, server.log, instanceId);
     const sync = new SyncHub(connections, crdt, acl, bus, server.log);
+    const notify = new NotifyHub(connections, bus);
 
     crdt.start();
     sync.start();
+    notify.start();
+    // §9's fan-out. The service decided who may receive this; the hub only carries it, here and to the
+    // other instances over the same bus every other broadcast uses.
+    notificationService.onNotification = (delivery) => notify.announce(delivery);
+    notificationService.onRead = (event) => notify.announceRead(event);
     // Title and reference mirror follow every document that goes quiet, wherever the edits came from:
     // this is the server being a peer rather than a relay (D2).
     const stopProjection = documentProjection.start();
@@ -219,6 +233,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     await registerBlobRoutes(server);
     await registerSearchRoutes(server);
     await registerExportRoutes(server);
+    await registerShellRoutes(server);
     await registerPluginRoutes(server);
     await registerWebSocketGateway(server, connections, sync);
 
@@ -235,6 +250,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             stopProjection();
             stopIndexing();
             sync.stop();
+            notify.stop();
             await crdt.stop();
             await jobs.close();
             storage.close();

@@ -1,0 +1,174 @@
+import { z } from "zod";
+import { idSchema } from "./ids.js";
+
+/**
+ * View groups and the pane layout inside them (Note.md §6.1, §6.3).
+ *
+ * A view group is one workspace: a tree of split panes, each holding tabs, each tab showing a
+ * container. The rail lists them; the layout engine renders one at a time. Both live server-side per
+ * user, because "layouts survive a reload" means surviving a reload on a different machine too.
+ *
+ * The pane tree is stored **flat** — every node names its parent — rather than nested. Two reasons,
+ * and both are about this being a wire format:
+ *
+ * - A nested schema is recursive, and a recursive zod schema is exactly the thing the response
+ *   serialiser and the OpenAPI generator handle worst.
+ * - Every mutation the layout engine performs (move a tab, split a pane, drop an empty one) is a
+ *   lookup and a rewrite of one or two nodes. On a nested tree each of those is a search.
+ *
+ * The invariants a tree has and a list does not — one root, no orphans, no cycles — are checked by
+ * {@link validateLayout}, which the server runs before it stores anything and the client runs before
+ * it sends.
+ */
+
+/** One tab. `id` is client-generated and only has to be unique within the view group. */
+export const layoutTabSchema = z.object({
+    id: z.string().min(1).max(64),
+    containerId: idSchema,
+    /**
+     * A preview tab (VS Code's italic tab) is the one a single click opens: the next preview replaces
+     * it instead of accumulating beside it. Editing, double-clicking or dragging it makes it permanent.
+     */
+    preview: z.boolean().default(false)
+});
+
+export const layoutNodeSchema = z.object({
+    id: z.string().min(1).max(64),
+    /** Null for the root node. Every other parent must exist in the same list. */
+    parentId: z.string().min(1).max(64).nullable().default(null),
+    /**
+     * `null` makes this a leaf — a pane holding tabs. Otherwise it is a split, and its children are
+     * laid out along this axis in list order: `row` side by side, `column` stacked.
+     */
+    direction: z.enum(["row", "column"]).nullable().default(null),
+    /** Share of the parent's axis, relative to its siblings. Written by the resize handles. */
+    size: z.number().positive().max(1000).default(1),
+    tabs: z.array(layoutTabSchema).max(64).default([]),
+    /** Which tab this pane shows. Null for an empty pane and for every split. */
+    activeTabId: z.string().min(1).max(64).nullable().default(null)
+});
+
+export const layoutSchema = z.object({
+    /** Depth-first order is not required; {@link validateLayout} only cares that the links resolve. */
+    nodes: z.array(layoutNodeSchema).min(1).max(64),
+    /** The pane keyboard focus and "open here" go to. Null falls back to the first leaf. */
+    activeNodeId: z.string().min(1).max(64).nullable().default(null)
+});
+
+export type LayoutTab = z.infer<typeof layoutTabSchema>;
+export type LayoutNode = z.infer<typeof layoutNodeSchema>;
+export type Layout = z.infer<typeof layoutSchema>;
+
+/**
+ * Checks what the shape of the schema cannot: that the flat list really is a tree. Returns the reason
+ * it is not, or `undefined` if it is.
+ *
+ * Shared rather than server-only on purpose. The client can be sure a layout it is about to send will
+ * be accepted, and a bug in the layout engine surfaces where it happened instead of as a 400 half a
+ * second later.
+ */
+export function validateLayout(layout: Layout): string | undefined {
+    const byId = new Map<string, LayoutNode>();
+    for (const node of layout.nodes) {
+        if (byId.has(node.id)) {
+            return `duplicate node id ${node.id}`;
+        }
+        byId.set(node.id, node);
+    }
+
+    const roots = layout.nodes.filter((node) => node.parentId === null);
+    if (roots.length !== 1) {
+        return `a layout needs exactly one root, found ${roots.length}`;
+    }
+
+    const tabIds = new Set<string>();
+    for (const node of layout.nodes) {
+        if (node.parentId !== null && !byId.has(node.parentId)) {
+            return `node ${node.id} names a parent that is not in the layout`;
+        }
+        if (node.direction !== null && node.tabs.length > 0) {
+            return `node ${node.id} is a split and cannot hold tabs`;
+        }
+        for (const tab of node.tabs) {
+            if (tabIds.has(tab.id)) {
+                return `duplicate tab id ${tab.id}`;
+            }
+            tabIds.add(tab.id);
+        }
+        if (node.activeTabId !== null && !node.tabs.some((tab) => tab.id === node.activeTabId)) {
+            return `node ${node.id} points at a tab it does not hold`;
+        }
+
+        // Walk to the root. Bounded by the node count, so a cycle terminates rather than hanging the
+        // request that is validating it.
+        let steps = 0;
+        let current: LayoutNode | undefined = node;
+        while (current?.parentId) {
+            if ((steps += 1) > layout.nodes.length) {
+                return `node ${node.id} is part of a cycle`;
+            }
+            current = byId.get(current.parentId);
+        }
+    }
+
+    if (layout.activeNodeId !== null && !byId.has(layout.activeNodeId)) {
+        return "the active node is not in the layout";
+    }
+    return undefined;
+}
+
+/** The layout a brand new view group starts with: one pane, no tabs. */
+export function emptyLayout(paneId = "pane-1"): Layout {
+    return {
+        nodes: [{ id: paneId, parentId: null, direction: null, size: 1, tabs: [], activeTabId: null }],
+        activeNodeId: paneId
+    };
+}
+
+export const viewGroupSchema = z.object({
+    id: idSchema,
+    name: z.string().max(120),
+    /** A lucide icon name, resolved by the shell exactly as a container's icon is. */
+    icon: z.string().max(64).nullable(),
+    /** Pinned groups are the saved layouts of §6.1: they survive being closed. */
+    pinned: z.boolean(),
+    /** Whether the rail currently lists it as open. A pinned group that is closed still exists. */
+    open: z.boolean(),
+    /** Fractional index, ordering the rail. Same scheme as container siblings. */
+    sortKey: z.string(),
+    layout: layoutSchema,
+    lastActiveAt: z.iso.datetime(),
+    createdAt: z.iso.datetime(),
+    updatedAt: z.iso.datetime()
+});
+
+export const viewGroupCreateRequestSchema = z.object({
+    name: z.string().max(120).optional(),
+    icon: z.string().max(64).nullable().optional(),
+    pinned: z.boolean().optional(),
+    layout: layoutSchema.optional(),
+    /** Places the new group after this one in the rail. Appended when absent. */
+    afterId: idSchema.optional()
+});
+
+export const viewGroupUpdateRequestSchema = z
+    .object({
+        name: z.string().max(120).optional(),
+        icon: z.string().max(64).nullable().optional(),
+        pinned: z.boolean().optional(),
+        open: z.boolean().optional(),
+        layout: layoutSchema.optional(),
+        /** Stamps `lastActiveAt`, which is how a reload knows which group to restore. */
+        active: z.literal(true).optional()
+    })
+    .refine((value) => Object.keys(value).length > 0, { message: "Nothing to update" });
+
+export const viewGroupReorderRequestSchema = z.object({
+    /** Moves the group after this one, or to the front when null. */
+    afterId: idSchema.nullable()
+});
+
+export type ViewGroup = z.infer<typeof viewGroupSchema>;
+export type ViewGroupCreateRequest = z.infer<typeof viewGroupCreateRequestSchema>;
+export type ViewGroupUpdateRequest = z.infer<typeof viewGroupUpdateRequestSchema>;
+export type ViewGroupReorderRequest = z.infer<typeof viewGroupReorderRequestSchema>;

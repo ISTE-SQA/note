@@ -1,5 +1,6 @@
-import { WidgetType } from "@codemirror/view";
-import type { EmbedRef } from "@note/editor-model";
+import { syntaxTree } from "@codemirror/language";
+import { WidgetType, type EditorView } from "@codemirror/view";
+import { encodeEmbed, type EmbedRef } from "@note/editor-model";
 
 /**
  * The rendered half of live preview: what stands in for source text when the cursor is elsewhere.
@@ -147,6 +148,45 @@ export class CheckboxWidget extends WidgetType {
 }
 
 /**
+ * The three states of the copy button, as lucide's own paths.
+ *
+ * Drawn by hand rather than imported: this package is the editor core, used by the shell, by the
+ * render service and by plugins, and it has no icon dependency — one button is not a reason to give
+ * it one. The geometry is lucide's `copy`, `check` and `x` at their published 24×24, so the button
+ * matches every other icon in the product without either side knowing about the other.
+ */
+const iconPaths = {
+    copy: [
+        // Lucide draws the front sheet as a `<rect rx="2">`; the same shape as a path, so that one
+        // loop can build any of these.
+        "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z",
+        "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"
+    ],
+    check: ["M20 6 9 17l-5-5"],
+    x: ["M18 6 6 18", "m6 6 12 12"]
+} as const;
+
+/** Puts one of {@link iconPaths} in the button, with the label a screen reader gets instead. */
+function show(button: HTMLElement, icon: keyof typeof iconPaths, label: string): void {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "2");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    for (const definition of iconPaths[icon]) {
+        const path = document.createElementNS(ns, "path");
+        path.setAttribute("d", definition);
+        svg.appendChild(path);
+    }
+    button.replaceChildren(svg);
+    button.setAttribute("aria-label", label);
+}
+
+/**
  * What a collapsed opening fence shows: the language, and a copy button in its place on hover.
  *
  * It stands in for the whole ```` ```ts ```` line rather than for the backticks alone, so the block
@@ -181,22 +221,22 @@ export class CodeBlockHeaderWidget extends WidgetType {
         const copy = document.createElement("button");
         copy.className = "cm-note-code-copy";
         copy.type = "button";
-        copy.textContent = "Copy";
         copy.tabIndex = -1;
+        show(copy, "copy", "Copy");
         copy.addEventListener("click", (event) => {
             event.preventDefault();
             void navigator.clipboard
                 .writeText(this.code)
                 .then(() => {
-                    copy.textContent = "Copied";
+                    show(copy, "check", "Copied");
                     copy.classList.add("cm-note-code-copied");
                     setTimeout(() => {
-                        copy.textContent = "Copy";
+                        show(copy, "copy", "Copy");
                         copy.classList.remove("cm-note-code-copied");
                     }, 1200);
                 })
                 .catch(() => {
-                    copy.textContent = "Failed";
+                    show(copy, "x", "Copy failed");
                 });
         });
         header.appendChild(copy);
@@ -260,6 +300,8 @@ export class ImageWidget extends WidgetType {
  */
 export class EmbedWidget extends WidgetType {
     private dispose: Promise<() => void> | undefined;
+    /** Takes the menu's document-level listener off again; see {@link destroy}. */
+    private release: (() => void) | undefined;
 
     constructor(
         private readonly ref: EmbedRef,
@@ -273,11 +315,14 @@ export class EmbedWidget extends WidgetType {
         return (
             other.ref.containerId === this.ref.containerId &&
             other.ref.mode === this.ref.mode &&
+            // Not merely cosmetic: the flag decides what the container was *mounted* as, and a widget
+            // kept across a change to it would keep the old mount.
+            other.ref.editable === this.ref.editable &&
             other.block === this.block
         );
     }
 
-    override toDOM(): HTMLElement {
+    override toDOM(view: EditorView): HTMLElement {
         const host = document.createElement(this.block ? "div" : "span");
         host.className = "cm-note-embed";
         host.setAttribute("data-note-embed", this.ref.containerId);
@@ -290,6 +335,9 @@ export class EmbedWidget extends WidgetType {
             root = document.createElement("div");
             root.className = "cm-note-embed-block";
             root.appendChild(host);
+            if (!view.state.readOnly) {
+                root.appendChild(this.menu(view, host));
+            }
         }
 
         if (!this.render) {
@@ -301,7 +349,10 @@ export class EmbedWidget extends WidgetType {
             host.classList.add("cm-note-embed-unmounted");
             return root;
         }
-        this.dispose = this.render(this.ref.containerId, host, { mode: "embed" });
+        // Read-only unless this embed says otherwise. `readonly` is a clamp on the way down — a
+        // reading surface stays a reading surface — so "on" here means "as editable as the container
+        // itself allows", never more.
+        this.dispose = this.render(this.ref.containerId, host, { mode: "embed", readonly: !this.ref.editable });
         this.dispose.catch(() => {
             host.textContent = "This container could not be loaded.";
             host.classList.add("cm-note-embed-failed");
@@ -312,11 +363,104 @@ export class EmbedWidget extends WidgetType {
     override destroy(): void {
         const pending = this.dispose;
         this.dispose = undefined;
+        this.release?.();
+        this.release = undefined;
         void pending?.then((dispose) => dispose()).catch(() => undefined);
     }
 
     /** Clicks, drags and keystrokes inside an embed belong to the embedded container, not to us. */
     override ignoreEvent(): boolean {
         return true;
+    }
+
+    /**
+     * The embed's own controls: a `⋯` in the corner of the card, and the little menu it opens.
+     *
+     * Block embeds only. An inline embed is a chip inside a sentence with nowhere to put a button,
+     * and nothing to gain from being editable in place either.
+     *
+     * It is built here rather than by the host because what it changes is the *source*: turning
+     * editing on rewrites `!embed[…]{mode=embed}` into `…{mode=embed,edit=on}`, which is an edit to
+     * the document like any other — it syncs, it undoes, and it copies with the text. The shell has
+     * no way to write into a document it is only embedding a container into.
+     */
+    private menu(view: EditorView, host: HTMLElement): HTMLElement {
+        const wrap = document.createElement("div");
+        wrap.className = "cm-note-embed-menu";
+
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "cm-note-embed-more";
+        button.setAttribute("aria-label", "Embed options");
+        button.setAttribute("aria-expanded", "false");
+        button.tabIndex = -1;
+        button.textContent = "⋯";
+
+        const list = document.createElement("div");
+        list.className = "cm-note-embed-menu-list";
+        list.hidden = true;
+
+        const close = (): void => {
+            list.hidden = true;
+            button.setAttribute("aria-expanded", "false");
+        };
+        // Any press anywhere else closes it, which is what every other menu in the product does.
+        const onPointerDown = (event: MouseEvent): void => {
+            if (!wrap.contains(event.target as Node)) {
+                close();
+            }
+        };
+        document.addEventListener("mousedown", onPointerDown, true);
+        this.release = () => document.removeEventListener("mousedown", onPointerDown, true);
+
+        for (const editable of [false, true]) {
+            const item = document.createElement("button");
+            item.type = "button";
+            item.className = "cm-note-embed-menu-item";
+            item.textContent = editable ? "Editable" : "Read-only";
+            if (this.ref.editable === editable) {
+                item.classList.add("cm-note-embed-menu-on");
+            }
+            item.addEventListener("click", (event) => {
+                event.preventDefault();
+                close();
+                this.setEditable(view, host, editable);
+            });
+            list.appendChild(item);
+        }
+
+        button.addEventListener("click", (event) => {
+            event.preventDefault();
+            list.hidden = !list.hidden;
+            button.setAttribute("aria-expanded", String(!list.hidden));
+        });
+
+        wrap.append(button, list);
+        return wrap;
+    }
+
+    /**
+     * Rewrites this embed's source with the flag set.
+     *
+     * The range is looked up at the moment of the click rather than remembered: a widget survives
+     * edits elsewhere in the document (that is what `eq` is for), so a position captured when it was
+     * built is a position that has since moved.
+     */
+    private setEditable(view: EditorView, host: HTMLElement, editable: boolean): void {
+        if (editable === this.ref.editable) {
+            return;
+        }
+        const pos = view.posAtDOM(host);
+        let node = syntaxTree(view.state).resolveInner(pos, 1);
+        while (node.parent && node.name !== "Embed") {
+            node = node.parent;
+        }
+        if (node.name !== "Embed") {
+            return;
+        }
+        view.dispatch({
+            changes: { from: node.from, to: node.to, insert: encodeEmbed({ ...this.ref, editable }) },
+            userEvent: "input.embed.editable"
+        });
     }
 }

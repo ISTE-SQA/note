@@ -15,7 +15,7 @@ describe("createFragment", () => {
         expect(createFragment(`# T\n\n!embed[${ID}]{mode=link}`)).toEqual({
             version: 1,
             source: `# T\n\n!embed[${ID}]{mode=link}`,
-            embeds: [{ containerId: ID, mode: "link" }]
+            embeds: [{ containerId: ID, mode: "link", editable: false }]
         });
     });
 
@@ -54,7 +54,7 @@ describe("serialisation", () => {
         });
         expect(
             parseFragment(`{"version":1,"source":"x","embeds":[{"containerId":"${ID}","mode":"link"},{"mode":"x"},7]}`)
-        ).toEqual({ version: 1, source: "x", embeds: [{ containerId: ID, mode: "link" }] });
+        ).toEqual({ version: 1, source: "x", embeds: [{ containerId: ID, mode: "link", editable: false }] });
     });
 });
 

@@ -498,6 +498,49 @@ table opened in a tab of its own has the inset every other full-page container h
 `full` only): embedded, it still takes the margins of the text around it, because the grid's left edge
 lining up with the paragraph above it is the thing a reader notices.
 
+### A pass over the small things that were wrong
+
+Eight fixes from a session of looking at the running instance, none of them large and three of them
+bugs rather than preferences.
+
+- **The code block's copy button is an icon**, drawn with lucide's own paths rather than by giving the
+  editor package an icon dependency for one button. The word "Copy" sat on top of the code.
+- **The agent's composer is one colour again.** The field's dark variant is a 4.5% white wash — nothing
+  against a page, unmissable inside a card — so the box was one colour above the fold and another
+  below it, with the seam across the middle.
+- **The icon picker offers every lucide icon**, read from lucide's own index rather than from a
+  shortlist kept by hand; the shortlist survives as what the grid opens on. Two bugs fell out: the
+  grid ran out of the bottom of the dialog, because a scroller sized at `100%` cannot resolve against
+  a `max-height`, and the picker's names are derived from the export names and checked by
+  round-tripping through `resolveIcon`, so a name it offers is a name that resolves.
+- **`Mod+T` opens a new tab**, alongside `Alt+T`. A browser tab keeps `Mod+T` for itself and never
+  delivers the event; an installed window and the desktop shell (ADR 0002) do, and there it is the
+  key people actually reach for. The palette advertises `Alt+T`, which works everywhere.
+- **Menu items have icons**, in all four menus the shell has. Which turned up the reason one of them
+  looked different: `ContextMenuItem` mutes its icons with `[&_svg:not([class*='text-'])]`, meant as
+  "leave a coloured icon alone" — and lucide writes the icon's own name into its class list, so
+  `lucide-file-text` matched the escape hatch and **"Document" was the one entry in the New… menu
+  drawn in full black**. Every icon in a menu now names its colour explicitly.
+- **"Save as pinned layout" is "Save layout".** Pinning is what the code calls it.
+- `ChatToolbar`'s history button had the same doubled `as-child` trigger that sent the rail's context
+  menu off the top of the window; it uses `v-tooltip` now, like the rail.
+
+### An embed says whether it can be edited
+
+`!embed[…]{mode=embed,edit=on}`, set from a `⋯` menu in the corner of the embed, and **off by
+default** — which is a change: an embed in an editor used to be editable always.
+
+The flag lives in the source rather than in a setting, and that is the whole design: it moves with the
+text under a CRDT splice, undoes with it, copies when the text is copied, and is the same for everyone
+who opens the document. The menu is therefore built by the _widget_ — turning editing on is an ordinary
+edit to the document, and the shell has no way to write into a document it is only mounting a container
+into. The range is resolved at click time rather than remembered, because a widget survives edits
+elsewhere (that is what `eq` is for) and a position captured when it was built has since moved.
+
+`readonly` remains a clamp on the way down: a reading surface stays read-only whatever the flag says,
+and nothing here makes a container editable by somebody who may not edit it. Inline embeds have no
+menu — a chip inside a sentence has nowhere to put a button and nothing to gain from being editable.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |

@@ -6,28 +6,49 @@ const OTHER_ID = "0192f8a1-2b3c-7def-8123-456789abcdff";
 
 describe("encoding", () => {
     it("writes the mode explicitly so a re-read cannot drift", () => {
-        expect(encodeEmbed({ containerId: ID, mode: "embed" })).toBe(`!embed[${ID}]{mode=embed}`);
-        expect(encodeEmbed({ containerId: ID, mode: "link" })).toBe(`!embed[${ID}]{mode=link}`);
+        expect(encodeEmbed({ containerId: ID, mode: "embed", editable: false })).toBe(`!embed[${ID}]{mode=embed}`);
+        expect(encodeEmbed({ containerId: ID, mode: "link", editable: false })).toBe(`!embed[${ID}]{mode=link}`);
+    });
+
+    /**
+     * The one option that is written only when it is set. Every embed already on disk says
+     * `{mode=embed}`, and spelling the default out would rewrite all of them on the first save.
+     */
+    it("writes the edit flag only when it is on", () => {
+        expect(encodeEmbed({ containerId: ID, mode: "embed", editable: true })).toBe(
+            `!embed[${ID}]{mode=embed,edit=on}`
+        );
     });
 
     it("round-trips through decode", () => {
         for (const mode of ["embed", "link"] as const) {
-            expect(decodeEmbed(encodeEmbed({ containerId: ID, mode }))).toEqual({ containerId: ID, mode });
+            for (const editable of [false, true]) {
+                expect(decodeEmbed(encodeEmbed({ containerId: ID, mode, editable }))).toEqual({
+                    containerId: ID,
+                    mode,
+                    editable
+                });
+            }
         }
     });
 });
 
 describe("decoding", () => {
-    it("defaults to embed mode", () => {
-        expect(decodeEmbed(`!embed[${ID}]`)).toEqual({ containerId: ID, mode: "embed" });
-        expect(decodeEmbed(`!embed[${ID}]{}`)).toEqual({ containerId: ID, mode: "embed" });
-        expect(decodeEmbed(`!embed[${ID}]{mode=sideways}`)).toEqual({ containerId: ID, mode: "embed" });
+    it("defaults to embed mode, and to not editable", () => {
+        const plain = { containerId: ID, mode: "embed", editable: false };
+        expect(decodeEmbed(`!embed[${ID}]`)).toEqual(plain);
+        expect(decodeEmbed(`!embed[${ID}]{}`)).toEqual(plain);
+        expect(decodeEmbed(`!embed[${ID}]{mode=sideways}`)).toEqual(plain);
+        // Anything but `on` is off: an embed nobody deliberately opened up stays a thing to read.
+        expect(decodeEmbed(`!embed[${ID}]{edit=yes}`)).toEqual(plain);
+        expect(decodeEmbed(`!embed[${ID}]{edit=on}`)).toEqual({ ...plain, editable: true });
     });
 
     it("ignores unknown options and tolerates spacing", () => {
-        expect(decodeEmbed(`  !embed[${ID}]{ placement = right , mode = link }  `)).toEqual({
+        expect(decodeEmbed(`  !embed[${ID}]{ placement = right , mode = link , edit = on }  `)).toEqual({
             containerId: ID,
-            mode: "link"
+            mode: "link",
+            editable: true
         });
     });
 
@@ -45,7 +66,11 @@ describe("findEmbeds", () => {
     it("finds an embed in a paragraph, with the span the source occupies", () => {
         const source = `see !embed[${ID}]{mode=link} here`;
         expect(findEmbeds(source)).toEqual([
-            { ref: { containerId: ID, mode: "link" }, from: 4, to: 4 + `!embed[${ID}]{mode=link}`.length }
+            {
+                ref: { containerId: ID, mode: "link", editable: false },
+                from: 4,
+                to: 4 + `!embed[${ID}]{mode=link}`.length
+            }
         ]);
         const [found] = findEmbeds(source);
         expect(source.slice(found!.from, found!.to)).toBe(`!embed[${ID}]{mode=link}`);

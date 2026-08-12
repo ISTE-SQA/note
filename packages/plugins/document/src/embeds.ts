@@ -38,7 +38,7 @@ export function embedCommands(ctx: ContainerContext): SlashCommand[] {
                     parentId: ctx.containerId,
                     title: "Table"
                 });
-                const text = `${encodeEmbed({ containerId: container.id, mode: "embed" })}\n`;
+                const text = `${encodeEmbed({ containerId: container.id, mode: "embed", editable: false })}\n`;
                 view.dispatch({
                     changes: { from, insert: text },
                     selection: { anchor: from + text.length },
@@ -59,7 +59,7 @@ export function embedCommands(ctx: ContainerContext): SlashCommand[] {
                 if (!containerId) {
                     return;
                 }
-                const text = encodeEmbed({ containerId, mode: "embed" });
+                const text = encodeEmbed({ containerId, mode: "embed", editable: false });
                 view.dispatch({
                     changes: { from, insert: text },
                     selection: { anchor: from + text.length },
@@ -101,7 +101,7 @@ export function containerDrop(): Extension {
             // sentence, which is also what makes the live-preview widget render full width.
             const prefix = line.text.slice(0, at - line.from).trim() === "" ? "" : "\n";
             const suffix = line.text.slice(at - line.from).trim() === "" ? "\n" : "\n";
-            const text = `${prefix}${encodeEmbed({ containerId, mode: "embed" })}${suffix}`;
+            const text = `${prefix}${encodeEmbed({ containerId, mode: "embed", editable: false })}${suffix}`;
 
             view.dispatch({
                 changes: { from: at, insert: text },

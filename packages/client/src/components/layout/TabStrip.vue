@@ -186,8 +186,8 @@ function onDrop(event: DragEvent): void {
                             : 'text-foreground hover:bg-accent/75',
                         dropTarget?.tabId === tab.id &&
                             (dropTarget.after
-                                ? 'shadow-[inset_-2px_0_0_0_var(--brand-ink)]'
-                                : 'shadow-[inset_2px_0_0_0_var(--brand-ink)]'),
+                                ? 'shadow-[inset_-2px_0_0_0_var(--brand)]'
+                                : 'shadow-[inset_2px_0_0_0_var(--brand)]'),
                         draggingTabId === tab.id && 'opacity-50'
                     ]"
                     data-testid="layout-tab"
@@ -225,7 +225,7 @@ function onDrop(event: DragEvent): void {
                 <!-- The run past the last tab, wide enough to be a target of its own. -->
                 <div
                     class="min-w-8 flex-1 self-stretch rounded-md"
-                    :class="dropAtEnd && 'shadow-[inset_2px_0_0_0_var(--brand-ink)]'"
+                    :class="dropAtEnd && 'shadow-[inset_2px_0_0_0_var(--brand)]'"
                     @dragover.stop="onDragOverStrip"
                     @drop.stop="onDrop"
                 />

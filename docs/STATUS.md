@@ -202,8 +202,8 @@ by its own tests and by the server's integration tests rather than by a running 
   and the connection light became a line in the account menu. What was left was a row of chrome
   saying the product's own name back to the person using it.
 - **A brand colour exists** (`--brand`). It marks the current view group and nothing else in the
-  chrome; `--primary` is shadcn's near-black and stays a button colour. It was blue until the mark
-  arrived — see “The mark, and the colour it brought with it” at the end of this file.
+  chrome; `--primary` is shadcn's near-black and stays a button colour. It is blue, deliberately, and
+  the mark is amber — see “The mark, and the colour it brought with it” at the end of this file.
 - Sidebar rows and tabs follow mdeo-cloud's shapes: `h-8` rounded rows with a rule down each nesting
   level instead of growing padding, and tabs as pills in a padded strip rather than full-height panels.
 - **Double-clicking a row opens the container permanently** (the other half of the preview-tab rule).
@@ -291,14 +291,20 @@ as-child` wrapped around a `TooltipTrigger as-child` leaves the menu with no usa
 
 - **The logo is a real design now**, delivered as an archive and kept in [`docs/brand/`](brand/) —
   three variants, the raw path data, and the Python that solved the geometry. `BrandMark.vue` is the
-  badge variant inlined, `public/favicon.svg` is the same file, and `public/icon-180.png` is what iOS
-  and the install prompt take instead of an SVG. The mark's colours are literal hexes, not tokens: a
-  logo that changes hue between light and dark is two logos.
-- **`--brand` is that mark's amber**, and there are two of them. `--brand` (bright, `#F7B01E`) fills
-  and tints — the current view group's tile, the notification badge. `--brand-ink` (`#A85B06` on
-  light, `#FFD24D` on dark) draws every _line_: drop indicators, focus rings, the resizer, small
-  glyphs. The split exists because the bright amber is 1.9:1 against white, which makes a beautiful
-  tint and an invisible 2px drop indicator. Same hue in both, so nothing reads as a second colour.
+  **`icon-selected`** variant inlined — the outlined one, drawn with Lucide's 2px round pen, so the
+  mark sits inside the rail's icon set rather than beside it. `public/favicon.svg` is the same file
+  and `public/icon-180.png` / `icon-512.png` are it rasterised, for what iOS and the install prompt
+  take instead of an SVG. It holds down to about 16px on either ground; below that,
+  `docs/brand/icon-badge.svg` (solid hexagon) is the variant to use. The mark's colours are literal
+  hexes, not tokens: a logo that changes hue between light and dark is two logos.
+- **`--brand` stays blue although the mark is amber.** The amber was tried as the brand token and
+  taken back out. A logo is one shape seen once per screen; the brand token is chrome — drop
+  indicators, rings, the active tile, a copied checkmark — drawn two pixels wide against white in a
+  hundred places. Amber only reaches contrast there by darkening into a brown that no longer looks
+  like the logo, and its tints read as a warning colour. The blue is a little more saturated than it
+  was (`oklch(0.55 0.24 260)` light, `oklch(0.74 0.17 258)` dark) and the active tile's tint deepens
+  to 30% in dark, because at 20% over a near-black ground it read the same as the plain grey an
+  _open_ group wears.
 - **The login and invite screens wear the mark**, and both forms now put `name` on every field. A
   password manager parses a form the way a server would: a field it cannot submit is not a credential
   however it is labelled, which is why Chrome ignored the pair. The password input also stays in the

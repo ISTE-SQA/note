@@ -148,7 +148,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                          and what the "New…" menu below creates into. -->
                     <div
                         class="flex flex-1 flex-col gap-0.5 px-1.5 py-1.5"
-                        :class="droppingHere && 'rounded-md ring-1 ring-brand-ink ring-inset'"
+                        :class="droppingHere && 'rounded-md ring-1 ring-brand ring-inset'"
                         role="tree"
                         aria-label="Containers"
                         data-testid="container-tree"

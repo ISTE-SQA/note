@@ -395,9 +395,9 @@ async function onDrop(event: DragEvent): Promise<void> {
                     :class="[
                         isSelected && 'bg-accent text-accent-foreground',
                         isDragging && 'opacity-50',
-                        (dropPosition === 'inside' || droppingFiles) && 'ring-1 ring-brand-ink ring-inset',
-                        dropPosition === 'before' && 'shadow-[inset_0_2px_0_0_var(--brand-ink)]',
-                        dropPosition === 'after' && 'shadow-[inset_0_-2px_0_0_var(--brand-ink)]'
+                        (dropPosition === 'inside' || droppingFiles) && 'ring-1 ring-brand ring-inset',
+                        dropPosition === 'before' && 'shadow-[inset_0_2px_0_0_var(--brand)]',
+                        dropPosition === 'after' && 'shadow-[inset_0_-2px_0_0_var(--brand)]'
                     ]"
                     :data-container-id="container.id"
                     :data-dropping-files="droppingFiles || undefined"

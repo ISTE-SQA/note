@@ -142,7 +142,7 @@ function grow(delta: number): number {
              wide whatever this is doing. -->
         <span class="absolute inset-y-0 -left-1 -right-1 z-20" />
         <span
-            class="pointer-events-none absolute inset-y-0 -left-px -right-px bg-brand-ink opacity-0 transition-opacity duration-150 group-hover:opacity-70 group-focus-visible:opacity-100"
+            class="pointer-events-none absolute inset-y-0 -left-px -right-px bg-brand opacity-0 transition-opacity duration-150 group-hover:opacity-70 group-focus-visible:opacity-100"
             :class="dragging && 'opacity-100'"
         />
     </div>

@@ -1,9 +1,12 @@
-import type { SearchQuery, SearchResponse } from "@note/protocol";
+import { toPlainText } from "@note/editor-model";
+import { searchQuerySchema, type SearchHit, type SearchQuery, type SearchResponse } from "@note/protocol";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import type { BlobService } from "../blobs/service.js";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerService } from "../containers/service.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
+import { blobReferences, containers, searchDocuments, searchTextConfig } from "../db/schema.js";
 import type { Jobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
 
@@ -12,10 +15,89 @@ import type { Logger } from "../logger.js";
  * background job whenever a container's CRDT settles, it is renamed, or a blob's text extraction
  * finishes; queried with `websearch_to_tsquery` and filtered by the same ACL walk as every other read.
  */
+
+/** The container type whose CRDT layout the server knows — one Loro text named `content` (ADR 0001). */
+const documentType = "document";
+/** The container type whose body is its blob's extracted text. */
+const fileType = "file";
+/** The `blob_reference` role holding a file container's own bytes, as opposed to a thumbnail. */
+const contentRole = "content";
+
+/**
+ * How long an `index` job waits before it becomes runnable. The delay *is* the debounce: BullMQ drops
+ * a second job with a key that is already waiting (ADR 0006), so half a second of typing after a
+ * settle still costs one index. Short enough that a user who stops typing and searches immediately
+ * finds what they just wrote.
+ */
+const indexDelay = 500;
+
+/**
+ * How many stale rows one sweep repairs. The sweep piggybacks on every `index` job, so this is a
+ * per-job bound rather than a total: a backlog is worked off over the next few settles instead of
+ * holding one job open across the whole table.
+ */
+const sweepBatch = 20;
+
+/**
+ * How many index rows one `search` call may examine before the ACL filter, and in how many rounds.
+ * The filter removes rows, so the ranked scan has to over-fetch; without a bound a query whose every
+ * hit belongs to somebody else would walk the entire index. 4 × 512 = 2048 rows is the ceiling, which
+ * covers the deepest page the DTO allows (offset 1000 + limit 50) as long as most hits are readable,
+ * and gives up honestly — reporting `hasMore` — when they are not.
+ */
+const maxScanRounds = 4;
+const maxScanBatch = 512;
+
+/**
+ * `ts_headline`'s markup. The body it is given is HTML-escaped first (see {@link escapedBody}), so
+ * these two are the only tags that can appear in a snippet.
+ */
+const headlineOptions = "StartSel=<mark>,StopSel=</mark>,MaxFragments=2,MinWords=5,MaxWords=25";
+
+/**
+ * The body, with the three characters that could start a tag replaced before `ts_headline` inserts
+ * its own. **The server owns this escaping, not the client.** `ts_headline` is a text function: it
+ * will happily hand back a `<script>` that was in the document, and a snippet is the one field the UI
+ * has to render as markup rather than text in order to show the highlight. Escaping here means the
+ * client may render the snippet with only `<mark>` allowed and be certain that is all it can contain;
+ * escaping there would mean every consumer — the search panel, the agent, a future mail digest — has
+ * to remember. Ampersand first, or the escapes would escape each other.
+ */
+const escapedBody = sql`replace(replace(replace(sd.body, '&', '&amp;'), '<', '&lt;'), '>', '&gt;')`;
+
+/** The text search configuration, cast because `websearch_to_tsquery(text, text)` does not exist. */
+const textConfig = sql`${searchTextConfig}::regconfig`;
+
+type CandidateRow = {
+    container_id: string;
+};
+
+type HitRow = {
+    container_id: string;
+    type: string;
+    title: string;
+    icon: string | null;
+    snippet: string;
+    /** `execute` runs through postgres.js's `unsafe`, which hands every column back as text. */
+    rank: string;
+    updated_at: string;
+};
+
+type PathRow = {
+    origin: string;
+    id: string;
+    title: string;
+};
+
 export class SearchService {
     constructor(
         private readonly db: Database,
         private readonly acl: AclService,
+        /**
+         * Held but unused. The index reads `container` directly — it needs a soft-deleted row and a
+         * timestamp, which is below what the service's guarded API returns — and the rename hook that
+         * would have used the service is the one this workpackage could not take (see {@link sweep}).
+         */
         private readonly containers: ContainerService,
         private readonly crdt: CrdtService,
         private readonly blobs: BlobService,
@@ -25,21 +107,340 @@ export class SearchService {
 
     /** Subscribes to the settle hook and registers the indexing job. Returns the unsubscribe. */
     start(): () => void {
-        // Filled in by the search workpackage.
-        return () => undefined;
+        this.jobs.register("index", async ({ containerId }) => {
+            await this.index(containerId);
+            // The sweep rides along with every index rather than on a timer of its own, because the
+            // one thing that reliably happens in a live instance is that somebody edits something.
+            // See {@link sweep} for what it is compensating for.
+            await this.sweep();
+        });
+
+        return this.crdt.onSettled(async ({ containerId, kind }) => {
+            if (kind !== "content") {
+                // The tree document describes the hierarchy; nothing in it is indexed text.
+                return;
+            }
+            await this.schedule(containerId);
+        });
     }
 
-    async search(_userId: string, _query: SearchQuery): Promise<SearchResponse> {
-        throw new Error("not implemented");
+    async search(userId: string, query: SearchQuery): Promise<SearchResponse> {
+        // Parsed rather than trusted: the route has already validated its querystring, but the agent
+        // (§8) will call this directly, and the defaults for `limit` and `offset` live in the schema.
+        const { q, type, container, from, to, limit, offset } = searchQuerySchema.parse(query);
+
+        const filters: SQL[] = [];
+        if (type.length > 0) {
+            filters.push(
+                sql`and sd.type in (${sql.join(
+                    type.map((value) => sql`${value}`),
+                    sql`, `
+                )})`
+            );
+        }
+        // Cast rather than bound as a Date: `execute` goes through postgres.js's `unsafe`, which
+        // serialises parameters as text and refuses a Date outright. The DTO has already established
+        // that these are ISO timestamps.
+        if (from) {
+            filters.push(sql`and sd.updated_at >= ${from}::timestamptz`);
+        }
+        if (to) {
+            filters.push(sql`and sd.updated_at <= ${to}::timestamptz`);
+        }
+        const subtree = container ? await this.subtreeFilter(container) : undefined;
+        if (subtree) {
+            filters.push(subtree.filter);
+        }
+
+        // `recursive` is a property of the WITH list, not of any one CTE, so the keyword is harmless
+        // when the subtree walk is absent — which it is for a root scope and for no scope at all.
+        const tsquery = sql`query as (select websearch_to_tsquery(${textConfig}, ${q}) as tsq)`;
+        const prelude = sql`with recursive ${subtree?.cte ? sql`${subtree.cte}, ${tsquery}` : tsquery}`;
+
+        // The scan. Ranked ids only — `ts_headline` is expensive and is worth running exactly on the
+        // page that survives, and the ACL filter needs nothing but the ids.
+        const needed = offset + limit + 1;
+        const batch = Math.min(Math.max(needed * 2, 64), maxScanBatch);
+        const readableIds: string[] = [];
+        let scanned = 0;
+        let exhausted = false;
+
+        for (let round = 0; round < maxScanRounds && readableIds.length < needed && !exhausted; round += 1) {
+            const candidates = await this.db.execute<CandidateRow>(sql`
+                ${prelude}
+                select sd.container_id as container_id
+                from ${searchDocuments} sd
+                join ${containers} c on c.id = sd.container_id
+                cross join query
+                where sd.tsv @@ query.tsq
+                    -- A container in the trash keeps its row until a sweep notices; hiding it here as
+                    -- well means the trash never leaks into a result set even for that window.
+                    and c.deleted_at is null
+                    ${sql.join(filters, sql` `)}
+                order by ts_rank_cd(sd.tsv, query.tsq) desc, sd.updated_at desc, sd.container_id desc
+                limit ${batch} offset ${scanned}
+            `);
+            scanned += candidates.length;
+            exhausted = candidates.length < batch;
+
+            // One ACL query per round, never one per hit: `filterReadable` resolves the whole batch
+            // in a single recursive walk, and the guard it applies is the guard every read applies.
+            const readable = await this.acl.filterReadable(
+                userId,
+                candidates.map((row) => row.container_id)
+            );
+            for (const row of candidates) {
+                if (readable.has(row.container_id)) {
+                    readableIds.push(row.container_id);
+                }
+            }
+        }
+
+        const page = readableIds.slice(offset, offset + limit + 1);
+        const pageIds = page.slice(0, limit);
+        // Either another readable hit is already in hand, or the scan gave up with candidates left —
+        // in which case saying "there may be more" is the honest answer, and the next page proves it.
+        const hasMore = page.length > limit || (!exhausted && readableIds.length < needed);
+
+        if (pageIds.length === 0) {
+            return { hits: [], hasMore };
+        }
+
+        const [rows, paths] = await Promise.all([this.hitRows(q, pageIds), this.paths(pageIds)]);
+        const byId = new Map(rows.map((row) => [row.container_id, row]));
+
+        // Rebuilt in the scan's order: the detail query has no reason to preserve the ranking, and
+        // re-sorting it here would be a second ordering to keep in step with the first.
+        const hits: SearchHit[] = [];
+        for (const id of pageIds) {
+            const row = byId.get(id);
+            if (!row) {
+                // Deleted between the scan and the detail query. Dropping it silently is right: the
+                // alternative is a hit that 404s the moment it is clicked.
+                continue;
+            }
+            hits.push({
+                containerId: row.container_id,
+                type: row.type,
+                title: row.title,
+                icon: row.icon,
+                path: paths.get(row.container_id) ?? [],
+                snippet: row.snippet ?? "",
+                rank: Number(row.rank),
+                updatedAt: new Date(row.updated_at).toISOString()
+            });
+        }
+        return { hits, hasMore };
     }
 
     /** Recomputes one container's index row. Safe to run again at any time. */
-    async index(_containerId: string): Promise<void> {
-        throw new Error("not implemented");
+    async index(containerId: string): Promise<void> {
+        const [row] = await this.db
+            .select({
+                id: containers.id,
+                type: containers.type,
+                title: containers.title,
+                rootId: containers.rootId,
+                updatedAt: containers.updatedAt,
+                deletedAt: containers.deletedAt
+            })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+
+        if (!row || row.deletedAt) {
+            // A container in the trash is not findable. It is not gone either, so the row comes back
+            // the moment it is restored and reindexed rather than being some third state in here.
+            await this.db.delete(searchDocuments).where(eq(searchDocuments.containerId, containerId));
+            return;
+        }
+
+        const body = await this.body(row.id, row.type);
+        const values = {
+            containerId: row.id,
+            rootId: row.rootId,
+            type: row.type,
+            title: row.title,
+            body,
+            // The container's own timestamp, not `now()`: it is what the date filters compare against,
+            // and it is what makes a row detectably stale after a rename (see {@link sweep}).
+            updatedAt: row.updatedAt
+        };
+        await this.db
+            .insert(searchDocuments)
+            .values(values)
+            .onConflictDoUpdate({ target: searchDocuments.containerId, set: values });
     }
 
     /** Queues a reindex, debounced by container id. */
-    async schedule(_containerId: string): Promise<void> {
-        throw new Error("not implemented");
+    async schedule(containerId: string): Promise<void> {
+        await this.jobs.enqueue("index", { containerId }, { key: containerId, delay: indexDelay });
+    }
+
+    // --- internals ---------------------------------------------------------------------------------
+
+    /**
+     * The indexable text of one container. `title` is indexed for every type, so a directory or a
+     * diagram is still findable by name; only the body needs the type to be known.
+     *
+     * There are exactly two types the server can textify by itself. Every other type's projection is
+     * its plugin's `toText()` (§5), which is browser code — the server does not call into plugin
+     * frontends, so it indexes what it can honestly say, which for those is the title alone.
+     */
+    private async body(containerId: string, type: string): Promise<string> {
+        try {
+            if (type === documentType) {
+                const doc = await this.crdt.document(containerId, "content");
+                return toPlainText(doc.getText("content").toString());
+            }
+            if (type === fileType) {
+                const [reference] = await this.db
+                    .select({ blobId: blobReferences.blobId })
+                    .from(blobReferences)
+                    .where(and(eq(blobReferences.containerId, containerId), eq(blobReferences.role, contentRole)))
+                    .orderBy(blobReferences.createdAt)
+                    .limit(1);
+                return reference ? await this.blobs.text(reference.blobId) : "";
+            }
+            return "";
+        } catch (error) {
+            // An index row with a title and no body beats no index row at all, and beats a job that
+            // retries forever because one PDF cannot be parsed. The next settle tries again.
+            this.log.warn({ err: error, containerId, type }, "could not derive a body for the index");
+            return "";
+        }
+    }
+
+    /**
+     * Repairs rows the settle hook cannot see, bounded to {@link sweepBatch} containers per run.
+     *
+     * This exists because of a boundary, and it is worth being explicit about which. Indexing is
+     * driven by `CrdtService.onSettled`, which fires when a container's *content* changes — but a
+     * rename, a move and a soft delete all change `container` without touching a CRDT. The natural
+     * hook for those is `ContainerService.onChange`, and that is a single assignable callback already
+     * claimed by the sync hub in `app.ts`; a second subscriber would have to either replace the first
+     * or turn the field into an emitter, and both are edits to a file this workpackage does not own.
+     *
+     * So staleness is detected rather than notified: `search_document.updated_at` is written as the
+     * container's own `updated_at`, which means a renamed container has an index row strictly older
+     * than its container row, and a container that has never been indexed has no row at all. Both are
+     * one left join away. The cost is latency — a rename becomes findable at the next index job, not
+     * immediately — and that is the limitation this comment exists to record.
+     */
+    private async sweep(): Promise<void> {
+        // Containers that went to the trash since the last sweep. Nothing else removes their rows,
+        // because a soft delete is an update to `container` and the cascade only fires on a hard one.
+        await this.db.execute(sql`
+            delete from ${searchDocuments} sd
+            using ${containers} c
+            where c.id = sd.container_id and c.deleted_at is not null
+        `);
+
+        const stale = await this.db.execute<{ id: string }>(sql`
+            select c.id as id
+            from ${containers} c
+            left join ${searchDocuments} sd on sd.container_id = c.id
+            where c.deleted_at is null and (sd.container_id is null or sd.updated_at < c.updated_at)
+            -- Most recently changed first: the rename somebody is waiting to find is newer than the
+            -- backlog of containers that predate the index.
+            order by c.updated_at desc
+            limit ${sweepBatch}
+        `);
+
+        for (const row of stale) {
+            try {
+                await this.index(row.id);
+            } catch (error) {
+                // One unindexable container must not stop the sweep from repairing the other 19.
+                this.log.warn({ err: error, containerId: row.id }, "sweep failed to index a container");
+            }
+        }
+    }
+
+    /**
+     * The subtree filter (`?container=`): the named container and everything beneath it. A root is a
+     * special case worth taking — `search_document.root_id` is denormalised precisely so that the
+     * commonest scope, "inside this workspace", is a column comparison instead of a walk.
+     */
+    private async subtreeFilter(containerId: string): Promise<{ cte?: SQL; filter: SQL }> {
+        const [row] = await this.db
+            .select({ rootId: containers.rootId })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        if (!row) {
+            // A scope that names nothing matches nothing, rather than quietly searching everything.
+            return { filter: sql`and false` };
+        }
+        if (row.rootId === containerId) {
+            return { filter: sql`and sd.root_id = ${containerId}::uuid` };
+        }
+        return {
+            cte: sql`
+                subtree as (
+                    select c.id from ${containers} c where c.id = ${containerId}::uuid
+                    union all
+                    select child.id from ${containers} child join subtree on child.parent_id = subtree.id
+                )
+            `,
+            filter: sql`and sd.container_id in (select id from subtree)`
+        };
+    }
+
+    /** Title, icon, rank and snippet for one page of hits — one query, and the only `ts_headline`. */
+    private async hitRows(q: string, ids: readonly string[]): Promise<HitRow[]> {
+        const idList = sql.join(
+            ids.map((id) => sql`${id}::uuid`),
+            sql`, `
+        );
+        const rows = await this.db.execute<HitRow>(sql`
+            with query as (select websearch_to_tsquery(${textConfig}, ${q}) as tsq)
+            select
+                sd.container_id as container_id,
+                sd.type as type,
+                -- The container's title rather than the indexed copy: a rename shows up in the result
+                -- list at once even though it only becomes *matchable* at the next sweep.
+                c.title as title,
+                c.icon as icon,
+                sd.updated_at as updated_at,
+                ts_rank_cd(sd.tsv, query.tsq) as rank,
+                ts_headline(${textConfig}, ${escapedBody}, query.tsq, ${headlineOptions}) as snippet
+            from ${searchDocuments} sd
+            join ${containers} c on c.id = sd.container_id
+            cross join query
+            where sd.container_id in (${idList})
+        `);
+        return [...rows];
+    }
+
+    /**
+     * The ancestor chain of every hit on the page, root first, in one query. The hit itself is not in
+     * its own path: the UI already has the title, and what it is missing is where the thing lives.
+     */
+    private async paths(ids: readonly string[]): Promise<Map<string, { id: string; title: string }[]>> {
+        const idList = sql.join(
+            ids.map((id) => sql`${id}::uuid`),
+            sql`, `
+        );
+        const rows = await this.db.execute<PathRow>(sql`
+            with recursive up as (
+                select c.id as origin, c.id, c.parent_id, c.title, 0 as depth
+                from ${containers} c
+                where c.id in (${idList})
+                union all
+                select up.origin, parent.id, parent.parent_id, parent.title, up.depth + 1
+                from ${containers} parent
+                join up on parent.id = up.parent_id
+            )
+            select origin, id, title, depth from up where depth > 0 order by origin, depth desc
+        `);
+
+        const paths = new Map<string, { id: string; title: string }[]>();
+        for (const row of rows) {
+            const path = paths.get(row.origin) ?? [];
+            path.push({ id: row.id, title: row.title });
+            paths.set(row.origin, path);
+        }
+        return paths;
     }
 }

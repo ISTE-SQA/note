@@ -320,23 +320,55 @@ export class AclService {
         return rows.map((row) => row.subjectId);
     }
 
-    /** Filters a list of container ids down to those the user may read. Used by search and by the tree. */
+    /**
+     * Filters a list of container ids down to those the user may read. Used by search and by the tree.
+     *
+     * One query for the whole candidate set, not one per id. It is {@link resolve}'s recursion with an
+     * `origin` column threaded through it: every seed row remembers which candidate it descends from,
+     * so a single walk climbs all the chains at once and the grouping at the end asks the same
+     * question per origin that `resolve` asks for one container. The stop condition is unchanged —
+     * `where chain.inherit_acl` climbs only while the child inherits, which includes the breaking
+     * container itself and excludes its ancestors — and so is the verdict: readable means owning any
+     * container in the chain, or holding any grant on one, at any level (`view` is the weakest, so any
+     * grant at all is enough to read).
+     *
+     * An id that names no row simply produces no seed and is absent from the result, which is how the
+     * previous implementation's existence check behaved. Soft-deleted containers stay readable: the
+     * trash belongs to whoever could read what is in it.
+     */
     async filterReadable(userId: string, containerIds: readonly string[]): Promise<Set<string>> {
         const readable = new Set<string>();
         if (containerIds.length === 0) {
             return readable;
         }
-        const existing = await this.db
-            .select({ id: containers.id })
-            .from(containers)
-            .where(inArray(containers.id, [...containerIds]));
 
-        // Resolved one at a time on purpose: this runs on result sets of at most a page, and the
-        // alternative — a lateral recursive join — is far harder to convince yourself is correct.
-        for (const row of existing) {
-            if (await this.resolve(userId, row.id)) {
-                readable.add(row.id);
-            }
+        const candidates = sql.join(
+            [...new Set(containerIds)].map((id) => sql`${id}::uuid`),
+            sql`, `
+        );
+        const rows = await this.db.execute<{ origin: string }>(sql`
+            with recursive chain as (
+                select c.id as origin, c.id, c.parent_id, c.owner_id, c.inherit_acl
+                from ${containers} c
+                where c.id in (${candidates})
+                union all
+                select chain.origin, parent.id, parent.parent_id, parent.owner_id, parent.inherit_acl
+                from ${containers} parent
+                join chain on parent.id = chain.parent_id
+                where chain.inherit_acl
+            )
+            select chain.origin as origin
+            from chain
+            left join ${aclGrants} g
+                on g.container_id = chain.id
+                and g.subject_type = 'user'
+                and g.subject_id = ${userId}
+            group by chain.origin
+            having bool_or(chain.owner_id = ${userId}) or count(g.id) > 0
+        `);
+
+        for (const row of rows) {
+            readable.add(row.origin);
         }
         return readable;
     }

@@ -1,0 +1,372 @@
+import { sql } from "drizzle-orm";
+import { LoroDoc } from "loro-crdt";
+import { uuidv7 } from "uuidv7";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { hashPassword } from "../src/auth/passwords.js";
+import { loadConfig, type Config } from "../src/config.js";
+import { AclService } from "../src/containers/acl.js";
+import { ContainerTypeRegistry } from "../src/containers/registry.js";
+import { ContainerService } from "../src/containers/service.js";
+import { createDatabase, type Database } from "../src/db/index.js";
+import { blobReferences, blobs, containers, identities, users } from "../src/db/schema.js";
+import { buildApp, type App } from "../src/http/app.js";
+
+/**
+ * Full-text search (Note.md §3.6, D6): the index a settled CRDT produces, and the query that filters
+ * it by permission. Containers are inserted directly rather than created through
+ * {@link ContainerService}, exactly as the projection suite does — the `document` type comes from a
+ * plugin, and installing one would make these tests about the registry instead.
+ *
+ * Every fixture body carries {@link nonce}, a word that exists nowhere else in the database, so a
+ * query for it returns this run's rows and nothing another suite left behind. It is letters only
+ * because the `simple` configuration splits on punctuation and would tokenise a timestamp oddly.
+ */
+const prefix = `search-${Date.now()}`;
+const nonce = [...String(Date.now())].map((digit) => "abcdefghij"[Number(digit)]).join("");
+const password = "test-password-not-secret";
+
+let config: Config;
+let app: App;
+let db: Database;
+let close: () => Promise<void>;
+let acl: AclService;
+let containerService: ContainerService;
+
+const owner = { id: uuidv7(), email: `${prefix}-owner@example.test`, token: "" };
+const friend = { id: uuidv7(), email: `${prefix}-friend@example.test`, token: "" };
+const stranger = { id: uuidv7(), email: `${prefix}-stranger@example.test`, token: "" };
+let rootId = "";
+let sortKey = 0;
+
+async function createUser(user: { id: string; email: string }): Promise<void> {
+    await db.insert(users).values({
+        id: user.id,
+        email: user.email,
+        displayName: user.email,
+        role: "member",
+        passwordHash: await hashPassword(password)
+    });
+    await db.insert(identities).values({ id: uuidv7(), userId: user.id, provider: "local", subject: user.id });
+}
+
+async function login(user: { email: string }): Promise<string> {
+    const response = await app.server.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { email: user.email, password }
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json().accessToken as string;
+}
+
+const auth = (token: string) => ({ authorization: `Bearer ${token}` });
+
+async function newContainer(type: string, title: string, parentId?: string): Promise<string> {
+    const id = uuidv7();
+    sortKey += 1;
+    await db.insert(containers).values({
+        id,
+        type,
+        pluginId: type === "document" ? "dev.note.document" : "note.core",
+        parentId: parentId ?? rootId,
+        rootId,
+        sortKey: `a${sortKey}`,
+        title,
+        ownerId: owner.id
+    });
+    return id;
+}
+
+/** A browser's copy of a document: one Loro text container named `content` (ADR 0001). */
+function documentPeer(peer: number): { doc: LoroDoc; write: (source: string) => Uint8Array } {
+    const doc = new LoroDoc();
+    doc.setPeerId(peer);
+    return {
+        doc,
+        write(source: string) {
+            const before = doc.oplogVersion();
+            const text = doc.getText("content");
+            text.delete(0, text.length);
+            text.insert(0, source);
+            doc.commit();
+            return doc.export({ mode: "update", from: before });
+        }
+    };
+}
+
+/**
+ * Writes a document's source the way a client would, then indexes it synchronously. The debounced
+ * path — settle, job, index — is what the first test exercises; everything after it is about the
+ * query, and going through the queue for each fixture would only add a delay per document.
+ */
+async function writeDocument(containerId: string, peer: number, source: string): Promise<void> {
+    await app.server.crdtService.applyUpdate(containerId, "content", documentPeer(peer).write(source), `peer-${peer}`);
+    await app.server.searchService.index(containerId);
+}
+
+interface Hit {
+    containerId: string;
+    type: string;
+    title: string;
+    snippet: string;
+    path: { id: string; title: string }[];
+}
+
+async function search(token: string, query: string): Promise<{ hits: Hit[]; hasMore: boolean }> {
+    const response = await app.server.inject({ method: "GET", url: `/api/search?${query}`, headers: auth(token) });
+    expect(response.statusCode).toBe(200);
+    return response.json();
+}
+
+const idsOf = (hits: Hit[]) => hits.map((hit) => hit.containerId);
+
+beforeAll(async () => {
+    config = loadConfig({
+        ...process.env,
+        NODE_ENV: "test",
+        LOG_LEVEL: "silent",
+        AUTH_SECRET: "test-secret-that-is-long-enough-for-the-checks",
+        // Nothing listens here, so `BullJobs.connect` falls back to in-process jobs: the queue is
+        // then exact for `idle()`, and a test can never leave a job behind in the dev instance's
+        // Redis for a real worker to pick up later.
+        REDIS_URL: "redis://127.0.0.1:6399",
+        DATABASE_URL: process.env.DATABASE_URL ?? "postgres://note:note@127.0.0.1:5432/note"
+    } as NodeJS.ProcessEnv);
+
+    const owned = createDatabase(config);
+    db = owned.db;
+    close = owned.close;
+    app = await buildApp(config, { db });
+    acl = new AclService(db);
+    containerService = new ContainerService(db, acl, new ContainerTypeRegistry(db, app.server.log), app.server.log);
+
+    for (const user of [owner, friend, stranger]) {
+        await createUser(user);
+    }
+    owner.token = await login(owner);
+    friend.token = await login(friend);
+    stranger.token = await login(stranger);
+    rootId = (await containerService.ensureUserRoot(owner.id)).id;
+});
+
+afterAll(async () => {
+    if (db) {
+        const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
+        await db.execute(
+            sql`delete from crdt_update where container_id in (select id from container where owner_id in ${ids})`
+        );
+        await db.execute(
+            sql`delete from crdt_snapshot where container_id in (select id from container where owner_id in ${ids})`
+        );
+        // search_document, container_reference, blob_reference and acl_grant cascade from the
+        // container; the blob itself is this suite's own row and is named the same way.
+        await db.execute(sql`delete from container where owner_id in ${ids}`);
+        await db.execute(
+            sql`delete from blob where storage_key like ${"test/%"} and refcount = 1 and status = 'ready' and extracted_text like ${`${nonce}%`}`
+        );
+        await db.execute(sql`delete from session where user_id in ${ids}`);
+        await db.execute(sql`delete from identity where user_id in ${ids}`);
+        await db.execute(sql`delete from "user" where email like ${`${prefix}%`}`);
+    }
+    await app?.close();
+    await close?.();
+});
+
+describe("indexing", () => {
+    it("makes a document findable once its CRDT settles, with nobody asking", async () => {
+        // The whole chain, unprompted: settle hook → debounced `index` job → row → query.
+        const containerId = await newContainer("document", "Settled note");
+        const peer = documentPeer(401);
+        await app.server.crdtService.applyUpdate(
+            containerId,
+            "content",
+            peer.write(`# Settled\n\n${nonce} platypus`),
+            "peer-401"
+        );
+        await app.server.crdtService.settleNow(containerId, "content");
+        await app.server.jobs.idle();
+
+        const { hits } = await search(owner.token, `q=${nonce}+platypus`);
+        expect(idsOf(hits)).toContain(containerId);
+    });
+
+    it("indexes a title even for a type whose body the server cannot read", async () => {
+        const containerId = await newContainer("directory", `Folder ${nonce}pine`);
+        await app.server.searchService.index(containerId);
+
+        const { hits } = await search(owner.token, `q=${nonce}pine`);
+        expect(idsOf(hits)).toEqual([containerId]);
+        expect(hits[0]!.type).toBe("directory");
+    });
+
+    it("indexes a file container's extracted text, found through its content blob", async () => {
+        const containerId = await newContainer("file", "Scan.pdf");
+        const blobId = uuidv7();
+        await db.insert(blobs).values({
+            id: blobId,
+            sha256: `${blobId.replaceAll("-", "")}${blobId.replaceAll("-", "")}`.slice(0, 64),
+            size: 1,
+            contentType: "application/pdf",
+            storageKey: `test/${blobId}`,
+            status: "ready",
+            extractionStatus: "ready",
+            extractedText: `${nonce} axolotl in a scanned page`,
+            refcount: 1
+        });
+        await db.insert(blobReferences).values({ id: uuidv7(), blobId, containerId, role: "content" });
+        await app.server.searchService.index(containerId);
+
+        const { hits } = await search(owner.token, `q=${nonce}+axolotl`);
+        expect(idsOf(hits)).toEqual([containerId]);
+    });
+
+    it("drops a container from the index once it is in the trash", async () => {
+        const containerId = await newContainer("document", "Doomed");
+        await writeDocument(containerId, 402, `${nonce} marmoset`);
+        expect(idsOf((await search(owner.token, `q=${nonce}+marmoset`)).hits)).toEqual([containerId]);
+
+        await db.execute(sql`update container set deleted_at = now() where id = ${containerId}::uuid`);
+        await app.server.searchService.index(containerId);
+        expect((await search(owner.token, `q=${nonce}+marmoset`)).hits).toEqual([]);
+    });
+});
+
+describe("querying", () => {
+    let fox = "";
+    let silver = "";
+    let folder = "";
+    let nested = "";
+
+    beforeAll(async () => {
+        fox = await newContainer("document", "Fox");
+        await writeDocument(fox, 411, `${nonce} the quick brown fox jumps over it`);
+
+        silver = await newContainer("document", "Silver");
+        await writeDocument(silver, 412, `${nonce} brown paper wrapped around a silver fox`);
+
+        folder = await newContainer("directory", "Project folder");
+        nested = await newContainer("document", "Nested", folder);
+        await writeDocument(nested, 413, `${nonce} deeply nested prose`);
+    });
+
+    it("finds every document containing the word", async () => {
+        const { hits } = await search(owner.token, `q=${nonce}`);
+        expect(idsOf(hits)).toEqual(expect.arrayContaining([fox, silver, nested]));
+    });
+
+    it("honours a quoted phrase", async () => {
+        // `websearch_to_tsquery` turns "brown fox" into an adjacency, which the silver fox fails.
+        const { hits } = await search(owner.token, `q=${encodeURIComponent(`${nonce} "brown fox"`)}`);
+        expect(idsOf(hits)).toEqual([fox]);
+    });
+
+    it("filters by container type", async () => {
+        const { hits } = await search(owner.token, `q=${nonce}&type=directory`);
+        expect(idsOf(hits)).not.toContain(fox);
+
+        const documents = await search(owner.token, `q=${nonce}&type=document`);
+        expect(idsOf(documents.hits)).toEqual(expect.arrayContaining([fox, silver, nested]));
+    });
+
+    it("filters by subtree, and the subtree is the container plus everything under it", async () => {
+        const { hits } = await search(owner.token, `q=${nonce}&container=${folder}`);
+        expect(idsOf(hits)).toEqual([nested]);
+
+        // The root is the other shape of the same filter — a `root_id` comparison rather than a walk.
+        const wholeRoot = await search(owner.token, `q=${nonce}&container=${rootId}`);
+        expect(idsOf(wholeRoot.hits)).toEqual(expect.arrayContaining([fox, silver, nested]));
+    });
+
+    it("filters by date", async () => {
+        const future = new Date(Date.now() + 86_400_000).toISOString();
+        const { hits } = await search(owner.token, `q=${nonce}&from=${encodeURIComponent(future)}`);
+        expect(hits).toEqual([]);
+    });
+
+    it("returns the ancestor chain of each hit, root first", async () => {
+        const { hits } = await search(owner.token, `q=${nonce}&container=${folder}`);
+        expect(hits[0]!.path.map((step) => step.id)).toEqual([rootId, folder]);
+    });
+
+    it("pages, and says whether there is more", async () => {
+        const first = await search(owner.token, `q=${nonce}&limit=1`);
+        expect(first.hits).toHaveLength(1);
+        expect(first.hasMore).toBe(true);
+
+        const second = await search(owner.token, `q=${nonce}&limit=1&offset=1`);
+        expect(second.hits).toHaveLength(1);
+        expect(idsOf(second.hits)).not.toEqual(idsOf(first.hits));
+    });
+
+    it("refuses an anonymous caller", async () => {
+        const response = await app.server.inject({ method: "GET", url: `/api/search?q=${nonce}` });
+        expect(response.statusCode).toBe(401);
+    });
+});
+
+describe("permission", () => {
+    it("omits a hit the searcher may not read, and includes it once they may", async () => {
+        const containerId = await newContainer("document", "Confidential");
+        await writeDocument(containerId, 421, `${nonce} pangolin sightings`);
+
+        // The one that matters: the row is in the index, the words match, and it is not a hit.
+        expect((await search(stranger.token, `q=${nonce}+pangolin`)).hits).toEqual([]);
+        expect(idsOf((await search(owner.token, `q=${nonce}+pangolin`)).hits)).toEqual([containerId]);
+
+        await acl.replaceGrants(containerId, owner.id, [{ subjectType: "user", subjectId: friend.id, level: "view" }]);
+        expect(idsOf((await search(friend.token, `q=${nonce}+pangolin`)).hits)).toEqual([containerId]);
+    });
+
+    it("resolves a whole candidate set in one walk, with the semantics of resolve()", async () => {
+        // `AclService.filterReadable` is what the query above leans on, so its edges are checked here
+        // rather than only through a result list: ownership, a grant, an inheritance break, and an id
+        // that names nothing at all.
+        const area = await newContainer("directory", "Batch area");
+        const granted = await newContainer("document", "Granted", area);
+        const broken = await newContainer("document", "Broken", area);
+        const unrelated = await newContainer("document", "Unrelated");
+        const missing = uuidv7();
+        await acl.replaceGrants(area, owner.id, [{ subjectType: "user", subjectId: friend.id, level: "view" }]);
+        await acl.setInherit(broken, false);
+
+        const candidates = [area, granted, broken, unrelated, missing];
+        expect([...(await acl.filterReadable(friend.id, candidates))].sort()).toEqual([area, granted].sort());
+        expect([...(await acl.filterReadable(owner.id, candidates))].sort()).toEqual(
+            [area, granted, broken, unrelated].sort()
+        );
+        expect(await acl.filterReadable(stranger.id, candidates)).toEqual(new Set());
+
+        // And it agrees with the per-id walk it replaced, which is the property that matters.
+        for (const candidate of candidates) {
+            const resolved = (await acl.resolve(friend.id, candidate)) !== undefined;
+            expect((await acl.filterReadable(friend.id, [candidate])).has(candidate)).toBe(resolved);
+        }
+    });
+
+    it("stops at a container that breaks inheritance", async () => {
+        const shared = await newContainer("directory", "Shared area");
+        const open = await newContainer("document", "Open", shared);
+        const sealed = await newContainer("document", "Sealed", shared);
+        await writeDocument(open, 422, `${nonce} okapi in the open`);
+        await writeDocument(sealed, 423, `${nonce} okapi behind a break`);
+        await acl.replaceGrants(shared, owner.id, [{ subjectType: "user", subjectId: friend.id, level: "view" }]);
+        await acl.setInherit(sealed, false);
+
+        expect(idsOf((await search(friend.token, `q=${nonce}+okapi`)).hits)).toEqual([open]);
+        expect(idsOf((await search(owner.token, `q=${nonce}+okapi`)).hits).sort()).toEqual([open, sealed].sort());
+    });
+});
+
+describe("snippets", () => {
+    it("escapes the body before ts_headline puts its own markup in", async () => {
+        const containerId = await newContainer("document", "Dangerous");
+        await writeDocument(containerId, 431, `Before the tag <script>alert("xss")</script> ${nonce} narwhal after it`);
+
+        const { hits } = await search(owner.token, `q=${nonce}+narwhal`);
+        const snippet = hits.find((hit) => hit.containerId === containerId)!.snippet;
+        expect(snippet).toContain("&lt;script&gt;");
+        expect(snippet).not.toContain("<script");
+        // The highlight itself survives, which is the only markup a client has to allow.
+        expect(snippet).toContain("<mark>");
+    });
+});

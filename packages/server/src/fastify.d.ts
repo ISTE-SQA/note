@@ -1,6 +1,8 @@
 import type { preHandlerHookHandler } from "fastify";
 import type { AuthPrincipal, ServicePrincipal } from "./auth/principal.js";
 import type { AuthService } from "./auth/service.js";
+import type { BlobService } from "./blobs/service.js";
+import type { BlobStorage } from "./blobs/storage.js";
 import type { Config } from "./config.js";
 import type { AclService } from "./containers/acl.js";
 import type { DocumentProjection } from "./containers/projection.js";
@@ -8,7 +10,10 @@ import type { ContainerTypeRegistry } from "./containers/registry.js";
 import type { ContainerService } from "./containers/service.js";
 import type { CrdtService } from "./crdt/service.js";
 import type { Database } from "./db/index.js";
+import type { ExportService } from "./exports/service.js";
+import type { Jobs } from "./jobs/queue.js";
 import type { PluginRegistry } from "./plugins/registry.js";
+import type { SearchService } from "./search/service.js";
 
 declare module "fastify" {
     interface FastifyInstance {
@@ -21,6 +26,11 @@ declare module "fastify" {
         containerTypes: ContainerTypeRegistry;
         documentProjection: DocumentProjection;
         pluginRegistry: PluginRegistry;
+        jobs: Jobs;
+        blobStorage: BlobStorage;
+        blobService: BlobService;
+        searchService: SearchService;
+        exportService: ExportService;
         /** preHandler: rejects with 401 unless a valid access token is present. */
         requireUser: preHandlerHookHandler;
         /** preHandler: `requireUser` plus an admin role check. */

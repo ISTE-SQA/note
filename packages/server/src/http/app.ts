@@ -9,6 +9,9 @@ import { z } from "zod";
 import { authPlugin } from "../auth/plugin.js";
 import { registerAuthRoutes } from "../auth/routes.js";
 import { AuthService } from "../auth/service.js";
+import { registerBlobRoutes } from "../blobs/routes.js";
+import { BlobService } from "../blobs/service.js";
+import { BlobStorage } from "../blobs/storage.js";
 import type { Config } from "../config.js";
 import { AclService } from "../containers/acl.js";
 import { DocumentProjection } from "../containers/projection.js";
@@ -17,9 +20,14 @@ import { registerContainerRoutes } from "../containers/routes.js";
 import { ContainerService } from "../containers/service.js";
 import { CrdtService } from "../crdt/service.js";
 import { createDatabase, type Database } from "../db/index.js";
+import { registerExportRoutes } from "../exports/routes.js";
+import { ExportService } from "../exports/service.js";
+import { BullJobs, type Jobs } from "../jobs/queue.js";
 import { loggerOptions } from "../logger.js";
 import { PluginRegistry } from "../plugins/registry.js";
 import { registerPluginRoutes } from "../plugins/routes.js";
+import { registerSearchRoutes } from "../search/routes.js";
+import { SearchService } from "../search/service.js";
 import { RedisBus, type Bus } from "../ws/bus.js";
 import { ConnectionRegistry, registerWebSocketGateway } from "../ws/gateway.js";
 import { SyncHub } from "../ws/sync.js";
@@ -66,6 +74,11 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const containerService = new ContainerService(db, acl, containerTypes, server.log);
     const documentProjection = new DocumentProjection(db, crdt, acl, containerService, server.log);
     const pluginRegistry = new PluginRegistry(db, server.log);
+    const jobs: Jobs = await BullJobs.connect(config, server.log);
+    const storage = new BlobStorage(config, server.log);
+    const blobService = new BlobService(db, storage, acl, jobs, config, server.log);
+    const searchService = new SearchService(db, acl, containerService, crdt, blobService, jobs, server.log);
+    const exportService = new ExportService(db, acl, blobService, jobs, config, server.log);
 
     server.decorate("config", config);
     server.decorate("db", db);
@@ -76,6 +89,11 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("containerTypes", containerTypes);
     server.decorate("documentProjection", documentProjection);
     server.decorate("pluginRegistry", pluginRegistry);
+    server.decorate("jobs", jobs);
+    server.decorate("blobStorage", storage);
+    server.decorate("blobService", blobService);
+    server.decorate("searchService", searchService);
+    server.decorate("exportService", exportService);
 
     await server.register(helmet, {
         // The API serves JSON and WebSocket upgrades only; the client is a separate origin in
@@ -120,6 +138,15 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // Title and reference mirror follow every document that goes quiet, wherever the edits came from:
     // this is the server being a peer rather than a relay (D2).
     const stopProjection = documentProjection.start();
+    // Background work: text extraction and orphan collection follow uploads, indexing follows the same
+    // settle hook the projection does. A process with `WORKERS_ENABLED=false` still enqueues; it just
+    // does not consume (the render service is one such process, in reverse).
+    blobService.start();
+    const stopIndexing = searchService.start();
+    if (config.NODE_ENV === "development" || config.NODE_ENV === "test") {
+        // A fresh checkout has no bucket. Production provisions one with policies this cannot express.
+        await storage.ensureBucket();
+    }
     // Structural changes flow from the service to every open socket. Wired here rather than by
     // constructor injection so the service stays usable in tests without a WebSocket in sight.
     containerService.onChange = (event) => {
@@ -189,6 +216,9 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
 
     await registerAuthRoutes(server);
     await registerContainerRoutes(server);
+    await registerBlobRoutes(server);
+    await registerSearchRoutes(server);
+    await registerExportRoutes(server);
     await registerPluginRoutes(server);
     await registerWebSocketGateway(server, connections, sync);
 
@@ -203,8 +233,11 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         async close() {
             await server.close();
             stopProjection();
+            stopIndexing();
             sync.stop();
             await crdt.stop();
+            await jobs.close();
+            storage.close();
             await bus.close();
             await owned?.close();
         }

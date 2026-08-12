@@ -40,8 +40,10 @@ What this makes easy, what it makes hard, and what would have to change to rever
 
 ## Written
 
-| #                                                  | Subject                                                      | Status   |
-| -------------------------------------------------- | ------------------------------------------------------------ | -------- |
-| [0001](0001-document-editor-core.md)               | Document editor core — CodeMirror 6 over markdown source     | accepted |
-| [0003](0003-sql-authoritative-containment-tree.md) | SQL-authoritative containment tree, for now                  | accepted |
-| [0004](0004-plugin-runtime-and-mounting.md)        | Plugins share the shell's Vue runtime instead of bundling it | accepted |
+| #                                                      | Subject                                                                        | Status   |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------ | -------- |
+| [0001](0001-document-editor-core.md)                   | Document editor core — CodeMirror 6 over markdown source                       | accepted |
+| [0003](0003-sql-authoritative-containment-tree.md)     | SQL-authoritative containment tree, for now                                    | accepted |
+| [0004](0004-plugin-runtime-and-mounting.md)            | Plugins share the shell's Vue runtime instead of bundling it                   | accepted |
+| [0005](0005-blob-storage-and-uploads.md)               | Presigned uploads, verified server-side; blobs are reached through a container | accepted |
+| [0006](0006-background-jobs-and-the-render-service.md) | BullMQ for background work; a container-scoped token for the render service    | accepted |

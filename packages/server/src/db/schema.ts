@@ -23,6 +23,14 @@ const bytea = customType<{ data: Uint8Array; driverData: Buffer }>({
 });
 
 /**
+ * `tsvector`, which the application never reads or writes — the column is generated, and queries
+ * compare it against a `tsquery`. It is declared only so the migration generator emits it.
+ */
+const tsvector = customType<{ data: string; driverData: string }>({
+    dataType: () => "tsvector"
+});
+
+/**
  * Identities and sessions, then containers, ACLs, CRDT storage and blobs. Search, notifications and
  * the plugin registry arrive with their milestones — see PLAN.md.
  *
@@ -153,6 +161,13 @@ export type IdentityRow = typeof identities.$inferSelect;
 export const subjectType = pgEnum("subject_type", ["user", "group"]);
 export const permissionLevel = pgEnum("permission_level", ["view", "comment", "edit", "admin"]);
 export const blobSafety = pgEnum("blob_safety", ["safe", "unsafe"]);
+export const blobStatus = pgEnum("blob_status", ["pending", "ready"]);
+/**
+ * How far text extraction got. `unsupported` is a final answer, not a failure: a PNG with no OCR
+ * sidecar configured has no text and never will, and retrying it forever would be the bug.
+ */
+export const blobExtractionStatus = pgEnum("blob_extraction_status", ["pending", "ready", "unsupported", "failed"]);
+export const exportJobStatus = pgEnum("export_job_status", ["queued", "running", "done", "failed"]);
 /**
  * A container owns two CRDT documents at most: its own content, and — for a root — the movable tree
  * describing the hierarchy beneath it (Note.md §3.2). Both live in the same update/snapshot tables,
@@ -297,16 +312,140 @@ export const blobs = pgTable(
         size: bigint("size", { mode: "number" }).notNull(),
         contentType: text("content_type").notNull(),
         /**
+         * Key of the object in the bucket. Derived from the digest, so the same bytes uploaded twice
+         * are the same object — but stored rather than recomputed, because a future layout change
+         * (sharded prefixes, a second bucket) must not orphan everything uploaded before it.
+         */
+        storageKey: text("storage_key").notNull(),
+        /**
+         * `pending` until the bytes are in the bucket *and* the platform has verified their digest.
+         * Nothing may be served, deduplicated against or indexed before then: the digest is asserted
+         * by the uploader, and an unverified assertion is how one account poisons another's file.
+         */
+        status: blobStatus("status").notNull().default("pending"),
+        /**
          * `unsafe` for anything ingested from mail or chat: it is not auto-previewed until a human
          * says otherwise (Note.md §3.4).
          */
         safety: blobSafety("safety").notNull().default("safe"),
         /** Incremented per referencing container; the orphan GC deletes objects that reach zero. */
         refcount: integer("refcount").notNull().default(0),
+        /**
+         * The §5 text projection of the bytes — PDF text, OCR output — kept on the blob rather than on
+         * the container so that the same file referenced from ten places is extracted once.
+         */
+        extractionStatus: blobExtractionStatus("extraction_status").notNull().default("pending"),
+        extractedText: text("extracted_text"),
         uploadedBy: uuid("uploaded_by").references(() => users.id, { onDelete: "set null" }),
+        createdAt,
+        updatedAt
+    },
+    (table) => [
+        uniqueIndex("blob_sha256_unique").on(table.sha256),
+        index("blob_refcount_idx").on(table.refcount),
+        index("blob_status_idx").on(table.status)
+    ]
+);
+
+/**
+ * Which containers hold which blobs. The refcount on `blob` is this table's cardinality, maintained in
+ * the same transaction: the count is what the orphan collector reads, and recounting rows for every
+ * candidate object would make the sweep quadratic in the number of attachments.
+ *
+ * `role` distinguishes a file container's own bytes from, later, a mail's attachments and a thumbnail
+ * derived from either — one container may reference several blobs and mean different things by them.
+ */
+export const blobReferences = pgTable(
+    "blob_reference",
+    {
+        id: uuid("id").primaryKey(),
+        blobId: uuid("blob_id")
+            .notNull()
+            .references(() => blobs.id, { onDelete: "cascade" }),
+        containerId: uuid("container_id")
+            .notNull()
+            .references(() => containers.id, { onDelete: "cascade" }),
+        role: text("role").notNull().default("content"),
         createdAt
     },
-    (table) => [uniqueIndex("blob_sha256_unique").on(table.sha256), index("blob_refcount_idx").on(table.refcount)]
+    (table) => [
+        uniqueIndex("blob_reference_unique").on(table.blobId, table.containerId, table.role),
+        index("blob_reference_container_idx").on(table.containerId)
+    ]
+);
+
+// --- search (D6) -------------------------------------------------------------------------------------
+
+/**
+ * One row per indexable container (Note.md §3.6). Maintained by a background job when a CRDT settles,
+ * when a container is renamed, and when a blob's text extraction finishes.
+ *
+ * The vector is a generated column: a stored `tsvector` that Postgres recomputes whenever `title` or
+ * `body` changes, so no code path can write text and forget to reindex it. The configuration is
+ * `simple` — no stemming, no stop words — because the corpus is mixed German and English and a
+ * stemmer for the wrong language mangles more than it helps. `websearch_to_tsquery` must be called
+ * with the same configuration; {@link searchTextConfig} is the one place that says which.
+ */
+export const searchDocuments = pgTable(
+    "search_document",
+    {
+        containerId: uuid("container_id")
+            .primaryKey()
+            .references(() => containers.id, { onDelete: "cascade" }),
+        /** Denormalised from `container` so a subtree filter is a join-free comparison. */
+        rootId: uuid("root_id").notNull(),
+        type: text("type").notNull(),
+        title: text("title").notNull().default(""),
+        body: text("body").notNull().default(""),
+        tsv: tsvector("tsv").generatedAlwaysAs(
+            sql`setweight(to_tsvector('simple', coalesce(title, '')), 'A') || setweight(to_tsvector('simple', coalesce(body, '')), 'B')`
+        ),
+        /** The container's own `updated_at` at index time, for recency ranking and date filters. */
+        updatedAt
+    },
+    (table) => [
+        index("search_document_tsv_idx").using("gin", table.tsv),
+        index("search_document_type_idx").on(table.type),
+        index("search_document_root_idx").on(table.rootId),
+        index("search_document_updated_idx").on(table.updatedAt)
+    ]
+);
+
+/** The text search configuration the generated column above is built with. Queries must match it. */
+export const searchTextConfig = "simple";
+
+// --- exports (D13) -----------------------------------------------------------------------------------
+
+/**
+ * A queued render (Note.md D13). The row is the job's public face — the client polls it, and a
+ * workflow that exports a document reads it — while the queue entry itself lives in Redis and is
+ * disposable. A render that finishes writes a blob and points at it here.
+ */
+export const exportJobs = pgTable(
+    "export_job",
+    {
+        id: uuid("id").primaryKey(),
+        containerId: uuid("container_id")
+            .notNull()
+            .references(() => containers.id, { onDelete: "cascade" }),
+        /**
+         * Whose permissions the render runs with. Never null in practice; `set null` only so deleting
+         * an account does not delete the audit of what it exported.
+         */
+        requestedBy: uuid("requested_by").references(() => users.id, { onDelete: "set null" }),
+        format: text("format").notNull(),
+        status: exportJobStatus("status").notNull().default("queued"),
+        blobId: uuid("blob_id").references(() => blobs.id, { onDelete: "set null" }),
+        /** Operator-facing failure text. Never a stack trace, and never anything the renderer read. */
+        error: text("error"),
+        createdAt,
+        updatedAt,
+        finishedAt: timestamp("finished_at", { withTimezone: true })
+    },
+    (table) => [
+        index("export_job_container_idx").on(table.containerId),
+        index("export_job_status_idx").on(table.status)
+    ]
 );
 
 // --- plugins -----------------------------------------------------------------------------------------
@@ -350,3 +489,6 @@ export type AclGrantRow = typeof aclGrants.$inferSelect;
 export type CrdtUpdateRow = typeof crdtUpdates.$inferSelect;
 export type CrdtSnapshotRow = typeof crdtSnapshots.$inferSelect;
 export type BlobRow = typeof blobs.$inferSelect;
+export type BlobReferenceRow = typeof blobReferences.$inferSelect;
+export type SearchDocumentRow = typeof searchDocuments.$inferSelect;
+export type ExportJobRow = typeof exportJobs.$inferSelect;

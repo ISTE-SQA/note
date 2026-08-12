@@ -30,6 +30,55 @@ const configSchema = z
         S3_ACCESS_KEY_ID: z.string().default(""),
         S3_SECRET_ACCESS_KEY: z.string().default(""),
         S3_FORCE_PATH_STYLE: booleanish.default(true),
+        /** Lifetime of a presigned upload or download URL. Minutes: long enough for a slow line. */
+        S3_PRESIGN_TTL: z.coerce.number().int().min(30).max(3600).default(300),
+
+        /** Largest single upload the platform will presign. Refused before any URL is issued. */
+        MAX_UPLOAD_BYTES: z.coerce
+            .number()
+            .int()
+            .min(1)
+            .default(256 * 1024 * 1024),
+        /** Per-user total of referenced bytes. 0 disables the check (Note.md §13.4 is still open). */
+        USER_QUOTA_BYTES: z.coerce.number().int().min(0).default(0),
+        /**
+         * How long an unreferenced blob survives before the collector deletes it. A file container
+         * created and deleted in the same minute must not take a shared object with it, and an upload
+         * in flight has no reference yet at all.
+         */
+        BLOB_GC_GRACE_SECONDS: z.coerce
+            .number()
+            .int()
+            .min(60)
+            .default(24 * 3600),
+        /**
+         * Text extraction over this many bytes is skipped. A 500 MB PDF would hold a worker for
+         * minutes to produce a search entry nobody is waiting for.
+         */
+        EXTRACT_MAX_BYTES: z.coerce
+            .number()
+            .int()
+            .min(0)
+            .default(64 * 1024 * 1024),
+        /**
+         * Command that turns an image into text on stdout, `{}` standing for the file path. Empty
+         * disables OCR, which is the default: tesseract is a sidecar, and an instance without one
+         * indexes images by their title alone rather than failing (Note.md §3.6, "best-effort").
+         */
+        OCR_COMMAND: z.string().default(""),
+
+        /**
+         * Whether this process runs the background workers (indexing, extraction, GC). Off in the
+         * render service and in any process that only serves HTTP.
+         */
+        WORKERS_ENABLED: booleanish.default(true),
+        WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
+
+        /**
+         * Lifetime of the token the render service drives its headless browser with. Short: it is a
+         * bearer credential for one container, minted per job.
+         */
+        EXPORT_TOKEN_TTL: z.coerce.number().int().min(30).max(1800).default(300),
 
         AUTH_SECRET: z.string().min(8),
         /** Access token lifetime in seconds. Short by design: the refresh cookie is the durable credential. */

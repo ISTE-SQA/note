@@ -94,9 +94,9 @@ export class SearchService {
         private readonly db: Database,
         private readonly acl: AclService,
         /**
-         * Held but unused. The index reads `container` directly — it needs a soft-deleted row and a
-         * timestamp, which is below what the service's guarded API returns — and the rename hook that
-         * would have used the service is the one this workpackage could not take (see {@link sweep}).
+         * Subscribed to in {@link start} for renames and moves. The index still *reads* `container`
+         * directly — it needs a soft-deleted row and a timestamp, which is below what the service's
+         * guarded API returns.
          */
         private readonly containers: ContainerService,
         private readonly crdt: CrdtService,
@@ -115,13 +115,32 @@ export class SearchService {
             await this.sweep();
         });
 
-        return this.crdt.onSettled(async ({ containerId, kind }) => {
+        const stopSettle = this.crdt.onSettled(async ({ containerId, kind }) => {
             if (kind !== "content") {
                 // The tree document describes the hierarchy; nothing in it is indexed text.
                 return;
             }
             await this.schedule(containerId);
         });
+
+        /**
+         * The other half, added in Milestone 5 when `ContainerService` grew a listener list: a title
+         * is indexed text too, and a rename settles no CRDT. Before this, a renamed container was only
+         * matchable by its new name once the bounded {@link sweep} happened to reach it.
+         *
+         * A deletion needs no entry here — the row goes with the container through its foreign key,
+         * and a *soft* delete is what the sweep is still for.
+         */
+        const stopChanges = this.containers.onChange((event) => {
+            if (event.change === "updated" || event.change === "moved" || event.change === "restored") {
+                void this.schedule(event.containerId);
+            }
+        });
+
+        return () => {
+            stopSettle();
+            stopChanges();
+        };
     }
 
     async search(userId: string, query: SearchQuery): Promise<SearchResponse> {
@@ -314,18 +333,20 @@ export class SearchService {
     /**
      * Repairs rows the settle hook cannot see, bounded to {@link sweepBatch} containers per run.
      *
-     * This exists because of a boundary, and it is worth being explicit about which. Indexing is
-     * driven by `CrdtService.onSettled`, which fires when a container's *content* changes — but a
-     * rename, a move and a soft delete all change `container` without touching a CRDT. The natural
-     * hook for those is `ContainerService.onChange`, and that is a single assignable callback already
-     * claimed by the sync hub in `app.ts`; a second subscriber would have to either replace the first
-     * or turn the field into an emitter, and both are edits to a file this workpackage does not own.
+     * Renames and moves are *notified* since Milestone 5 (see {@link start}), so this is no longer
+     * how a new title becomes findable. What is left for it is everything no hook can announce:
      *
-     * So staleness is detected rather than notified: `search_document.updated_at` is written as the
-     * container's own `updated_at`, which means a renamed container has an index row strictly older
-     * than its container row, and a container that has never been indexed has no row at all. Both are
-     * one left join away. The cost is latency — a rename becomes findable at the next index job, not
-     * immediately — and that is the limitation this comment exists to record.
+     * - a **soft delete**, which is an update to `container` that must remove the row rather than
+     *   refresh it, and which the foreign key does not cascade because nothing was actually deleted;
+     * - rows lost to a crash between the commit and the job, or to a period when this process was not
+     *   running while another one was;
+     * - containers that predate the index entirely.
+     *
+     * So staleness is *also* detected, not only notified: `search_document.updated_at` is written as
+     * the container's own `updated_at`, which means a container whose row is older than it is — or
+     * which has no row at all — is one left join away. The sweep rides along with every index job,
+     * bounded, because the one thing that reliably happens in a live instance is that somebody edits
+     * something.
      */
     private async sweep(): Promise<void> {
         // Containers that went to the trash since the last sweep. Nothing else removes their rows,

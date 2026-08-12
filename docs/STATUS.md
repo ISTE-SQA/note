@@ -2,7 +2,7 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**Current milestone:** M0–M4 complete. M5 (shell completeness) is next.
+**Current milestone:** M0–M5 complete. M6 (the AI agent) is next.
 
 ## Done
 
@@ -153,6 +153,40 @@ by its own tests and by the server's integration tests rather than by a running 
   `blobs.bytes`; `blobs.link` exists for the streaming path and the file plugin's download button uses it.
 - No thumbnails. `blob_reference.role` was designed for them.
 
+### Milestone 5 — shell completeness
+
+- **ADR 0008** settles how the shell's layout is stored: one flat node list per view group, in a
+  `jsonb` column, per user. Flat rather than nested because every mutation is then a lookup instead of
+  a search, and because a recursive zod schema is the thing the response serialiser handles worst. The
+  invariants a tree has and a list does not — one root, no orphans, no cycles — are checked by
+  `validateLayout`, which runs on **both** sides.
+- `packages/server/src/shell` — view groups (list/create/patch/delete/reorder, no ACL code because a
+  view group belongs to exactly one account) and notifications (emit, list, read, dismiss, mutes).
+- **Who may notify whom** is the whole of §9's server side: a plugin service must name a container
+  whose type it owns _and_ a recipient who can read it; a user token may only notify itself. A muted
+  emission answers 204 and stores nothing.
+- `NotifyHub` is a separate hub from `SyncHub` — every frame there is addressed by container and
+  filtered through the ACL, while a notification is addressed to a user the service already cleared.
+  It skips render sessions, which would otherwise put somebody's notifications in an exported PDF.
+- Client: `lib/layout-tree.ts` (pure, immutable, 33 tests) under `state/layout.ts`; the side rail with
+  saved/open groups, the five-item context menu and an icon picker; `lib/keybindings.ts` with one
+  capture-phase listener and double-tap Shift; the notification centre and its mute settings.
+- **`openContainer` is the shell's single door.** Sidebar, palette, search view, deep link, a
+  notification action and a plugin's `ui.open` all pass through it, so preview-vs-permanent, which
+  pane, and whether the tree highlights it are decided once.
+- **Containers have URLs**: `/c/:id` opens into the focused pane, and the focused tab rewrites the
+  address. That closes the deep-link gap M1 left open.
+
+**Not done in M5:**
+
+- **Switching tabs remounts the plugin instance** (`ContainerHost` is keyed on the tab id), so an
+  editor loses its scroll position. `v-show` per tab is the fix, at the cost of memory per open tab.
+- **Two windows on one view group overwrite each other's layout**, last write wins. ADR 0008 says why.
+- Dragging a **sidebar row** into a pane does not open it there; only tab drags have a drop target.
+- The **agent** button and double-tap Shift set state and say so — M6 renders the panel.
+- Keybindings are not remappable and a collision between two bindings on one chord is resolved
+  silently by precedence (shell first) rather than reported.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |
@@ -170,8 +204,7 @@ by its own tests and by the server's integration tests rather than by a running 
 
 ## Not started, in the order PLAN.md wants them
 
-M5 shell completeness · M6 agent · M7 diagrams · M8 integrations ·
-M9 deployment/desktop.
+M6 agent · M7 diagrams · M8 integrations · M9 deployment/desktop.
 
 ## Things the next session should know
 
@@ -192,13 +225,23 @@ M9 deployment/desktop.
   of ADR 0001 — and `readFragment` still prefers the fragment when it is there, which it will be for
   an in-page transfer. Do not "fix" this by moving to the async clipboard API without checking what
   it costs in permissions.
+- **Fractional sort keys are byte-ordered now.** `container.sort_key` and `view_group.sort_key` carry
+  `COLLATE "C"` (migration 0005). Without it Postgres's `en_US.utf8` sorts "a0" before "Zz" while
+  JavaScript — and `compareSiblings`, and the fractional-indexing scheme — sort them the other way, so
+  a "move to the front" landed at the back on the server. drizzle-kit does not model collation, so it
+  neither generates nor reverts this; the columns say so in `schema.ts`.
+- **`LOGIN_RATE_LIMIT` exists because of the e2e suite**, which signs one account in dozens of times a
+  minute. Default 30/minute per address _and_ account; Playwright's `webServer` raises it — but
+  `reuseExistingServer` means a dev server you already had running keeps its own value, and the suite
+  will then fail on rate-limited logins halfway through. Restart it if that happens.
+- **Two capture-phase listeners on the same window both fire** — `stopPropagation` does not stop a
+  sibling. The search palette used to bind Ctrl-K itself; with the keybinding layer added, that would
+  have toggled the palette twice per press. Everything global goes through `lib/shell-bindings.ts`.
 - **A peer who published presence before you subscribed stays invisible** until they publish again,
   because `subscribe` sends no presence snapshot. Self-healing for cursors (they republish on every
   move); a real hole for anything that publishes once and goes quiet.
 - **An edit made while offline is lost if the last holder of a document releases it before the socket
   returns**, since the doc is forgotten at refcount zero. Commented at the release site.
-- The container picker filters the containers already loaded into the tree. It becomes a real query
-  when `search_document` lands in M4; the callers do not change.
 - **A second cookie exists: `note_media`.** An `<img src>` and an `<a download>` send cookies and no
   headers, and the access token is in memory by design — so blob reads accept the same signed token
   from a cookie scoped to `path=/api/blobs`, `httpOnly`, `SameSite=Strict`, `GET` on `/content` only.

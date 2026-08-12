@@ -199,6 +199,28 @@ describe("indexing", () => {
         expect(hits[0]!.type).toBe("directory");
     });
 
+    /**
+     * A rename settles no CRDT, so until Milestone 5 gave `ContainerService` a listener list this was
+     * only true at the next bounded sweep — the sync hub had already claimed the single callback slot.
+     * Nothing here asks the index to do anything: the rename goes through the ordinary route.
+     */
+    it("makes a renamed container matchable by its new title, with nobody asking", async () => {
+        const containerId = await newContainer("directory", "Before");
+        await app.server.searchService.index(containerId);
+
+        const renamed = await app.server.inject({
+            method: "PATCH",
+            url: `/api/containers/${containerId}`,
+            headers: auth(owner.token),
+            payload: { title: `Folder ${nonce}quokka` }
+        });
+        expect(renamed.statusCode).toBe(200);
+        await app.server.jobs.idle();
+
+        const { hits } = await search(owner.token, `q=${nonce}quokka`);
+        expect(idsOf(hits)).toEqual([containerId]);
+    });
+
     it("indexes a file container's extracted text, found through its content blob", async () => {
         const containerId = await newContainer("file", "Scan.pdf");
         const blobId = uuidv7();

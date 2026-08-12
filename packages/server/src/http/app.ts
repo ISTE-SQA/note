@@ -163,11 +163,11 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     }
     // Structural changes flow from the service to every open socket. Wired here rather than by
     // constructor injection so the service stays usable in tests without a WebSocket in sight.
-    containerService.onChange = (event) => {
+    const stopAnnouncing = containerService.onChange((event) => {
         void sync.announceContainerChange(event).catch((error: unknown) => {
             server.log.error({ err: error, event }, "failed to announce a container change");
         });
-    };
+    });
     // A registry change moves the ground under the container-type map, so the cache is dropped before
     // anyone is told about it — locally here, and on every other instance through the bus below.
     pluginRegistry.onChange = (event) => {
@@ -249,6 +249,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             await server.close();
             stopProjection();
             stopIndexing();
+            stopAnnouncing();
             sync.stop();
             notify.stop();
             await crdt.stop();

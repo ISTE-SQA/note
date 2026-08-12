@@ -33,8 +33,20 @@ export interface ContainerChangeEvent {
 }
 
 export class ContainerService {
-    /** Set by the app once the WebSocket gateway exists; structural changes are pushed, not polled. */
-    onChange: ((event: ContainerChangeEvent) => void) | undefined;
+    /**
+     * Everyone who wants to hear about a structural change. Registered by the app: the sync hub pushes
+     * it to open sockets, the search service reindexes the row.
+     *
+     * It was a single assignable callback until Milestone 5, which is why a rename only became
+     * *matchable* at the next bounded sweep — the hub had already claimed the slot, so search could not
+     * subscribe. A list costs nothing and removes a whole class of "why is my new title not found yet".
+     */
+    private readonly listeners = new Set<(event: ContainerChangeEvent) => void>();
+
+    onChange(listener: (event: ContainerChangeEvent) => void): () => void {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+    }
 
     constructor(
         private readonly db: Database,
@@ -345,7 +357,15 @@ export class ContainerService {
     }
 
     emit(event: ContainerChangeEvent): void {
-        this.onChange?.(event);
+        for (const listener of this.listeners) {
+            try {
+                listener(event);
+            } catch (error) {
+                // One listener throwing must not stop the others, and must never fail the mutation
+                // that produced the event — it has already been committed by the time we are here.
+                this.log.error({ err: error, event }, "a container change listener failed");
+            }
+        }
     }
 
     // --- internals ---------------------------------------------------------------------------------

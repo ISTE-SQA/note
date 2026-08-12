@@ -12,6 +12,30 @@
     padding: 0 1.5rem;
 }
 
+/*
+ * While the editor is mounted the horizontal inset moves *inside* it, onto the content.
+ *
+ * CodeMirror scrolls itself — `.cm-scroller` is the element it virtualises the viewport against — so
+ * padding on the pane pushes the whole scroller inwards, and the scrollbar with it. The result reads
+ * backwards: a 1.5rem strip of empty pane to the right of the bar, and the text and embeds inside it
+ * ending flush against the bar's left edge, as though the bar belonged to the content rather than to
+ * the pane. Moving the same distance onto `.cm-content` puts the bar at the pane's edge where a
+ * scrollbar belongs and leaves the gap between the prose and the bar instead.
+ *
+ * Three classes deep because `editor-document`'s own `.cm-note-host .cm-content` sets the padding this
+ * overrides, and both sheets are adopted into the same shadow root — an equally specific rule would be
+ * decided by import order.
+ */
+.note-document-editing {
+    padding-left: 0;
+    padding-right: 0;
+}
+
+.note-document-editing .cm-note-host .cm-content {
+    padding-left: 1.5rem;
+    padding-right: 1.5rem;
+}
+
 /* Embedded and sidebar renderings are sized by their host and must not claim a viewport's height. */
 .note-document[data-mode="embed"],
 .note-document[data-mode="sidebar"] {

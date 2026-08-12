@@ -52,7 +52,12 @@ onBeforeUnmount(() => release?.());
 </script>
 
 <template>
-    <div class="note-document" :data-mode="ctx.mode" data-testid="document-view">
+    <div
+        class="note-document"
+        :class="{ 'note-document-editing': editable }"
+        :data-mode="ctx.mode"
+        data-testid="document-view"
+    >
         <p v-if="failure" class="note-document-error">{{ failure }}</p>
         <template v-else-if="handle">
             <NoteEditor

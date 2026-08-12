@@ -2,7 +2,7 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**Current milestone:** M0–M3 complete. M4 (files, blobs, search, export) is next.
+**Current milestone:** M0–M4 complete. M5 (shell completeness) is next.
 
 ## Done
 
@@ -112,21 +112,60 @@ by its own tests and by the server's integration tests rather than by a running 
   covers the same insertion. Worth a manual check before relying on it.
 - Uploads by drag (§7.1) wait for blobs in M4.
 
+### Milestone 4 — files, blobs, search, export
+
+- **ADR 0005** settles uploads: a presigned `PUT` straight to the bucket, then a server-side read-back
+  that hashes the object before the blob may be served, deduplicated against or indexed. Content
+  addressing that believes the uploader's digest is a content-substitution primitive.
+- **ADR 0006** settles background work: BullMQ on the Redis that already carries the fan-out bus, with
+  an in-process fallback when it is unreachable; and a **container-scoped, read-only render token** so
+  the render service is not a standing ACL bypass.
+- `packages/server/src/blobs` — content addressing, `blob_reference` and refcounts, quota hooks, the
+  orphan collector, and text extraction (`pdfjs-dist` in Node; OCR through `OCR_COMMAND`, off by
+  default). Six routes, all reached _through a container_ — a blob has no ACL of its own.
+- `packages/server/src/search` — `search_document` with a generated `tsvector`, an indexing job on the
+  CRDT settle hook, `websearch_to_tsquery` + a recursive-CTE ACL join + type/subtree/date filters, and
+  `ts_headline` over a body escaped before the markup goes in.
+- `packages/server/src/exports` + **`packages/render-service`** — a separate process holding a headless
+  Chromium, driven over a queue, uploading its result through the platform like any other bytes.
+- `packages/plugins/file` — §7.2 in three modes plus the export projection; pdf.js on the main thread
+  (its worker path needs `blob:` script URLs, which the CSP refuses); the safe/unsafe flag fails closed.
+- Client: `lib/blobs.ts`, a `blobs` surface on `PluginContext`, external-file drop onto the tree, the
+  **Ctrl-K command palette** (which is also where M2's command registry first becomes visible), a full
+  search view at `/search`, and the container picker finally querying the index.
+- **`file.create` is the first capability anything has ever provided**, closing M2's unexercised half.
+
+**Not done in M4:**
+
+- **SVG export is refused**, deliberately: Chromium rasterises or paginates, and picking "the page's one
+  `<svg>`" out of a plugin's shadow root would be guesswork. M7's diagram plugins emit their own.
+- **A rename is not indexed immediately.** `ContainerService.onChange` is a single assignable callback
+  the sync hub already holds, so the search service could not subscribe. A bounded sweep (20 containers)
+  rides along with every index job and repairs rows where `search_document.updated_at` is older than the
+  container's. Hit titles are read from `container`, so what lags is _matching_ on a new title, not
+  displaying it. Giving `ContainerService` a listener list is the real fix.
+- Downloads of very large files still pass through the browser's memory when a plugin uses
+  `blobs.bytes`; `blobs.link` exists for the streaming path and the file plugin's download button uses it.
+- No thumbnails. `blob_reference.role` was designed for them.
+
 ## Deviations from the spec
 
-| What                                                                                                                      | Why                                                                                                                                                       |
-| ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Vite 8, not Vite 7 (`Note.md` §2.2)                                                                                       | vitest 4 pulls Vite 8; two copies in one tree break plugin types outright. Aligned everything on 8.                                                       |
-| `otplib` v13's functional API, wrapped in `auth/totp.ts`                                                                  | v13 dropped the `authenticator` singleton the spec's shape implied.                                                                                       |
-| No Google Font                                                                                                            | The shadcn-vue CLI adds an `@import` from fonts.googleapis.com. That is exactly the kind of external origin D4's CSP exists to forbid, so it was removed. |
-| SQL-authoritative containment tree                                                                                        | ADR 0003. Must close before the offline work in M9.                                                                                                       |
-| Plugins share the shell's Vue through a runtime global                                                                    | ADR 0004. §2.3 types `render()` as returning a Vue component, which only works with one Vue instance; an import map would need a CSP hole.                |
-| Embeds live in the markdown source, not a sibling Loro container                                                          | ADR 0001. §3.3 asks for a structured object "inside the source's CRDT doc" for the sake of undo and copy-paste; text inside the text does both better.    |
-| The editor core is split into `editor-model` + `editor-document`, not the single `packages/editor-document` PLAN.md names | The server derives titles and text projections, so half of it must compile with `tsc` and run in Node. The other half is `.vue` files only Vite compiles. |
+| What                                                                                                                      | Why                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vite 8, not Vite 7 (`Note.md` §2.2)                                                                                       | vitest 4 pulls Vite 8; two copies in one tree break plugin types outright. Aligned everything on 8.                                                                                                                                       |
+| `otplib` v13's functional API, wrapped in `auth/totp.ts`                                                                  | v13 dropped the `authenticator` singleton the spec's shape implied.                                                                                                                                                                       |
+| No Google Font                                                                                                            | The shadcn-vue CLI adds an `@import` from fonts.googleapis.com. That is exactly the kind of external origin D4's CSP exists to forbid, so it was removed.                                                                                 |
+| SQL-authoritative containment tree                                                                                        | ADR 0003. Must close before the offline work in M9.                                                                                                                                                                                       |
+| Plugins share the shell's Vue through a runtime global                                                                    | ADR 0004. §2.3 types `render()` as returning a Vue component, which only works with one Vue instance; an import map would need a CSP hole.                                                                                                |
+| Embeds live in the markdown source, not a sibling Loro container                                                          | ADR 0001. §3.3 asks for a structured object "inside the source's CRDT doc" for the sake of undo and copy-paste; text inside the text does both better.                                                                                    |
+| The editor core is split into `editor-model` + `editor-document`, not the single `packages/editor-document` PLAN.md names | The server derives titles and text projections, so half of it must compile with `tsc` and run in Node. The other half is `.vue` files only Vite compiles.                                                                                 |
+| PDF text extraction with `pdfjs-dist` in Node, not the `pdftotext` binary (§3.6)                                          | No system dependency, and the file plugin's viewer already ships the same library — so a PDF is parsed by one implementation in both places.                                                                                              |
+| `connect-src` names the object store's origin (D4)                                                                        | A presigned upload `PUT` is by construction on the bucket's origin. One named origin, and an unsigned request to it is refused by the bucket, so it is no exfiltration channel. Downloads needed nothing: a 302 target is not re-checked. |
+| The search text configuration is `simple`, not a language stemmer                                                         | The corpus is mixed German and English (§7.6, §7.8); a stemmer for the wrong language mangles more than it helps.                                                                                                                         |
 
 ## Not started, in the order PLAN.md wants them
 
-M4 files/search/export · M5 shell completeness · M6 agent · M7 diagrams · M8 integrations ·
+M5 shell completeness · M6 agent · M7 diagrams · M8 integrations ·
 M9 deployment/desktop.
 
 ## Things the next session should know
@@ -155,5 +194,18 @@ M9 deployment/desktop.
   returns**, since the doc is forgotten at refcount zero. Commented at the release site.
 - The container picker filters the containers already loaded into the tree. It becomes a real query
   when `search_document` lands in M4; the callers do not change.
+- **An `<img src>` or an `<a href>` pointed at `/api/blobs/:id/content` will 401.** That route
+  authenticates by bearer token and a navigation sends no headers; the access token is in memory by
+  design. `/api/blobs/:id/link` hands over the presigned URL for those callers, and `blobs.bytes`
+  serves the rest. Do not "fix" this by moving the token into a cookie without thinking about CSRF.
+- **The bucket needs a CORS rule** for anything that _parses_ a blob (the PDF viewer): a `fetch` that
+  follows the platform's 302 is a cross-origin request. `BlobStorage.ensureBucket` sets one in
+  development; a production bucket must be provisioned with it.
+- **The dev Vite proxy masks a dead API server**: with the server down, `/api/...` falls through to the
+  SPA fallback and returns `index.html` with a 200, which surfaces as `items is not iterable` in
+  `loadRoots`. Harmless, dev-only, and worth recognising rather than debugging twice.
+- Integration suites point `REDIS_URL` at a closed port so jobs run in-process and `jobs.idle()` is
+  exact. A suite that uses the real Redis leaves jobs in the dev instance's queues for a real worker to
+  pick up later — which is how a stale export job was found being retried against a stopped API.
 - `Note.md` and `PLAN.md` live in the parent directory, outside this repository, and are therefore not
   version-controlled with the code that implements them.

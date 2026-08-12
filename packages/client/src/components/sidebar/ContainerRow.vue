@@ -42,6 +42,7 @@ import {
     requestRename,
     type DropPosition
 } from "./state";
+import { carriesExternalFiles, uploadFilesInto } from "./uploads";
 
 /**
  * One row of the hierarchical sidebar, recursive in its own children (Note.md §6.2).
@@ -247,7 +248,33 @@ function positionFor(event: DragEvent): DropPosition | undefined {
     return isValidDrop("inside", dragged) ? "inside" : undefined;
 }
 
+/**
+ * A drag from outside the browser — files from the desktop (§6.2). It is recognised by the `Files`
+ * flavour rather than by the absence of {@link draggingId}, because a drag that started in another tab
+ * of the same app looks like an external drag from here too, and only one of the two carries bytes.
+ *
+ * Files always go *into* the row, never between two rows: "before" and "after" are about sort order
+ * among siblings, and a file that has not been created yet has no place in that order to argue about.
+ */
+const droppingFiles = ref(false);
+
 function onDragOver(event: DragEvent): void {
+    if (carriesExternalFiles(event.dataTransfer)) {
+        droppingFiles.value = canEdit.value;
+        if (!canEdit.value) {
+            return;
+        }
+        event.preventDefault();
+        if (event.dataTransfer) {
+            // `copy`, not `move`: the file stays on the desktop. A file drag arrives with
+            // `effectAllowed: "all"`, so `copy` is in it — but a drop target whose `dropEffect` is
+            // outside `effectAllowed` is refused silently, with no event and no error, so this pair
+            // is worth reading twice before changing either half.
+            event.dataTransfer.dropEffect = "copy";
+        }
+        return;
+    }
+
     const position = positionFor(event);
     dropPosition.value = position;
     if (!position) {
@@ -262,10 +289,22 @@ function onDragOver(event: DragEvent): void {
 
 function onDragLeave(): void {
     dropPosition.value = undefined;
+    droppingFiles.value = false;
 }
 
 async function onDrop(event: DragEvent): Promise<void> {
     event.preventDefault();
+
+    const files = [...(event.dataTransfer?.files ?? [])];
+    if (files.length > 0) {
+        droppingFiles.value = false;
+        dropPosition.value = undefined;
+        if (canEdit.value) {
+            await uploadFilesInto(props.container.id, files);
+        }
+        return;
+    }
+
     const dragged = draggingId.value ?? event.dataTransfer?.getData(containerDragType);
     const position = dropPosition.value;
     dropPosition.value = undefined;
@@ -314,12 +353,13 @@ async function onDrop(event: DragEvent): Promise<void> {
                     :class="[
                         isSelected && 'bg-accent text-accent-foreground',
                         isDragging && 'opacity-50',
-                        dropPosition === 'inside' && 'ring-1 ring-primary ring-inset',
+                        (dropPosition === 'inside' || droppingFiles) && 'ring-1 ring-primary ring-inset',
                         dropPosition === 'before' && 'shadow-[inset_0_2px_0_0_var(--primary)]',
                         dropPosition === 'after' && 'shadow-[inset_0_-2px_0_0_var(--primary)]'
                     ]"
                     :style="{ paddingLeft: `${depth * 12 + 4}px` }"
                     :data-container-id="container.id"
+                    :data-dropping-files="droppingFiles || undefined"
                     :title="container.title"
                     draggable="true"
                     @click="open"

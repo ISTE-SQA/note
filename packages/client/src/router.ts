@@ -25,6 +25,22 @@ const routes: RouteRecordRaw[] = [
         component: () => import("@/views/ShellView.vue")
     },
     {
+        path: "/search",
+        name: "search",
+        component: () => import("@/views/SearchView.vue")
+    },
+    {
+        /**
+         * What the render service points its headless browser at (D13, ADR 0006): one container, its
+         * exportable projection, no shell around it. `public` because the session comes from the
+         * `token` query parameter rather than from a refresh cookie — that browser has none.
+         */
+        path: "/export/:id",
+        name: "export",
+        component: () => import("@/views/ExportView.vue"),
+        meta: { public: true }
+    },
+    {
         // Container routes land here in Milestone 1; until then anything unknown goes to the shell.
         path: "/:pathMatch(.*)*",
         redirect: { name: "shell" }

@@ -11,6 +11,8 @@ import type {
     MoveContainerRequest,
     Plugin,
     PluginRuntime,
+    SearchQuery,
+    SearchResponse,
     UpdateContainerRequest,
     UpdatePluginRequest,
     User
@@ -274,6 +276,43 @@ export class ApiClient {
     async listContainerTypes(parentType?: string): Promise<ContainerTypeDescriptor[]> {
         const suffix = parentType ? `?parentType=${encodeURIComponent(parentType)}` : "";
         return this.request<ContainerTypeDescriptor[]>(`/api/container-types${suffix}`);
+    }
+
+    // --- search -----------------------------------------------------------------------------------
+
+    /**
+     * The one index over every container type (Note.md §3.6). `q` is passed through untouched because
+     * the query language is `websearch_to_tsquery`'s — quoted phrases, `or`, a leading `-` to exclude —
+     * and sanitising it here would only take away syntax the user is entitled to.
+     *
+     * `signal` matters more than for any other call on this client: the palette asks again on every
+     * keystroke, and an answer to a question the user has already retyped is worse than none.
+     */
+    async search(query: SearchQuery, signal?: AbortSignal): Promise<SearchResponse> {
+        const params = new URLSearchParams();
+        params.set("q", query.q);
+        // Repeated rather than comma-joined: the server's schema takes `?type=a&type=b`, and a type
+        // name is a plugin's to choose, so a separator character is not ours to reserve.
+        const types = query.type === undefined ? [] : Array.isArray(query.type) ? query.type : [query.type];
+        for (const type of types) {
+            params.append("type", type);
+        }
+        if (query.container) {
+            params.set("container", query.container);
+        }
+        if (query.from) {
+            params.set("from", query.from);
+        }
+        if (query.to) {
+            params.set("to", query.to);
+        }
+        if (query.limit !== undefined) {
+            params.set("limit", String(query.limit));
+        }
+        if (query.offset) {
+            params.set("offset", String(query.offset));
+        }
+        return this.request<SearchResponse>(`/api/search?${params.toString()}`, { signal });
     }
 
     // --- plugin registry --------------------------------------------------------------------------

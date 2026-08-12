@@ -9,10 +9,11 @@ import { connection } from "@/lib/connection";
 import { currentUser, logout } from "@/state/auth";
 import { selectedContainer } from "@/state/containers";
 import { ensurePluginsLoaded } from "@/state/plugins";
+import { openPalette } from "@/state/search";
 import { openSettings } from "@/state/settings";
-import { Moon, Settings, Sun } from "@lucide/vue";
+import { Moon, Search, Settings, SlidersHorizontal, Sun } from "@lucide/vue";
 import { useColorMode } from "@vueuse/core";
-import { onBeforeUnmount, onMounted } from "vue";
+import { computed, onBeforeUnmount, onMounted } from "vue";
 import { useRouter } from "vue-router";
 
 /**
@@ -43,6 +44,14 @@ async function signOut(): Promise<void> {
 function toggleTheme(): void {
     mode.value = mode.value === "dark" ? "light" : "dark";
 }
+
+/**
+ * Shown on the search button. The shortcut itself is bound in the palette on the capture phase; this
+ * only has to name the key the way this platform's users expect to read it.
+ */
+const shortcutLabel = computed(() =>
+    typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘K" : "Ctrl K"
+);
 </script>
 
 <template>
@@ -50,6 +59,31 @@ function toggleTheme(): void {
         <header class="flex h-12 shrink-0 items-center gap-3 border-b px-3">
             <span class="font-semibold">Note</span>
             <ConnectionBadge />
+
+            <!-- Shaped like a search box rather than an icon, because it is the primary way into the
+                 index and a box is what people look for. It opens the palette instead of taking input:
+                 there is only ever one search field, and it is the one with the keyboard bound to it. -->
+            <button
+                type="button"
+                class="ml-3 flex h-8 w-72 items-center gap-2 rounded-md border px-3 text-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                data-testid="shell-search"
+                @click="openPalette()"
+            >
+                <Search class="size-4 shrink-0" />
+                <span>Search everything</span>
+                <kbd class="ml-auto text-xs tracking-widest">{{ shortcutLabel }}</kbd>
+            </button>
+
+            <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Search with filters"
+                data-testid="shell-search-full"
+                @click="router.push({ name: 'search' })"
+            >
+                <SlidersHorizontal class="size-4" />
+            </Button>
+
             <div class="flex-1" />
             <span class="text-sm text-muted-foreground">{{ currentUser?.displayName }}</span>
             <Button

@@ -4,6 +4,15 @@ import {
     unregisterCapabilitiesOf,
     type ContainerContextFactory
 } from "@/lib/capabilities";
+import {
+    blobContentUrl,
+    blobLink,
+    fetchBlobBytes,
+    getBlob,
+    listContainerBlobs,
+    setBlobSafety,
+    uploadBlob
+} from "@/lib/blobs";
 import { connection } from "@/lib/connection";
 import { documents } from "@/lib/document";
 import { logger } from "@/lib/logger";
@@ -20,6 +29,8 @@ import { requestConfirmation } from "@/state/confirm";
 import { containersById, ensureContainer, select } from "@/state/containers";
 import { requestContainer } from "@/state/picker";
 import type {
+    BlobApi,
+    CapabilityRegistry,
     ContainerApi,
     ContainerContext,
     ContainerTypeImpl,
@@ -393,6 +404,26 @@ const containerApi: ContainerApi = {
 };
 
 /**
+ * Bytes in object storage, as a plugin sees them (ADR 0005). Every call names the container the blob
+ * is reached through, and no S3 credential is reachable from any of them.
+ *
+ * `bytes` and `link` are the two with no counterpart a plugin could write itself, for the same
+ * reason: the access token lives in this module's `api` and never crosses the plugin boundary. A PDF
+ * renderer that has to *parse* a file borrows the shell's credentials for one fetch; an `<a download>`
+ * cannot borrow anything at all — a navigation sends no headers — so it is given the presigned URL,
+ * which is the same one the platform's own redirect would have sent it to.
+ */
+const blobApi: BlobApi = {
+    upload: (containerId, file, options) => uploadBlob(api, file, { ...options, containerId }),
+    list: (containerId) => listContainerBlobs(api, containerId),
+    get: (blobId, containerId) => getBlob(api, blobId, containerId),
+    contentUrl: (blobId, containerId, options) => blobContentUrl(blobId, containerId, options),
+    link: (blobId, containerId, options) => blobLink(api, blobId, containerId, options),
+    bytes: (blobId, containerId, options) => fetchBlobBytes(api, blobId, containerId, options),
+    setSafety: (blobId, containerId, safety) => setBlobSafety(api, blobId, containerId, safety)
+};
+
+/**
  * The chrome around an embedded container, as a constructed stylesheet.
  *
  * An embed is mounted inside the *embedding* plugin's shadow root, where the shell's Tailwind output
@@ -586,6 +617,7 @@ function createPluginContext(pluginId: string, containerId?: string, disposers: 
             }
         },
         containers: containerApi,
+        blobs: blobApi,
         capabilities: createCapabilityRegistry({ pluginId, containerId }, openContainerContext),
         commands: createCommandRegistry(pluginId),
         settings: createSettingsApi(pluginId),
@@ -675,6 +707,23 @@ const openContainerContext: ContainerContextFactory = async ({ pluginId, contain
         root: document.createElement("div").attachShadow({ mode: "open" })
     });
 };
+
+/**
+ * The capability registry as the *shell* sees it (§2.5).
+ *
+ * Plugins get their own registry, scoped to their id and to the container they are rendering, but the
+ * shell itself sometimes needs a capability too: dropping a file onto the sidebar has to become a file
+ * container without the sidebar knowing which plugin — if any — provides that type. Resolution and
+ * logging are identical; only the caller's name differs, and `shell` is not a plugin id so it can
+ * never collide with one.
+ *
+ * Because the shell is not a rendered container instance, a capability invoked through this one must
+ * carry its target as `containerId` in the arguments — that is the only thing `invoke` routes on.
+ */
+export const shellCapabilities: CapabilityRegistry = createCapabilityRegistry(
+    { pluginId: "shell" },
+    openContainerContext
+);
 
 // --- registry changes -------------------------------------------------------------------------------
 

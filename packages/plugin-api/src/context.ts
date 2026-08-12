@@ -1,4 +1,12 @@
-import type { Container, ContainerPage, CreateContainerRequest, PermissionLevel, RenderMode } from "@note/protocol";
+import type {
+    Blob as BlobRecord,
+    BlobSafety,
+    Container,
+    ContainerPage,
+    CreateContainerRequest,
+    PermissionLevel,
+    RenderMode
+} from "@note/protocol";
 import type { LoroDoc } from "loro-crdt";
 import type { Ref } from "vue";
 
@@ -41,6 +49,75 @@ export interface ContainerApi {
     remove(id: string): Promise<void>;
     /** Fires for any container the user can see, not only this plugin's types. */
     onChanged(listener: (event: { containerId: string; parentId: string | null; change: string }) => void): () => void;
+}
+
+export interface BlobUploadOptions {
+    /** What a container holding several blobs means by this one. Defaults to `content`. */
+    role?: string;
+    /**
+     * Ingested content is unsafe until a human says otherwise (§3.4). A person picking a file in this
+     * browser *is* a human saying otherwise, so this defaults to `safe`; a plugin that stores bytes
+     * nobody chose — a mail attachment, a fetched mirror — passes `unsafe`.
+     */
+    safety?: BlobSafety;
+    /** Called while the bytes are on their way to object storage. Absent for a deduplicated upload. */
+    onProgress?(progress: { loaded: number; total: number }): void;
+    signal?: AbortSignal;
+}
+
+/**
+ * Bytes in object storage (§3.4, §7.2, ADR 0005), as much of them as a plugin is allowed to know.
+ *
+ * Every method names the container the blob is being reached through, because that is the thing the
+ * ACL guard understands: deduplication means one object can belong to a mail attachment and to
+ * somebody else's file container at the same time, so a blob has no permissions of its own.
+ *
+ * There is deliberately no way to obtain an S3 credential or a bucket URL from here. {@link contentUrl}
+ * returns a **platform** URL that answers 302 to a short-lived presigned one; a redirect target is not
+ * re-checked against the Content Security Policy, which is how `img-src 'self'` and bytes served
+ * straight from the bucket coexist.
+ */
+export interface BlobApi {
+    /**
+     * The three-step upload of ADR 0005 — digest, presigned PUT, verify — as one call. Resolves once
+     * the platform has read the object back and agreed that its digest is the one it was promised, so
+     * a blob that comes out of here is `ready` and safe to reference.
+     */
+    upload(containerId: string, file: File, options?: BlobUploadOptions): Promise<BlobRecord>;
+    /** Every blob referenced by a container, in the order the platform stores the references. */
+    list(containerId: string): Promise<BlobRecord[]>;
+    get(blobId: string, containerId: string): Promise<BlobRecord>;
+    /**
+     * The platform URL for the bytes, which answers 302 to a short-lived presigned one.
+     *
+     * Usable by anything that sends the session's credentials — which is `fetch` through the shell,
+     * and nothing else. **An `<img src>` or an `<a href>` pointed at this will fail**: a navigation
+     * cannot carry an `Authorization` header, and the access token lives in memory rather than in a
+     * cookie on purpose. Those want {@link link}.
+     */
+    contentUrl(blobId: string, containerId: string, options?: { download?: boolean }): string;
+    /**
+     * A URL an element can be pointed at directly — the presigned one, handed over after the same ACL
+     * check the redirect would have made. Short-lived and good for one object, so it is fetched when
+     * something is about to be shown and not held.
+     *
+     * This is what a download link and a `<video>` want. An image can use it too, though the file
+     * plugin reads image bytes instead so that a revoked permission takes effect on the next render
+     * rather than when the signature lapses.
+     */
+    link(blobId: string, containerId: string, options?: { download?: boolean }): Promise<string>;
+    /**
+     * The bytes themselves. A plugin cannot fetch {@link contentUrl} itself — the access token lives in
+     * the shell and never crosses into plugin code — so anything that needs to *parse* a blob rather
+     * than hand it to the browser (a PDF renderer, above all) asks for it here.
+     */
+    bytes(blobId: string, containerId: string, options?: { signal?: AbortSignal }): Promise<ArrayBuffer>;
+    /**
+     * The safe/unsafe override (§3.4). The flag travels with the bytes rather than with the container,
+     * so marking a file safe marks it safe everywhere those exact bytes appear — which is the intended
+     * meaning of "I have looked at this".
+     */
+    setSafety(blobId: string, containerId: string, safety: BlobSafety): Promise<BlobRecord>;
 }
 
 /**
@@ -163,6 +240,7 @@ export interface PluginContext {
     readonly pluginId: string;
     readonly platform: PlatformInfo;
     readonly containers: ContainerApi;
+    readonly blobs: BlobApi;
     readonly capabilities: CapabilityRegistry;
     readonly commands: CommandRegistry;
     readonly settings: SettingsApi;

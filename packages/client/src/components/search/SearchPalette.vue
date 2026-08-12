@@ -1,0 +1,243 @@
+<script setup lang="ts">
+import { openContainer } from "@/components/search/navigate";
+import SearchHitRow from "@/components/search/SearchHitRow.vue";
+import { Command, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { logger } from "@/lib/logger";
+import { authStatus } from "@/state/auth";
+import { commands, type ShellCommand } from "@/state/commands";
+import { createSearchController, ensureContainerTypes, paletteOpen, paletteSeed } from "@/state/search";
+import { ArrowRight, CornerDownLeft, Loader2, Search, Terminal } from "@lucide/vue";
+import { ListboxFilter } from "reka-ui";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
+
+/**
+ * The command palette (Note.md §6.3): the shell's primary way into the search index, and the first
+ * place the command registry built in Milestone 2 has ever been visible.
+ *
+ * It is built on the shadcn `Command` primitives for the listbox semantics — roving highlight, Enter
+ * on the highlighted option, the right ARIA roles — but not on `CommandInput`, because that component
+ * filters the rendered items by substring. Our items are already the answer to the query: the server
+ * matched them with `websearch_to_tsquery`, which stems, honours quoted phrases and understands `or`,
+ * and a substring pass on top of that would hide a hit whose match is in the body rather than in the
+ * title. Driving the underlying `ListboxFilter` ourselves leaves the client-side filter with an empty
+ * search, which is exactly "show me everything I was given".
+ */
+const router = useRouter();
+const controller = createSearchController();
+const { term, hits, status, hasMore, error } = controller;
+
+/** The listbox's value, which is also what decides the highlighted row — see {@link syncHighlight}. */
+const highlighted = ref("");
+
+interface CommandEntry {
+    key: string;
+    command: ShellCommand;
+}
+
+/**
+ * Commands are matched here rather than on the server: they are a handful of entries that live only
+ * in this tab, and the plugin that registered one is entitled to have it found by its own words.
+ */
+const matchingCommands = computed<CommandEntry[]>(() => {
+    const needle = term.value.trim().toLowerCase();
+    return commands.value
+        .filter((command) => needle === "" || command.label.toLowerCase().includes(needle))
+        .slice(0, 8)
+        .map((command) => ({ key: `${command.ownerId}:${command.id}`, command }));
+});
+
+const showFullSearch = computed(() => term.value.trim().length > 0);
+
+/** Every option in render order. Only used to decide what Enter acts on before the user has moved. */
+const values = computed(() => [
+    ...matchingCommands.value.map((entry) => `command:${entry.key}`),
+    ...hits.value.map((hit) => `hit:${hit.containerId}`),
+    ...(showFullSearch.value ? ["all"] : [])
+]);
+
+/**
+ * Keeps the highlight on something that exists. The listbox highlights whatever its model names when
+ * that model changes, so writing the first option's value here is how a list that has just been
+ * replaced by a slower answer ends up with a row Enter can act on. A highlight the user has moved is
+ * left alone as long as the option it points at survived the new results.
+ */
+watch(values, (options) => {
+    if (!options.includes(highlighted.value)) {
+        highlighted.value = options[0] ?? "";
+    }
+});
+
+watch(paletteOpen, (open) => {
+    if (open) {
+        // Assigning the term is enough to start a search: the controller watches it. A seeded palette
+        // therefore waits out the same debounce as a typed one, which is the point — whoever opened it
+        // with a term probably has more of it to type.
+        term.value = paletteSeed.value;
+        void ensureContainerTypes();
+    } else {
+        controller.clear();
+        term.value = "";
+    }
+});
+
+/**
+ * Ctrl/Cmd-K, on the capture phase at the window, which is the shell (§2.4.4). A plugin's editor is
+ * mounted in a shadow root and CodeMirror binds Ctrl-K itself; a bubbling listener would therefore
+ * never see the key at all. Capture means the shell gets first refusal on its own shortcut, and the
+ * propagation is stopped so the editor does not also act on it.
+ */
+function onKeydown(event: KeyboardEvent): void {
+    if (event.key !== "k" && event.key !== "K") {
+        return;
+    }
+    if (!event.ctrlKey && !event.metaKey) {
+        return;
+    }
+    if (authStatus.value !== "authenticated") {
+        // The palette is mounted beside the other shell dialogs, which means it is also alive over the
+        // login view. Searching from there would only produce a 401 and steal the browser's own Ctrl-K.
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    paletteOpen.value = !paletteOpen.value;
+}
+
+onMounted(() => {
+    window.addEventListener("keydown", onKeydown, true);
+});
+
+onBeforeUnmount(() => {
+    window.removeEventListener("keydown", onKeydown, true);
+    controller.dispose();
+});
+
+async function runCommand(entry: CommandEntry): Promise<void> {
+    paletteOpen.value = false;
+    try {
+        await entry.command.run();
+    } catch (thrown) {
+        // A plugin's command throwing must not take the shell with it, and the palette has already
+        // closed by then — the log is the only honest place left to say so.
+        logger.warn("command failed", entry.key, thrown);
+    }
+}
+
+async function openHit(containerId: string): Promise<void> {
+    paletteOpen.value = false;
+    await openContainer(containerId);
+}
+
+async function openFullSearch(): Promise<void> {
+    const q = term.value.trim();
+    paletteOpen.value = false;
+    await router.push({ name: "search", query: { q } });
+}
+</script>
+
+<template>
+    <Dialog v-model:open="paletteOpen">
+        <!-- No close button: it would sit on top of the first row of the list, and a palette is closed
+             with Escape by everyone who opens one with a shortcut. -->
+        <DialogContent
+            class="flex max-h-[70vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+            data-slot="command-palette"
+            :show-close-button="false"
+        >
+            <DialogHeader class="sr-only">
+                <DialogTitle>Command palette</DialogTitle>
+                <DialogDescription>Search every container, or run a command.</DialogDescription>
+            </DialogHeader>
+
+            <Command v-model="highlighted" class="flex min-h-0 flex-1 flex-col bg-transparent">
+                <div class="flex h-11 shrink-0 items-center gap-2 border-b px-3">
+                    <Search class="size-4 shrink-0 opacity-50" />
+                    <ListboxFilter
+                        v-model="term"
+                        auto-focus
+                        data-testid="search-palette-input"
+                        placeholder="Search everything, or type a command"
+                        aria-label="Search everything, or type a command"
+                        class="h-10 w-full bg-transparent text-sm outline-hidden placeholder:text-muted-foreground"
+                    />
+                    <Loader2 v-if="status === 'loading'" class="size-4 shrink-0 animate-spin text-muted-foreground" />
+                </div>
+
+                <!-- The list scrolls in a ScrollArea rather than in `CommandList`'s own overflow, which
+                     is switched off here: the house rule is one scrollbar implementation everywhere,
+                     and the listbox scrolls its highlighted row into the nearest scrollable ancestor
+                     either way. -->
+                <ScrollArea class="min-h-0 flex-1">
+                    <CommandList class="max-h-none overflow-visible" data-testid="search-palette-list">
+                        <CommandGroup v-if="matchingCommands.length > 0" heading="Commands">
+                            <CommandItem
+                                v-for="entry in matchingCommands"
+                                :key="entry.key"
+                                :value="`command:${entry.key}`"
+                                data-testid="palette-command"
+                                @select="runCommand(entry)"
+                            >
+                                <Terminal class="size-4 text-muted-foreground" />
+                                <span class="truncate">{{ entry.command.label }}</span>
+                                <span
+                                    v-if="entry.command.keys?.length"
+                                    class="ml-auto text-xs tracking-widest text-muted-foreground"
+                                >
+                                    {{ entry.command.keys.join(" ") }}
+                                </span>
+                            </CommandItem>
+                        </CommandGroup>
+
+                        <CommandGroup v-if="hits.length > 0" heading="Results">
+                            <CommandItem
+                                v-for="hit in hits"
+                                :key="hit.containerId"
+                                :value="`hit:${hit.containerId}`"
+                                data-testid="search-hit"
+                                class="items-start py-2"
+                                @select="openHit(hit.containerId)"
+                            >
+                                <SearchHitRow :hit="hit" show-snippet />
+                            </CommandItem>
+                        </CommandGroup>
+
+                        <CommandGroup v-if="showFullSearch">
+                            <CommandItem value="all" data-testid="palette-full-search" @select="openFullSearch">
+                                <ArrowRight class="size-4 text-muted-foreground" />
+                                <span class="truncate">Search everything for “{{ term.trim() }}”</span>
+                            </CommandItem>
+                        </CommandGroup>
+
+                        <p v-if="error" class="px-3 py-6 text-center text-sm text-destructive">{{ error }}</p>
+                        <p
+                            v-else-if="status === 'ready' && hits.length === 0"
+                            class="px-3 py-6 text-center text-sm text-muted-foreground"
+                            data-testid="search-empty"
+                        >
+                            Nothing matches. Quoted phrases, <code>or</code> and a leading <code>-</code> to exclude all
+                            work here.
+                        </p>
+                        <p
+                            v-else-if="status === 'idle' && matchingCommands.length === 0"
+                            class="px-3 py-6 text-center text-sm text-muted-foreground"
+                        >
+                            Type to search every container you can read.
+                        </p>
+                    </CommandList>
+                </ScrollArea>
+
+                <div
+                    class="flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground"
+                    aria-hidden="true"
+                >
+                    <span class="flex items-center gap-1"><CornerDownLeft class="size-3" /> open</span>
+                    <span>↑↓ move</span>
+                    <span v-if="hasMore" class="ml-auto">More results in the full search</span>
+                </div>
+            </Command>
+        </DialogContent>
+    </Dialog>
+</template>

@@ -99,6 +99,22 @@ export const updateBlobRequestSchema = z.object({
 
 export type UpdateBlobRequest = z.infer<typeof updateBlobRequestSchema>;
 
+/**
+ * A URL the browser may go to for the bytes, without carrying a credential of its own.
+ *
+ * The platform's own content route answers a 302, which is the right answer to a `fetch` — but a
+ * `<a download>` and an `<img>` are navigations, and a navigation cannot send the `Authorization`
+ * header the access token lives in (it lives in memory, not in a cookie, deliberately). So an
+ * authorised caller asks for the presigned URL itself and points the element at that. It is the same
+ * URL the redirect would have sent it to, minutes long and good for one object.
+ */
+export const blobLinkSchema = z.object({
+    url: z.url(),
+    expiresAt: z.iso.datetime()
+});
+
+export type BlobLink = z.infer<typeof blobLinkSchema>;
+
 /** Every blob route names the container the caller is reading it through; that is what the ACL guards. */
 export const blobAccessQuerySchema = z.object({
     containerId: idSchema

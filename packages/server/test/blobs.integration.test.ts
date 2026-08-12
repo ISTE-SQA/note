@@ -1,0 +1,481 @@
+import type { Blob, UploadTicket } from "@note/protocol";
+import { eq, inArray, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { uuidv7 } from "uuidv7";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { hashPassword } from "../src/auth/passwords.js";
+import { BlobService } from "../src/blobs/service.js";
+import { BlobStorage } from "../src/blobs/storage.js";
+import { loadConfig, type Config } from "../src/config.js";
+import { AclService } from "../src/containers/acl.js";
+import { ContainerService } from "../src/containers/service.js";
+import { ContainerTypeRegistry } from "../src/containers/registry.js";
+import { createDatabase, type Database } from "../src/db/index.js";
+import { blobReferences, blobs, containers, identities, users } from "../src/db/schema.js";
+import { buildApp, type App } from "../src/http/app.js";
+
+/**
+ * The upload path end to end (ADR 0005): a ticket, a PUT straight to the bucket, and a confirmation
+ * during which the platform reads the object back and hashes it itself. The bucket is the real rustfs
+ * from `infra/docker-compose.yaml`, because presigning and the digest check are the two things a fake
+ * would get wrong most convincingly.
+ *
+ * Redis is deliberately pointed at a closed port so the queue degrades to running jobs in this process
+ * (ADR 0006): `jobs.idle()` then means "extraction has finished" rather than "probably".
+ */
+const prefix = `blob-${Date.now()}`;
+const password = "test-password-not-secret";
+
+let config: Config;
+let app: App;
+let db: Database;
+let close: () => Promise<void>;
+let acl: AclService;
+let containerService: ContainerService;
+
+const owner = { id: uuidv7(), email: `${prefix}-owner@example.test`, token: "" };
+const viewer = { id: uuidv7(), email: `${prefix}-viewer@example.test`, token: "" };
+const stranger = { id: uuidv7(), email: `${prefix}-stranger@example.test`, token: "" };
+let rootId = "";
+let folderA = "";
+let folderB = "";
+let sortKey = 0;
+
+async function createUser(user: { id: string; email: string }): Promise<void> {
+    await db.insert(users).values({
+        id: user.id,
+        email: user.email,
+        displayName: user.email,
+        role: "member",
+        passwordHash: await hashPassword(password)
+    });
+    await db.insert(identities).values({ id: uuidv7(), userId: user.id, provider: "local", subject: user.id });
+}
+
+async function login(user: { email: string }): Promise<string> {
+    const response = await app.server.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { email: user.email, password }
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json().accessToken as string;
+}
+
+const auth = (token: string) => ({ authorization: `Bearer ${token}` });
+
+async function newContainer(title: string): Promise<string> {
+    const id = uuidv7();
+    sortKey += 1;
+    await db.insert(containers).values({
+        id,
+        type: "directory",
+        pluginId: "note.core",
+        parentId: rootId,
+        rootId,
+        sortKey: `a${sortKey}`,
+        title,
+        ownerId: owner.id
+    });
+    return id;
+}
+
+const digestOf = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+
+/**
+ * A one-page PDF with a single line of text in it, assembled by hand with a correct cross-reference
+ * table. Small enough to keep in the test, and real enough that pdfjs parses it the way it parses
+ * anything else.
+ */
+function tinyPdf(text: string): Uint8Array {
+    const stream = `BT /F1 18 Tf 20 100 Td (${text}) Tj ET\n`;
+    const objects = [
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+        `<</Length ${stream.length}>>stream\n${stream}endstream`,
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"
+    ];
+    let pdf = "%PDF-1.4\n";
+    const offsets: number[] = [];
+    objects.forEach((body, index) => {
+        offsets.push(pdf.length);
+        pdf += `${index + 1} 0 obj\n${body}\nendobj\n`;
+    });
+    const startxref = pdf.length;
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (const offset of offsets) {
+        pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+    }
+    pdf += `trailer\n<</Size ${objects.length + 1}/Root 1 0 R>>\nstartxref\n${startxref}\n%%EOF\n`;
+    return new TextEncoder().encode(pdf);
+}
+
+async function requestTicket(
+    token: string,
+    containerId: string,
+    bytes: Uint8Array,
+    contentType: string,
+    role = "content"
+) {
+    return app.server.inject({
+        method: "POST",
+        url: "/api/blobs",
+        headers: auth(token),
+        payload: { containerId, sha256: digestOf(bytes), size: bytes.byteLength, contentType, role }
+    });
+}
+
+/** The PUT the browser would do. Exactly the headers the ticket named, or the signature will not match. */
+async function putToBucket(ticket: UploadTicket, bytes: Uint8Array): Promise<number> {
+    const upload = ticket.upload!;
+    const response = await fetch(upload.url, {
+        method: upload.method,
+        headers: upload.headers,
+        body: bytes
+    });
+    return response.status;
+}
+
+/** All three steps, for the tests that are about something other than the three steps. */
+async function upload(
+    token: string,
+    containerId: string,
+    bytes: Uint8Array,
+    contentType: string,
+    role = "content"
+): Promise<Blob> {
+    const ticketResponse = await requestTicket(token, containerId, bytes, contentType, role);
+    expect(ticketResponse.statusCode).toBe(201);
+    const ticket = ticketResponse.json() as UploadTicket;
+    if (ticket.upload) {
+        expect(await putToBucket(ticket, bytes)).toBe(200);
+    }
+    const completed = await app.server.inject({
+        method: "POST",
+        url: `/api/blobs/${ticket.blob.id}/complete`,
+        headers: auth(token),
+        payload: { containerId }
+    });
+    expect(completed.statusCode).toBe(200);
+    return completed.json() as Blob;
+}
+
+async function blobRow(blobId: string) {
+    const [row] = await db.select().from(blobs).where(eq(blobs.id, blobId)).limit(1);
+    return row;
+}
+
+/** Pushes a blob's clock past the collector's grace period without waiting a day for it. */
+async function backdate(blobId: string): Promise<void> {
+    await db
+        .update(blobs)
+        .set({ updatedAt: sql`now() - interval '48 hours'` })
+        .where(eq(blobs.id, blobId));
+}
+
+beforeAll(async () => {
+    config = loadConfig({
+        ...process.env,
+        NODE_ENV: "test",
+        LOG_LEVEL: "silent",
+        AUTH_SECRET: "test-secret-that-is-long-enough-for-the-checks",
+        DATABASE_URL: process.env.DATABASE_URL ?? "postgres://note:note@127.0.0.1:5432/note",
+        // Nothing listens here, so `BullJobs.connect` falls back to in-process jobs immediately.
+        REDIS_URL: "redis://127.0.0.1:6399",
+        S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID ?? "noteaccess",
+        S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY ?? "notesecret"
+    } as NodeJS.ProcessEnv);
+
+    const owned = createDatabase(config);
+    db = owned.db;
+    close = owned.close;
+    app = await buildApp(config, { db });
+    acl = new AclService(db);
+    containerService = new ContainerService(db, acl, new ContainerTypeRegistry(db, app.server.log), app.server.log);
+
+    for (const user of [owner, viewer, stranger]) {
+        await createUser(user);
+    }
+    owner.token = await login(owner);
+    viewer.token = await login(viewer);
+    stranger.token = await login(stranger);
+
+    rootId = (await containerService.ensureUserRoot(owner.id)).id;
+    folderA = await newContainer("Quarterly report.pdf");
+    folderB = await newContainer("Second home");
+    await acl.replaceGrants(folderA, owner.id, [{ subjectType: "user", subjectId: viewer.id, level: "view" }]);
+});
+
+afterAll(async () => {
+    if (db) {
+        const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
+        const mine = await db
+            .select({ id: blobs.id, storageKey: blobs.storageKey })
+            .from(blobs)
+            .where(inArray(blobs.uploadedBy, [owner.id, viewer.id, stranger.id]));
+        for (const row of mine) {
+            await app?.server.blobStorage.delete(row.storageKey).catch(() => undefined);
+        }
+        if (mine.length > 0) {
+            await db.delete(blobs).where(
+                inArray(
+                    blobs.id,
+                    mine.map((row) => row.id)
+                )
+            );
+        }
+        await db.execute(sql`delete from container where owner_id in ${ids}`);
+        await db.execute(sql`delete from session where user_id in ${ids}`);
+        await db.execute(sql`delete from identity where user_id in ${ids}`);
+        await db.execute(sql`delete from "user" where email like ${`${prefix}%`}`);
+    }
+    await app?.close();
+    await close?.();
+});
+
+describe("the three steps of an upload", () => {
+    it("presigns a PUT, verifies the digest, and extracts the text of a PDF", async () => {
+        const bytes = tinyPdf(`Hello from ${prefix}`);
+        const ticketResponse = await requestTicket(owner.token, folderA, bytes, "application/pdf");
+        expect(ticketResponse.statusCode).toBe(201);
+
+        const ticket = ticketResponse.json() as UploadTicket;
+        expect(ticket.blob.status).toBe("pending");
+        expect(ticket.upload).not.toBeNull();
+        expect(ticket.upload!.method).toBe("PUT");
+        expect(await putToBucket(ticket, bytes)).toBe(200);
+
+        const completed = await app.server.inject({
+            method: "POST",
+            url: `/api/blobs/${ticket.blob.id}/complete`,
+            headers: auth(owner.token),
+            payload: { containerId: folderA }
+        });
+        expect(completed.statusCode).toBe(200);
+        const blob = completed.json() as Blob;
+        expect(blob.status).toBe("ready");
+        // Both corrected from the object's own HEAD rather than believed from the request.
+        expect(blob.size).toBe(bytes.byteLength);
+        expect(blob.contentType).toBe("application/pdf");
+
+        await app.server.jobs.idle();
+        const row = await blobRow(blob.id);
+        expect(row?.refcount).toBe(1);
+        expect(row?.extractionStatus).toBe("ready");
+        expect(row?.extractedText).toContain(`Hello from ${prefix}`);
+    });
+
+    it("has nothing to upload when the instance already has the bytes", async () => {
+        const bytes = tinyPdf(`Deduplicated ${prefix}`);
+        const first = await upload(owner.token, folderA, bytes, "application/pdf");
+
+        const second = await requestTicket(owner.token, folderB, bytes, "application/pdf");
+        expect(second.statusCode).toBe(201);
+        const ticket = second.json() as UploadTicket;
+        expect(ticket.upload).toBeNull();
+        expect(ticket.blob.id).toBe(first.id);
+
+        // One object, two containers, and a count that says so.
+        expect((await blobRow(first.id))?.refcount).toBe(2);
+        const listed = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${folderB}/blobs`,
+            headers: auth(owner.token)
+        });
+        expect(listed.statusCode).toBe(200);
+        expect((listed.json() as Blob[]).map((blob) => blob.id)).toContain(first.id);
+    });
+
+    it("refuses a file larger than the upload limit", async () => {
+        const bytes = new TextEncoder().encode("small");
+        const response = await app.server.inject({
+            method: "POST",
+            url: "/api/blobs",
+            headers: auth(owner.token),
+            payload: {
+                containerId: folderA,
+                sha256: digestOf(bytes),
+                size: config.MAX_UPLOAD_BYTES + 1,
+                contentType: "text/plain"
+            }
+        });
+        expect(response.statusCode).toBe(400);
+    });
+
+    it("answers 413 when the upload would take the account past its quota", async () => {
+        // A service of its own rather than a second app: the quota is a config value, and this is the
+        // one behaviour in the file that needs a different one.
+        const service = new BlobService(
+            db,
+            app.server.blobStorage,
+            acl,
+            app.server.jobs,
+            { ...config, USER_QUOTA_BYTES: 1 },
+            app.server.log
+        );
+        const bytes = new TextEncoder().encode(`over quota ${prefix}`);
+
+        await expect(
+            service.requestUpload(owner.id, {
+                containerId: folderA,
+                sha256: digestOf(bytes),
+                size: bytes.byteLength,
+                contentType: "text/plain",
+                role: "content",
+                safety: "safe"
+            })
+        ).rejects.toMatchObject({ statusCode: 413 });
+    });
+
+    it("rejects bytes whose digest is not the one that was claimed, and leaves nothing behind", async () => {
+        const claimed = new TextEncoder().encode(`honest bytes ${prefix}`);
+        const substituted = new TextEncoder().encode(`forged bytes ${prefix}`);
+        expect(substituted.byteLength).toBe(claimed.byteLength);
+
+        const ticketResponse = await requestTicket(owner.token, folderA, claimed, "text/plain");
+        const ticket = ticketResponse.json() as UploadTicket;
+        // The signature covers the length and the type, not the content: substituting bytes of the
+        // same size is exactly the attack the read-back exists to catch.
+        expect(await putToBucket(ticket, substituted)).toBe(200);
+
+        const completed = await app.server.inject({
+            method: "POST",
+            url: `/api/blobs/${ticket.blob.id}/complete`,
+            headers: auth(owner.token),
+            payload: { containerId: folderA }
+        });
+        expect(completed.statusCode).toBe(400);
+
+        expect(await blobRow(ticket.blob.id)).toBeUndefined();
+        expect(await app.server.blobStorage.head(BlobStorage.key(ticket.blob.sha256))).toBeUndefined();
+    });
+});
+
+describe("a blob is reached through a container, never on its own", () => {
+    it("refuses an upload into a container the caller may not edit", async () => {
+        const bytes = new TextEncoder().encode(`not allowed ${prefix}`);
+
+        const hidden = await requestTicket(stranger.token, folderA, bytes, "text/plain");
+        expect(hidden.statusCode).toBe(404);
+
+        // The viewer can see the container, so the honest answer is that viewing is not enough.
+        const readOnly = await requestTicket(viewer.token, folderA, bytes, "text/plain");
+        expect(readOnly.statusCode).toBe(403);
+    });
+
+    it("hides a blob from a caller who cannot reach the container that holds it", async () => {
+        const blob = await upload(owner.token, folderA, tinyPdf(`Private ${prefix}`), "application/pdf");
+
+        const stranged = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${blob.id}?containerId=${folderA}`,
+            headers: auth(stranger.token)
+        });
+        expect(stranged.statusCode).toBe(404);
+
+        // A container the caller *can* read, but which does not reference this blob: still 404, so a
+        // blob id cannot be probed for from anywhere its bytes do not live.
+        const wrongContainer = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${blob.id}?containerId=${folderB}`,
+            headers: auth(owner.token)
+        });
+        expect(wrongContainer.statusCode).toBe(404);
+
+        // The viewer's `view` grant on folderA is enough to read it there.
+        const permitted = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${blob.id}?containerId=${folderA}`,
+            headers: auth(viewer.token)
+        });
+        expect(permitted.statusCode).toBe(200);
+    });
+});
+
+describe("GET /api/blobs/:id/content", () => {
+    it("redirects to a presigned URL that serves the bytes", async () => {
+        const bytes = tinyPdf(`Downloadable ${prefix}`);
+        const blob = await upload(owner.token, folderA, bytes, "application/pdf");
+
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${blob.id}/content?containerId=${folderA}&download=true`,
+            headers: auth(viewer.token)
+        });
+        expect(response.statusCode).toBe(302);
+
+        const location = response.headers.location as string;
+        expect(location).toContain(blob.sha256);
+        // The disposition is decided by the platform on the signature, not read from the bucket, and
+        // the filename comes from the container the caller asked through.
+        expect(decodeURIComponent(location)).toContain("attachment");
+        expect(decodeURIComponent(location)).toContain("Quarterly report.pdf");
+
+        const followed = await fetch(location);
+        expect(followed.status).toBe(200);
+        expect(new Uint8Array(await followed.arrayBuffer())).toEqual(bytes);
+    });
+});
+
+describe("the safety override (§7.2)", () => {
+    it("flips the flag for everyone holding the same bytes, and needs edit to do it", async () => {
+        const blob = await upload(owner.token, folderA, tinyPdf(`Unsafe ${prefix}`), "application/pdf", "attachment");
+
+        const refused = await app.server.inject({
+            method: "PATCH",
+            url: `/api/blobs/${blob.id}?containerId=${folderA}`,
+            headers: auth(viewer.token),
+            payload: { safety: "unsafe" }
+        });
+        expect(refused.statusCode).toBe(403);
+
+        const patched = await app.server.inject({
+            method: "PATCH",
+            url: `/api/blobs/${blob.id}?containerId=${folderA}`,
+            headers: auth(owner.token),
+            payload: { safety: "unsafe" }
+        });
+        expect(patched.statusCode).toBe(200);
+        expect((patched.json() as Blob).safety).toBe("unsafe");
+    });
+});
+
+describe("the orphan collector", () => {
+    it("deletes what nothing references and spares what something does", async () => {
+        const storage = app.server.blobStorage;
+        const service = app.server.blobService;
+
+        const orphan = await service.store(new TextEncoder().encode(`orphan ${prefix}`), "text/plain", {
+            containerId: folderB,
+            role: "gc",
+            uploadedBy: owner.id
+        });
+        const kept = await service.store(new TextEncoder().encode(`kept ${prefix}`), "text/plain", {
+            containerId: folderB,
+            role: "gc",
+            uploadedBy: owner.id
+        });
+        // Extraction of both has to be over before the clocks are moved, or it would move them back.
+        await app.server.jobs.idle();
+
+        await service.dereference(orphan.id, folderB, "gc");
+        expect((await blobRow(orphan.id))?.refcount).toBe(0);
+
+        // Inside the grace period nothing is collected, however unreferenced it is.
+        await service.collectOrphans();
+        expect(await blobRow(orphan.id)).toBeDefined();
+
+        await backdate(orphan.id);
+        await backdate(kept.id);
+        expect(await service.collectOrphans()).toBeGreaterThanOrEqual(1);
+
+        expect(await blobRow(orphan.id)).toBeUndefined();
+        expect(await storage.head(BlobStorage.key(orphan.sha256))).toBeUndefined();
+
+        expect(await blobRow(kept.id)).toBeDefined();
+        expect(await storage.head(BlobStorage.key(kept.sha256))).toBeDefined();
+        const references = await db.select().from(blobReferences).where(eq(blobReferences.blobId, kept.id));
+        expect(references).toHaveLength(1);
+    });
+});

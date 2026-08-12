@@ -73,6 +73,11 @@ export class BullJobs implements Jobs {
         // rather than that client: BullMQ bundles its own copy of ioredis, and handing a foreign
         // instance across that boundary is a type error at best and two protocol dialects at worst.
         const probe = new Redis(config.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 1 });
+        // ioredis emits `error` as well as rejecting `connect()`, and an unhandled `error` on an
+        // EventEmitter is a process-level crash in Node. Falling back to in-process jobs is a
+        // supported outcome here, not an incident, so the event is swallowed and the rejection is
+        // what gets logged.
+        probe.on("error", () => undefined);
         try {
             await probe.connect();
             log.info("connected to the job queue");

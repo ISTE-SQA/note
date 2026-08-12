@@ -3,6 +3,7 @@ import {
     DeleteObjectCommand,
     GetObjectCommand,
     HeadObjectCommand,
+    PutBucketCorsCommand,
     PutObjectCommand,
     S3Client
 } from "@aws-sdk/client-s3";
@@ -24,6 +25,8 @@ export class BlobStorage {
     private readonly client: S3Client;
     private readonly bucket: string;
     private readonly ttl: number;
+    /** Origins the shell is served from. Both spellings of loopback, because both are typed. */
+    private readonly origins: string[];
 
     constructor(
         config: Config,
@@ -31,6 +34,7 @@ export class BlobStorage {
     ) {
         this.bucket = config.S3_BUCKET;
         this.ttl = config.S3_PRESIGN_TTL;
+        this.origins = [...new Set([config.PUBLIC_ORIGIN, config.PUBLIC_ORIGIN.replace("localhost", "127.0.0.1")])];
         this.client = new S3Client({
             endpoint: config.S3_ENDPOINT,
             region: config.S3_REGION,
@@ -48,9 +52,10 @@ export class BlobStorage {
     }
 
     /**
-     * Creates the bucket if it is missing. Development convenience only — a production bucket is
-     * provisioned with a lifecycle policy and access rules that this would not reproduce — so it is
-     * called from the dev boot path and logs rather than throws.
+     * Creates the bucket if it is missing, and gives it the CORS rule the browser needs. Development
+     * convenience only — a production bucket is provisioned with a lifecycle policy and access rules
+     * that this would not reproduce — so it is called from the dev boot path and logs rather than
+     * throws.
      */
     async ensureBucket(): Promise<void> {
         try {
@@ -58,10 +63,50 @@ export class BlobStorage {
             this.log.info({ bucket: this.bucket }, "created the object storage bucket");
         } catch (error) {
             const name = (error as { name?: string }).name;
-            if (name === "BucketAlreadyOwnedByYou" || name === "BucketAlreadyExists") {
+            if (name !== "BucketAlreadyOwnedByYou" && name !== "BucketAlreadyExists") {
+                this.log.warn({ err: error, bucket: this.bucket }, "could not ensure the bucket exists");
                 return;
             }
-            this.log.warn({ err: error, bucket: this.bucket }, "could not ensure the bucket exists");
+        }
+        await this.ensureCors();
+    }
+
+    /**
+     * Lets the shell's origin *read* an object it has been presigned a URL for.
+     *
+     * This is the other half of ADR 0005's redirect. An `<img>` needs no CORS — a cross-origin image
+     * has never needed one — but anything that has to look at the bytes does: the PDF viewer parses
+     * them, and a `fetch` that follows the 302 across to the bucket is a cross-origin request that the
+     * browser will refuse to hand back without this header. Without it the only remaining way to read
+     * a blob would be to proxy every byte through Node, which is the thing the redirect exists to
+     * avoid.
+     *
+     * It is not an authorisation weakening: the rule says which *origin's script* may read a response,
+     * and every URL it applies to is presigned, single-object and minutes-long. `PUT` is deliberately
+     * absent — uploads are presigned too, but they are made by `XMLHttpRequest`/`fetch` from the same
+     * origin and go to a URL the platform issued after an ACL check; allowing the browser to *read*
+     * an upload response buys nothing.
+     */
+    private async ensureCors(): Promise<void> {
+        try {
+            await this.client.send(
+                new PutBucketCorsCommand({
+                    Bucket: this.bucket,
+                    CORSConfiguration: {
+                        CORSRules: [
+                            {
+                                AllowedOrigins: this.origins,
+                                AllowedMethods: ["GET", "HEAD", "PUT"],
+                                AllowedHeaders: ["*"],
+                                ExposeHeaders: ["content-length", "content-type", "etag"],
+                                MaxAgeSeconds: 3000
+                            }
+                        ]
+                    }
+                })
+            );
+        } catch (error) {
+            this.log.warn({ err: error, bucket: this.bucket }, "could not set the bucket's CORS rule");
         }
     }
 

@@ -44,13 +44,23 @@
 }
 
 /*
- * The row gutter is inside the table, which costs the grid a grip's width of indent against the
- * prose around it.
+ * The row grips are on the *right*, and that is the one thing here anybody will find surprising.
  *
- * Pulling it into the left margin aligns the two and was tried; it puts the grip outside the
- * editor's content box, where an ancestor clips it and the control cannot be clicked at all. A
- * handle in the margin needs the *editor* to reserve margin for it, which is a change to the
- * document layout rather than to this table. An indent is the cheaper wrong thing.
+ * Every other grid puts them on the left, so the first attempt did too — a gutter column ahead of the
+ * data. It cost a grip's width of permanent indent: the table's first column started 1.25rem right of
+ * the prose above it, which reads as a table that has been nudged, and no amount of "it's for the
+ * controls" makes an unexplained inset look deliberate.
+ *
+ * The left margin is not available to pay for it. A negative margin puts the grip outside
+ * CodeMirror's content box, and `.cm-scroller` clips exactly there — the control is not merely
+ * invisible, it cannot be reached by scrolling either, because there is no scrolling to the left of
+ * the origin. Giving it room means the *editor* reserving a gutter on every line of every document, a
+ * change to the document's layout rather than to this table.
+ *
+ * The right side costs nothing, because the table is `max-content` wide: the space beside it was
+ * already empty. It also puts every control on one side — "add a column" and "add a row" were there
+ * already — and the grid's left edge now lines up with the paragraph above it, which is the thing a
+ * reader actually notices.
  */
 .note-table {
     --note-table-grip: 1.25rem;
@@ -71,10 +81,22 @@
     overflow-x: auto;
 }
 
+/*
+ * As wide as its content and no wider.
+ *
+ * `min-width: 100%` used to be here, which stretched every table to the full width of whatever it was
+ * embedded in — a two-column table in a document was a two-column table spanning the page, with one
+ * enormous final column, because the extra width has to go somewhere. A table is content, not a
+ * layout: three short columns should look like three short columns.
+ *
+ * `max-content` rather than `auto` so the columns size to their text rather than to the space
+ * available, and the cell's own `max-width` is what stops one long paragraph making a column half a
+ * screen wide. Past that the scroller above takes over, which is why nothing here caps the table.
+ */
 .note-table table {
     border-collapse: collapse;
     width: max-content;
-    min-width: 100%;
+    max-width: 100%;
 }
 
 .note-table td,
@@ -87,9 +109,7 @@
 
 /* The control strip and the row gutter are chrome, not grid: no borders, no background. */
 .note-table thead th,
-.note-table .note-table-corner,
-.note-table .note-table-rowgrip,
-.note-table .note-table-pad {
+.note-table .note-table-rowgrip {
     border: none;
     background: none;
 }
@@ -192,8 +212,10 @@
 
 /* --- row and column controls -------------------------------------------------------------------- */
 
-/* The gutter is exactly a grip wide, so a hovered row does not change the width of the grid. */
-.note-table-corner,
+/*
+ * The gutter is exactly a grip wide, so a hovered row does not change the width of the grid, and it
+ * shares its column with the "add a column" button in the strip above.
+ */
 .note-table-rowgrip {
     width: var(--note-table-grip);
     min-width: var(--note-table-grip);

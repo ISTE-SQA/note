@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import TableCell from "./TableCell.vue";
+import TableCell, { type Step } from "./TableCell.vue";
 import {
     addCellEmbed,
     addColumn,
@@ -17,7 +17,7 @@ import {
 } from "./model";
 import { bindGrid } from "./useGrid";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
-import { computed, onBeforeUnmount, ref, shallowRef, watchEffect } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watchEffect } from "vue";
 
 /**
  * The table container (`Note.md` §7.1), edited as a grid.
@@ -141,17 +141,116 @@ const ALIGNMENTS: { value: CellAlign; label: string }[] = [
 const menuColumn = computed(() =>
     menu.value?.kind === "column" ? columns.value.find((column) => column.id === menu.value?.id) : undefined
 );
+
+// --- keyboard navigation ---------------------------------------------------------------------------
+
+/**
+ * Moving between cells with the arrow keys, Tab and Shift-Tab.
+ *
+ * The cell decides *whether* a keystroke means "leave" — only it knows where the caret is in its own
+ * text — and this decides where leaving lands. The event is passed along rather than consumed there
+ * because the answer may be "nowhere": pressing Up in the top row, or Shift-Tab in the first cell,
+ * has to stay the browser's business, or the table becomes a focus trap nobody can get out of.
+ */
+const root = ref<HTMLElement>();
+
+function move(row: number, column: number, step: Step, column0: number, event: KeyboardEvent): void {
+    const lastColumn = columns.value.length - 1;
+    let target: { row: number; column: number };
+
+    switch (step) {
+        case "up":
+            target = { row: row - 1, column };
+            break;
+        case "down":
+            target = { row: row + 1, column };
+            break;
+        case "left":
+            target = { row, column: column - 1 };
+            break;
+        case "right":
+            target = { row, column: column + 1 };
+            break;
+        // Tab runs the grid as one sequence rather than one row, which is what makes it the key for
+        // filling a table in: type, Tab, type, Tab, and the end of a row is not a stop.
+        case "next":
+            target = column < lastColumn ? { row, column: column + 1 } : { row: row + 1, column: 0 };
+            break;
+        case "previous":
+            target = column > 0 ? { row, column: column - 1 } : { row: row - 1, column: lastColumn };
+            break;
+    }
+
+    // Tab off the last cell grows the table, the way every grid does — the alternative is that the
+    // only way to add a row is to reach for the pointer, mid-sentence.
+    if (step === "next" && target.row > rows.value.length - 1) {
+        if (!editable.value) {
+            return;
+        }
+        event.preventDefault();
+        addRow(doc());
+        void focusCell(target, step, column0);
+        return;
+    }
+    if (target.row < 0 || target.row > rows.value.length - 1 || target.column < 0 || target.column > lastColumn) {
+        return;
+    }
+    event.preventDefault();
+    void focusCell(target, step, column0);
+}
+
+/**
+ * Puts the caret in the target cell, at the offset the movement implies.
+ *
+ * Vertical movement keeps the column, horizontal movement enters from the side it came from — the
+ * same behaviour as moving through one long text, which is what the grid should feel like. A cell can
+ * hold newlines, so "the same column" means the column of the *near* line: the last one coming up,
+ * the first one going down.
+ */
+async function focusCell(target: { row: number; column: number }, step: Step, column0: number): Promise<void> {
+    // The row added by Tab does not exist in the DOM until Loro's change has been rendered.
+    await nextTick();
+    const field = root.value?.querySelector<HTMLTextAreaElement>(
+        `[data-cell="${target.row}-${target.column}"] .note-table-field`
+    );
+    if (!field) {
+        return;
+    }
+    const value = field.value;
+    let at: number;
+    switch (step) {
+        case "left":
+        case "previous":
+            at = value.length;
+            break;
+        case "right":
+        case "next":
+            at = 0;
+            break;
+        case "up": {
+            const lastLine = value.lastIndexOf("\n") + 1;
+            at = lastLine + Math.min(column0, value.length - lastLine);
+            break;
+        }
+        case "down": {
+            const firstBreak = value.indexOf("\n");
+            at = Math.min(column0, firstBreak === -1 ? value.length : firstBreak);
+            break;
+        }
+    }
+    field.focus();
+    field.setSelectionRange(at, at);
+}
 </script>
 
 <template>
     <div v-if="!grid" class="note-table-loading">Opening…</div>
 
-    <div v-else class="note-table" :class="{ 'note-table-readonly': !editable, 'note-table-open': !!menu }">
+    <div v-else ref="root" class="note-table" :class="{ 'note-table-readonly': !editable, 'note-table-open': !!menu }">
         <div class="note-table-scroll">
             <table>
                 <thead v-if="editable">
                     <tr>
-                        <th class="note-table-corner"></th>
                         <th
                             v-for="(column, index) in columns"
                             :key="column.id"
@@ -185,24 +284,10 @@ const menuColumn = computed(() =>
                         @mouseenter="hoverRow = row.id"
                         @mouseleave="hoverRow = null"
                     >
-                        <td v-if="editable" class="note-table-rowgrip">
-                            <button
-                                type="button"
-                                class="note-table-grip"
-                                :class="{
-                                    'note-table-active':
-                                        hoverRow === row.id || (menu?.kind === 'row' && menu.id === row.id)
-                                }"
-                                :title="`Row ${rowIndex + 1}`"
-                                @click="openMenu('row', row.id, rowIndex, $event)"
-                            >
-                                ⋮
-                            </button>
-                        </td>
-
                         <td
-                            v-for="column in columns"
+                            v-for="(column, columnIndex) in columns"
                             :key="column.id"
+                            :data-cell="`${rowIndex}-${columnIndex}`"
                             :class="{
                                 'note-table-head': headerRow && rowIndex === 0,
                                 'note-table-hot': hoverColumn === column.id
@@ -217,11 +302,13 @@ const menuColumn = computed(() =>
                                 :align="column.align"
                                 :header="headerRow && rowIndex === 0"
                                 :editable="editable"
+                                @move="(step, column0, event) => move(rowIndex, columnIndex, step, column0, event)"
                             />
                             <button
                                 v-if="editable"
                                 class="note-table-embed-add"
                                 type="button"
+                                tabindex="-1"
                                 title="Embed a container in this cell"
                                 @click="embedInto(row.id, column.id)"
                             >
@@ -229,7 +316,20 @@ const menuColumn = computed(() =>
                             </button>
                         </td>
 
-                        <td v-if="editable" class="note-table-pad"></td>
+                        <td v-if="editable" class="note-table-rowgrip">
+                            <button
+                                type="button"
+                                class="note-table-grip"
+                                :class="{
+                                    'note-table-active':
+                                        hoverRow === row.id || (menu?.kind === 'row' && menu.id === row.id)
+                                }"
+                                :title="`Row ${rowIndex + 1}`"
+                                @click="openMenu('row', row.id, rowIndex, $event)"
+                            >
+                                ⋮
+                            </button>
+                        </td>
                     </tr>
                 </tbody>
             </table>

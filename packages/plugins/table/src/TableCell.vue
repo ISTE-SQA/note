@@ -1,3 +1,8 @@
+<script lang="ts">
+/** Where a keystroke that leaves a cell is trying to go. `next`/`previous` are Tab and Shift-Tab. */
+export type Step = "up" | "down" | "left" | "right" | "next" | "previous";
+</script>
+
 <script setup lang="ts">
 import CellEmbed from "./CellEmbed.vue";
 import { removeBlock, setCellText, type CellAlign, type CellBlock } from "./model";
@@ -70,6 +75,53 @@ function onInput(): void {
     resize();
     commit();
 }
+
+/**
+ * Whether a keystroke means "move on", and in which direction.
+ *
+ * The cell answers this because only it knows where the caret is; the *grid* decides where the
+ * movement lands, and whether there is anywhere to land at all — hence the event travelling with the
+ * request instead of being consumed here. Nothing is prevented until something has actually moved, so
+ * Shift-Tab in the first cell still leaves the table and Left at its start still does nothing visible.
+ *
+ * A cell is a `<textarea>` and may hold newlines, so up and down step out only from the first and last
+ * line of the text — inside a multi-line cell they move through it like any other field. Lines are
+ * counted by newline rather than by what wrapped on screen: a cell caps at 26rem and holds a value
+ * rather than a paragraph, so the two agree in every case worth optimising for, and the caret's visual
+ * position cannot be read out of a textarea without mirroring its content into a hidden element.
+ */
+const emit = defineEmits<{ move: [step: Step, column: number, event: KeyboardEvent] }>();
+
+function onKeydown(event: KeyboardEvent): void {
+    const element = field.value;
+    if (!element || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) {
+        return;
+    }
+    const start = element.selectionStart ?? 0;
+    const value = element.value;
+    // The column the caret sits at within its own line, so that moving up or down through the grid
+    // keeps its place the way moving through a paragraph does.
+    const column = start - (value.lastIndexOf("\n", start - 1) + 1);
+
+    if (event.key === "Tab") {
+        emit("move", event.shiftKey ? "previous" : "next", column, event);
+        return;
+    }
+    // Shift means "select", not "navigate", and a selection being extended is not a caret at an edge.
+    if (event.shiftKey || start !== (element.selectionEnd ?? 0)) {
+        return;
+    }
+
+    if (event.key === "ArrowLeft" && start === 0) {
+        emit("move", "left", column, event);
+    } else if (event.key === "ArrowRight" && start === value.length) {
+        emit("move", "right", column, event);
+    } else if (event.key === "ArrowUp" && !value.slice(0, start).includes("\n")) {
+        emit("move", "up", column, event);
+    } else if (event.key === "ArrowDown" && !value.slice(start).includes("\n")) {
+        emit("move", "down", column, event);
+    }
+}
 </script>
 
 <template>
@@ -84,6 +136,7 @@ function onInput(): void {
             :style="{ textAlign: align ?? 'left' }"
             :aria-label="header ? 'Column heading' : 'Cell'"
             @input="onInput"
+            @keydown="onKeydown"
             @focus="focused = true"
             @blur="
                 focused = false;

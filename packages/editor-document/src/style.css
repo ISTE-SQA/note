@@ -683,7 +683,8 @@
  * three separate paragraphs with bullets. The item *is* the paragraph here; the spacing between items
  * belongs to the list.
  */
-.note-markdown li > p {
+.note-markdown li > p,
+.note-markdown .note-task-body > p {
     margin: 0;
 }
 
@@ -692,7 +693,8 @@
 }
 
 /* A nested list, or a second paragraph, still needs air between it and the line above. */
-.note-markdown li > * + * {
+.note-markdown li > * + *,
+.note-markdown .note-task-body > * + * {
     margin-top: 0.3em;
 }
 

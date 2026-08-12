@@ -11,7 +11,15 @@ import {
     DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ensurePanelChat, panelChatId, recentChats, refreshRecentChats, startPanelChat } from "@/state/agent";
+import {
+    ensurePanelChat,
+    panelChatId,
+    panelChatPending,
+    recentChats,
+    refreshRecentChats,
+    showPanelChat,
+    startPanelChat
+} from "@/state/agent";
 import { agentRequests, closeAgentPanel } from "@/state/shell";
 import { History, Maximize2, Plus, X } from "@lucide/vue";
 import { nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
@@ -25,7 +33,8 @@ import { nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
  * is the whole reason a chat is a container: the panel is convenient, not special.
  */
 const view = useTemplateRef<InstanceType<typeof ChatView>>("view");
-const opening = ref(false);
+/** Set by the panel's own first open; `panelChatPending` covers every later one. */
+const opening = ref(true);
 
 onMounted(() => {
     void open();
@@ -33,7 +42,6 @@ onMounted(() => {
 });
 
 async function open(): Promise<void> {
-    opening.value = true;
     try {
         await ensurePanelChat();
     } finally {
@@ -105,7 +113,7 @@ async function showRecent(open: boolean): Promise<void> {
                         v-for="chat in recentChats"
                         :key="chat.containerId"
                         class="truncate"
-                        @select="panelChatId = chat.containerId"
+                        @select="showPanelChat(chat.containerId)"
                     >
                         {{ chat.title }}
                     </DropdownMenuItem>
@@ -150,7 +158,11 @@ async function showRecent(open: boolean): Promise<void> {
         <ChatView v-if="panelChatId" ref="view" :key="panelChatId" :chat-id="panelChatId" class="min-h-0 flex-1" />
 
         <p v-else class="flex flex-1 items-center justify-center p-6 text-center text-sm text-muted-foreground">
-            {{ opening ? "Opening a chat…" : "The agent could not open a chat. Check your connection." }}
+            {{
+                opening || panelChatPending
+                    ? "Opening a chat…"
+                    : "The agent could not open a chat. Check your connection."
+            }}
         </p>
     </aside>
 </template>

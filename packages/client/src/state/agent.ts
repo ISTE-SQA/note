@@ -440,34 +440,83 @@ export async function refreshRecentChats(): Promise<void> {
     }
 }
 
+/**
+ * Which request for a panel chat is the current one.
+ *
+ * Opening the panel and pressing “new chat” both end in `panelChatId.value = …` after a round trip,
+ * and the two round trips can land in either order — pressing new while the panel is still opening
+ * used to leave the newer chat on screen for a moment and then be silently replaced by the older one
+ * as its `POST` came home. Everything after that is invisible: the composer sends into the
+ * conversation it was bound to, the panel shows the other, and the answer arrives nowhere. So the
+ * last caller wins, decided when the answer arrives rather than when it was asked for.
+ */
+let panelChatRequest = 0;
+
+/** Shows a conversation that already exists — the recent-chats menu. Supersedes anything in flight. */
+export function showPanelChat(containerId: string): void {
+    panelChatRequest += 1;
+    panelChatId.value = containerId;
+}
+
 /** Opens the panel's chat, creating one if there is none or if the remembered one is gone. */
 export async function ensurePanelChat(): Promise<string | undefined> {
+    const ticket = (panelChatRequest += 1);
     const remembered = panelChatId.value;
     if (remembered) {
         try {
             await chatSession(remembered).load();
-            return remembered;
+            return ticket === panelChatRequest ? remembered : (panelChatId.value ?? undefined);
         } catch {
             // Deleted, or no longer readable. Fall through and start a fresh one rather than showing
             // an error about a chat the user has probably forgotten they had.
         }
     }
-    return startPanelChat();
+    return startPanelChat(ticket);
 }
 
-/** Starts a new conversation and shows it. */
-export async function startPanelChat(): Promise<string | undefined> {
+/** True while the panel is waiting for a chat to be made. There is nothing to type into yet. */
+export const panelChatPending: Ref<boolean> = ref(false);
+
+/**
+ * Starts a new conversation and shows it.
+ *
+ * The panel goes blank first, for the length of one round trip. Leaving the previous conversation on
+ * screen until the new chat comes back reads as "nothing happened yet", but the composer under it is
+ * still bound to the old chat — so a fast typist's first sentence is sent to the conversation they
+ * just left, and then vanishes as the panel switches to the new one. The message is not lost; it is
+ * somewhere nobody is looking, which is worse. A blank panel cannot be typed into.
+ */
+export async function startPanelChat(ticket = (panelChatRequest += 1)): Promise<string | undefined> {
+    const previous = panelChatId.value;
+    if (ticket === panelChatRequest) {
+        panelChatId.value = null;
+        panelChatPending.value = true;
+    }
     try {
         const chat = await api.createChat({});
-        panelChatId.value = chat.containerId;
         // Seeded rather than fetched: the session for a brand-new chat has nothing to load, and a
         // round trip here would leave the panel blank for as long as it took.
         chatSession(chat.containerId).adopt(chat);
         void refreshRecentChats();
+        if (ticket !== panelChatRequest) {
+            // Superseded while this was in flight. The chat is made and kept — it is in the sidebar
+            // like any other — it is simply not the one the panel is showing.
+            return panelChatId.value ?? undefined;
+        }
+        panelChatId.value = chat.containerId;
         return chat.containerId;
     } catch (error) {
         report("Could not start a chat", error);
+        if (ticket === panelChatRequest) {
+            // Put back whatever was on screen. Losing the conversation as well as the new one would
+            // make a failed click look like a deletion.
+            panelChatId.value = previous;
+        }
         return undefined;
+    } finally {
+        if (ticket === panelChatRequest) {
+            panelChatPending.value = false;
+        }
     }
 }
 

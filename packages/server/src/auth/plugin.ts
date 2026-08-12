@@ -30,12 +30,66 @@ function bearerToken(request: FastifyRequest): string | undefined {
     return token.length > 0 ? token : undefined;
 }
 
+/** Any uuid, anywhere in a path segment. Container, blob and plugin ids all match it. */
+const uuidPattern = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+/**
+ * The render token's narrowing (ADR 0006), enforced for HTTP. Two rules, both deliberately blunt:
+ *
+ * - **Nothing but `GET`.** The credential exists so a headless browser can read one container and
+ *   photograph it. It has no business writing, and a bearer token living in a process that executes
+ *   plugin code should not be one mistake away from being able to.
+ * - **Every uuid in the path must be the container it names.** Not "the `:id` parameter", because
+ *   that would have to be right on every route that exists today and on every route added later; the
+ *   rule is over the raw path, so a route this workpackage has never seen is covered by construction.
+ *
+ * The one exception is a blob, and it is an exception to *where the id is read from*, not to the rule.
+ * A file container's export is its bytes, so `GET /api/blobs/<blobId>/content?containerId=<scoped>`
+ * has to work — and on that route the path uuid is a blob, whose authority comes from the container
+ * naming it. So the query parameter is required to be the scoped container, and `BlobService` still
+ * has to find a `blob_reference` joining the two before it answers (ADR 0005). A blob the scoped
+ * container does not reference is a 404 exactly as it is for anyone else.
+ *
+ * Note what is *not* here: the permission check. This runs before `AclService.require`, never
+ * instead of it — the scope says which container the session may ask about, and the guard still says
+ * whether the user may have it (CLAUDE.md §4.2).
+ */
+const blobPath = /^\/api\/blobs\/[0-9a-f-]{36}(\/content)?$/i;
+
+function enforceScope(request: FastifyRequest): void {
+    const scope = request.principal?.scope;
+    if (!scope) {
+        return;
+    }
+    if (request.method !== "GET") {
+        throw forbidden("This session may only read");
+    }
+    const [path = "", query = ""] = request.url.split("?", 2);
+
+    if (blobPath.test(path)) {
+        // Read from the raw query rather than `request.query`, so the rule does not depend on where
+        // in the lifecycle this guard is installed or on a route having declared a schema for it.
+        const containerId = new URLSearchParams(query).get("containerId") ?? "";
+        if (containerId.toLowerCase() !== scope.containerId.toLowerCase()) {
+            throw forbidden("This session is scoped to a single container");
+        }
+        return;
+    }
+
+    for (const id of path.match(uuidPattern) ?? []) {
+        if (id.toLowerCase() !== scope.containerId.toLowerCase()) {
+            throw forbidden("This session is scoped to a single container");
+        }
+    }
+}
+
 async function authenticate(app: FastifyInstance, request: FastifyRequest): Promise<void> {
     const token = bearerToken(request);
     if (!token) {
         throw unauthorized("Missing access token");
     }
     request.principal = await verifyAccessToken(app.config, token);
+    enforceScope(request);
 }
 
 async function authenticateService(app: FastifyInstance, request: FastifyRequest, token: string): Promise<void> {
@@ -96,6 +150,7 @@ export const authPlugin = fp(
                 return;
             }
             request.principal = await verifyAccessToken(app.config, token);
+            enforceScope(request);
         });
     },
     { name: "note-auth" }

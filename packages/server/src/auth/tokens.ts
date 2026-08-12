@@ -18,11 +18,38 @@ import { unauthorized } from "../http/errors.js";
 
 const issuer = "note";
 const audience = "note-api";
+/**
+ * The render token's audience (ADR 0006). It is an access token in every other respect — same secret,
+ * same issuer, same shape — because the headless browser that carries it runs the ordinary client:
+ * it authenticates HTTP requests with a bearer header and the WebSocket with a hello frame, and both
+ * of those verify a bearer here. Refusing it at verification would mean a second authentication path
+ * to keep in step with this one, so the token is *accepted* here and *narrowed* by the guards that
+ * read {@link AccessTokenClaims.scope}: the auth plugin, which allows it only on GETs naming its own
+ * container, and the sync hub, which allows it only to subscribe to that container.
+ */
+const renderAudience = "render";
 
 export interface AccessTokenClaims {
     userId: string;
     role: UserRole;
     /** Session family the token was minted for, so a revoked device can be traced in the logs. */
+    familyId: string;
+    /**
+     * Present only on a render token: the single container this credential may address. Its absence
+     * is what makes an ordinary session unrestricted, so nothing may default it to a value.
+     */
+    scope?: { containerId: string };
+}
+
+export interface RenderTokenClaims {
+    userId: string;
+    role: UserRole;
+    /** The container the render may read, and the only one. */
+    containerId: string;
+    /**
+     * Not a session family — a render token belongs to no device. It names the export job the token
+     * was minted for, which is what makes a line in the log traceable back to a request.
+     */
     familyId: string;
 }
 
@@ -46,12 +73,33 @@ export async function signAccessToken(config: Config, claims: AccessTokenClaims)
         .sign(signingKey(config));
 }
 
+/**
+ * The credential the render service drives its headless browser with (D13, ADR 0006). Minted only
+ * after the requester's `view` permission on `containerId` has been checked, and short-lived: it is a
+ * bearer token sitting in a process whose whole job is to execute plugin code against remote content.
+ *
+ * It does not widen anything. The principal it produces is still the user who asked for the export,
+ * and `AclService.require` runs against that user exactly as it does for their browser.
+ */
+export async function signRenderToken(config: Config, claims: RenderTokenClaims): Promise<string> {
+    return new SignJWT({ role: claims.role, fam: claims.familyId, cid: claims.containerId })
+        .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+        .setSubject(claims.userId)
+        .setIssuer(issuer)
+        .setAudience(renderAudience)
+        .setIssuedAt()
+        .setExpirationTime(`${config.EXPORT_TOKEN_TTL}s`)
+        .sign(signingKey(config));
+}
+
 export async function verifyAccessToken(config: Config, token: string): Promise<AccessTokenClaims> {
     let payload: JWTPayload;
     try {
         ({ payload } = await jwtVerify(token, signingKey(config), {
             issuer,
-            audience,
+            // Both audiences, for the reason given at {@link renderAudience}: one verifier, two kinds
+            // of session, and the difference is carried in the claims rather than in a second path.
+            audience: [audience, renderAudience],
             algorithms: ["HS256"]
         }));
     } catch {
@@ -63,6 +111,16 @@ export async function verifyAccessToken(config: Config, token: string): Promise<
     const familyId = payload.fam;
     if (typeof userId !== "string" || (role !== "admin" && role !== "member") || typeof familyId !== "string") {
         throw unauthorized("Malformed access token");
+    }
+
+    const audiences = typeof payload.aud === "string" ? [payload.aud] : (payload.aud ?? []);
+    if (audiences.includes(renderAudience)) {
+        // A render token with no container claim would be an unrestricted session with a different
+        // audience — the one shape of this credential that must never be accepted.
+        if (typeof payload.cid !== "string") {
+            throw unauthorized("Malformed render token");
+        }
+        return { userId, role, familyId, scope: { containerId: payload.cid } };
     }
     return { userId, role, familyId };
 }

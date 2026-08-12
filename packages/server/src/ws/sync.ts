@@ -105,6 +105,23 @@ export class SyncHub {
     // --- client messages -----------------------------------------------------------------------------
 
     async subscribe(connection: Connection, message: SyncSubscribe): Promise<void> {
+        // The render token's narrowing on the socket (ADR 0006). The HTTP side of the same rule lives
+        // in the auth plugin; this is the other half, because subscribing is the only way a document
+        // leaves the server and a credential minted to photograph one container must not reach a
+        // second one. As on the HTTP side it narrows and does not permit: the ACL guard below still
+        // decides whether this user may read even their own scoped container.
+        const scope = connection.principal.scope;
+        if (scope && scope.containerId !== message.containerId) {
+            connection.send({
+                channel: "sync",
+                type: "syncError",
+                containerId: message.containerId,
+                code: "forbidden",
+                message: "This session is scoped to a single container"
+            });
+            return;
+        }
+
         const permission = await this.acl.resolve(connection.principal.userId, message.containerId);
         if (!permission) {
             connection.send({
@@ -181,6 +198,20 @@ export class SyncHub {
         }
 
         const containerId = frame.header.containerId;
+        if (connection.principal.scope) {
+            // A render token is read-only, and the HTTP half of that rule ("nothing but GET") does
+            // not reach here: a binary frame on an open socket is a write that never passes through
+            // the auth plugin. Without this line the one credential in the system that executes
+            // untrusted plugin code would be the one credential that can edit a document with it.
+            connection.send({
+                channel: "sync",
+                type: "syncError",
+                containerId,
+                code: "forbidden",
+                message: "This session may only read"
+            });
+            return;
+        }
         if (!connection.subscriptions.has(containerId)) {
             // Writing to something you are not subscribed to is always a client bug, and letting it
             // through would skip the permission check that subscribe performed.

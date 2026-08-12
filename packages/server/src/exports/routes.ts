@@ -1,6 +1,157 @@
-import type { FastifyInstance } from "fastify";
+import { apiErrorSchema, createExportRequestSchema, exportFormats, exportJobSchema, idSchema } from "@note/protocol";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { constantTimeEquals } from "../auth/tokens.js";
+import { badRequest, forbidden, unauthorized } from "../http/errors.js";
 
-/** Export requests and the render service's internal callbacks. Implemented in Milestone 4. */
-export async function registerExportRoutes(_app: FastifyInstance): Promise<void> {
-    // Filled in by the export workpackage.
+const paramsSchema = z.object({ id: idSchema });
+
+/** What the render service is told about a job. Internal: deliberately not part of `@note/protocol`. */
+const renderJobDetailsSchema = z.object({
+    jobId: idSchema,
+    containerId: idSchema,
+    format: z.enum(exportFormats),
+    url: z.url(),
+    token: z.string()
+});
+
+const renderFailureSchema = z.object({
+    error: z.string().min(1).max(2000)
+});
+
+/**
+ * Export requests (D13) and the render service's internal callbacks.
+ *
+ * The user-facing half is two routes and no rendering: asking for an export is a job, not a response,
+ * because the work happens in another process with a browser in it and "must work with no client
+ * attached". The internal half is the render service reporting back.
+ */
+export async function registerExportRoutes(app: FastifyInstance): Promise<void> {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const exports = app.exportService;
+
+    /**
+     * 202, not 201: the response describes work that has been accepted and not yet done. The client
+     * polls `GET /api/exports/:id`; a workflow awaits it.
+     */
+    routes.post(
+        "/api/containers/:id/export",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["exports"],
+                params: paramsSchema,
+                body: createExportRequestSchema,
+                response: { 202: exportJobSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            const job = await exports.create(request.principal!.userId, request.params.id, request.body.format);
+            return reply.status(202).send(job);
+        }
+    );
+
+    routes.get(
+        "/api/exports/:id",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["exports"],
+                params: paramsSchema,
+                response: { 200: exportJobSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => exports.get(request.principal!.userId, request.params.id)
+    );
+
+    await app.register(internalRenderRoutes);
+}
+
+/**
+ * The render service's callbacks, in their own encapsulated context so that the raw body parser
+ * registered below applies to these three routes and to nothing else in the application.
+ */
+async function internalRenderRoutes(app: FastifyInstance): Promise<void> {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+    const exports = app.exportService;
+
+    /**
+     * The rendered file arrives as `application/octet-stream` rather than base64 in JSON: a PDF is
+     * megabytes, and base64 would cost a third more of them plus two more copies in memory on each
+     * side. Its type is not read from the request — the export service derives it from the format the
+     * job asked for, so the bytes are stored as what the platform requested rather than as what the
+     * renderer claims.
+     */
+    app.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_request, body, done) => {
+        done(null, body);
+    });
+
+    /**
+     * The shared secret the render service authenticates with (ADR 0006). It is not a user and holds
+     * no ACL: it may report the outcome of a job the platform itself created, and nothing else.
+     */
+    const secret = app.config.RENDER_SERVICE_TOKEN;
+    const requireRenderService = async (request: FastifyRequest) => {
+        const header = request.headers.authorization;
+        const token = header?.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : "";
+        if (!token) {
+            throw unauthorized("Missing render service token");
+        }
+        // An unset secret refuses everything. The alternative — an empty secret matching an empty
+        // header — would turn a missing environment variable into an open callback endpoint.
+        if (secret.length === 0 || !constantTimeEquals(token, secret)) {
+            throw forbidden("Invalid render service token");
+        }
+    };
+
+    routes.get(
+        "/api/internal/render/jobs/:id",
+        {
+            preHandler: requireRenderService,
+            schema: {
+                tags: ["internal"],
+                params: paramsSchema,
+                response: { 200: renderJobDetailsSchema, 401: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => exports.renderDetails(request.params.id)
+    );
+
+    routes.post(
+        "/api/internal/render/jobs/:id/result",
+        {
+            preHandler: requireRenderService,
+            // The global limit is a megabyte, which a rendered page passes without trying. This is the
+            // same ceiling any other upload has (`MAX_UPLOAD_BYTES`), applied to the one route in the
+            // application whose body is a file rather than a document.
+            bodyLimit: app.config.MAX_UPLOAD_BYTES,
+            schema: {
+                tags: ["internal"],
+                params: paramsSchema,
+                response: { 200: exportJobSchema, 400: apiErrorSchema, 401: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            const body = request.body;
+            if (!Buffer.isBuffer(body) || body.byteLength === 0) {
+                throw badRequest("Expected the rendered bytes as application/octet-stream");
+            }
+            return exports.complete(request.params.id, new Uint8Array(body));
+        }
+    );
+
+    routes.post(
+        "/api/internal/render/jobs/:id/failure",
+        {
+            preHandler: requireRenderService,
+            schema: {
+                tags: ["internal"],
+                params: paramsSchema,
+                body: renderFailureSchema,
+                response: { 200: exportJobSchema, 401: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => exports.fail(request.params.id, request.body.error)
+    );
 }

@@ -9,6 +9,13 @@ export interface AuthPrincipal {
     userId: string;
     role: UserRole;
     familyId: string;
+    /**
+     * Set only when the credential was a render token (D13, ADR 0006): the one container this session
+     * may address. It **narrows** the principal and never widens it — the user is the same user, the
+     * ACL guard runs the same way, and everything outside the named container is refused before the
+     * guard is reached. Absent on every ordinary session, which is what makes those unrestricted.
+     */
+    scope?: { containerId: string };
 }
 
 /**

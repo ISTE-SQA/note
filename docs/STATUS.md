@@ -419,3 +419,16 @@ deployment/desktop.
 - **The document editor is debugged in a separate workbench**, `../editor-lab`, a git worktree of this
   repo on the `editor-lab` branch served on :8042 with no server, database or auth. It carries
   fixtures for the awkward cases, a two-tab collaboration probe, and the click-drift check above.
+- **Rebuilding a plugin breaks the running instance until you sync it.** The registry fetches a
+  manifest once, at install time, and stores it; a plugin build content-hashes its entry, and
+  `emptyOutDir` deletes the old one. The instance then asks for a file that is gone, the plugin 404s,
+  and every container of its type fails to mount — while the sidebar keeps working, because the
+  directory plugin's bundle rarely changes and its hash rarely moves. `npm run plugins:sync`
+  re-reads every installed manifest and installs any first-party plugin that has no row yet. Run it
+  after `npm run build`.
+- **A plugin build must use a relative `base`.** Plugins are reached through the asset proxy at
+  `/api/plugins/<id>/assets/*`, so a bundle has no idea at build time what path it is loaded from.
+  With the default base of `/`, Vite's preload helper writes `/assets/<chunk>.js` into the entry —
+  absolute, resolved against the _page's_ origin, 404 every time. It only bites a plugin that
+  code-splits, which is why it lay dormant until the document plugin gained lazy language grammars.
+  `scripts/vite-note-plugin.mjs` sets `base: "./"`; do not remove it.

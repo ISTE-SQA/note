@@ -97,6 +97,21 @@ export function notePlugin({ manifest, entry = "src/index.ts" }) {
             enforce: "post",
             config() {
                 return {
+                    /**
+                     * Relative, and it has to be.
+                     *
+                     * A plugin is served from its own origin and reached through the platform's asset
+                     * proxy at `/api/plugins/<id>/assets/*`, so it has no idea at build time what
+                     * path it will be loaded from. With the default base of `/`, Vite's preload
+                     * helper turns a dynamic import into `/assets/<chunk>.js` — absolute, and
+                     * therefore resolved against whatever origin the *page* is on. Every chunk 404s
+                     * against the client's dev server, and a plugin that code-splits fails to load
+                     * at all rather than failing to load one feature.
+                     *
+                     * `"./"` makes the helper resolve against `import.meta.url`, which is the proxied
+                     * module URL, which is correct from any origin and any mount path.
+                     */
+                    base: "./",
                     build: {
                         target: "es2022",
                         outDir: "dist",

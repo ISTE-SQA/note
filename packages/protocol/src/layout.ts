@@ -24,7 +24,16 @@ import { idSchema } from "./ids.js";
 /** One tab. `id` is client-generated and only has to be unique within the view group. */
 export const layoutTabSchema = z.object({
     id: z.string().min(1).max(64),
-    containerId: idSchema,
+    /**
+     * The container this tab shows, or `null` for the **start tab** — the one a browser would call a
+     * new tab. It is a real tab rather than a special empty state so that it can be reordered, moved
+     * between panes, closed and restored like every other tab, and so that the shell has somewhere to
+     * put a conversation that has not been started yet: the start page's agent box writes into a chat
+     * whose container is only created by the first message (§8.1).
+     *
+     * Nullable rather than absent so a stored layout from before start tabs existed still parses.
+     */
+    containerId: idSchema.nullable().default(null),
     /**
      * A preview tab (VS Code's italic tab) is the one a single click opens: the next preview replaces
      * it instead of accumulating beside it. Editing, double-clicking or dragging it makes it permanent.

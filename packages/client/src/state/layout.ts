@@ -269,6 +269,29 @@ export function openInLayout(containerId: string, options: { preview?: boolean; 
     });
 }
 
+/**
+ * Opens the start page in a pane and returns the tab it is in (§6.3), so that whoever asked for it can
+ * put a search term or a question in the box it just made.
+ *
+ * Async only because of the case the sidebar's click has too: something can ask for a tab before the
+ * shell has finished loading its groups, and dropping the request would be worse than waiting for it.
+ */
+export async function openStartTab(options: { paneId?: string } = {}): Promise<string | undefined> {
+    if (!activeGroup.value) {
+        await ensureViewGroupsLoaded();
+    }
+    if (!activeGroup.value) {
+        return undefined;
+    }
+    let opened: string | undefined;
+    mutate(activeId.value, (layout) => {
+        const result = tree.openStartTab(layout, options);
+        opened = result.tabId;
+        return result.layout;
+    });
+    return opened;
+}
+
 export function closeTab(paneId: string, tabId: string): void {
     mutate(activeId.value, (layout) => tree.closeTab(layout, paneId, tabId));
 }

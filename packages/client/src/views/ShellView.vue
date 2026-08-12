@@ -5,6 +5,7 @@ import PanelResizer from "@/components/layout/PanelResizer.vue";
 import SideRail from "@/components/rail/SideRail.vue";
 import SettingsDialog from "@/components/settings/SettingsDialog.vue";
 import ContainerTree from "@/components/sidebar/ContainerTree.vue";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { connection } from "@/lib/connection";
 import { activeGroup, ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
 import { ensurePluginsLoaded } from "@/state/plugins";
@@ -22,6 +23,7 @@ import {
     toggleAgentPanel,
     toggleSidebar
 } from "@/state/shell";
+import { Sparkles } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { findTab, leaves } from "@/lib/layout-tree";
@@ -94,7 +96,15 @@ watch(() => route.params.id, openDeepLink);
 </script>
 
 <template>
-    <div class="flex h-full bg-background text-foreground">
+    <!--
+        `overflow-hidden` is load-bearing. The shell is exactly the viewport and every scroller inside
+        it is a `ScrollArea` of its own, so anything that reaches the document has escaped: a window
+        narrower than the rail plus the sidebar plus the agent panel — all three of which refuse to
+        shrink, and should — used to hand the *page* a horizontal scrollbar, which moves the whole
+        shell sideways and leaves the rail somewhere off screen. Clipping here means a cramped window
+        squeezes the panes (which do shrink) and never slides the furniture around.
+    -->
+    <div class="flex h-full overflow-hidden bg-background text-foreground">
         <SideRail />
 
         <div class="flex min-h-0 min-w-0 flex-1">
@@ -123,7 +133,37 @@ watch(() => route.params.id, openDeepLink);
                 @toggle="toggleSidebar"
             />
 
-            <LayoutRoot class="min-h-0 min-w-0 flex-1" />
+            <!--
+                The panes, and the agent's button floating over their bottom right corner.
+
+                It used to be a tile in the rail, which put the door to a conversation as far from the
+                conversation as the window allows — top left, in a column of unrelated global things,
+                while the panel it opens arrives on the right. Floating in the corner it is beside what
+                it summons, and it stays put while the panel is open: it is still a door, and doors
+                close (§6.1). It floats over the panes rather than over the panel, so an open
+                conversation is never behind it.
+            -->
+            <div class="relative flex min-h-0 min-w-0 flex-1">
+                <LayoutRoot class="min-h-0 min-w-0 flex-1" />
+
+                <Tooltip>
+                    <TooltipTrigger as-child>
+                        <button
+                            type="button"
+                            class="absolute right-4 bottom-4 flex size-11 items-center justify-center rounded-xl bg-brand text-brand-foreground shadow-[0_10px_28px_-6px_rgb(0_0_0/0.45),0_4px_10px_-3px_rgb(0_0_0/0.35)] transition-transform duration-200 hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none active:scale-95 motion-reduce:transition-none"
+                            aria-label="Agent"
+                            :aria-pressed="agentPanelRequested"
+                            data-testid="shell-agent-button"
+                            @click="toggleAgentPanel"
+                        >
+                            <Sparkles class="size-5" />
+                        </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="left">
+                        {{ agentPanelRequested ? "Close the agent" : "Agent — double-tap Shift" }}
+                    </TooltipContent>
+                </Tooltip>
+            </div>
 
             <!-- The agent (§6.1): a split pane beside the tabs rather than a floating window, because
                  it is used *while* looking at something and a thing that covers the work is a thing

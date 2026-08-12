@@ -2,6 +2,7 @@
 import TabStrip from "@/components/layout/TabStrip.vue";
 import ContainerHost from "@/components/plugin/ContainerHost.vue";
 import { containerDragType, draggingId } from "@/components/sidebar/state";
+import StartPage from "@/components/start/StartPage.vue";
 import {
     activePaneId,
     draggingTabId,
@@ -204,12 +205,23 @@ const zoneClass = computed(() => {
                 :data-tab-id="tab.id"
                 :data-visible="tab.id === pane.activeTabId || undefined"
             >
-                <ContainerHost class="h-full" :container-id="tab.containerId" mode="full" />
+                <ContainerHost
+                    v-if="tab.containerId !== null"
+                    class="h-full"
+                    :container-id="tab.containerId"
+                    mode="full"
+                />
+                <StartPage v-else :pane-id="pane.id" :tab-id="tab.id" :autofocus="focused" />
             </div>
 
-            <div v-if="pane.tabs.length === 0" class="flex h-full items-center justify-center p-10">
-                <p class="max-w-prose text-center text-sm text-muted-foreground">Pick a container in the sidebar.</p>
-            </div>
+            <!--
+                An empty pane is the start page too, without a tab of its own: a view group whose last
+                tab has just closed, or a brand new one, should be the same offer as pressing the new
+                tab button rather than a sentence about the sidebar. It is also what makes this pane a
+                drop target when nothing is open — the handlers above are on the body, and before this
+                there was no body to drop on.
+            -->
+            <StartPage v-if="pane.tabs.length === 0" class="absolute inset-0" :pane-id="pane.id" :autofocus="focused" />
 
             <div
                 v-if="zone"

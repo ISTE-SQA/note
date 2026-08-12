@@ -3,9 +3,18 @@ import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { logger } from "@/lib/logger";
 import { containersById, ensureContainer } from "@/state/containers";
-import { activateTab, closeTab, draggingTabId, layoutTabDragType, moveTab, promoteTab } from "@/state/layout";
+import {
+    activateTab,
+    closeTab,
+    draggingTabId,
+    layoutTabDragType,
+    moveTab,
+    openStartTab,
+    promoteTab
+} from "@/state/layout";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
-import { X } from "@lucide/vue";
+import { Compass, Plus, X } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 
 /**
@@ -46,24 +55,42 @@ watch(
     tabs,
     (current) => {
         for (const tab of current) {
-            if (containersById.has(tab.containerId) || requested.has(tab.containerId)) {
+            const id = tab.containerId;
+            if (id === null || containersById.has(id) || requested.has(id)) {
                 continue;
             }
-            requested.add(tab.containerId);
-            void ensureContainer(tab.containerId).catch((error) => {
-                logger.warn("could not load the container behind a tab", tab.containerId, error);
+            requested.add(id);
+            void ensureContainer(id).catch((error) => {
+                logger.warn("could not load the container behind a tab", id, error);
             });
         }
     },
     { immediate: true, deep: true }
 );
 
+/** The start tab has no container to be named after, and is named after what it is instead. */
 function titleOf(tab: LayoutTab): string {
+    if (tab.containerId === null) {
+        return "New tab";
+    }
     return containersById.get(tab.containerId)?.title || "Untitled";
 }
 
 function iconOf(tab: LayoutTab) {
+    // Not the agent's spark, deliberately: the start page offers search *and* the agent, and wearing
+    // one of the two on the tab would say the wrong one is what is behind it.
+    if (tab.containerId === null) {
+        return Compass;
+    }
     return resolveIcon(containersById.get(tab.containerId)?.icon);
+}
+
+/**
+ * The new tab button. It opens this pane's start page — the same page an empty pane shows — rather
+ * than a blank, because "new tab" is a question ("what now?") and the start page is the answer to it.
+ */
+function newTab(): void {
+    void openStartTab({ paneId: props.pane.id });
 }
 
 // --- interaction ------------------------------------------------------------------------------
@@ -221,6 +248,21 @@ function onDrop(event: DragEvent): void {
                         <X class="size-3.5" />
                     </button>
                 </div>
+
+                <Tooltip>
+                    <TooltipTrigger as-child>
+                        <button
+                            type="button"
+                            class="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                            aria-label="New tab"
+                            data-testid="layout-tab-new"
+                            @click="newTab"
+                        >
+                            <Plus class="size-4" />
+                        </button>
+                    </TooltipTrigger>
+                    <TooltipContent>New tab</TooltipContent>
+                </Tooltip>
 
                 <!-- The run past the last tab, wide enough to be a target of its own. -->
                 <div

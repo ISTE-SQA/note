@@ -7,10 +7,10 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { logger } from "@/lib/logger";
 import { commands, type ShellCommand } from "@/state/commands";
 import { createSearchController, ensureContainerTypes, paletteOpen, paletteSeed } from "@/state/search";
+import { openStartPage } from "@/state/start";
 import { ArrowRight, CornerDownLeft, Loader2, Search, Terminal } from "@lucide/vue";
 import { ListboxFilter } from "reka-ui";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { useRouter } from "vue-router";
 
 /**
  * The command palette (Note.md §6.3): the shell's primary way into the search index, and the first
@@ -24,7 +24,6 @@ import { useRouter } from "vue-router";
  * title. Driving the underlying `ListboxFilter` ourselves leaves the client-side filter with an empty
  * search, which is exactly "show me everything I was given".
  */
-const router = useRouter();
 const controller = createSearchController();
 const { term, hits, status, hasMore, error } = controller;
 
@@ -111,10 +110,15 @@ async function openHit(containerId: string): Promise<void> {
     await openContainer(containerId);
 }
 
+/**
+ * The way out of a one-line palette and into the filters, the paging and the snippets: the start page,
+ * opened as a tab with this term already in its box. It used to be a route of its own, which meant
+ * leaving the shell — and then coming back to it — to narrow a search by type.
+ */
 async function openFullSearch(): Promise<void> {
     const q = term.value.trim();
     paletteOpen.value = false;
-    await router.push({ name: "search", query: { q } });
+    await openStartPage({ mode: "search", term: q });
 }
 </script>
 

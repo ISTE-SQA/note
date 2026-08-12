@@ -6,6 +6,7 @@ import {
     leaves,
     moveTab,
     normalize,
+    openStartTab,
     openTab,
     paneShowing,
     promoteTab,
@@ -63,7 +64,8 @@ function tabFor(layout: Layout, tabId: string): LayoutTab {
     return found!.tab;
 }
 
-function containersIn(layout: Layout, paneId: string): string[] {
+/** The containers a pane's tabs name, in strip order. `null` is a start tab, which names none. */
+function containersIn(layout: Layout, paneId: string): (string | null)[] {
     return leaves(layout)
         .find((pane) => pane.id === paneId)!
         .tabs.map((tab) => tab.containerId);
@@ -129,6 +131,50 @@ describe("openTab", () => {
         expect(containersIn(other.layout, "pane-root")).toEqual([container(0), container(9)]);
         expect(other.paneId).toBe("pane-root");
         expect(other.layout.activeNodeId).toBe("pane-root");
+    });
+});
+
+describe("openStartTab", () => {
+    it("opens a tab with no container behind it", () => {
+        const { layout, tabId } = openStartTab(emptyLayout("pane-root"));
+        valid(layout);
+
+        expect(containersIn(layout, "pane-root")).toEqual([null]);
+        expect(layout.nodes[0].activeTabId).toBe(tabId);
+    });
+
+    it("shows the pane's existing start page rather than collecting new ones", () => {
+        const document = open(emptyLayout("pane-root"), 1);
+        const first = openStartTab(document.layout);
+        // Away to the document and back: a pane has one start page, and pressing the button again is
+        // a request to see it rather than to have another.
+        const away = activateTab(first.layout, "pane-root", document.tabId);
+        const again = openStartTab(away);
+
+        expect(again.tabId).toBe(first.tabId);
+        expect(tabCount(again.layout)).toBe(2);
+        expect(again.layout.nodes[0].activeTabId).toBe(first.tabId);
+    });
+
+    it("gives its place to whatever is opened from it, as a browser's new tab does", () => {
+        const start = openStartTab(emptyLayout("pane-root"));
+        const opened = open(start.layout, 1);
+        valid(opened.layout);
+
+        expect(containersIn(opened.layout, "pane-root")).toEqual([container(1)]);
+        expect(findTab(opened.layout, start.tabId)).toBeUndefined();
+    });
+
+    it("leaves a start tab the pane is not showing alone", () => {
+        const first = open(emptyLayout("pane-root"), 1);
+        const start = openStartTab(first.layout);
+        // Back to the document: the start page is now one the user parked, not the one they are
+        // opening from, so the next container joins the strip instead of taking its place.
+        const back = activateTab(start.layout, "pane-root", first.tabId);
+        const second = open(back, 2);
+
+        expect(containersIn(second.layout, "pane-root")).toEqual([container(1), null, container(2)]);
+        expect(findTab(second.layout, start.tabId)).toBeDefined();
     });
 });
 

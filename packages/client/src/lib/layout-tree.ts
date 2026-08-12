@@ -158,10 +158,42 @@ export function openTab(layout: Layout, containerId: string, options: OpenTabOpt
         containerId,
         preview: options.preview === true
     };
-    const replacing = tab.preview ? pane.tabs.findIndex((candidate) => candidate.preview) : -1;
+    // Two tabs can be taken over rather than joined. A preview tab is VS Code's rule; a **start tab**
+    // is the browser's — the new-tab page is where you were going somewhere *from*, so whatever you
+    // went to belongs in its place rather than beside it. Only the one on screen, though: a start tab
+    // parked further along the strip is one somebody kept.
+    const previewIndex = tab.preview ? pane.tabs.findIndex((candidate) => candidate.preview) : -1;
+    const startIndex = pane.tabs.findIndex(
+        (candidate) => candidate.containerId === null && candidate.id === pane.activeTabId
+    );
+    const replacing = previewIndex >= 0 ? previewIndex : startIndex;
     if (replacing >= 0) {
         pane.tabs.splice(replacing, 1, tab);
     } else {
+        pane.tabs.push(tab);
+    }
+    pane.activeTabId = tab.id;
+    draft.activeNodeId = pane.id;
+    return { layout: finish(draft), tabId: tab.id, paneId: pane.id };
+}
+
+/**
+ * Opens the start page — the tab with no container behind it (§6.3).
+ *
+ * A pane that already has one shows that one instead of collecting a row of identical "New tab"
+ * pills: the start page is a place rather than a document, and there is only one of it per pane.
+ */
+export function openStartTab(layout: Layout, options: { paneId?: string; tabId?: string } = {}): OpenResult {
+    const base = normalize(layout);
+    const draft = draftOf(base);
+    const pane = options.paneId ? leafIn(draft, options.paneId) : activePaneIn(draft);
+    if (!pane) {
+        return { layout: base, tabId: "", paneId: base.activeNodeId ?? "" };
+    }
+
+    const existing = pane.tabs.find((tab) => tab.containerId === null);
+    const tab = existing ?? { id: options.tabId ?? nextTabId(), containerId: null, preview: false };
+    if (!existing) {
         pane.tabs.push(tab);
     }
     pane.activeTabId = tab.id;

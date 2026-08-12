@@ -1,5 +1,4 @@
 import { bindPluginCommands, installKeybindings, registerBinding, shellOwnerId } from "@/lib/keybindings";
-import { router } from "@/router";
 import { authStatus } from "@/state/auth";
 import { createCommandRegistry } from "@/state/commands";
 import { closeActiveTab, createViewGroup } from "@/state/layout";
@@ -7,6 +6,7 @@ import { centreOpen } from "@/state/notifications";
 import { paletteOpen } from "@/state/search";
 import { openSettings } from "@/state/settings";
 import { requestAgentPanel, toggleSidebar } from "@/state/shell";
+import { openStartPage } from "@/state/start";
 
 /**
  * What the shell itself binds, and what it puts in the palette (Note.md §6.1, §6.4, PLAN 5.3).
@@ -45,10 +45,22 @@ const actions: ShellAction[] = [
         }
     },
     {
+        /**
+         * The filtered search, which is the start page rather than a view of its own — so this opens
+         * a tab in the pane you are in, next to what you were reading, and closes like any other.
+         */
         id: "search",
         label: "Search with filters",
         keys: "Mod+Shift+F",
-        run: () => void router.push({ name: "search" })
+        run: () => openStartPage({ mode: "search" })
+    },
+    {
+        /** The same page, under the name the other half of the keyboard reaches for. `Mod+T` is the
+         *  browser's, so this sits on `Alt` with the other two the browser would have swallowed. */
+        id: "newTab",
+        label: "New tab",
+        keys: "Alt+T",
+        run: () => openStartPage({ mode: "search" })
     },
     {
         /**

@@ -37,7 +37,7 @@ function panel(page: Page) {
 
 /** Opens the panel on a chat of this test's own, so no run inherits the last one's conversation. */
 async function openAgent(page: Page): Promise<void> {
-    await page.getByTestId("rail-agent").click();
+    await page.getByTestId("shell-agent-button").click();
     await expect(panel(page)).toBeVisible();
     await page.getByTestId("agent-new").click();
     await expect(panel(page).getByTestId("chat-message")).toHaveCount(0);
@@ -154,9 +154,9 @@ test.describe("the agent", () => {
         await expect(panel(page).getByTestId("chat-message")).toHaveCount(4);
     });
 
-    test("opens and closes from the rail, and is dragged wider by its edge", async ({ page }) => {
+    test("opens and closes from its floating button, and is dragged wider by its edge", async ({ page }) => {
         await signIn(page);
-        await page.getByTestId("rail-agent").click();
+        await page.getByTestId("shell-agent-button").click();
         await expect(page.getByTestId("shell-agent")).toBeVisible();
 
         const before = (await page.getByTestId("shell-agent").boundingBox())!.width;
@@ -170,8 +170,8 @@ test.describe("the agent", () => {
         const after = (await page.getByTestId("shell-agent").boundingBox())!.width;
         expect(after).toBeGreaterThan(before + 100);
 
-        // The same button puts it away again — a tile in the rail is a door, and doors close.
-        await page.getByTestId("rail-agent").click();
+        // The same button puts it away again — the agent’s button is a door, and doors close.
+        await page.getByTestId("shell-agent-button").click();
         await expect(page.getByTestId("shell-agent")).toHaveCount(0);
     });
 });

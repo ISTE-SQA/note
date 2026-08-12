@@ -8,20 +8,25 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { createViewGroup, ensureViewGroupsLoaded, openGroups, savedGroups } from "@/state/layout";
 import { centreOpen, ensureNotificationsLoaded, unreadCount } from "@/state/notifications";
-import { openPalette } from "@/state/search";
 import { openSettings } from "@/state/settings";
-import { agentPanelRequested, sidebarVisible, toggleAgentPanel, toggleSidebar } from "@/state/shell";
-import { Bell, Bot, Plus, Search, Settings } from "@lucide/vue";
+import { sidebarVisible, toggleSidebar } from "@/state/shell";
+import { Bell, Plus, Settings } from "@lucide/vue";
 import { computed, onMounted } from "vue";
 
 /**
  * The side rail — the leftmost column of the shell, always visible (Note.md §6.1).
  *
  * Everything here is a door to somewhere else: the mark opens the hierarchical sidebar, the middle is
- * the list of view groups, the bottom is the things that are not a view group at all — the agent,
- * search, notifications, and settings, which is the account too. It owns no state of its own beyond
- * `state/shell.ts`; the view groups live in `state/layout.ts`, server-side per user, because a saved
- * layout that only survived in this browser would not be saved.
+ * the list of view groups, the bottom is the things that are not a view group at all — notifications,
+ * and settings, which is the account too. It owns no state of its own beyond `state/shell.ts`; the
+ * view groups live in `state/layout.ts`, server-side per user, because a saved layout that only
+ * survived in this browser would not be saved.
+ *
+ * Two tiles used to live at the bottom and no longer do. **Search** left because it opened a page of
+ * its own, and that page is now the start page every empty pane and every new tab already shows —
+ * `Mod+K` still opens the palette over whatever is on screen. **The agent** left because a door in the
+ * rail is as far as possible from the conversation it opens: it is a floating button in the bottom
+ * right corner of the panes now (`ShellView`), beside the panel it summons.
  *
  * It is deliberately not tinted. A rail with a surface colour of its own reads as a separate app
  * bolted to the side of this one; the border is enough to say where the window's furniture ends and
@@ -59,28 +64,11 @@ function newGroup(): void {
     void createViewGroup({ activate: true });
 }
 
-/**
- * Named on the search tooltip. The shortcut itself is bound in `lib/shell-bindings.ts`; this only has
- * to name the key the way this platform's users expect to read it.
- */
-const searchShortcut = computed(() =>
-    typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘K" : "Ctrl K"
-);
-
 /** Capped visually: past nine the exact number stops being information a badge can carry. */
 const badgeLabel = computed(() => (unreadCount.value > 9 ? "9+" : String(unreadCount.value)));
 
 function toggleNotifications(): void {
     centreOpen.value = !centreOpen.value;
-}
-
-/**
- * The agent has two doors — this one and §6.1's global double-tap Shift — and they differ by design.
- * A tile in a rail is something you press to show a panel and press again to put it away, like the
- * mark above it does for the sidebar; the shortcut only ever opens, and focuses the composer.
- */
-function openAgent(): void {
-    toggleAgentPanel();
 }
 </script>
 
@@ -138,37 +126,6 @@ function openAgent(): void {
                 </Tooltip>
             </div>
         </ScrollArea>
-
-        <Tooltip>
-            <TooltipTrigger as-child>
-                <button
-                    type="button"
-                    :class="cn(railButton, agentPanelRequested && 'bg-brand/15 text-foreground')"
-                    aria-label="Agent"
-                    :aria-pressed="agentPanelRequested"
-                    data-testid="rail-agent"
-                    @click="openAgent"
-                >
-                    <Bot class="size-5" />
-                </button>
-            </TooltipTrigger>
-            <TooltipContent side="right">Agent — double-tap Shift</TooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-            <TooltipTrigger as-child>
-                <button
-                    type="button"
-                    :class="railButton"
-                    aria-label="Search everything"
-                    data-testid="shell-search"
-                    @click="openPalette()"
-                >
-                    <Search class="size-5" />
-                </button>
-            </TooltipTrigger>
-            <TooltipContent side="right">Search — {{ searchShortcut }}</TooltipContent>
-        </Tooltip>
 
         <Tooltip>
             <TooltipTrigger as-child>

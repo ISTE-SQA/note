@@ -316,6 +316,41 @@ as-child` wrapped around a `TooltipTrigger as-child` leaves the menu with no usa
   development admin is now `admin`/`admin`, in `.env` and in `playwright.config.ts`, which loads
   `.env` so the suite signs in with whatever that machine's admin actually uses.
 
+### The start page, and what it replaced
+
+A second pass over the shell, from live use — the sequel to the one above.
+
+- **A pane with nothing in it is now the start page**, not a sentence about the sidebar. The old empty
+  state was drawn by `LayoutRoot` _instead of_ the pane tree, so it had no tab strip and no drop
+  handlers: the one moment when "drag something out of the sidebar" is the obvious next move was the
+  one moment when nothing happened. `LayoutRoot` now renders the pane tree whether or not the group
+  has tabs, and `EditorPane` shows `components/start/StartPage.vue` when it is empty.
+- **Tabs have a `+`**, and what it opens is a **start tab**: `LayoutTab.containerId` is nullable in the
+  protocol, so a tab with no container behind it is expressible and moves, reorders, closes and
+  restores like any other. Opening anything from a start tab takes its place, the way a browser's new
+  tab page gives way to what you opened from it (`openTab`'s second replace rule, beside the preview
+  one). A pane keeps at most one; pressing `+` again shows the one it has.
+- **The start page is search and the agent in one control.** The mode follows the caret: focusing the
+  search box opens the filters and live results under it, focusing the agent box swaps them for the
+  model select and the hint. Both drawers animate on `grid-template-rows` and are `inert` while shut.
+- **`/search` and `SearchView.vue` are gone**, and so is the rail's search tile. The palette's "search
+  everything for …" and `Mod+Shift+F` both open a start tab with the term already in the box
+  (`state/start.ts` seeds it, addressed to the tab it just made). `Mod+K` is unchanged; `Alt+T` is new.
+- **The agent's chat is lazy.** Opening the panel used to `POST /api/chats` before it had drawn, so
+  every glance left an empty conversation in the `Chats` directory, the recent list and the index. The
+  panel now opens a _draft_ (`DraftChat.vue` — the blurb and a live composer over no container) and
+  `createChat()` runs with the first message. The start page's agent box does the same thing and then
+  opens the conversation as a tab in that pane.
+- **The agent's button left the rail** for a floating one in the bottom right corner of the panes,
+  beside the panel it opens rather than diagonally across the window from it. Rounded square, spark
+  rather than a robot, and it stays put while the panel is open because it still closes it.
+- **The page itself never scrolls again.** `vue-sonner` ships its positioning in a stylesheet nothing
+  imported, so `[data-sonner-toaster]` was `position: static` and every toast laid itself out _in the
+  document_ under the shell — which is why the window sometimes grew a scrollbar, and a horizontal one
+  at that: a 356px toast is wider than the shell may be squeezed. `main.ts` imports
+  `vue-sonner/style.css` (not the CLI-owned component), and `ShellView`'s root clips whatever else
+  ever tries.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |

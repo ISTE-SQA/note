@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import LayoutNode from "@/components/layout/LayoutNode.vue";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
-import { rootOf, tabCount } from "@/lib/layout-tree";
+import { rootOf } from "@/lib/layout-tree";
 import { activeGroupId, activeLayout, ensureViewGroupsLoaded, layoutReady } from "@/state/layout";
 import { computed, onMounted } from "vue";
 
@@ -18,15 +17,23 @@ onMounted(() => {
 });
 
 const root = computed(() => (activeLayout.value ? rootOf(activeLayout.value) : undefined));
-const hasTabs = computed(() => (activeLayout.value ? tabCount(activeLayout.value) > 0 : false));
 </script>
 
 <template>
     <div class="flex min-h-0 flex-1 flex-col bg-background" data-testid="layout-root">
-        <!-- Keyed by the group: switching layouts must build new panes and new container hosts rather
-             than re-point the ones on screen at different containers. -->
+        <!--
+            Keyed by the group: switching layouts must build new panes and new container hosts rather
+            than re-point the ones on screen at different containers.
+
+            Rendered whether or not the group has any tabs. An empty group used to be answered here,
+            with a sentence in the middle of the window, and that sentence was not a pane: it had no
+            tab strip, and nothing dragged out of the sidebar could be dropped on it, so the one state
+            in which "drag a container into the editor" is the obvious next move was the one state
+            where it did nothing. The pane is always the pane; what it shows when it is empty is the
+            start page (`EditorPane`).
+        -->
         <LayoutNode
-            v-if="activeLayout && root && hasTabs"
+            v-if="activeLayout && root"
             :key="activeGroupId"
             class="min-h-0 flex-1"
             :layout="activeLayout"
@@ -38,11 +45,5 @@ const hasTabs = computed(() => (activeLayout.value ? tabCount(activeLayout.value
             <Skeleton class="h-4 w-full max-w-prose" />
             <Skeleton class="h-4 w-full max-w-sm" />
         </div>
-
-        <ScrollArea v-else class="min-h-0 flex-1">
-            <div class="flex h-full items-center justify-center p-10">
-                <p class="max-w-prose text-center text-sm text-muted-foreground">Pick a container in the sidebar.</p>
-            </div>
-        </ScrollArea>
     </div>
 </template>

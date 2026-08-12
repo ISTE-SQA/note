@@ -458,7 +458,15 @@ export function showPanelChat(containerId: string): void {
     panelChatId.value = containerId;
 }
 
-/** Opens the panel's chat, creating one if there is none or if the remembered one is gone. */
+/**
+ * Opens the panel on the conversation it was last showing, or on a **draft** — `null`, which is an
+ * empty transcript with a live composer and no container anywhere.
+ *
+ * Nothing is created here, and that is the point. Opening the agent used to `POST /api/chats` before
+ * the panel had drawn, so every glance at the button left a row in the sidebar's `Chats` directory and
+ * an entry in the recent list that nobody had said anything in. A conversation begins when somebody
+ * says something; until then it is a box on screen, and the first message is what makes the container.
+ */
 export async function ensurePanelChat(): Promise<string | undefined> {
     const ticket = (panelChatRequest += 1);
     const remembered = panelChatId.value;
@@ -467,52 +475,61 @@ export async function ensurePanelChat(): Promise<string | undefined> {
             await chatSession(remembered).load();
             return ticket === panelChatRequest ? remembered : (panelChatId.value ?? undefined);
         } catch {
-            // Deleted, or no longer readable. Fall through and start a fresh one rather than showing
-            // an error about a chat the user has probably forgotten they had.
+            // Deleted, or no longer readable. Fall through to a draft rather than showing an error
+            // about a chat the user has probably forgotten they had.
         }
     }
-    return startPanelChat(ticket);
+    if (ticket === panelChatRequest) {
+        panelChatId.value = null;
+    }
+    return undefined;
 }
 
-/** True while the panel is waiting for a chat to be made. There is nothing to type into yet. */
+/** Puts the panel back on a draft — "new chat", which now costs nothing until it is used. */
+export function newPanelChat(): void {
+    panelChatRequest += 1;
+    panelChatId.value = null;
+}
+
+/** True while a first message is waiting for its container. There is nothing to type into yet. */
 export const panelChatPending: Ref<boolean> = ref(false);
 
 /**
- * Starts a new conversation and shows it.
+ * Makes a chat container. The one place a conversation comes into existence — the panel's draft, the
+ * start page's agent box, and anything else that gets one later.
  *
- * The panel goes blank first, for the length of one round trip. Leaving the previous conversation on
- * screen until the new chat comes back reads as "nothing happened yet", but the composer under it is
- * still bound to the old chat — so a fast typist's first sentence is sent to the conversation they
- * just left, and then vanishes as the panel switches to the new one. The message is not lost; it is
- * somewhere nobody is looking, which is worse. A blank panel cannot be typed into.
+ * The session is seeded from the response rather than fetched: a brand-new chat has nothing to load,
+ * and a round trip here would leave whoever is about to send the first message looking at a blank.
  */
-export async function startPanelChat(ticket = (panelChatRequest += 1)): Promise<string | undefined> {
-    const previous = panelChatId.value;
-    if (ticket === panelChatRequest) {
-        panelChatId.value = null;
-        panelChatPending.value = true;
-    }
+export async function createChat(): Promise<string | undefined> {
     try {
         const chat = await api.createChat({});
-        // Seeded rather than fetched: the session for a brand-new chat has nothing to load, and a
-        // round trip here would leave the panel blank for as long as it took.
         chatSession(chat.containerId).adopt(chat);
         void refreshRecentChats();
-        if (ticket !== panelChatRequest) {
-            // Superseded while this was in flight. The chat is made and kept — it is in the sidebar
-            // like any other — it is simply not the one the panel is showing.
-            return panelChatId.value ?? undefined;
-        }
-        panelChatId.value = chat.containerId;
         return chat.containerId;
     } catch (error) {
         report("Could not start a chat", error);
-        if (ticket === panelChatRequest) {
-            // Put back whatever was on screen. Losing the conversation as well as the new one would
-            // make a failed click look like a deletion.
-            panelChatId.value = previous;
-        }
         return undefined;
+    }
+}
+
+/**
+ * Turns the panel's draft into a real conversation and shows it.
+ *
+ * Called by the draft's composer *as it sends*, so the round trip happens between pressing Enter and
+ * the message appearing rather than when the panel was opened. The ticket is the same one
+ * {@link showPanelChat} bumps: picking a recent chat while a first message is in flight leaves the
+ * chosen conversation on screen, and the new chat is kept — it is in the sidebar like any other.
+ */
+export async function startPanelChat(): Promise<string | undefined> {
+    const ticket = (panelChatRequest += 1);
+    panelChatPending.value = true;
+    try {
+        const containerId = await createChat();
+        if (containerId && ticket === panelChatRequest) {
+            panelChatId.value = containerId;
+        }
+        return containerId;
     } finally {
         if (ticket === panelChatRequest) {
             panelChatPending.value = false;

@@ -37,11 +37,11 @@ const routes: RouteRecordRaw[] = [
         name: "container",
         component: () => import("@/views/ShellView.vue")
     },
-    {
-        path: "/search",
-        name: "search",
-        component: () => import("@/views/SearchView.vue")
-    },
+    /*
+     * `/search` used to be a route here. Searching with filters is not a page any more: it is the
+     * start page, which every empty pane and every new tab already shows, so results land beside
+     * whatever you were looking at instead of replacing the shell with a view you have to leave.
+     */
     {
         /**
          * What the render service points its headless browser at (D13, ADR 0006): one container, its

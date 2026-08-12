@@ -4,10 +4,9 @@ import ChatMessage from "@/components/agent/ChatMessage.vue";
 import { openContainer } from "@/components/search/navigate";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
+import { agentContext } from "@/lib/agent-context";
 import { chatSession } from "@/state/agent";
-import { activeGroup } from "@/state/layout";
-import { leaves } from "@/lib/layout-tree";
-import { Bot, GitBranch } from "@lucide/vue";
+import { GitBranch, Sparkles } from "@lucide/vue";
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
 
 /**
@@ -46,20 +45,9 @@ watch(
     }
 );
 
-/**
- * The containers this view group has open (§8.1). Read at send time rather than held, because tabs
- * open and close between turns and the context of a question is what was on screen when it was asked.
- */
+/** The containers this view group has open (§8.1), minus this conversation itself. */
 function currentContext(): string[] {
-    const layout = activeGroup.value?.layout;
-    if (!layout) {
-        return [];
-    }
-    const ids = leaves(layout)
-        .flatMap((pane) => pane.tabs.map((tab) => tab.containerId))
-        // A chat asking about itself is a loop with nothing in it.
-        .filter((id) => id !== props.chatId);
-    return [...new Set(ids)];
+    return agentContext({ without: props.chatId });
 }
 
 const contextCount = computed(() => currentContext().length);
@@ -152,7 +140,7 @@ defineExpose({
                         v-if="!session.loading.value && session.turns.value.length === 0"
                         class="flex flex-col items-center gap-2 py-10 text-center text-sm text-muted-foreground"
                     >
-                        <Bot class="size-6" />
+                        <Sparkles class="size-6" />
                         <p class="max-w-xs">
                             Ask about anything in your containers. The agent can search them, read them, and write new
                             ones — as you, with your permissions.

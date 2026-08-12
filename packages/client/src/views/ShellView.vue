@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import AgentPanel from "@/components/agent/AgentPanel.vue";
 import LayoutRoot from "@/components/layout/LayoutRoot.vue";
 import PanelResizer from "@/components/layout/PanelResizer.vue";
 import SideRail from "@/components/rail/SideRail.vue";
@@ -9,18 +8,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { connection } from "@/lib/connection";
 import { activeGroup, ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
 import { ensurePluginsLoaded } from "@/state/plugins";
+import { openAgent } from "@/state/agent";
 import {
-    agentCollapseAt,
-    agentMaxWidth,
-    agentPanelRequested,
-    agentPanelWidth,
-    resizeAgentPanel,
     resizeSidebar,
     sidebarCollapseAt,
     sidebarMaxWidth,
     sidebarVisible,
     sidebarWidth,
-    toggleAgentPanel,
     toggleSidebar
 } from "@/state/shell";
 import { Sparkles } from "@lucide/vue";
@@ -137,11 +131,11 @@ watch(() => route.params.id, openDeepLink);
                 The panes, and the agent's button floating over their bottom right corner.
 
                 It used to be a tile in the rail, which put the door to a conversation as far from the
-                conversation as the window allows — top left, in a column of unrelated global things,
-                while the panel it opens arrives on the right. Floating in the corner it is beside what
-                it summons, and it stays put while the panel is open: it is still a door, and doors
-                close (§6.1). It floats over the panes rather than over the panel, so an open
-                conversation is never behind it.
+                conversation as the window allows — top left, in a column of unrelated global things.
+                Floating in the corner it is beside what it summons. What it summons is a **tab**
+                (§8.1): the agent is a thing you look at, so it goes where the things you look at go,
+                and the split panel it used to open is gone along with the header and the resize
+                handle it needed to be a room of its own.
             -->
             <div class="relative flex min-h-0 min-w-0 flex-1">
                 <LayoutRoot class="min-h-0 min-w-0 flex-1" />
@@ -152,40 +146,14 @@ watch(() => route.params.id, openDeepLink);
                             type="button"
                             class="absolute right-4 bottom-4 flex size-11 items-center justify-center rounded-xl bg-brand text-brand-foreground shadow-[0_10px_28px_-6px_rgb(0_0_0/0.45),0_4px_10px_-3px_rgb(0_0_0/0.35)] transition-transform duration-200 hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none active:scale-95 motion-reduce:transition-none"
                             aria-label="Agent"
-                            :aria-pressed="agentPanelRequested"
                             data-testid="shell-agent-button"
-                            @click="toggleAgentPanel"
+                            @click="openAgent"
                         >
                             <Sparkles class="size-5" />
                         </button>
                     </TooltipTrigger>
-                    <TooltipContent side="left">
-                        {{ agentPanelRequested ? "Close the agent" : "Agent — double-tap Shift" }}
-                    </TooltipContent>
+                    <TooltipContent side="left">Agent — double-tap Shift</TooltipContent>
                 </Tooltip>
-            </div>
-
-            <!-- The agent (§6.1): a split pane beside the tabs rather than a floating window, because
-                 it is used *while* looking at something and a thing that covers the work is a thing
-                 people close. Same divider as the sidebar's, mirrored. -->
-            <PanelResizer
-                side="right"
-                :width="agentPanelRequested ? agentPanelWidth : 0"
-                :max="agentMaxWidth"
-                :collapse-at="agentCollapseAt"
-                label="Resize the agent panel"
-                testid="agent-resizer"
-                @resize="resizeAgentPanel"
-                @toggle="toggleAgentPanel"
-            />
-
-            <div
-                v-if="agentPanelRequested"
-                class="flex shrink-0 flex-col"
-                :style="{ width: `${agentPanelWidth}px` }"
-                data-testid="shell-agent"
-            >
-                <AgentPanel />
             </div>
         </div>
 

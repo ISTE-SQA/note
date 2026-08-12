@@ -9,12 +9,12 @@ import {
     draggingTabId,
     layoutTabDragType,
     moveTab,
-    openStartTab,
+    openBlankTab,
     promoteTab
 } from "@/state/layout";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
-import { Compass, Plus, X } from "@lucide/vue";
+import { Compass, Plus, Sparkles, X } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 
 /**
@@ -68,19 +68,19 @@ watch(
     { immediate: true, deep: true }
 );
 
-/** The start tab has no container to be named after, and is named after what it is instead. */
+/** An empty tab has no container to be named after, and is named after what it is instead. */
 function titleOf(tab: LayoutTab): string {
     if (tab.containerId === null) {
-        return "New tab";
+        return tab.kind === "chat" ? "New chat" : "New tab";
     }
     return containersById.get(tab.containerId)?.title || "Untitled";
 }
 
 function iconOf(tab: LayoutTab) {
-    // Not the agent's spark, deliberately: the start page offers search *and* the agent, and wearing
-    // one of the two on the tab would say the wrong one is what is behind it.
     if (tab.containerId === null) {
-        return Compass;
+        // A compass for the start page, which is a place to set off from rather than a document. The
+        // agent's empty tab wears the same spark as the button that opened it.
+        return tab.kind === "chat" ? Sparkles : Compass;
     }
     return resolveIcon(containersById.get(tab.containerId)?.icon);
 }
@@ -90,7 +90,7 @@ function iconOf(tab: LayoutTab) {
  * than a blank, because "new tab" is a question ("what now?") and the start page is the answer to it.
  */
 function newTab(): void {
-    void openStartTab({ paneId: props.pane.id });
+    void openBlankTab("start", { paneId: props.pane.id });
 }
 
 // --- interaction ------------------------------------------------------------------------------

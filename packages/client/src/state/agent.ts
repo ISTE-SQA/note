@@ -1,9 +1,10 @@
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import { api, authStatus } from "@/state/auth";
+import { activateTab, agentTab, ensureViewGroupsLoaded, openBlankTab, setTabContainer } from "@/state/layout";
 import type { AgentEvent, AgentModel, Chat, ChatNode, ChatStep, ChatSummary } from "@note/protocol";
 import { useLocalStorage, type RemovableRef } from "@vueuse/core";
-import { computed, ref, shallowRef, triggerRef, type ComputedRef, type Ref } from "vue";
+import { computed, nextTick, ref, shallowRef, triggerRef, type ComputedRef, type Ref } from "vue";
 import { toast } from "vue-sonner";
 
 /**
@@ -418,17 +419,31 @@ function report(message: string, error: unknown): void {
     toast.error(message, { description: error instanceof Error ? error.message : undefined });
 }
 
-// --- which chat the panel is showing -----------------------------------------------------------------
+// --- the agent's tab ---------------------------------------------------------------------------------
 
 /**
- * The conversation in the agent panel, remembered per browser.
+ * The agent is a **tab** (§8.1), and this is everything that follows from that.
  *
- * Remembered because the panel is a place people leave open: reopening it — or reloading the page —
- * and finding an empty chat where a half-finished conversation was is a small betrayal. It is only an
- * id, so a chat that has since been deleted or shared away simply fails to load and a new one is
- * started in its place.
+ * It used to be a split pane on the right with a header of its own, which made it the one part of the
+ * shell that did not obey the shell's own rules: it could not be moved, split, reordered or dragged to
+ * a second monitor's pane, it needed a button to be "opened as a tab" — an admission that the tab was
+ * the better shape — and it spent a strip of every window on a title bar saying "Agent" beside a close
+ * button the tab strip already provides. A conversation is a thing you look at, so it goes where the
+ * things you look at go, and the corner button is the door to it rather than a panel toggle.
+ *
+ * The tab exists before the conversation does. `layout.kind === "chat"` with no container is a draft:
+ * an empty transcript with a live composer, costing nothing, because a conversation begins when
+ * somebody says something. The first message creates the container and points this same tab at it.
  */
-export const panelChatId: RemovableRef<string | null> = useLocalStorage<string | null>("note.agent-chat", null);
+
+/**
+ * The conversation the agent's button goes back to, remembered per browser.
+ *
+ * Remembered because the agent is a place people leave and return to: pressing the button and finding
+ * an empty chat where a half-finished conversation was is a small betrayal. It is only an id, so a
+ * chat that has since been deleted or shared away simply fails to load and a draft opens in its place.
+ */
+export const lastChatId: RemovableRef<string | null> = useLocalStorage<string | null>("note.agent-chat", null);
 
 export const recentChats: Ref<ChatSummary[]> = ref([]);
 
@@ -441,62 +456,95 @@ export async function refreshRecentChats(): Promise<void> {
 }
 
 /**
- * Which request for a panel chat is the current one.
+ * Bumped by every request for the agent, including the ones made while its tab is already in front.
  *
- * Opening the panel and pressing “new chat” both end in `panelChatId.value = …` after a round trip,
- * and the two round trips can land in either order — pressing new while the panel is still opening
- * used to leave the newer chat on screen for a moment and then be silently replaced by the older one
- * as its `POST` came home. Everything after that is invisible: the composer sends into the
- * conversation it was bound to, the panel shows the other, and the answer arrives nowhere. So the
- * last caller wins, decided when the answer arrives rather than when it was asked for.
+ * A flag cannot express "asked again" — a watcher on a boolean that is already `true` never fires —
+ * and asking again is exactly what pressing the button a second time means: put the cursor in the box.
  */
-let panelChatRequest = 0;
+export const agentRequests: Ref<number> = ref(0);
 
-/** Shows a conversation that already exists — the recent-chats menu. Supersedes anything in flight. */
-export function showPanelChat(containerId: string): void {
-    panelChatRequest += 1;
-    panelChatId.value = containerId;
+/**
+ * Says "again" — after the layout has caught up.
+ *
+ * The order matters and is easy to get wrong. Whoever answers this reads whether it is the tab in
+ * front, and that reaches it as a prop: activating a tab and bumping the counter in the same tick has
+ * the listener asking the question one render too early and deciding, correctly for the frame it is
+ * looking at, that the request was not for it.
+ */
+async function askAgain(): Promise<void> {
+    await nextTick();
+    agentRequests.value += 1;
 }
 
 /**
- * Opens the panel on the conversation it was last showing, or on a **draft** — `null`, which is an
- * empty transcript with a live composer and no container anywhere.
- *
- * Nothing is created here, and that is the point. Opening the agent used to `POST /api/chats` before
- * the panel had drawn, so every glance at the button left a row in the sidebar's `Chats` directory and
- * an entry in the recent list that nobody had said anything in. A conversation begins when somebody
- * says something; until then it is a box on screen, and the first message is what makes the container.
+ * Opens the agent: its tab if the group has one, the conversation it was last in if not, and a draft
+ * if there is no such conversation. The corner button and the double-tap-Shift binding both land here.
  */
-export async function ensurePanelChat(): Promise<string | undefined> {
-    const ticket = (panelChatRequest += 1);
-    const remembered = panelChatId.value;
+export async function openAgent(): Promise<void> {
+    await ensureViewGroupsLoaded();
+
+    const open = agentTab.value;
+    if (open) {
+        activateTab(open.paneId, open.tabId);
+        await askAgain();
+        return;
+    }
+
+    const remembered = lastChatId.value;
     if (remembered) {
         try {
             await chatSession(remembered).load();
-            return ticket === panelChatRequest ? remembered : (panelChatId.value ?? undefined);
+            await openChatTab(remembered);
+            return;
         } catch {
-            // Deleted, or no longer readable. Fall through to a draft rather than showing an error
-            // about a chat the user has probably forgotten they had.
+            // Deleted, or no longer readable. A draft rather than an error about a chat the user has
+            // probably forgotten they had.
+            lastChatId.value = null;
         }
     }
-    if (ticket === panelChatRequest) {
-        panelChatId.value = null;
+    await openBlankTab("chat");
+}
+
+/** Puts a conversation in the agent's tab, making that tab if the group has not got one. */
+async function openChatTab(containerId: string): Promise<void> {
+    lastChatId.value = containerId;
+    const open = agentTab.value;
+    if (open) {
+        setTabContainer(open.tabId, containerId);
+        activateTab(open.paneId, open.tabId);
+        return;
     }
-    return undefined;
+    const tabId = await openBlankTab("chat");
+    if (tabId) {
+        setTabContainer(tabId, containerId);
+    }
 }
 
-/** Puts the panel back on a draft — "new chat", which now costs nothing until it is used. */
-export function newPanelChat(): void {
-    panelChatRequest += 1;
-    panelChatId.value = null;
+/** The recent-chats menu: show one of them where the agent already is. */
+export function showChat(containerId: string): void {
+    void openChatTab(containerId);
 }
-
-/** True while a first message is waiting for its container. There is nothing to type into yet. */
-export const panelChatPending: Ref<boolean> = ref(false);
 
 /**
- * Makes a chat container. The one place a conversation comes into existence — the panel's draft, the
- * start page's agent box, and anything else that gets one later.
+ * "New chat" — the agent's tab goes back to being a draft, in place.
+ *
+ * Nothing is created and nothing is destroyed: the conversation that was there is a container with a
+ * row in the sidebar and an entry in the recent list, exactly where it was a moment ago.
+ */
+export async function newChat(): Promise<void> {
+    lastChatId.value = null;
+    const open = agentTab.value;
+    if (open) {
+        setTabContainer(open.tabId, null);
+        activateTab(open.paneId, open.tabId);
+        await askAgain();
+        return;
+    }
+    await openBlankTab("chat");
+}
+
+/**
+ * Makes a chat container. The one place a conversation comes into existence.
  *
  * The session is seeded from the response rather than fetched: a brand-new chat has nothing to load,
  * and a round trip here would leave whoever is about to send the first message looking at a blank.
@@ -513,27 +561,26 @@ export async function createChat(): Promise<string | undefined> {
     }
 }
 
+/** True while a first message is waiting for its container. There is nothing to type into yet. */
+export const draftChatPending: Ref<boolean> = ref(false);
+
 /**
- * Turns the panel's draft into a real conversation and shows it.
+ * Turns a draft into a real conversation, in the tab the draft is in.
  *
  * Called by the draft's composer *as it sends*, so the round trip happens between pressing Enter and
- * the message appearing rather than when the panel was opened. The ticket is the same one
- * {@link showPanelChat} bumps: picking a recent chat while a first message is in flight leaves the
- * chosen conversation on screen, and the new chat is kept — it is in the sidebar like any other.
+ * the message appearing rather than when the tab was opened.
  */
-export async function startPanelChat(): Promise<string | undefined> {
-    const ticket = (panelChatRequest += 1);
-    panelChatPending.value = true;
+export async function startDraftChat(tabId: string): Promise<string | undefined> {
+    draftChatPending.value = true;
     try {
         const containerId = await createChat();
-        if (containerId && ticket === panelChatRequest) {
-            panelChatId.value = containerId;
+        if (containerId) {
+            lastChatId.value = containerId;
+            setTabContainer(tabId, containerId);
         }
         return containerId;
     } finally {
-        if (ticket === panelChatRequest) {
-            panelChatPending.value = false;
-        }
+        draftChatPending.value = false;
     }
 }
 

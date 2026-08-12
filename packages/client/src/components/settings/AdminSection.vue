@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RelativeTime from "@/components/RelativeTime.vue";
 import ComingLater from "@/components/settings/ComingLater.vue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -75,10 +76,6 @@ function status(invite: Invite): string {
     }
     return Date.parse(invite.expiresAt) < Date.now() ? "expired" : "pending";
 }
-
-function formatDate(value: string): string {
-    return new Date(value).toLocaleString();
-}
 </script>
 
 <template>
@@ -132,7 +129,7 @@ function formatDate(value: string): string {
                     <span class="text-xs text-muted-foreground">{{ invite.role }}</span>
                     <span class="text-xs text-muted-foreground">{{ status(invite) }}</span>
                     <span class="ml-auto text-xs text-muted-foreground">
-                        expires {{ formatDate(invite.expiresAt) }}
+                        expires <RelativeTime :value="invite.expiresAt" />
                     </span>
                 </li>
             </ul>

@@ -368,6 +368,40 @@ A second pass over the shell, from live use — the sequel to the one above.
   `vue-sonner/style.css` (not the CLI-owned component), and `ShellView`'s root clips whatever else
   ever tries.
 
+### The agent stops being a room of its own
+
+- **The agent is a tab now, and only a tab** (§8.1). The split panel on the right was the one part of
+  the shell that did not obey the shell's own rules — it could not be moved, split, reordered or sent
+  to a second pane, it carried an "open as a tab" button that was an admission the tab was the better
+  shape, and it spent a strip of every window on a header saying `Agent` beside a close button the tab
+  strip already draws. `AgentPanel.vue` is gone, and with it the panel's width, collapse threshold and
+  resize handle in `state/shell.ts`.
+- **A container-less tab now has a `kind`.** `layoutTabSchema.kind` is `"start" | "chat"`, read only
+  while `containerId` is null — except by the agent, which keeps `chat` on its tab once the
+  conversation exists. That is what makes "the agent's tab" a thing the layout can name: how _new
+  chat_ knows which tab to empty, and how the corner button finds a conversation already on screen. A
+  chat that merely happens to be in a tab (a fork, one clicked in the sidebar) is not it. The other
+  consequence is in `openTab`: the browser's give-your-place-away rule now applies to `kind: "start"`
+  only, so opening a container while a half-written question is in front no longer eats it.
+- **The draft's first message points its own tab at what it created**, through
+  `setTabContainer` — one tree function, which also drops a second tab in the pane showing the same
+  container, since that is the one mutation that could produce one.
+- **A new view group opens on the start page.** `createViewGroup` seeds a start tab instead of sending
+  `emptyLayout`. An empty group used to render a tab strip with no tabs in it above the same start
+  page — a bar whose only content was the news that there was nothing open. Two e2e assertions counted
+  on `layout-tab` being 0 to mean "nothing was opened" and now count 1 "New tab" instead.
+- **An empty conversation is centred**, draft or not: `ChatBlurb.vue` over a `ChatComposer` with
+  `docked: false`, laid out by `ChatView`/`DraftChat` in the middle of the pane. The composer is
+  `max-w-3xl` and centred in both placements, which is the transcript's own column — a send button a
+  hand's travel from the last word of the answer above it was the previous state.
+- **Timestamps are live and relative everywhere** (`components/RelativeTime.vue`, vueuse's
+  `useTimeAgo` on a one-minute clock), with the absolute moment on the `title`. It replaced a
+  hand-rolled `Intl.RelativeTimeFormat` walk in `NotificationRow`, a `toLocaleDateString` in
+  `SearchHitRow` and a `toLocaleString` in `AdminSection`.
+- **The start page scrolls its results, not itself**, and pages by arriving at the bottom
+  (`useIntersectionObserver` on a sentinel, `root` being the pane's scroller rather than the window).
+  The "Show more" button is gone, and so is the `Find something.` line under the mark.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |

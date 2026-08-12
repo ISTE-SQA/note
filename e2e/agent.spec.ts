@@ -30,16 +30,22 @@ async function signIn(page: Page): Promise<void> {
     await expect(page.getByTestId("side-rail")).toBeVisible();
 }
 
-/** The conversation in the panel, as opposed to one open in a pane — the fork test has both. */
+/**
+ * The agent's tab, as opposed to any other chat open in a pane — the fork test has both.
+ *
+ * `data-kind` is the layout's own word for "this tab is the agent" (`layout.kind === "chat"`), which
+ * is what tells the conversation you opened from the corner button apart from one that merely happens
+ * to be a chat container in a tab.
+ */
 function panel(page: Page) {
-    return page.getByTestId("agent-panel");
+    return page.locator("[data-testid=layout-instance][data-kind=chat]");
 }
 
-/** Opens the panel on a chat of this test's own, so no run inherits the last one's conversation. */
+/** Opens the agent on a chat of this test's own, so no run inherits the last one's conversation. */
 async function openAgent(page: Page): Promise<void> {
     await page.getByTestId("shell-agent-button").click();
     await expect(panel(page)).toBeVisible();
-    await page.getByTestId("agent-new").click();
+    await panel(page).getByTestId("agent-new").click();
     await expect(panel(page).getByTestId("chat-message")).toHaveCount(0);
 }
 
@@ -146,32 +152,40 @@ test.describe("the agent", () => {
         // A fork is a container, so it opens as a tab like anything else, and says where it came from.
         const forked = page.getByTestId("layout-tab").filter({ hasText: "echo the shared beginning" });
         await expect(forked).toBeVisible({ timeout: 15_000 });
-        const pane = page.getByTestId("layout-pane");
-        await expect(pane.getByTestId("chat-fork-notice")).toBeVisible();
-        await expect(pane.getByTestId("chat-message")).toHaveCount(2);
+        // The fork is the tab in front now, and the agent's is the one behind it.
+        const opened = page.locator("[data-testid=layout-instance][data-visible]:not([data-kind=chat])");
+        await expect(opened.getByTestId("chat-fork-notice")).toBeVisible();
+        await expect(opened.getByTestId("chat-message")).toHaveCount(2);
 
-        // And the original is untouched, still open beside it in the panel.
+        // And the original is untouched, still open beside it in the agent's own tab.
         await expect(panel(page).getByTestId("chat-message")).toHaveCount(4);
     });
 
-    test("opens and closes from its floating button, and is dragged wider by its edge", async ({ page }) => {
+    /**
+     * The agent is a tab and nothing else (§8.1): it opens like one, is named like one, is closed like
+     * one, and pressing the button again brings it back rather than making a second of it.
+     */
+    test("opens as a tab from its floating button, and closes like any other tab", async ({ page }) => {
+        await resetLayout(admin);
         await signIn(page);
+
+        // A fresh view group opens on the start page, so the strip has exactly one tab in it.
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+        await expect(page.getByTestId("layout-tab").first()).toContainText("New tab");
+
         await page.getByTestId("shell-agent-button").click();
-        await expect(page.getByTestId("shell-agent")).toBeVisible();
+        const tab = page.getByTestId("layout-tab").filter({ hasText: "New chat" });
+        await expect(tab).toHaveCount(1);
+        await expect(panel(page).getByTestId("agent-composer")).toBeFocused();
 
-        const before = (await page.getByTestId("shell-agent").boundingBox())!.width;
-        const handle = page.getByTestId("agent-resizer");
-        const box = (await handle.boundingBox())!;
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(box.x - 150, box.y + box.height / 2, { steps: 12 });
-        await page.mouse.up();
-
-        const after = (await page.getByTestId("shell-agent").boundingBox())!.width;
-        expect(after).toBeGreaterThan(before + 100);
-
-        // The same button puts it away again — the agent’s button is a door, and doors close.
+        // Asking again is "put the cursor in the box", not "give me a second agent".
+        await page.getByTestId("layout-tab").first().click();
         await page.getByTestId("shell-agent-button").click();
-        await expect(page.getByTestId("shell-agent")).toHaveCount(0);
+        await expect(tab).toHaveCount(1);
+        await expect(panel(page).getByTestId("agent-composer")).toBeFocused();
+
+        await tab.getByTestId("layout-tab-close").click();
+        await expect(tab).toHaveCount(0);
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
     });
 });

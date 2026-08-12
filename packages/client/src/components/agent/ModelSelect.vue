@@ -25,10 +25,20 @@ function choose(value: string): void {
 </script>
 
 <template>
+    <!--
+        Sized to its own name, not to the box it sits in: `w-fit` between a floor that keeps a short
+        model name from becoming a chip and a ceiling that truncates a long one. Left to a select's
+        default it stretched to whatever the composer was wide, which on a maximised pane is most of a
+        monitor spent saying one word.
+
+        Transparent, too. A select brings its own fill, and inside the composer's card that made a
+        second colour in a box that should read as one surface — the control is drawn by its outline
+        and the ground it sits on is the composer's.
+    -->
     <Select :model-value="current" @update:model-value="choose(String($event))">
         <SelectTrigger
             size="sm"
-            class="h-7 w-auto max-w-44 gap-1 border-0 bg-transparent px-1.5 text-xs text-muted-foreground shadow-none hover:bg-accent hover:text-foreground focus-visible:ring-0 dark:bg-transparent dark:hover:bg-accent"
+            class="h-8 w-fit max-w-44 min-w-28 gap-1.5 bg-transparent text-xs hover:bg-accent/50 dark:bg-transparent dark:hover:bg-accent/50"
             data-testid="agent-model"
         >
             <SelectValue :placeholder="label">{{ label }}</SelectValue>

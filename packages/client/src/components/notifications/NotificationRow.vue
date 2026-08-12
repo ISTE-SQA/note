@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RelativeTime from "@/components/RelativeTime.vue";
 import { Button } from "@/components/ui/button";
 import { dismiss, openNotification, runAction } from "@/state/notifications";
 import type { Notification, NotificationAction } from "@note/protocol";
@@ -18,36 +19,9 @@ const unread = computed(() => props.notification.readAt === null);
 
 /**
  * `updatedAt` rather than `createdAt`: a deduplicated row's interesting moment is the last emission
- * it absorbed, not the first. Not ticking on a timer is deliberate — the centre is unmounted while it
- * is closed, so every open recomputes these, and a panel full of per-row intervals buys nothing.
+ * it absorbed, not the first. The wording and the clock behind it are {@link RelativeTime}'s, which
+ * every timestamp in the shell shares.
  */
-const when = computed(() => relative(props.notification.updatedAt));
-
-const absolute = computed(() => new Date(props.notification.updatedAt).toLocaleString());
-
-const formatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-
-const units: [Intl.RelativeTimeFormatUnit, number][] = [
-    ["year", 31_536_000_000],
-    ["month", 2_592_000_000],
-    ["week", 604_800_000],
-    ["day", 86_400_000],
-    ["hour", 3_600_000],
-    ["minute", 60_000]
-];
-
-function relative(iso: string): string {
-    const delta = Date.parse(iso) - Date.now();
-    if (Number.isNaN(delta)) {
-        return "";
-    }
-    for (const [unit, size] of units) {
-        if (Math.abs(delta) >= size) {
-            return formatter.format(Math.round(delta / size), unit);
-        }
-    }
-    return "just now";
-}
 
 function act(action: NotificationAction): void {
     void runAction(props.notification, action);
@@ -86,7 +60,7 @@ function act(action: NotificationAction): void {
                 >
                     ×{{ notification.count }}
                 </span>
-                <span class="ml-auto shrink-0 text-xs text-muted-foreground" :title="absolute">{{ when }}</span>
+                <RelativeTime :value="notification.updatedAt" class="ml-auto shrink-0 text-xs text-muted-foreground" />
             </div>
 
             <p class="mt-0.5 truncate text-sm" :class="unread ? 'font-medium' : 'text-muted-foreground'">

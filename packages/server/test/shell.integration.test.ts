@@ -94,7 +94,7 @@ function splitLayout(containerId: string): Layout {
                 parentId: "root",
                 direction: null,
                 size: 1,
-                tabs: [{ id: "tab-1", containerId, preview: false }],
+                tabs: [{ id: "tab-1", containerId, kind: "start", preview: false }],
                 activeTabId: "tab-1"
             },
             { id: "right", parentId: "root", direction: null, size: 1, tabs: [], activeTabId: null }

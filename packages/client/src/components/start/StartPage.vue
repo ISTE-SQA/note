@@ -3,15 +3,24 @@ import BrandMark from "@/components/BrandMark.vue";
 import { openContainer } from "@/components/search/navigate";
 import SearchFilters from "@/components/search/SearchFilters.vue";
 import SearchHitRow from "@/components/search/SearchHitRow.vue";
-import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { containersById, ensureContainer } from "@/state/containers";
 import { recentContainers } from "@/state/recents";
 import { createSearchController, describeContainerType, ensureContainerTypes } from "@/state/search";
 import { consumeSeed, seedFor } from "@/state/start";
+import { useIntersectionObserver } from "@vueuse/core";
 import { Loader2, Search } from "@lucide/vue";
-import { computed, nextTick, onBeforeUnmount, onMounted, useTemplateRef, watch, type Component } from "vue";
+import {
+    computed,
+    nextTick,
+    onBeforeUnmount,
+    onMounted,
+    useTemplateRef,
+    watch,
+    type Component,
+    type ComponentPublicInstance
+} from "vue";
 
 /**
  * The start page: what a pane shows when it has nothing open, and what the new-tab button opens
@@ -95,6 +104,33 @@ const summary = computed(() => {
     return hasMore.value ? `First ${count} ${noun}` : `${count} ${noun}`;
 });
 
+// --- the next page ------------------------------------------------------------------------------
+
+/**
+ * Paging by scrolling. The button that used to say "Show more" was a second gesture asking the same
+ * question the scroll already asked, and it had the further problem of being the thing at the bottom
+ * of the list — so reaching the end of the results meant reaching a button rather than more results.
+ *
+ * `root` is the scroller rather than the viewport: this page is a pane, and a pane is not the window.
+ */
+const resultsArea = useTemplateRef<ComponentPublicInstance>("resultsArea");
+const sentinel = useTemplateRef<HTMLElement>("sentinel");
+
+const scroller = computed(() => {
+    const root = resultsArea.value?.$el as HTMLElement | undefined;
+    return (root?.querySelector("[data-slot=scroll-area-viewport]") as HTMLElement | null) ?? null;
+});
+
+useIntersectionObserver(
+    sentinel,
+    ([entry]) => {
+        if (entry?.isIntersecting) {
+            controller.loadMore();
+        }
+    },
+    { root: scroller, rootMargin: "400px" }
+);
+
 /** Enter opens the top hit — the results are already there to be picked from. */
 function openFirstHit(): void {
     const first = hits.value[0];
@@ -143,12 +179,15 @@ function pathOf(containerId: string): string {
 </script>
 
 <template>
-    <ScrollArea class="h-full" data-testid="start-page">
-        <div class="mx-auto flex w-full max-w-2xl flex-col gap-4 px-6 pt-16 pb-12">
-            <div class="flex flex-col items-center gap-2 pb-2">
-                <BrandMark class="size-9" />
-                <p class="text-sm text-muted-foreground">Find something.</p>
-            </div>
+    <!--
+        The page itself does not scroll: the box you type into stays where your hands left it, and the
+        results move under it. A page that scrolled as a whole pushed the search box off the top the
+        moment there were more than a screenful of hits — which is precisely when you want to change
+        what you asked.
+    -->
+    <div class="flex h-full min-h-0 flex-col bg-background" data-testid="start-page">
+        <div class="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-3 px-6 pt-12 pb-3">
+            <BrandMark class="size-9 self-center" />
 
             <div
                 class="flex items-center gap-3 rounded-xl border bg-card px-4 py-3.5 shadow-xs transition-shadow focus-within:border-brand/40 focus-within:shadow-sm"
@@ -176,63 +215,70 @@ function pathOf(containerId: string): string {
                 />
                 <span v-if="summary" class="ml-auto text-xs text-muted-foreground">{{ summary }}</span>
             </div>
+        </div>
 
-            <p v-if="error" class="rounded-md border border-destructive/40 p-4 text-sm text-destructive">
-                {{ error }}
-            </p>
+        <ScrollArea ref="resultsArea" class="min-h-0 flex-1">
+            <div class="mx-auto flex w-full max-w-2xl flex-col gap-3 px-6 pb-12">
+                <p v-if="error" class="rounded-md border border-destructive/40 p-4 text-sm text-destructive">
+                    {{ error }}
+                </p>
 
-            <ul class="flex flex-col gap-1" data-testid="search-results">
-                <li v-for="hit in hits" :key="hit.containerId">
-                    <button
-                        type="button"
-                        class="flex w-full items-start gap-2 rounded-md border border-transparent px-3 py-2 text-left hover:border-border hover:bg-accent/50"
-                        data-testid="search-hit"
-                        @click="openContainer(hit.containerId)"
-                    >
-                        <SearchHitRow :hit="hit" show-snippet show-date />
-                    </button>
-                </li>
-            </ul>
-
-            <div v-if="hasMore" class="flex justify-center">
-                <Button
-                    variant="outline"
-                    :disabled="loadingMore"
-                    data-testid="search-more"
-                    @click="controller.loadMore()"
-                >
-                    <Loader2 v-if="loadingMore" class="size-4 animate-spin" />
-                    Show more
-                </Button>
-            </div>
-
-            <p
-                v-if="status === 'ready' && hits.length === 0"
-                class="py-6 text-center text-sm text-muted-foreground"
-                data-testid="search-empty"
-            >
-                Nothing matches. Quoted phrases, <code>or</code> and a leading <code>-</code> to exclude all work here.
-            </p>
-
-            <!-- Nothing asked for yet: what this browser keeps opening. -->
-            <template v-else-if="idle && suggestions.length > 0">
-                <p class="px-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">Jump back in</p>
-                <ul class="flex flex-col gap-1" data-testid="start-suggestions">
-                    <li v-for="container in suggestions" :key="container.id">
+                <ul class="flex flex-col gap-1" data-testid="search-results">
+                    <li v-for="hit in hits" :key="hit.containerId">
                         <button
                             type="button"
-                            class="flex w-full items-center gap-2 rounded-md border border-transparent px-3 py-2 text-left text-sm hover:border-border hover:bg-accent/50"
-                            data-testid="start-suggestion"
-                            :data-container-id="container.id"
-                            @click="openContainer(container.id)"
+                            class="flex w-full items-start gap-2 rounded-md border border-transparent px-3 py-2 text-left hover:border-border hover:bg-accent/50"
+                            data-testid="search-hit"
+                            @click="openContainer(hit.containerId)"
                         >
-                            <component :is="iconOf(container)" class="size-4 shrink-0 text-muted-foreground" />
-                            <span class="truncate">{{ container.title || "Untitled" }}</span>
-                            <span class="truncate text-xs text-muted-foreground">{{ pathOf(container.id) }}</span>
+                            <SearchHitRow :hit="hit" show-snippet show-date />
                         </button>
                     </li>
                 </ul>
-            </template>
-        </div>
-    </ScrollArea>
+
+                <!--
+                    The next page, asked for by arriving at it rather than by pressing a button that
+                    says so. The sentinel sits a screenful below the last hit (`rootMargin`), so the
+                    request is already in flight by the time the bottom of the list is on screen.
+                -->
+                <div
+                    v-if="hasMore"
+                    ref="sentinel"
+                    class="flex justify-center py-4 text-xs text-muted-foreground"
+                    data-testid="search-more"
+                >
+                    <Loader2 v-if="loadingMore" class="size-4 animate-spin" />
+                </div>
+
+                <p
+                    v-if="status === 'ready' && hits.length === 0"
+                    class="py-6 text-center text-sm text-muted-foreground"
+                    data-testid="search-empty"
+                >
+                    Nothing matches. Quoted phrases, <code>or</code> and a leading <code>-</code> to exclude all work
+                    here.
+                </p>
+
+                <!-- Nothing asked for yet: what this browser keeps opening. -->
+                <template v-else-if="idle && suggestions.length > 0">
+                    <p class="px-1 text-xs font-medium tracking-wide text-muted-foreground uppercase">Jump back in</p>
+                    <ul class="flex flex-col gap-1" data-testid="start-suggestions">
+                        <li v-for="container in suggestions" :key="container.id">
+                            <button
+                                type="button"
+                                class="flex w-full items-center gap-2 rounded-md border border-transparent px-3 py-2 text-left text-sm hover:border-border hover:bg-accent/50"
+                                data-testid="start-suggestion"
+                                :data-container-id="container.id"
+                                @click="openContainer(container.id)"
+                            >
+                                <component :is="iconOf(container)" class="size-4 shrink-0 text-muted-foreground" />
+                                <span class="truncate">{{ container.title || "Untitled" }}</span>
+                                <span class="truncate text-xs text-muted-foreground">{{ pathOf(container.id) }}</span>
+                            </button>
+                        </li>
+                    </ul>
+                </template>
+            </div>
+        </ScrollArea>
+    </div>
 </template>

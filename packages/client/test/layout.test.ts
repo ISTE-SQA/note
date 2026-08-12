@@ -6,7 +6,9 @@ import {
     leaves,
     moveTab,
     normalize,
-    openStartTab,
+    findAgentTab,
+    openBlankTab,
+    setTabContainer,
     openTab,
     paneShowing,
     promoteTab,
@@ -44,6 +46,14 @@ function valid(layout: Layout): Layout {
 function open(layout: Layout, n: number, options: { paneId?: string; preview?: boolean } = {}) {
     const result = openTab(layout, container(n), options);
     return { layout: valid(result.layout), tabId: result.tabId, paneId: result.paneId };
+}
+
+function startTab(layout: Layout, options: { paneId?: string } = {}) {
+    return openBlankTab(layout, "start", options);
+}
+
+function chatTab(layout: Layout, options: { paneId?: string } = {}) {
+    return openBlankTab(layout, "chat", options);
 }
 
 /** A single pane holding `count` tabs, and the ids they were given. */
@@ -134,9 +144,9 @@ describe("openTab", () => {
     });
 });
 
-describe("openStartTab", () => {
+describe("openBlankTab", () => {
     it("opens a tab with no container behind it", () => {
-        const { layout, tabId } = openStartTab(emptyLayout("pane-root"));
+        const { layout, tabId } = startTab(emptyLayout("pane-root"));
         valid(layout);
 
         expect(containersIn(layout, "pane-root")).toEqual([null]);
@@ -145,11 +155,11 @@ describe("openStartTab", () => {
 
     it("shows the pane's existing start page rather than collecting new ones", () => {
         const document = open(emptyLayout("pane-root"), 1);
-        const first = openStartTab(document.layout);
+        const first = startTab(document.layout);
         // Away to the document and back: a pane has one start page, and pressing the button again is
         // a request to see it rather than to have another.
         const away = activateTab(first.layout, "pane-root", document.tabId);
-        const again = openStartTab(away);
+        const again = startTab(away);
 
         expect(again.tabId).toBe(first.tabId);
         expect(tabCount(again.layout)).toBe(2);
@@ -157,7 +167,7 @@ describe("openStartTab", () => {
     });
 
     it("gives its place to whatever is opened from it, as a browser's new tab does", () => {
-        const start = openStartTab(emptyLayout("pane-root"));
+        const start = startTab(emptyLayout("pane-root"));
         const opened = open(start.layout, 1);
         valid(opened.layout);
 
@@ -167,7 +177,7 @@ describe("openStartTab", () => {
 
     it("leaves a start tab the pane is not showing alone", () => {
         const first = open(emptyLayout("pane-root"), 1);
-        const start = openStartTab(first.layout);
+        const start = startTab(first.layout);
         // Back to the document: the start page is now one the user parked, not the one they are
         // opening from, so the next container joins the strip instead of taking its place.
         const back = activateTab(start.layout, "pane-root", first.tabId);
@@ -175,6 +185,70 @@ describe("openStartTab", () => {
 
         expect(containersIn(second.layout, "pane-root")).toEqual([container(1), null, container(2)]);
         expect(findTab(second.layout, start.tabId)).toBeDefined();
+    });
+
+    it("keeps the start page and the agent apart, one of each per pane", () => {
+        const start = startTab(emptyLayout("pane-root"));
+        const chat = chatTab(start.layout);
+        valid(chat.layout);
+
+        expect(chat.tabId).not.toBe(start.tabId);
+        expect(tabCount(chat.layout)).toBe(2);
+        // And asking again for either shows the one that is there.
+        expect(chatTab(chat.layout).tabId).toBe(chat.tabId);
+        expect(startTab(chat.layout).tabId).toBe(start.tabId);
+    });
+
+    /**
+     * The rule that gives a start tab's place away is the browser's, and it is about the *start page*.
+     * The agent's empty tab looks identical in the layout — no container, in front — and is not a
+     * page you passed through on the way somewhere: it is a half-written question.
+     */
+    it("does not give the agent's empty tab away to whatever is opened next", () => {
+        const chat = chatTab(emptyLayout("pane-root"));
+        const opened = open(chat.layout, 1);
+
+        expect(containersIn(opened.layout, "pane-root")).toEqual([null, container(1)]);
+        expect(findTab(opened.layout, chat.tabId)).toBeDefined();
+    });
+});
+
+describe("setTabContainer", () => {
+    it("gives a draft the conversation its first message created, in place", () => {
+        const chat = chatTab(emptyLayout("pane-root"));
+        const started = valid(setTabContainer(chat.layout, chat.tabId, container(7)));
+
+        expect(containersIn(started, "pane-root")).toEqual([container(7)]);
+        // Still the agent's tab: that is what "new chat" looks for, and what the button comes back to.
+        expect(tabFor(started, chat.tabId).kind).toBe("chat");
+        expect(findAgentTab(started)?.tab.id).toBe(chat.tabId);
+    });
+
+    it("empties the tab again for a new chat, keeping it where it was", () => {
+        const first = open(emptyLayout("pane-root"), 1);
+        const chat = chatTab(first.layout);
+        const started = setTabContainer(chat.layout, chat.tabId, container(7));
+        const emptied = valid(setTabContainer(started, chat.tabId, null));
+
+        expect(containersIn(emptied, "pane-root")).toEqual([container(1), null]);
+        expect(tabFor(emptied, chat.tabId).kind).toBe("chat");
+    });
+
+    it("does not leave one pane showing the same container twice", () => {
+        const already = open(emptyLayout("pane-root"), 7);
+        const chat = chatTab(already.layout);
+        const moved = valid(setTabContainer(chat.layout, chat.tabId, container(7)));
+
+        // The tab that was already showing it went; the agent's tab is the one left holding it.
+        expect(containersIn(moved, "pane-root")).toEqual([container(7)]);
+        expect(findTab(moved, already.tabId)).toBeUndefined();
+        expect(findAgentTab(moved)?.tab.id).toBe(chat.tabId);
+    });
+
+    /** A fork, or a chat clicked in the sidebar: a chat in a tab is not *the agent's* tab. */
+    it("does not make an ordinary tab the agent's just because it shows a chat", () => {
+        const opened = open(emptyLayout("pane-root"), 7);
+        expect(findAgentTab(opened.layout)).toBeUndefined();
     });
 });
 
@@ -388,6 +462,7 @@ describe("splitPane", () => {
         const split = splitPane(layout, "pane-root", "right", {
             id: "tab-fresh",
             containerId: container(0),
+            kind: "start",
             preview: false
         });
         const result = valid(split.layout);
@@ -446,7 +521,7 @@ describe("normalize", () => {
     });
 
     it("drops a duplicate tab id and repairs an activeTabId that points at nothing", () => {
-        const shared: LayoutTab = { id: "tab-x", containerId: container(1), preview: false };
+        const shared: LayoutTab = { id: "tab-x", containerId: container(1), kind: "start", preview: false };
         const layout: Layout = {
             nodes: [
                 { id: "root", parentId: null, direction: "row", size: 1, tabs: [], activeTabId: null },
@@ -472,7 +547,7 @@ describe("normalize", () => {
                     parentId: null,
                     direction: "row",
                     size: 1,
-                    tabs: [{ id: "tab-y", containerId: container(2), preview: false }],
+                    tabs: [{ id: "tab-y", containerId: container(2), kind: "start", preview: false }],
                     activeTabId: "tab-y"
                 },
                 { id: "one", parentId: "root", direction: null, size: 1, tabs: [], activeTabId: null },
@@ -481,7 +556,7 @@ describe("normalize", () => {
                     parentId: "root",
                     direction: null,
                     size: 1,
-                    tabs: [{ id: "tab-z", containerId: container(3), preview: false }],
+                    tabs: [{ id: "tab-z", containerId: container(3), kind: "start", preview: false }],
                     activeTabId: "tab-z"
                 }
             ],

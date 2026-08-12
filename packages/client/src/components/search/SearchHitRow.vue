@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RelativeTime from "@/components/RelativeTime.vue";
 import SearchSnippet from "@/components/search/SearchSnippet.vue";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { describeContainerType } from "@/state/search";
@@ -20,10 +21,6 @@ const icon = computed(() => resolveIcon(props.hit.icon ?? describeContainerType(
 
 /** Root first, the container itself excluded: the path is context, not a repeat of the title. */
 const path = computed(() => props.hit.path.map((entry) => entry.title).join(" / "));
-
-const updated = computed(() =>
-    new Date(props.hit.updatedAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
-);
 </script>
 
 <template>
@@ -33,7 +30,11 @@ const updated = computed(() =>
             <div class="flex min-w-0 items-baseline gap-2">
                 <span class="truncate text-sm font-medium">{{ hit.title || "Untitled" }}</span>
                 <span v-if="path" class="truncate text-xs text-muted-foreground">{{ path }}</span>
-                <span v-if="showDate" class="ml-auto shrink-0 text-xs text-muted-foreground">{{ updated }}</span>
+                <RelativeTime
+                    v-if="showDate"
+                    :value="hit.updatedAt"
+                    class="ml-auto shrink-0 text-xs text-muted-foreground"
+                />
             </div>
             <SearchSnippet
                 v-if="showSnippet && hit.snippet"

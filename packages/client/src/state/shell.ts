@@ -1,16 +1,14 @@
 import { useLocalStorage, type RemovableRef } from "@vueuse/core";
-import { ref, type Ref } from "vue";
 
 /**
- * The two pieces of shell chrome the side rail owns (Note.md §6.1).
+ * The shell chrome the side rail owns (Note.md §6.1).
  *
- * Module state rather than props for the same reason `state/settings.ts` is: both have more than one
- * door. The sidebar is toggled by the logo today and by a keybinding tomorrow; the agent panel is
- * asked for by the rail's button *and* by the double-tap-Shift shortcut the keybinding layer captures
- * globally. Neither caller should have to reach into a component to say so.
+ * Module state rather than props for the same reason `state/settings.ts` is: it has more than one
+ * door. The sidebar is toggled by the logo, by Mod+B and by the divider beside it, and none of those
+ * callers should have to reach into a component to say so.
  *
- * What lives here is deliberately only the state. The rail does not know how a sidebar is laid out and
- * has never seen the agent — `ShellView` reads these and decides what to render.
+ * What lives here is deliberately only the state: the rail does not know how a sidebar is laid out —
+ * `ShellView` reads these and decides what to render.
  */
 
 /**
@@ -57,47 +55,9 @@ export function resizeSidebar(width: number): void {
     sidebarWidth.value = Math.round(Math.min(Math.max(width, sidebarMinWidth), sidebarMaxWidth));
 }
 
-/** Whether the agent panel (§6.1, §8.1) is showing, and how wide it is. Stored like the sidebar's. */
-export const agentPanelRequested: RemovableRef<boolean> = useLocalStorage("note.agent-open", false);
-export const agentPanelWidth: RemovableRef<number> = useLocalStorage("note.agent-width", 420);
-
-export const agentMinWidth = 320;
-export const agentMaxWidth = 900;
-/** Dragged narrower than this, the panel closes rather than becoming a column of single words. */
-export const agentCollapseAt = 260;
-
 /**
- * Bumped by every request, including the ones made while the panel is already open.
- *
- * The flag alone cannot express "the user asked again" — a watcher on a boolean that is already `true`
- * never fires — and asking again is exactly what double-tapping Shift a second time means: focus the
- * agent's composer, do not toggle it off.
+ * The agent used to be the second thing in this file — a panel with a width, a collapse threshold and
+ * a resize handle mirroring the sidebar's. It is a **tab** now (§8.1), so all of that is the layout's
+ * business and none of it is the shell's: what opening the agent means lives in `state/agent.ts`, and
+ * how wide it is is however wide its pane is.
  */
-export const agentRequests: Ref<number> = ref(0);
-
-export function requestAgentPanel(): void {
-    agentPanelRequested.value = true;
-    agentRequests.value += 1;
-}
-
-export function closeAgentPanel(): void {
-    agentPanelRequested.value = false;
-}
-
-export function toggleAgentPanel(): void {
-    if (agentPanelRequested.value) {
-        closeAgentPanel();
-    } else {
-        requestAgentPanel();
-    }
-}
-
-/** The mirror of {@link resizeSidebar}, for the panel on the other side of the window. */
-export function resizeAgentPanel(width: number): void {
-    if (width < agentCollapseAt) {
-        agentPanelRequested.value = false;
-        return;
-    }
-    agentPanelRequested.value = true;
-    agentPanelWidth.value = Math.round(Math.min(Math.max(width, agentMinWidth), agentMaxWidth));
-}

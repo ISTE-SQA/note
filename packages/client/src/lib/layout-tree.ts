@@ -156,15 +156,17 @@ export function openTab(layout: Layout, containerId: string, options: OpenTabOpt
     const tab: LayoutTab = {
         id: options.tabId ?? nextTabId(),
         containerId,
+        kind: "start",
         preview: options.preview === true
     };
     // Two tabs can be taken over rather than joined. A preview tab is VS Code's rule; a **start tab**
     // is the browser's — the new-tab page is where you were going somewhere *from*, so whatever you
     // went to belongs in its place rather than beside it. Only the one on screen, though: a start tab
-    // parked further along the strip is one somebody kept.
+    // parked further along the strip is one somebody kept. The agent's empty tab looks identical in
+    // the layout and must survive: it is a half-written question, not a page you passed through.
     const previewIndex = tab.preview ? pane.tabs.findIndex((candidate) => candidate.preview) : -1;
     const startIndex = pane.tabs.findIndex(
-        (candidate) => candidate.containerId === null && candidate.id === pane.activeTabId
+        (candidate) => blankKindOf(candidate) === "start" && candidate.id === pane.activeTabId
     );
     const replacing = previewIndex >= 0 ? previewIndex : startIndex;
     if (replacing >= 0) {
@@ -177,13 +179,26 @@ export function openTab(layout: Layout, containerId: string, options: OpenTabOpt
     return { layout: finish(draft), tabId: tab.id, paneId: pane.id };
 }
 
+/** What an empty tab is: the start page (§6.3), or a conversation with no first message yet (§8.1). */
+export type BlankKind = LayoutTab["kind"];
+
+/** The kind of an empty tab, or `undefined` for a tab that has a container to show. */
+export function blankKindOf(tab: LayoutTab): BlankKind | undefined {
+    return tab.containerId === null ? tab.kind : undefined;
+}
+
 /**
- * Opens the start page — the tab with no container behind it (§6.3).
+ * Opens a tab with nothing behind it yet: the start page, or the agent.
  *
- * A pane that already has one shows that one instead of collecting a row of identical "New tab"
- * pills: the start page is a place rather than a document, and there is only one of it per pane.
+ * A pane that already has one of this kind shows that one instead of collecting a row of identical
+ * "New tab" pills — an empty tab is a place rather than a document, and there is only one of each per
+ * pane. The two kinds are separate places, so the agent never lands on top of a half-typed search.
  */
-export function openStartTab(layout: Layout, options: { paneId?: string; tabId?: string } = {}): OpenResult {
+export function openBlankTab(
+    layout: Layout,
+    kind: BlankKind,
+    options: { paneId?: string; tabId?: string } = {}
+): OpenResult {
     const base = normalize(layout);
     const draft = draftOf(base);
     const pane = options.paneId ? leafIn(draft, options.paneId) : activePaneIn(draft);
@@ -191,14 +206,58 @@ export function openStartTab(layout: Layout, options: { paneId?: string; tabId?:
         return { layout: base, tabId: "", paneId: base.activeNodeId ?? "" };
     }
 
-    const existing = pane.tabs.find((tab) => tab.containerId === null);
-    const tab = existing ?? { id: options.tabId ?? nextTabId(), containerId: null, preview: false };
+    const existing = pane.tabs.find((tab) => blankKindOf(tab) === kind);
+    const tab = existing ?? { id: options.tabId ?? nextTabId(), containerId: null, kind, preview: false };
     if (!existing) {
         pane.tabs.push(tab);
     }
     pane.activeTabId = tab.id;
     draft.activeNodeId = pane.id;
     return { layout: finish(draft), tabId: tab.id, paneId: pane.id };
+}
+
+/**
+ * Points an existing tab at a different container, or at none.
+ *
+ * This is what the agent does to its own tab, in both directions: the first message of a draft gives
+ * the tab the conversation it just created, and *new chat* takes it away again. A tab rather than a
+ * new one because the conversation is the same place — the reader is looking at it — and because
+ * anything else would leave a trail of dead drafts along the strip.
+ *
+ * A second tab in the same pane already showing that container is closed by the move: one pane never
+ * shows one container twice, and this is the one mutation that could produce that.
+ */
+export function setTabContainer(layout: Layout, tabId: string, containerId: string | null): Layout {
+    const draft = draftOf(layout);
+    const found = findTabIn(draft, tabId);
+    if (!found || found.tab.containerId === containerId) {
+        return layout;
+    }
+    found.tab.containerId = containerId;
+    found.tab.preview = false;
+    if (containerId !== null) {
+        found.pane.tabs = found.pane.tabs.filter((tab) => tab.id === tabId || tab.containerId !== containerId);
+    }
+    found.pane.activeTabId = tabId;
+    draft.activeNodeId = found.pane.id;
+    return finish(draft);
+}
+
+/**
+ * The agent's tab, wherever it is in the group and whether or not its conversation exists yet.
+ *
+ * `kind` rather than "a tab showing a chat container": a fork opened from a transcript and a chat
+ * clicked in the sidebar are chats in tabs, not *the agent*, and neither should be emptied by the
+ * next press of "new chat".
+ */
+export function findAgentTab(layout: Layout): { pane: LayoutNode; tab: LayoutTab } | undefined {
+    for (const pane of leaves(layout)) {
+        const tab = pane.tabs.find((candidate) => candidate.kind === "chat");
+        if (tab) {
+            return { pane, tab };
+        }
+    }
+    return undefined;
 }
 
 export interface OpenResult {

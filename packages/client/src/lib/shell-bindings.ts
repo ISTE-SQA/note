@@ -5,7 +5,8 @@ import { closeActiveTab, createViewGroup } from "@/state/layout";
 import { centreOpen } from "@/state/notifications";
 import { paletteOpen } from "@/state/search";
 import { openSettings } from "@/state/settings";
-import { requestAgentPanel, toggleSidebar } from "@/state/shell";
+import { openAgent } from "@/state/agent";
+import { toggleSidebar } from "@/state/shell";
 import { openStartPage } from "@/state/start";
 
 /**
@@ -73,7 +74,7 @@ const actions: ShellAction[] = [
         id: "agent",
         label: "Open the agent",
         keys: "Shift Shift",
-        run: () => requestAgentPanel()
+        run: () => void openAgent()
     },
     {
         id: "toggleSidebar",

@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import ChatBlurb from "@/components/agent/ChatBlurb.vue";
 import ChatComposer from "@/components/agent/ChatComposer.vue";
 import ChatMessage from "@/components/agent/ChatMessage.vue";
 import { openContainer } from "@/components/search/navigate";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { agentContext } from "@/lib/agent-context";
-import { chatSession } from "@/state/agent";
-import { GitBranch, Sparkles } from "@lucide/vue";
+import { agentRequests, chatSession } from "@/state/agent";
+import { agentTab } from "@/state/layout";
+import { GitBranch } from "@lucide/vue";
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
 
 /**
@@ -52,6 +54,14 @@ function currentContext(): string[] {
 
 const contextCount = computed(() => currentContext().length);
 
+/**
+ * Nothing has been said here yet — a conversation that exists but is blank, which is what "new chat"
+ * leaves behind when it reuses a container, and what a fresh one looks like for the moment before the
+ * first answer. The loading state is not empty: a transcript on its way is not an absent one, and
+ * flashing the centred box on the way in would move the composer under the reader's hands.
+ */
+const empty = computed(() => !session.value.loading.value && session.value.turns.value.length === 0);
+
 const model = computed({
     get: () => session.value.chat.value?.model ?? null,
     set: (value: string | null) => void session.value.setModel(value)
@@ -94,14 +104,29 @@ watch(
     { deep: true, flush: "post" }
 );
 
-defineExpose({
-    focusComposer: () => composer.value?.focus()
+function focusComposer(): void {
+    composer.value?.focus();
+}
+
+/**
+ * Asking for the agent while its tab is already in front means "put the cursor in the box" — but only
+ * for the conversation that *is* the agent's tab. The same component renders a fork opened in a pane
+ * of its own and a chat quoted in a document, and neither should grab the caret because somebody
+ * pressed the button in the corner. `openAgent` brings that tab to the front before it asks, so this
+ * is a check on identity rather than on visibility.
+ */
+watch(agentRequests, () => {
+    if (agentTab.value?.containerId === props.chatId) {
+        void nextTick(focusComposer);
+    }
 });
+
+defineExpose({ focusComposer });
 </script>
 
 <template>
     <div class="flex h-full min-h-0 flex-col" data-testid="chat-view">
-        <div ref="viewport" class="min-h-0 flex-1">
+        <div v-if="!empty" ref="viewport" class="min-h-0 flex-1">
             <ScrollArea class="h-full" @scroll.capture="onScroll">
                 <div class="mx-auto flex w-full max-w-3xl flex-col gap-4 p-3">
                     <template v-if="session.loading.value && session.turns.value.length === 0">
@@ -135,23 +160,12 @@ defineExpose({
                         @stop="session.abort"
                         @finalize="session.finalize"
                     />
-
-                    <div
-                        v-if="!session.loading.value && session.turns.value.length === 0"
-                        class="flex flex-col items-center gap-2 py-10 text-center text-sm text-muted-foreground"
-                    >
-                        <Sparkles class="size-6" />
-                        <p class="max-w-xs">
-                            Ask about anything in your containers. The agent can search them, read them, and write new
-                            ones — as you, with your permissions.
-                        </p>
-                    </div>
                 </div>
             </ScrollArea>
         </div>
 
         <ChatComposer
-            v-if="!readonly"
+            v-if="!readonly && !empty"
             ref="composer"
             v-model:model="model"
             :busy="session.streaming.value"
@@ -159,5 +173,24 @@ defineExpose({
             @send="send"
             @stop="session.abort"
         />
+
+        <!-- Nothing said yet: the blurb and the box, in the middle of the pane rather than pinned to
+             its bottom edge. Identical to a draft's screen, because a conversation with no messages
+             and one that has no container yet are the same thing to look at. -->
+        <div v-if="empty" class="min-h-0 flex-1 overflow-hidden">
+            <div class="mx-auto flex h-full w-full max-w-3xl flex-col justify-center gap-6 px-4 py-8">
+                <ChatBlurb />
+                <ChatComposer
+                    v-if="!readonly"
+                    ref="composer"
+                    v-model:model="model"
+                    :busy="session.streaming.value"
+                    :context-count="contextCount"
+                    :docked="false"
+                    @send="send"
+                    @stop="session.abort"
+                />
+            </div>
+        </div>
     </div>
 </template>

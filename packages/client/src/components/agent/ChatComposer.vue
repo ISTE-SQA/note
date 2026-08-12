@@ -3,7 +3,7 @@ import ModelSelect from "@/components/agent/ModelSelect.vue";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { ArrowUp, Square } from "@lucide/vue";
+import { ArrowUp, Loader2, Square } from "@lucide/vue";
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 
 /**
@@ -17,12 +17,26 @@ import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
  * shown — rather than actions. §8.1 gives the chat the view group it belongs to; naming that here is
  * what makes "summarise this" unambiguous, and what stops it from being a surprise.
  */
-const props = defineProps<{
-    busy: boolean;
-    /** How many containers the next turn will be told about. */
-    contextCount: number;
-    placeholder?: string;
-}>();
+const props = withDefaults(
+    defineProps<{
+        /** A turn is running: the send button becomes the stop button. */
+        busy: boolean;
+        /**
+         * Sending is not possible *yet* — a draft's first message is fetching the container it will
+         * live in. Distinct from {@link busy}: there is nothing running, so there is nothing to stop.
+         */
+        pending?: boolean;
+        /** How many containers the next turn will be told about. */
+        contextCount: number;
+        placeholder?: string;
+        /**
+         * Docked at the bottom of a conversation (the default), or laid out by whoever is centring it
+         * on an empty one. Only the frame differs — the divider and the padding of a bottom bar.
+         */
+        docked?: boolean;
+    }>(),
+    { placeholder: undefined, pending: false, docked: true }
+);
 
 const model = defineModel<string | null>("model", { required: true });
 
@@ -36,7 +50,7 @@ const rows = computed(() => Math.min(8, text.value.split("\n").length));
 
 function submit(): void {
     const body = text.value.trim();
-    if (!body || props.busy) {
+    if (!body || props.busy || props.pending) {
         return;
     }
     text.value = "";
@@ -71,26 +85,39 @@ watch(
 </script>
 
 <template>
-    <div class="border-t bg-background p-2">
+    <!--
+        The reading column's width, and centred in it. A conversation is read down a narrow column
+        (`ChatView` sets the same `max-w-3xl`), and a composer that ran the full width of a maximised
+        pane put the send button a hand's travel away from the last word of the answer above it.
+    -->
+    <div :class="docked ? 'shrink-0 border-t bg-background p-2' : ''">
         <div
-            class="rounded-lg border bg-card transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
+            class="mx-auto w-full max-w-3xl rounded-xl border bg-card shadow-xs transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
         >
             <Textarea
                 ref="box"
                 v-model="text"
                 :rows="rows"
                 :placeholder="placeholder ?? 'Ask about your containers…'"
-                class="max-h-48 min-h-9 resize-none border-0 bg-transparent px-2.5 py-2 text-sm shadow-none focus-visible:ring-0"
+                class="max-h-48 min-h-9 resize-none border-0 bg-transparent px-3 py-2.5 text-sm shadow-none focus-visible:ring-0"
                 data-testid="agent-composer"
                 @keydown="onKeydown"
             />
 
-            <div class="flex items-center gap-1 px-1.5 pb-1.5">
+            <!--
+                The frame of the *next* turn — which model, and what the agent is being shown — laid
+                out as a row of small controls inside the box rather than as a bar across the pane.
+                The gap on the left is where attachments will go.
+            -->
+            <div class="flex items-center gap-1.5 px-2 pb-2">
                 <ModelSelect v-model="model" />
 
                 <Tooltip v-if="contextCount > 0">
                     <TooltipTrigger as-child>
-                        <span class="rounded px-1.5 py-0.5 text-xs text-muted-foreground" data-testid="agent-context">
+                        <span
+                            class="rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground"
+                            data-testid="agent-context"
+                        >
                             {{ contextCount }} open
                         </span>
                     </TooltipTrigger>
@@ -105,7 +132,7 @@ watch(
                 <Button
                     v-if="busy"
                     size="icon-sm"
-                    variant="secondary"
+                    variant="outline"
                     aria-label="Stop"
                     data-testid="agent-stop"
                     @click="emit('stop')"
@@ -116,11 +143,12 @@ watch(
                     v-else
                     size="icon-sm"
                     aria-label="Send"
-                    :disabled="!text.trim()"
+                    :disabled="!text.trim() || pending"
                     data-testid="agent-send"
                     @click="submit"
                 >
-                    <ArrowUp />
+                    <Loader2 v-if="pending" class="animate-spin" />
+                    <ArrowUp v-else />
                 </Button>
             </div>
         </div>

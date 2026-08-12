@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DraftChat from "@/components/agent/DraftChat.vue";
 import TabStrip from "@/components/layout/TabStrip.vue";
 import ContainerHost from "@/components/plugin/ContainerHost.vue";
 import { containerDragType, draggingId } from "@/components/sidebar/state";
@@ -203,6 +204,7 @@ const zoneClass = computed(() => {
                 :aria-hidden="tab.id === pane.activeTabId ? undefined : 'true'"
                 data-testid="layout-instance"
                 :data-tab-id="tab.id"
+                :data-kind="tab.kind === 'chat' ? 'chat' : undefined"
                 :data-visible="tab.id === pane.activeTabId || undefined"
             >
                 <ContainerHost
@@ -210,6 +212,13 @@ const zoneClass = computed(() => {
                     class="h-full"
                     :container-id="tab.containerId"
                     mode="full"
+                />
+                <!-- The agent, before its first message: a tab with no container behind it yet, which
+                     the first thing said in it creates (§8.1). -->
+                <DraftChat
+                    v-else-if="tab.kind === 'chat'"
+                    :tab-id="tab.id"
+                    :active="focused && tab.id === pane.activeTabId"
                 />
                 <StartPage v-else :pane-id="pane.id" :tab-id="tab.id" :autofocus="focused" />
             </div>

@@ -35,6 +35,19 @@ export const layoutTabSchema = z.object({
      */
     containerId: idSchema.nullable().default(null),
     /**
+     * What a **container-less** tab is showing: the new-tab page, or the agent.
+     *
+     * The agent lives in an ordinary tab like everything else (§8.1), and a conversation that has not
+     * been started yet has no container to name — the first message is what creates it. `chat` is what
+     * says the empty tab is the agent's rather than the start page's.
+     *
+     * It stays on the tab once the conversation exists, where it means "this is the agent's tab": it
+     * is how *new chat* knows which tab to empty and how the agent's button finds its way back to a
+     * conversation already on screen. A tab that merely happens to show a chat container — a fork, a
+     * chat opened from the sidebar — is not that, and does not carry it.
+     */
+    kind: z.enum(["start", "chat"]).default("start"),
+    /**
      * A preview tab (VS Code's italic tab) is the one a single click opens: the next preview replaces
      * it instead of accumulating beside it. Editing, double-clicking or dragging it makes it permanent.
      */

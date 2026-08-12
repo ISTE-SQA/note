@@ -1,4 +1,4 @@
-import { openStartTab } from "@/state/layout";
+import { openBlankTab } from "@/state/layout";
 import { reactive } from "vue";
 
 /**
@@ -29,7 +29,7 @@ export function consumeSeed(tabId: string): void {
 
 /** Opens the start page in the focused pane, with a term in its box if the caller has one. */
 export async function openStartPage(seed: StartSeed = {}): Promise<void> {
-    const tabId = await openStartTab();
+    const tabId = await openBlankTab("start");
     if (tabId && seed.term !== undefined) {
         seeds.set(tabId, seed);
     }

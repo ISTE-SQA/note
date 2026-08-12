@@ -1,50 +1,94 @@
 <script setup lang="ts">
+import ChatBlurb from "@/components/agent/ChatBlurb.vue";
 import ChatComposer from "@/components/agent/ChatComposer.vue";
+import ChatToolbar from "@/components/agent/ChatToolbar.vue";
 import { agentContext } from "@/lib/agent-context";
-import { Sparkles } from "@lucide/vue";
-import { computed, ref, useTemplateRef } from "vue";
+import { agentRequests, chatSession, draftChatPending, startDraftChat } from "@/state/agent";
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
 
 /**
- * A conversation that has not started yet (Note.md §8.1).
+ * A conversation that has not started yet (Note.md §8.1): the agent's tab, before its first message.
  *
- * It is what the agent panel shows before anything has been said: the same blurb and the same composer
- * as a chat with no messages in it, over no container at all. The container is made by the first
- * message — see `state/agent.ts`'s `startPanelChat` — which is why this is a component of its own
- * rather than a mode of `ChatView`. `ChatView` is one conversation, and a draft is not one yet; giving
- * it a nullable chat id would have put `if (chatId)` in front of every line of a component whose whole
- * job is a chat that exists.
+ * The same blurb and the same composer as a chat with no messages in it, over no container at all.
+ * The container is made by the first message — `startDraftChat` — which is why this is a component of
+ * its own rather than a mode of `ChatView`. `ChatView` is one conversation, and a draft is not one
+ * yet; giving it a nullable chat id would have put `if (chatId)` in front of every line of a component
+ * whose whole job is a chat that exists.
  *
  * The model is chosen here and applied to the conversation the moment it is created, so picking one
  * before typing does what it looks like it does.
  */
-const emit = defineEmits<{ send: [text: string, model: string | null] }>();
+const props = defineProps<{
+    /** The tab this draft is in. The conversation it starts takes this tab's place in the layout. */
+    tabId: string;
+    /** Whether this is the tab in front, in the pane with the focus — the one the caret belongs to. */
+    active?: boolean;
+}>();
 
 const model = ref<string | null>(null);
 const composer = useTemplateRef<InstanceType<typeof ChatComposer>>("composer");
 
 const contextCount = computed(() => agentContext().length);
 
-defineExpose({
-    focusComposer: (): void => composer.value?.focus()
+function focusComposer(): void {
+    composer.value?.focus();
+}
+
+onMounted(() => {
+    if (props.active) {
+        void nextTick(focusComposer);
+    }
 });
+
+// Asking for the agent while its tab is already in front means "put the cursor in the box", which is
+// what pressing the button a second time is for.
+watch(agentRequests, () => {
+    if (props.active) {
+        void nextTick(focusComposer);
+    }
+});
+
+/**
+ * The first message: the container is made now, the tab switches to it, and the message goes into the
+ * session that was seeded by the response. The composer that sent it is unmounted by that switch,
+ * which is safe — the text is already on its way, and the conversation it belongs to is what replaces
+ * it.
+ */
+async function send(text: string): Promise<void> {
+    const containerId = await startDraftChat(props.tabId);
+    if (!containerId) {
+        return;
+    }
+    const session = chatSession(containerId);
+    if (model.value) {
+        void session.setModel(model.value);
+    }
+    session.send(text, { context: agentContext({ without: containerId }) });
+}
+
+defineExpose({ focusComposer });
 </script>
 
 <template>
-    <div class="flex h-full min-h-0 flex-col" data-testid="chat-draft">
-        <div class="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-            <Sparkles class="size-6 text-muted-foreground" />
-            <p class="max-w-xs text-sm text-muted-foreground">
-                Ask about anything in your containers. The agent can search them, read them, and write new ones — as
-                you, with your permissions.
-            </p>
-        </div>
+    <div class="relative flex h-full min-h-0 flex-col bg-background" data-testid="chat-draft">
+        <ChatToolbar />
 
-        <ChatComposer
-            ref="composer"
-            v-model:model="model"
-            :busy="false"
-            :context-count="contextCount"
-            @send="emit('send', $event, model)"
-        />
+        <!-- Vertically centred, the way an empty chat is everywhere else: the box is the whole
+             screen's business, and pinning it to the bottom edge of an empty pane only puts the one
+             thing to do as far from the eye as the window allows. -->
+        <div class="min-h-0 flex-1 overflow-hidden">
+            <div class="mx-auto flex h-full w-full max-w-3xl flex-col justify-center gap-6 px-4 py-8">
+                <ChatBlurb />
+                <ChatComposer
+                    ref="composer"
+                    v-model:model="model"
+                    :busy="false"
+                    :pending="draftChatPending"
+                    :context-count="contextCount"
+                    :docked="false"
+                    @send="send"
+                />
+            </div>
+        </div>
     </div>
 </template>

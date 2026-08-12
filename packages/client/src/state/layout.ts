@@ -115,7 +115,12 @@ export async function createViewGroup(
             ...(options.pinned === true && { pinned: true }),
             // Sent rather than left to the server so that the pane id is one this session generated
             // and can be handed straight back to the tree functions.
-            layout: emptyLayout(tree.nextNodeId())
+            //
+            // With a start tab in it, not empty. A brand new group is the state the shell is in most
+            // often — first sign-in, and every time the last group is closed — and an empty one showed
+            // a tab strip with no tabs in it above a page with no tab behind it: the same start page,
+            // wearing a bar that said there was nothing open. A group opens the way pressing "+" does.
+            layout: tree.openBlankTab(emptyLayout(tree.nextNodeId()), "start", { tabId: tree.nextTabId() }).layout
         });
         adopt(created);
         if (options.activate !== false) {
@@ -270,13 +275,16 @@ export function openInLayout(containerId: string, options: { preview?: boolean; 
 }
 
 /**
- * Opens the start page in a pane and returns the tab it is in (§6.3), so that whoever asked for it can
- * put a search term or a question in the box it just made.
+ * Opens a tab with nothing behind it yet — the start page, or the agent — and returns the tab it is
+ * in, so that whoever asked for it can put a search term or a question in the box it just made.
  *
  * Async only because of the case the sidebar's click has too: something can ask for a tab before the
  * shell has finished loading its groups, and dropping the request would be worse than waiting for it.
  */
-export async function openStartTab(options: { paneId?: string } = {}): Promise<string | undefined> {
+export async function openBlankTab(
+    kind: tree.BlankKind,
+    options: { paneId?: string } = {}
+): Promise<string | undefined> {
     if (!activeGroup.value) {
         await ensureViewGroupsLoaded();
     }
@@ -285,12 +293,25 @@ export async function openStartTab(options: { paneId?: string } = {}): Promise<s
     }
     let opened: string | undefined;
     mutate(activeId.value, (layout) => {
-        const result = tree.openStartTab(layout, options);
+        const result = tree.openBlankTab(layout, kind, options);
         opened = result.tabId;
         return result.layout;
     });
     return opened;
 }
+
+/** Points a tab at a container, or empties it again. The agent's tab, in both directions (§8.1). */
+export function setTabContainer(tabId: string, containerId: string | null): void {
+    mutate(activeId.value, (layout) => tree.setTabContainer(layout, tabId, containerId));
+}
+
+/** The agent's tab in the active group, if it has one open. */
+export const agentTab: ComputedRef<{ paneId: string; tabId: string; containerId: string | null } | undefined> =
+    computed(() => {
+        const layout = activeLayout.value;
+        const found = layout ? tree.findAgentTab(layout) : undefined;
+        return found ? { paneId: found.pane.id, tabId: found.tab.id, containerId: found.tab.containerId } : undefined;
+    });
 
 export function closeTab(paneId: string, tabId: string): void {
     mutate(activeId.value, (layout) => tree.closeTab(layout, paneId, tabId));
@@ -318,7 +339,7 @@ export function moveTab(tabId: string, toPaneId: string, index: number): void {
  */
 export function openInSplit(paneId: string, direction: tree.SplitDirection, containerId: string): void {
     mutate(activeId.value, (layout) => {
-        const tab = { id: tree.nextTabId(), containerId, preview: false };
+        const tab = { id: tree.nextTabId(), containerId, kind: "start" as const, preview: false };
         return tree.splitPane(layout, paneId, direction, tab).layout;
     });
 }

@@ -219,8 +219,10 @@ test.describe("the shell", () => {
         await tab(page, title).getByTestId("layout-tab-close").click();
 
         // §6.1: "a view group closes automatically when its last tab closes". The shell is left with
-        // one empty group rather than none — there is always somewhere for the next container to go.
-        await expect(page.getByTestId("layout-tab")).toHaveCount(0);
+        // one group rather than none — there is always somewhere for the next container to go — and
+        // that group opens on the start page, the same offer the new-tab button makes (§6.3).
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+        await expect(page.getByTestId("layout-tab")).toContainText("New tab");
         await expect(page.getByTestId("rail-view-group")).toHaveCount(1);
     });
 
@@ -257,9 +259,9 @@ test.describe("the shell", () => {
         await page.keyboard.press("Shift");
         await page.keyboard.press("Shift");
 
-        // The shell captures the tap globally (§6.1) and the panel is what answers it. Focus is the
-        // other half: somebody who reaches for a shortcut wants to type, not to click into a box.
-        await expect(page.getByTestId("agent-panel")).toBeVisible({ timeout: 5_000 });
+        // The shell captures the tap globally (§6.1) and a tab is what answers it (§8.1). Focus is
+        // the other half: somebody who reaches for a shortcut wants to type, not to click into a box.
+        await expect(page.getByTestId("chat-draft")).toBeVisible({ timeout: 5_000 });
         await expect(page.getByTestId("agent-composer")).toBeFocused();
     });
 

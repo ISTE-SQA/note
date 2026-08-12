@@ -70,6 +70,21 @@ async function createTopLevelDirectory(page: Page, name: string): Promise<void> 
     await nameIt(page, name);
 }
 
+/**
+ * Presses the mouse on a row and moves it somewhere, leaving the drag *in progress* — the state the
+ * test below is about. Playwright's `dragTo` presses and releases in one call, so what the tree was
+ * offering before the mouse came up is over by the time an assertion could look at it.
+ *
+ * Two moves, because the first is what starts the drag and only the ones after it are `dragover`.
+ */
+async function dragOver(page: Page, title: string, to: { x: number; y: number }): Promise<void> {
+    const box = (await row(page, title).boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 6 });
+    await page.mouse.move(to.x, to.y, { steps: 2 });
+}
+
 /** Creates a directory inside another container, through that row's context menu. */
 async function createDirectoryIn(page: Page, parent: string, name: string): Promise<void> {
     await row(page, parent).click({ button: "right" });
@@ -182,6 +197,60 @@ test.describe("the container tree", () => {
         await row(page, place).click();
         await row(page, thing).click();
         await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+    });
+
+    /**
+     * Where a drag says it will land, at the two places the answer used to be wrong.
+     *
+     * Both halves are the same rule: **the drop belongs to whatever the pointer is actually over.**
+     * The middle of a row that cannot hold the dragged container used to offer nothing at all, so
+     * half of every such row was dead and the only way in was the quarter-height strip at its edge;
+     * it now falls back to an insert directly beside that row. And the indented gutter beside a
+     * nested child is not a row, so the top level used to claim it — dropping there moved a container
+     * from six levels down to the root, which is the one outcome the gesture never meant.
+     */
+    test("offers a drop beside a row that cannot hold it, and never at a level the pointer is not on", async ({
+        page
+    }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const folder = `Folder ${stamp}`;
+        const child = `Child ${stamp}`;
+        const attachment = `Attachment ${stamp}`;
+        const moved = `Moved ${stamp}`;
+        const testsId = await testsRootId(admin);
+        const folderId = await createContainer(admin, testsId, "directory", folder);
+        await createContainer(admin, folderId, "document", child);
+        // A file's manifest says `contains: []`, so the middle of its row cannot be a drop *into* it.
+        await createContainer(admin, testsId, "file", attachment);
+        await createContainer(admin, testsId, "document", moved);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await expand(page, testsRoot, folder);
+
+        // Dead centre of the file's row: "inside" is impossible, so the offer is the line beside it.
+        const target = (await row(page, attachment).boundingBox())!;
+        await dragOver(page, moved, { x: target.x + target.width / 2, y: target.y + target.height / 2 });
+        await expect(
+            page.getByRole("treeitem", { name: attachment, exact: true }).locator("[data-slot=drop-line]").first()
+        ).toBeVisible();
+        await page.mouse.up();
+
+        // The gutter beside the folder's children — three pixels in, on the rule down its left edge.
+        await expand(page, folder, child);
+        const group = page.getByRole("treeitem", { name: folder, exact: true }).getByRole("group").first();
+        const box = (await group.boundingBox())!;
+        await dragOver(page, moved, { x: box.x + 3, y: box.y + box.height / 2 });
+        await expect(page.getByTestId("container-tree")).not.toHaveAttribute("data-dropping", "true");
+        await expect(group).toHaveAttribute("data-dropping", "true");
+
+        await page.mouse.up();
+        // One level down, in the folder whose gutter it was — not at the top level.
+        await expect(
+            page.getByRole("treeitem", { name: folder, exact: true }).getByRole("treeitem", { name: moved })
+        ).toBeVisible();
     });
 
     test("shows a change made in one tab in another tab, live", async ({ browser }) => {

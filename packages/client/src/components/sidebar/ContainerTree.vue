@@ -119,14 +119,26 @@ async function pasteLinkHere(): Promise<void> {
 const droppingHere = ref(false);
 
 /**
- * Whether the pointer is over the *level* rather than over one of its rows.
+ * Whether the pointer is over *this* level rather than over one of its rows or inside one of them.
  *
  * Drag events bubble, so a drop that a row has already dealt with — moved into it, ordered before it
  * — arrives here too, and this is what stops the same gesture from being carried out twice with two
  * different meanings, the second one silently winning.
+ *
+ * A row's *children* are the other half of that. They are not rows, so the row test alone let a drag
+ * over the indented gutter beside a nested child — a strip that is there at every level — read as
+ * "the empty space of the tree", and the drop moved the container to the top level from six levels
+ * down. `ContainerRow` handles that strip itself, at the level it is drawn; here it is somebody
+ * else's business.
  */
 function overEmptySpace(event: DragEvent): boolean {
-    return !(event.target instanceof Element) || event.target.closest("[data-slot=container-row]") === null;
+    if (!(event.target instanceof Element)) {
+        return true;
+    }
+    return (
+        event.target.closest("[data-slot=container-row]") === null &&
+        event.target.closest("[data-slot=container-children]") === null
+    );
 }
 
 function onDragOver(event: DragEvent): void {

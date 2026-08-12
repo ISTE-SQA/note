@@ -362,6 +362,21 @@ function dropInto(position: DropPosition, dragged: string): { parentId: string; 
     return canContain(parent?.type, "link") ? { parentId, link: true } : undefined;
 }
 
+/**
+ * Which of the three a drop on this row would be — and, when that one cannot happen, what to offer
+ * in its place.
+ *
+ * The middle of a row means "into it", but a great many rows cannot hold what is being dragged: a
+ * document is not a place, and a folder may refuse this type. Offering nothing there left the middle
+ * half of every such row dead, so a drag that had to pass over one to get anywhere read as "you
+ * cannot put this in the sidebar at all", and landing the drop meant hunting for the quarter-height
+ * strip at the row's edge. A refused "inside" now falls back to the edge the pointer is nearer: an
+ * insert directly above or below *this* row.
+ *
+ * The fallback stops there, deliberately. Walking up the ancestors for some level that would take the
+ * drop is how a gesture aimed at one row lands three levels away, in a place the pointer never
+ * touched — if this row's own level will not have it, the answer is no.
+ */
 function positionFor(event: DragEvent): DropPosition | undefined {
     const dragged = draggingId.value;
     if (!dragged) {
@@ -373,7 +388,15 @@ function positionFor(event: DragEvent): DropPosition | undefined {
     if (isValidDrop(candidate, dragged)) {
         return candidate;
     }
-    return isValidDrop("inside", dragged) ? "inside" : undefined;
+    if (candidate !== "inside") {
+        // An edge with nothing to order against — a shared root has no siblings of its own — still
+        // offers the container itself.
+        return isValidDrop("inside", dragged) ? "inside" : undefined;
+    }
+    // "before" and "after" stand or fall together (both reorder within this row's parent), so the
+    // half the pointer is in picks which line to draw, and one check answers for both.
+    const beside: DropPosition = ratio < 0.5 ? "before" : "after";
+    return isValidDrop(beside, dragged) ? beside : undefined;
 }
 
 /**
@@ -467,6 +490,88 @@ async function place(outcome: { parentId: string; link: boolean }, dragged: stri
         return;
     }
     await moveContainer(dragged, outcome.parentId, index);
+}
+
+// --- dropping in the space this row's children occupy -------------------------------------------
+
+/**
+ * An open row's children sit in an indented box, and that box is wider than they are: the rule down
+ * its left edge, the gutter beside it, the "Empty" line when there is nothing in it. That strip is
+ * the inside of *this* container, the same way the run below the last row is the inside of the top
+ * level — but it is not a row, so `ContainerTree` used to read a drag over it as "the empty space of
+ * the tree" and offer the top level, however deep the strip belonged. Dropping beside a
+ * six-levels-down child moved it to the root.
+ *
+ * So the box takes its own drops, at the level it is actually drawn: into this container, never past
+ * it. `ContainerTree` skips anything inside one of these for the same reason.
+ */
+const droppingInChildren = ref(false);
+
+/** The box's own space — not a descendant row's, and not a grandchild's copy of this same box. */
+function overOwnChildSpace(event: DragEvent): boolean {
+    if (!(event.target instanceof Element)) {
+        return true;
+    }
+    return (
+        event.target.closest("[data-slot=container-row]") === null &&
+        event.target.closest("[data-slot=container-children]") === event.currentTarget
+    );
+}
+
+function onChildrenDragOver(event: DragEvent): void {
+    if (!overOwnChildSpace(event)) {
+        droppingInChildren.value = false;
+        return;
+    }
+    if (carriesExternalFiles(event.dataTransfer)) {
+        droppingInChildren.value = canEdit.value;
+        if (!canEdit.value) {
+            return;
+        }
+        event.preventDefault();
+        if (event.dataTransfer) {
+            event.dataTransfer.dropEffect = "copy";
+        }
+        return;
+    }
+    const outcome = draggingId.value ? dropInto("inside", draggingId.value) : undefined;
+    if (!outcome) {
+        droppingInChildren.value = false;
+        return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = outcome.link ? "copy" : "move";
+    }
+    droppingInChildren.value = true;
+}
+
+function onChildrenDragLeave(): void {
+    droppingInChildren.value = false;
+}
+
+async function onChildrenDrop(event: DragEvent): Promise<void> {
+    droppingInChildren.value = false;
+    if (!overOwnChildSpace(event)) {
+        return;
+    }
+    event.preventDefault();
+
+    const files = [...(event.dataTransfer?.files ?? [])];
+    if (files.length > 0) {
+        if (canEdit.value) {
+            await uploadFilesInto(props.container.id, files);
+        }
+        return;
+    }
+
+    const dragged = draggingId.value ?? event.dataTransfer?.getData(containerDragType);
+    draggingId.value = undefined;
+    const outcome = dragged ? dropInto("inside", dragged) : undefined;
+    if (!dragged || !outcome) {
+        return;
+    }
+    await place(outcome, dragged);
 }
 </script>
 
@@ -620,7 +725,17 @@ async function place(outcome: { parentId: string; link: boolean }, dragged: stri
             easier to read back out when each level says where it came from. It also means a row never
             has to know how deep it is to look right — `depth` survives only for `aria-level`.
         -->
-        <div v-if="isOpen" class="mt-0.5 ml-4 flex flex-col gap-0.5 border-l pl-2" role="group">
+        <div
+            v-if="isOpen"
+            data-slot="container-children"
+            class="mt-0.5 ml-4 flex flex-col gap-0.5 border-l pl-2"
+            :class="droppingInChildren && 'rounded-md ring-1 ring-brand ring-inset'"
+            role="group"
+            :data-dropping="droppingInChildren || undefined"
+            @dragover="onChildrenDragOver"
+            @dragleave="onChildrenDragLeave"
+            @drop="onChildrenDrop"
+        >
             <template v-if="childrenPending && children.length === 0">
                 <div v-for="placeholder in 2" :key="placeholder" class="flex h-8 items-center px-2">
                     <Skeleton class="h-3 w-24" />

@@ -29,6 +29,7 @@
         "db:generate": "npm run -w @note/server db:generate",
         "db:migrate": "npm run -w @note/server db:migrate",
         "seed:admin": "npm run -w @note/server seed:admin",
+        "db:reset": "npm run -w @note/server db:reset --",
         "test:e2e": "playwright test",
         "check": "npm run build && npm run lint:check && npm run format:check && npm test && npm run test:e2e"
     },

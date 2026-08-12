@@ -79,6 +79,7 @@ a title, a text projection and the embed graph without a browser, and why copy-p
 | `npm run check`         | All of the above — run it before every commit        |
 | `npm run db:generate`   | Generate a migration from the Drizzle schema         |
 | `npm run db:migrate`    | Apply pending migrations                             |
+| `npm run db:reset`      | Empty content and test accounts, keep real ones      |
 
 There is deliberately no hosted CI: the repository is private and `npm run check` covers the same
 ground locally.

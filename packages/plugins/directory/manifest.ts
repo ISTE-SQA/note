@@ -24,6 +24,10 @@ export const manifest = {
             // and is created by the platform, not from this list.
             creatableIn: ["directory"],
             requiresConfiguration: false,
+            // The tree's structural type, and the reason the flag exists: a directory *is* its
+            // contents, so opening one in a tab could only ever show the sidebar again, one level
+            // deep and in a worse place. Clicking one expands it instead.
+            structural: true,
             capabilities: [],
             // A directory has no state beyond its row, so there is no `crdt` section: the children
             // are real containers and the tree is the platform's, not this plugin's.

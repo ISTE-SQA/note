@@ -522,6 +522,9 @@ describe("the container-type registry", () => {
         expect(types).toContain("ptest-note");
         const declared = response.json().find((type: { type: string }) => type.type === "ptest-note");
         expect(declared.pluginId).toBe(pluginId);
+        // A manifest that says nothing about it is not structural: a plugin has to opt a type out of
+        // having a view, and the fixture's manifest — written before the field existed — does not.
+        expect(declared.structural).toBe(false);
     });
 
     it("drops a plugin's types again when it is disabled", async () => {

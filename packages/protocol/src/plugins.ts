@@ -58,6 +58,21 @@ export const containerTypeManifestSchema = z.object({
     creatableIn: z.array(z.string().min(1).max(120)).default([]),
     /** Types that need a configuration step before the container exists (mail account, wiki URL). */
     requiresConfiguration: z.boolean().default(false),
+    /**
+     * A type that is **pure structure**: it holds other containers and has nothing of its own to
+     * show. A directory is the obvious one, and a mail account or a wiki mirror is the same shape —
+     * a place in the tree whose whole content is what is under it.
+     *
+     * The shell reads this as "there is no view to open": clicking such a row in the sidebar expands
+     * it instead of putting it in a tab, and `render` is never asked for `full`. It may still be
+     * asked for `embed`, because an embed is a listing inside somebody else's document rather than a
+     * place you navigate to — a structural type that has nothing to say there simply omits `render`.
+     *
+     * It is declared here, in the manifest, rather than hard-coded against `"directory"`, because
+     * the tree is open to plugins: a type that exists only to contain is a shape the platform has to
+     * understand from anyone, not a property of the one type that shipped with it.
+     */
+    structural: z.boolean().default(false),
     /** Identifies the CRDT layout, e.g. `document@1`. The platform stores bytes; the plugin reads them. */
     crdt: z.object({ schema: z.string().min(1).max(120) }).optional(),
     /** JSON Schemas the AI agent uses to create and edit containers of this type (§5.4). */

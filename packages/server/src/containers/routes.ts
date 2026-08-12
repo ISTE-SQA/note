@@ -239,7 +239,12 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         pluginId: z.string(),
         label: z.string(),
         icon: z.string(),
-        requiresConfiguration: z.boolean()
+        requiresConfiguration: z.boolean(),
+        structural: z.boolean(),
+        // Sent so the client can answer "what may be created here" for every level of the tree from
+        // one listing, instead of a request per menu. The filtering it does with this is cosmetic:
+        // `assertCreatableIn` on the create route is what actually decides.
+        creatableIn: z.array(z.string())
     });
 
     routes.get(
@@ -261,7 +266,9 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 pluginId: descriptor.pluginId,
                 label: descriptor.label,
                 icon: descriptor.icon,
-                requiresConfiguration: descriptor.requiresConfiguration
+                requiresConfiguration: descriptor.requiresConfiguration,
+                structural: descriptor.structural,
+                creatableIn: descriptor.creatableIn
             }));
         }
     );

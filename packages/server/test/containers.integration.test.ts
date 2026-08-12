@@ -392,6 +392,20 @@ describe("container routes", () => {
         expect(response.json().map((type: { type: string }) => type.type)).toContain("directory");
     });
 
+    it("says which types are pure structure", async () => {
+        const response = await app.server.inject({
+            method: "GET",
+            url: "/api/container-types",
+            headers: auth(owner.token)
+        });
+        expect(response.statusCode).toBe(200);
+        // The client draws the tree from this: a structural type expands on click instead of opening,
+        // so the flag has to survive the trip rather than be inferred from the type's name.
+        const directory = response.json().find((type: { type: string }) => type.type === "directory");
+        expect(directory.structural).toBe(true);
+        expect(directory.creatableIn).toContain("directory");
+    });
+
     it("creates through the API and lists the result", async () => {
         const roots = await app.server.inject({
             method: "GET",

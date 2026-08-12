@@ -1,26 +1,24 @@
 <script setup lang="ts">
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, ref } from "vue";
+import { ref } from "vue";
 import TypeIcon from "./TypeIcon.vue";
-import { createChildDirectory, loadChildren } from "./children";
-import { canEdit } from "./permission";
+import { loadChildren } from "./children";
 
 /**
- * A directory's contents, in `full` and `embed` mode alike (Note.md §7.3). The single `ctx` prop is
- * the whole platform surface — there is no import of the shell and no ambient global.
+ * A directory's contents, as an **embed** (Note.md §7.3). The single `ctx` prop is the whole platform
+ * surface — there is no import of the shell and no ambient global.
+ *
+ * There is no full-screen version any more, and the manifest says so: `structural: true` means the
+ * shell expands a directory row rather than opening it, and never asks for a `full` render. What is
+ * left is this — the listing somebody drops into a document to show what is inside a place — so the
+ * component carries no chrome of its own: no heading, no "new directory" button. The container that
+ * embeds it owns the heading (§5), and creating things is the tree's job, where the tree is.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
 const children = ref<Container[]>([]);
 const status = ref<"loading" | "ready" | "failed">("loading");
-const creating = ref(false);
-
-const container = computed(() => props.ctx.container.value);
-const title = computed(() => container.value.title.trim() || "Untitled");
-const editable = computed(() => canEdit(props.ctx.permission.value));
-// `embed` is a container rendered inside another one, which owns the heading and the chrome (§5).
-const showChrome = computed(() => props.ctx.mode !== "embed");
 
 async function load(): Promise<void> {
     try {
@@ -68,49 +66,18 @@ props.ctx.onDispose(() => {
 
 void load();
 
-// --- actions ------------------------------------------------------------------------------------
-
+/**
+ * Opening a child from here means whatever the shell says it means: a tab for a document, and — if
+ * the child is itself structural — revealing it in the tree. The plugin does not need to know which.
+ */
 function open(child: Container): void {
     props.ctx.ui.open(child.id);
-}
-
-async function createDirectory(): Promise<void> {
-    if (creating.value || !editable.value) {
-        return;
-    }
-    creating.value = true;
-    try {
-        const created = await createChildDirectory(props.ctx);
-        if (!created) {
-            return;
-        }
-        // The list is reloaded rather than appended to: the server assigns the sort key, so where the
-        // new row belongs is its answer to give, not ours to guess.
-        await load();
-        props.ctx.ui.open(created.id);
-    } finally {
-        creating.value = false;
-    }
 }
 </script>
 
 <template>
     <!-- `directory-view` is the handle the end-to-end suite uses to find this plugin's shadow root. -->
     <section class="directory" data-testid="directory-view">
-        <header v-if="showChrome" class="directory-header">
-            <h2 class="directory-title">{{ title }}</h2>
-            <button
-                v-if="editable"
-                type="button"
-                class="directory-button"
-                :disabled="creating"
-                data-testid="directory-create"
-                @click="createDirectory"
-            >
-                New directory
-            </button>
-        </header>
-
         <!--
             The placeholders are the same height as the rows they stand in for, so the list does not
             jump when the real children arrive — the point of a loading state is that nothing moves.
@@ -129,18 +96,7 @@ async function createDirectory(): Promise<void> {
 
         <div v-else-if="children.length === 0" class="directory-notice" data-testid="directory-empty">
             <p class="directory-notice-title">Nothing in here yet</p>
-            <p class="directory-notice-text">
-                Directories hold other containers. Add one from the sidebar, or start with a directory.
-            </p>
-            <button
-                v-if="editable"
-                type="button"
-                class="directory-button"
-                :disabled="creating"
-                @click="createDirectory"
-            >
-                New directory
-            </button>
+            <p class="directory-notice-text">Directories hold other containers. Add one from the sidebar.</p>
         </div>
 
         <ul v-else class="directory-list" data-testid="directory-children">

@@ -27,6 +27,11 @@ export interface ContainerTypeDescriptor {
     creatableIn: string[];
     /** Types that need a configuration step before they exist (mail account, wiki URL). */
     requiresConfiguration: boolean;
+    /**
+     * Pure structure: a container of containers with no view of its own. The shell expands these
+     * instead of opening them. Declared per type in the manifest — see `containerTypeManifestSchema`.
+     */
+    structural: boolean;
 }
 
 /**
@@ -40,7 +45,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         label: "Directory",
         icon: "folder",
         creatableIn: ["directory"],
-        requiresConfiguration: false
+        requiresConfiguration: false,
+        structural: true
     }
 ];
 
@@ -97,7 +103,8 @@ export class ContainerTypeRegistry {
                     label: declared.name,
                     icon: declared.icon,
                     creatableIn: declared.creatableIn,
-                    requiresConfiguration: declared.requiresConfiguration
+                    requiresConfiguration: declared.requiresConfiguration,
+                    structural: declared.structural
                 });
             }
         }

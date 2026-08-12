@@ -15,8 +15,9 @@ const directory: ContainerTypeImpl = {
     type: "directory",
 
     /**
-     * One component for all three modes. It reads `ctx.mode` itself and drops its chrome in `embed`,
-     * which is less machinery than three components that would differ by one `v-if`.
+     * Only ever asked for an **embed**: the type is `structural`, so the shell expands a directory
+     * row instead of opening it and never asks for a `full` view. What is left to render is a
+     * directory quoted inside another container, which is one component and no modes.
      */
     render(): Component {
         return DirectoryView;

@@ -19,20 +19,7 @@
     background: var(--background);
 }
 
-.directory-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-}
-
-.directory-title {
-    margin: 0;
-    font-size: 1.125rem;
-    font-weight: 600;
-    line-height: 1.4;
-}
-
+/* The one button left: "try again" on a listing that failed. */
 .directory-button {
     padding: 0.375rem 0.75rem;
     font: inherit;
@@ -44,14 +31,9 @@
     border-radius: calc(var(--radius) - 2px);
 }
 
-.directory-button:hover:not(:disabled) {
+.directory-button:hover {
     background: var(--accent);
     color: var(--accent-foreground);
-}
-
-.directory-button:disabled {
-    cursor: default;
-    opacity: 0.6;
 }
 
 .directory-button:focus-visible {

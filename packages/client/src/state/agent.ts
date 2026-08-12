@@ -53,8 +53,6 @@ export interface ChatSession {
     readonly turns: ComputedRef<ChatTurn[]>;
     readonly loading: Ref<boolean>;
     readonly streaming: ComputedRef<boolean>;
-    /** Set while a turn is running and the model has said nothing yet — the "working" row. */
-    readonly waiting: ComputedRef<boolean>;
     readonly model: ComputedRef<string | undefined>;
     load(): Promise<void>;
     send(text: string, options?: { parentId?: string | null; context?: string[] }): void;
@@ -397,7 +395,6 @@ function createChatSession(chatId: string): ChatSession {
         turns,
         loading,
         streaming: computed(() => live.value !== undefined),
-        waiting: computed(() => live.value !== undefined && live.value.answer === "" && live.value.thinking === ""),
         model: computed(() => chat.value?.model ?? undefined),
         load,
         send,

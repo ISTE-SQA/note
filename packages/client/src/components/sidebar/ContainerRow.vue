@@ -12,6 +12,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ContainerTypeDescriptor } from "@/lib/api";
+import { isStructural } from "@/state/container-types";
 import {
     childrenOf,
     containersById,
@@ -21,6 +22,7 @@ import {
     move as moveContainer,
     remove as removeContainer,
     rename as renameContainer,
+    select,
     selectedContainerId,
     toggleExpanded
 } from "@/state/containers";
@@ -45,8 +47,8 @@ import { carriesExternalFiles, uploadFilesInto } from "./uploads";
  * One row of the hierarchical sidebar, recursive in its own children (Note.md §6.2).
  *
  * The dual behaviour is the part that is easy to get wrong: **the chevron expands, clicking anywhere
- * else opens the container**. A row is both content and a branch, so the two gestures must never be
- * collapsed into one.
+ * else opens the container** — unless the row *is* a place rather than a thing, in which case the two
+ * gestures are the same one. See {@link open}.
  */
 const props = defineProps<{ container: Container; depth: number }>();
 
@@ -59,10 +61,25 @@ const canEdit = computed(() => permissionAtLeast(props.container.permission, "ed
 const icon = computed(() => resolveIcon(props.container.icon));
 const isDragging = computed(() => draggingId.value === props.container.id);
 
+/**
+ * A container that is pure structure — a directory, and anything else a plugin declares that way. It
+ * holds things and has nothing of its own to show, so there is no view to open and no tab to put it
+ * in; the row is a place in the tree rather than a document.
+ */
+const structural = computed(() => isStructural(props.container.type));
+
 // --- opening and expanding --------------------------------------------------------------------
 
 function open(): void {
     if (renaming.value) {
+        return;
+    }
+    if (structural.value) {
+        // Expand, do not open. Clicking a folder to be shown an empty pane titled after the folder is
+        // the tree repeating itself in a worse place; the contents are already one chevron away, and
+        // making the whole row that chevron is what "the top level is a directory" means further down.
+        select(props.container.id);
+        toggleExpanded(props.container.id);
         return;
     }
     // A **preview** tab (§6.3): clicking down the tree is how a person looks for something, and it
@@ -78,7 +95,7 @@ function open(): void {
  * context menu, where a destructive-ish action belongs.
  */
 function openPermanently(): void {
-    if (renaming.value) {
+    if (renaming.value || structural.value) {
         return;
     }
     void openContainer(props.container.id);
@@ -171,18 +188,8 @@ watch(
 
 // --- context menu -----------------------------------------------------------------------------
 
-const types = ref<ContainerTypeDescriptor[]>([]);
-const typesPending = ref(false);
-
-/** The creatable types depend on this container's type (`creatableIn`), so they load on open. */
-async function onMenuToggle(isMenuOpen: boolean): Promise<void> {
-    if (!isMenuOpen || !canEdit.value || typesPending.value || types.value.length > 0) {
-        return;
-    }
-    typesPending.value = true;
-    types.value = await creatableTypes(props.container.type);
-    typesPending.value = false;
-}
+/** What may be created in here — a property of this container's *type*, not of this container. */
+const types = computed<ContainerTypeDescriptor[]>(() => creatableTypes(props.container.type));
 
 /**
  * Closing the menu normally returns focus to the row that opened it. When the menu item's job was to
@@ -380,7 +387,7 @@ async function onDrop(event: DragEvent): Promise<void> {
         :aria-expanded="expandable ? isOpen : undefined"
         :aria-level="depth + 1"
     >
-        <ContextMenu @update:open="onMenuToggle">
+        <ContextMenu>
             <ContextMenuTrigger as-child>
                 <div
                     data-slot="container-row"
@@ -443,7 +450,6 @@ async function onDrop(event: DragEvent): Promise<void> {
                 <ContextMenuSub>
                     <ContextMenuSubTrigger :disabled="!canEdit">New…</ContextMenuSubTrigger>
                     <ContextMenuSubContent class="w-52">
-                        <div v-if="typesPending" class="px-2 py-1.5 text-sm text-muted-foreground">Loading…</div>
                         <ContextMenuItem
                             v-for="descriptor in types"
                             :key="descriptor.type"
@@ -453,10 +459,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                             <component :is="resolveIcon(descriptor.icon)" class="size-4" />
                             {{ descriptor.label }}
                         </ContextMenuItem>
-                        <div
-                            v-if="!typesPending && types.length === 0"
-                            class="px-2 py-1.5 text-sm text-muted-foreground"
-                        >
+                        <div v-if="types.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
                             Nothing can be added here
                         </div>
                     </ContextMenuSubContent>

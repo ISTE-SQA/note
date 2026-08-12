@@ -211,6 +211,35 @@ export function select(id: string): void {
 }
 
 /**
+ * Puts a container in front of the user *in the tree*: selects it, and opens every ancestor between
+ * it and the top level so the row is actually on screen.
+ *
+ * This is what "opening" means for a structural container — one that has no view — and it is also the
+ * honest answer for a search hit deep in a subtree nobody has expanded. Only ancestors already in the
+ * cache can be walked: a container fetched by id knows its parent, but not its parent's parent, so a
+ * hit from a branch the tree has never seen reveals as far up as it can and no further. Loading the
+ * whole chain would be a request per level for a row the user may not even look at.
+ */
+export function reveal(id: string, options: { expand?: boolean } = {}): void {
+    select(id);
+    if (options.expand === true && !expanded.has(id)) {
+        toggleExpanded(id);
+    }
+    const ancestors: string[] = [];
+    let current = containersById.get(id)?.parentId ?? null;
+    while (current && !ancestors.includes(current)) {
+        ancestors.push(current);
+        current = containersById.get(current)?.parentId ?? null;
+    }
+    // Top down, so each level's children are already being fetched when the next one is opened.
+    for (const ancestor of ancestors.reverse()) {
+        if (!expanded.has(ancestor)) {
+            toggleExpanded(ancestor);
+        }
+    }
+}
+
+/**
  * Returns a container, fetching it if the tree has not reached it yet. Plugins and capability calls
  * name containers the sidebar may never have listed, and a 403 from here is how the server's ACL
  * answers "you may not touch that" — it is not caught, on purpose.

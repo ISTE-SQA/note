@@ -62,6 +62,10 @@ export interface ContainerTypeDescriptor {
     /** Lucide icon name. */
     icon: string;
     requiresConfiguration: boolean;
+    /** Pure structure: a container of containers, with no view to open. See `state/container-types`. */
+    structural: boolean;
+    /** Parent types this may be created in; `"*"` means anywhere the user may edit. */
+    creatableIn: string[];
 }
 
 export interface ApiClientOptions {

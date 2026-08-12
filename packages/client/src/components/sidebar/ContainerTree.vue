@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuTrigger
-} from "@/components/ui/dropdown-menu";
+    ContextMenu,
+    ContextMenuContent,
+    ContextMenuItem,
+    ContextMenuSub,
+    ContextMenuSubContent,
+    ContextMenuSubTrigger,
+    ContextMenuTrigger
+} from "@/components/ui/context-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ContainerTypeDescriptor } from "@/lib/api";
+import { ensureContainerTypesLoaded } from "@/state/container-types";
 import {
     homeContainer,
     loadRoots,
@@ -17,8 +21,7 @@ import {
     topLevelPending
 } from "@/state/containers";
 import { permissionAtLeast } from "@note/protocol";
-import { Plus } from "@lucide/vue";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import ContainerRow from "./ContainerRow.vue";
 import { creatableTypes, createInto } from "./create";
 import { ensureIcons, resolveIcon } from "./icons";
@@ -30,33 +33,34 @@ import { carriesExternalFiles, uploadFilesInto } from "./uploads";
  *
  * What it shows is the *inside* of the user's private root, not the root itself: §3.2 makes the top
  * level a directory container, and this component is that container's view. So the empty space below
- * the rows is not empty — it is the rest of that directory, and it accepts a drop and a "New…" the
+ * the rows is not empty — it is the rest of that directory, and it takes a drop and a right-click the
  * same way a row does. Shared roots are listed after it, as rows, because those are somebody else's
  * tree and clicking into them means something.
+ *
+ * There is no chrome above the rows at all. The one button that used to live there — a `+` for "new
+ * at the top level" — said nothing a right-click on the level itself does not, and it was the only
+ * thing keeping a header row alive. Creating in *this* directory is now the same gesture as creating
+ * in any other one, which is the point: the top level is a directory like the rest.
  *
  * Every level below the top is fetched on demand by {@link ContainerRow} — a chat with ten thousand
  * messages must cost nothing until someone opens it.
  */
 onMounted(() => {
     ensureIcons();
+    // Which types exist and which are structural: the tree's rows read the answer synchronously.
+    void ensureContainerTypesLoaded();
     void loadRoots();
 });
 
 // --- creating at the top level ------------------------------------------------------------------
 
-const types = ref<ContainerTypeDescriptor[]>([]);
-const typesPending = ref(false);
+// Always "directory": the private root is one, and what may be created inside a container is a
+// property of its type, not of the container.
+const types = computed<ContainerTypeDescriptor[]>(() => creatableTypes("directory"));
 
-async function onMenuToggle(open: boolean): Promise<void> {
-    if (!open || typesPending.value || types.value.length > 0) {
-        return;
-    }
-    typesPending.value = true;
-    // Always "directory": the private root is one, and what may be created in it is a property of the
-    // type, not of the container.
-    types.value = await creatableTypes("directory");
-    typesPending.value = false;
-}
+const canEdit = computed(
+    () => homeContainer.value !== undefined && permissionAtLeast(homeContainer.value.permission, "edit")
+);
 
 async function createAtTopLevel(descriptor: ContainerTypeDescriptor): Promise<void> {
     const home = homeContainer.value;
@@ -69,13 +73,20 @@ async function createAtTopLevel(descriptor: ContainerTypeDescriptor): Promise<vo
 
 const droppingHere = ref(false);
 
-function canDrop(): boolean {
-    const home = homeContainer.value;
-    return home !== undefined && permissionAtLeast(home.permission, "edit");
+/**
+ * Whether the pointer is over the *level* rather than over one of its rows.
+ *
+ * Drag events bubble, so a drop that a row has already dealt with — moved into it, ordered before it
+ * — arrives here too, and this is what stops the same gesture from being carried out twice with two
+ * different meanings, the second one silently winning.
+ */
+function overEmptySpace(event: DragEvent): boolean {
+    return !(event.target instanceof Element) || event.target.closest("[data-slot=container-row]") === null;
 }
 
 function onDragOver(event: DragEvent): void {
-    if (!canDrop()) {
+    if (!canEdit.value || !overEmptySpace(event)) {
+        droppingHere.value = false;
         return;
     }
     const external = carriesExternalFiles(event.dataTransfer);
@@ -103,7 +114,7 @@ function onDragLeave(): void {
 async function onDrop(event: DragEvent): Promise<void> {
     const home = homeContainer.value;
     droppingHere.value = false;
-    if (!home || !canDrop()) {
+    if (!home || !canEdit.value || !overEmptySpace(event)) {
         return;
     }
     event.preventDefault();
@@ -125,77 +136,72 @@ async function onDrop(event: DragEvent): Promise<void> {
 <template>
     <div class="flex min-h-0 flex-1 flex-col">
         <!--
-            No label. The sidebar is the only tree in the window and the rail's mark is what opens it;
-            a row of chrome reading "Containers" told nobody anything they could not see. What is left
-            is the one thing a header is for — the action that belongs to the level being shown.
+            `scroll-area-fill` (index.css) is load-bearing here: without it the rows' container ends
+            where the rows do, and "the space below them is the rest of the top level" is not true —
+            a drop or a right-click a centimetre under the last row hits nothing at all.
         -->
-        <div class="flex h-9 shrink-0 items-center justify-end px-1.5">
-            <DropdownMenu @update:open="onMenuToggle">
-                <!-- No tooltip wrapper. A `DropdownMenuTrigger as-child` around a `TooltipTrigger
-                     as-child` leaves the menu without a usable anchor, and it opens off-screen. The
-                     title attribute says the same thing at no risk. -->
-                <DropdownMenuTrigger as-child>
-                    <button
-                        type="button"
-                        class="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                        aria-label="New container"
-                        title="New at the top level"
-                        data-testid="tree-new"
+        <ScrollArea class="scroll-area-fill min-h-0 flex-1">
+            <ContextMenu>
+                <ContextMenuTrigger as-child>
+                    <!-- `flex-1` so the run below the last row belongs to the top level: the empty
+                         space is the rest of that directory, not padding. It is what takes the drop
+                         and what the "New…" menu below creates into. -->
+                    <div
+                        class="flex flex-1 flex-col gap-0.5 px-1.5 py-1.5"
+                        :class="droppingHere && 'rounded-md ring-1 ring-brand ring-inset'"
+                        role="tree"
+                        aria-label="Containers"
+                        data-testid="container-tree"
+                        :data-dropping="droppingHere || undefined"
+                        @dragover="onDragOver"
+                        @dragleave="onDragLeave"
+                        @drop="onDrop"
                     >
-                        <Plus class="size-4" />
-                    </button>
-                </DropdownMenuTrigger>
+                        <template v-if="topLevelPending">
+                            <div v-for="placeholder in 3" :key="placeholder" class="flex h-8 items-center px-2">
+                                <Skeleton class="h-3 w-28" />
+                            </div>
+                        </template>
 
-                <DropdownMenuContent align="end" class="w-52">
-                    <div v-if="typesPending" class="px-2 py-1.5 text-sm text-muted-foreground">Loading…</div>
-                    <DropdownMenuItem
-                        v-for="descriptor in types"
-                        :key="descriptor.type"
-                        :disabled="descriptor.requiresConfiguration"
-                        @select="createAtTopLevel(descriptor)"
-                    >
-                        <component :is="resolveIcon(descriptor.icon)" class="size-4" />
-                        {{ descriptor.label }}
-                    </DropdownMenuItem>
-                    <div v-if="!typesPending && types.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
-                        Nothing can be added here
+                        <ContainerRow
+                            v-for="container in topLevel"
+                            :key="container.id"
+                            :container="container"
+                            :depth="0"
+                        />
+
+                        <!-- Somebody else's tree. Rendered as a row, because entering it is a decision. -->
+                        <ContainerRow v-for="root in sharedRoots" :key="root.id" :container="root" :depth="0" />
+
+                        <p
+                            v-if="!topLevelPending && topLevel.length === 0 && sharedRoots.length === 0"
+                            class="px-2 py-2 text-sm text-muted-foreground"
+                        >
+                            Nothing here yet. Right-click to add something.
+                        </p>
                     </div>
-                </DropdownMenuContent>
-            </DropdownMenu>
-        </div>
+                </ContextMenuTrigger>
 
-        <ScrollArea class="min-h-0 flex-1">
-            <!-- `min-h-full` so the run below the last row is part of the drop target: the empty space
-                 is the rest of the top-level directory, not padding. -->
-            <div
-                class="flex min-h-full flex-col gap-0.5 px-1.5 pb-6"
-                :class="droppingHere && 'rounded-md ring-1 ring-brand ring-inset'"
-                role="tree"
-                aria-label="Containers"
-                data-testid="container-tree"
-                :data-dropping="droppingHere || undefined"
-                @dragover="onDragOver"
-                @dragleave="onDragLeave"
-                @drop="onDrop"
-            >
-                <template v-if="topLevelPending">
-                    <div v-for="placeholder in 3" :key="placeholder" class="flex h-8 items-center px-2">
-                        <Skeleton class="h-3 w-28" />
-                    </div>
-                </template>
-
-                <ContainerRow v-for="container in topLevel" :key="container.id" :container="container" :depth="0" />
-
-                <!-- Somebody else's tree. Rendered as a row, because entering it is a decision. -->
-                <ContainerRow v-for="root in sharedRoots" :key="root.id" :container="root" :depth="0" />
-
-                <p
-                    v-if="!topLevelPending && topLevel.length === 0 && sharedRoots.length === 0"
-                    class="px-2 py-2 text-sm text-muted-foreground"
-                >
-                    Nothing here yet.
-                </p>
-            </div>
+                <ContextMenuContent class="w-56" data-testid="tree-menu">
+                    <ContextMenuSub>
+                        <ContextMenuSubTrigger :disabled="!canEdit">New…</ContextMenuSubTrigger>
+                        <ContextMenuSubContent class="w-52">
+                            <ContextMenuItem
+                                v-for="descriptor in types"
+                                :key="descriptor.type"
+                                :disabled="descriptor.requiresConfiguration"
+                                @select="createAtTopLevel(descriptor)"
+                            >
+                                <component :is="resolveIcon(descriptor.icon)" class="size-4" />
+                                {{ descriptor.label }}
+                            </ContextMenuItem>
+                            <div v-if="types.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
+                                Nothing can be added here
+                            </div>
+                        </ContextMenuSubContent>
+                    </ContextMenuSub>
+                </ContextMenuContent>
+            </ContextMenu>
         </ScrollArea>
     </div>
 </template>

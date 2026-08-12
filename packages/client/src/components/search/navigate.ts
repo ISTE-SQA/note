@@ -1,6 +1,7 @@
 import { logger } from "@/lib/logger";
 import { router } from "@/router";
-import { ensureContainer, select } from "@/state/containers";
+import { isStructural } from "@/state/container-types";
+import { ensureContainer, reveal, select } from "@/state/containers";
 import { ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
 import { toast } from "vue-sonner";
 
@@ -16,8 +17,9 @@ import { toast } from "vue-sonner";
  * for by name stays. The sidebar passes `true`; a followed link does not.
  */
 export async function openContainer(containerId: string, options: { preview?: boolean } = {}): Promise<void> {
+    let container;
     try {
-        await ensureContainer(containerId);
+        container = await ensureContainer(containerId);
     } catch (error) {
         // The index and the ACL are checked on the same request, so this is almost always a container
         // deleted between indexing and clicking rather than a permission the user never had.
@@ -34,6 +36,18 @@ export async function openContainer(containerId: string, options: { preview?: bo
         // anything. The layout is server-side state, so it is already loaded by the time we arrive.
         await router.push({ name: "shell" });
     }
+
+    /**
+     * A structural container — a directory and anything else whose plugin declares it — has no view
+     * to put in a tab, so opening it means showing it where it lives: expanded, in the tree. Decided
+     * here rather than in the sidebar because every other door leads here too, and a search hit on a
+     * directory must not open an empty pane just because it arrived by a different route.
+     */
+    if (isStructural(container.type)) {
+        reveal(containerId, { expand: true });
+        return;
+    }
+
     await ensureViewGroupsLoaded();
     openInLayout(containerId, { preview: options.preview === true });
 }

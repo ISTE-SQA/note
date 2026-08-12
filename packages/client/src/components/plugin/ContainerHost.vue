@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { logger } from "@/lib/logger";
 import { theme } from "@/lib/theme";
+import { describeType, isStructural } from "@/state/container-types";
 import { containersById } from "@/state/containers";
 import {
     containerTypeFor,
@@ -42,7 +43,7 @@ import {
 } from "@/state/plugins";
 import type { ContainerContext } from "@note/plugin-api";
 import type { RenderMode } from "@note/protocol";
-import { Puzzle, RotateCcw, TriangleAlert } from "@lucide/vue";
+import { FolderTree, Puzzle, RotateCcw, TriangleAlert } from "@lucide/vue";
 import {
     computed,
     createApp,
@@ -79,10 +80,23 @@ let disposeContext: (() => void) | undefined;
 let generation = 0;
 
 const container = computed(() => containersById.get(props.containerId));
-const registration = computed(() => containerTypeFor(container.value?.type));
+
+/**
+ * A structural container asked for as a whole pane: a directory in a tab, from a layout saved before
+ * such types stopped opening at all. Nothing is mounted for it — the shell has no full view of a
+ * place, and the plugin's `render` is documented as never being asked for one — so the pane says what
+ * it is holding instead of mounting a listing that pretends to be a document.
+ */
+const structural = computed(() => props.mode === "full" && isStructural(container.value?.type));
+const typeLabel = computed(() => describeType(container.value?.type)?.label.toLowerCase() ?? "container");
+
+const registration = computed(() => (structural.value ? undefined : containerTypeFor(container.value?.type)));
 const epoch = computed(() => pluginEpoch(registration.value?.pluginId));
 const pending = computed(
-    () => !registration.value && (pluginRegistryStatus.value === "idle" || pluginRegistryStatus.value === "loading")
+    () =>
+        !registration.value &&
+        !structural.value &&
+        (pluginRegistryStatus.value === "idle" || pluginRegistryStatus.value === "loading")
 );
 
 /**
@@ -302,6 +316,14 @@ watch(theme, () => {
             <Skeleton class="h-6 w-48" />
             <Skeleton class="h-4 w-full max-w-prose" />
             <Skeleton class="h-4 w-full max-w-sm" />
+        </div>
+
+        <div v-else-if="structural" class="flex h-full items-center justify-center p-10">
+            <p class="flex max-w-prose flex-col items-center gap-2 text-center text-sm text-muted-foreground">
+                <FolderTree class="size-5" />
+                <span class="text-base font-medium text-foreground">{{ container?.title }}</span>
+                A {{ typeLabel }} holds other containers and has no view of its own. Its contents are in the sidebar.
+            </p>
         </div>
 
         <div v-else-if="!registration" class="flex h-full items-center justify-center p-10">

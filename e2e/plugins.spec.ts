@@ -1,13 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import {
-    adminApi,
-    adminEmail,
-    adminPassword,
-    createContainer,
-    resetLayout,
-    testsRoot,
-    testsRootId
-} from "./fixtures.js";
+import { adminApi, adminEmail, adminPassword, resetLayout, testsRoot } from "./fixtures.js";
 
 /**
  * Milestone 2's acceptance criteria, in a real browser against a real plugin origin:
@@ -58,17 +50,16 @@ function row(page: Page, title: string) {
 }
 
 /**
- * The directory these tests open to get a plugin on screen, and the one child it lists.
+ * What these tests open to get a plugin on screen is a **probe** container, not a directory: a
+ * directory is `structural`, so clicking its row expands it and there is no view to render. The probe
+ * plugin exists for exactly this — a container type from a second origin whose view can be looked at,
+ * measured and provoked.
  *
- * The private root is not a row — the sidebar is that container's view — so what a test can click is
- * something further down. Made in `beforeAll` rather than taken from whatever is in the tree: a name
- * this file did not create is a name that does not exist on a fresh database.
+ * Made per test rather than in `beforeAll`: a name this file did not create is a name that does not
+ * exist on a fresh database.
  */
-const stamp = Date.now();
-const directoryTitle = `Plugins host ${stamp}`;
-const childTitle = `Plugins child ${stamp}`;
 
-/** Opens the fixture directory, one chevron above everything this file makes. */
+/** Opens the suite's fixture directory, one chevron above everything this file makes. */
 async function openFixtures(page: Page, expected: string): Promise<void> {
     await row(page, testsRoot).getByRole("button").first().click();
     await expect(row(page, expected)).toBeVisible();
@@ -79,10 +70,6 @@ test.describe("the plugin system", () => {
         const admin = await adminApi();
         await install(admin.api, admin.token, "directory");
         await install(admin.api, admin.token, "probe");
-
-        const fixtures = await testsRootId(admin);
-        const host = await createContainer(admin, fixtures, "directory", directoryTitle);
-        await createContainer(admin, host, "directory", childTitle);
 
         await admin.api.dispose();
     });
@@ -95,20 +82,17 @@ test.describe("the plugin system", () => {
 
     test("renders a container with a plugin loaded from another origin", async ({ page }) => {
         await signIn(page);
-        await openFixtures(page, directoryTitle);
-        await row(page, directoryTitle).click();
+        await createProbe(page, `Probe ${Date.now()}`);
 
-        // The directory plugin's view, inside its shadow root. Playwright pierces open shadow roots,
-        // which is exactly why the roots are open.
-        await expect(page.getByTestId("directory-view")).toBeVisible({ timeout: 15_000 });
-        await expect(page.getByTestId("directory-view")).toContainText(childTitle);
+        // The plugin's view, inside its shadow root. Playwright pierces open shadow roots, which is
+        // exactly why the roots are open — and the mount point names the plugin whose bundle was
+        // fetched from :4310 through the platform's proxy.
+        await expect(page.locator("[data-plugin='dev.note.probe']")).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByTestId("probe-heading")).toBeVisible();
     });
 
     test("keeps plugin styles inside the shadow root", async ({ page }) => {
         await signIn(page);
-        await openFixtures(page, directoryTitle);
-        await row(page, directoryTitle).click();
-        await expect(page.getByTestId("directory-view")).toBeVisible({ timeout: 15_000 });
 
         // The probe plugin's stylesheet is deliberately hostile: `* { color: red !important }` and
         // friends. Inside its own root that must win; outside it must be invisible.
@@ -123,8 +107,6 @@ test.describe("the plugin system", () => {
 
     test("blocks a plugin from reaching an external origin", async ({ page }) => {
         await signIn(page);
-        await openFixtures(page, directoryTitle);
-        await row(page, directoryTitle).click();
         const probeTitle = `Probe ${Date.now()}`;
         await createProbe(page, probeTitle);
 
@@ -137,17 +119,16 @@ test.describe("the plugin system", () => {
 
     test("serves plugin assets from the service worker on a second load", async ({ page }) => {
         await signIn(page);
-        await openFixtures(page, directoryTitle);
-        await row(page, directoryTitle).click();
-        await expect(page.getByTestId("directory-view")).toBeVisible({ timeout: 15_000 });
+        const probeTitle = `Probe ${Date.now()}`;
+        await createProbe(page, probeTitle);
 
         await page.reload();
-        // The selection is in-memory today — container deep links are Milestone 5's — so the second
-        // load starts on the empty shell and the container has to be opened again. That is what makes
-        // this a *second* fetch of the plugin's bundle, which is the thing being tested.
-        await openFixtures(page, directoryTitle);
-        await row(page, directoryTitle).click();
-        await expect(page.getByTestId("directory-view")).toBeVisible({ timeout: 15_000 });
+        // Opened again by hand rather than left to the restored layout: what makes this a *second*
+        // fetch of the plugin's bundle is that the page was thrown away in between, and waiting for
+        // the view to come back is how we know the bundle was needed again.
+        await openFixtures(page, probeTitle);
+        await row(page, probeTitle).click();
+        await expect(page.getByTestId("probe-heading")).toBeVisible({ timeout: 15_000 });
 
         const cached = await page.evaluate(async () => {
             const names = await caches.keys();
@@ -188,8 +169,6 @@ test.describe("the plugin system", () => {
 
     test("lists, configures and disables plugins from the settings dialog", async ({ page }) => {
         await signIn(page);
-        await openFixtures(page, directoryTitle);
-        await row(page, directoryTitle).click();
         const probeTitle = `Probe ${Date.now()}`;
         await createProbe(page, probeTitle);
 
@@ -243,7 +222,7 @@ test.describe("the plugin system", () => {
 });
 
 async function openSettings(page: Page, section: string): Promise<void> {
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByTestId("rail-settings").click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await page.getByRole("button", { name: section, exact: true }).click();
 }

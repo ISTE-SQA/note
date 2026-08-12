@@ -54,15 +54,18 @@ async function nameIt(page: Page, name: string): Promise<void> {
 }
 
 /**
- * Creates a directory at the *top level*, through the tree header's "New container" menu.
+ * Creates a directory at the *top level*, by right-clicking the level itself.
  *
- * The private root is not a row any more — the sidebar is its view — so the menu that used to hang
- * off a "Home" row is now the header's, and it lists the creatable types directly rather than behind
- * a "New…" step. Only the test below uses it, and that test deletes what it makes: everything else
- * the suite creates belongs inside `Tests`.
+ * The private root is not a row — the sidebar is its view — and there is no longer a `+` above the
+ * rows either: the empty space below them *is* that directory, so it takes the same context menu
+ * every other container has. Only the test below uses it, and that test deletes what it makes:
+ * everything else the suite creates belongs inside `Tests`.
  */
 async function createTopLevelDirectory(page: Page, name: string): Promise<void> {
-    await page.getByTestId("tree-new").click();
+    const tree = page.getByTestId("container-tree");
+    const box = (await tree.boundingBox())!;
+    await tree.click({ button: "right", position: { x: 20, y: box.height - 12 } });
+    await page.getByRole("menuitem", { name: "New…" }).click();
     await page.getByRole("menuitem", { name: "Directory", exact: true }).click();
     await nameIt(page, name);
 }
@@ -78,9 +81,9 @@ async function createDirectoryIn(page: Page, parent: string, name: string): Prom
 test.describe("the container tree", () => {
     test("shows the top level and expands the levels below it lazily", async ({ page }) => {
         const admin = await adminApi();
-        // Since Milestone 5 the shell restores the layout it was left in, and a restored *directory*
-        // mounts the directory plugin, which lists the same children the sidebar would. That is a
-        // legitimate fetch, and it would make the assertion below depend on the previous test.
+        // Since Milestone 5 the shell restores the layout it was left in, and a restored container
+        // lists whatever its plugin needs. That is a legitimate fetch, and it would make the
+        // assertion below depend on the previous test.
         await resetLayout(admin);
 
         const stamp = Date.now();
@@ -92,9 +95,8 @@ test.describe("the container tree", () => {
         await admin.api.dispose();
 
         // The tree fetches a level only when that level is opened. Measured before any container is
-        // opened: from Milestone 2 on, selecting a row mounts its plugin, and the directory plugin
-        // lists the same children for its own view — a legitimate fetch that says nothing about
-        // whether the *sidebar* is lazy.
+        // opened: selecting a row mounts its plugin, and a plugin listing children of its own says
+        // nothing about whether the *sidebar* is lazy.
         const childRequests: string[] = [];
         page.on("request", (request) => {
             if (request.url().includes("/children")) {
@@ -133,8 +135,8 @@ test.describe("the container tree", () => {
         const name = `E2E ${Date.now()}`;
         const renamed = `${name} renamed`;
 
-        // The one test that uses the header's "+", because it is also the one that clears up after
-        // itself: what it makes at the top level it deletes three lines later.
+        // The one test that creates at the top level, because it is also the one that clears up
+        // after itself: what it makes there it deletes three lines later.
         await createTopLevelDirectory(page, name);
 
         await row(page, name).click({ button: "right" });
@@ -148,6 +150,36 @@ test.describe("the container tree", () => {
         await row(page, renamed).click({ button: "right" });
         await page.getByRole("menuitem", { name: "Delete" }).click();
         await expect(rowCount(page, renamed)).toHaveCount(0);
+    });
+
+    test("expands a structural container instead of opening it", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const place = `Place ${stamp}`;
+        const thing = `Thing ${stamp}`;
+        const placeId = await createContainer(admin, await testsRootId(admin), "directory", place);
+        await createContainer(admin, placeId, "document", thing);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await expand(page, testsRoot, place);
+
+        // A directory is `structural` in its plugin's manifest: it holds containers and has no view,
+        // so the whole row is a chevron. Clicking it shows what is inside and opens nothing.
+        await row(page, place).click();
+        await expect(row(page, thing)).toBeVisible();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(0);
+
+        // And it is a toggle, not a one-way door.
+        await row(page, place).click();
+        await expect(rowCount(page, thing)).toHaveCount(0);
+
+        // The document inside it is not structural, so the same gesture opens it. This is the half
+        // that would still pass if the flag were simply "the sidebar ignores clicks".
+        await row(page, place).click();
+        await row(page, thing).click();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
     });
 
     test("shows a change made in one tab in another tab, live", async ({ browser }) => {

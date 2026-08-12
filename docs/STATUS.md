@@ -398,3 +398,18 @@ deployment/desktop.
   when that day arrives.
 - `Note.md` and `PLAN.md` live in the parent directory, outside this repository, and are therefore not
   version-controlled with the code that implements them.
+- **A margin inside `.cm-content` silently breaks clicking.** CodeMirror measures a line with
+  `getBoundingClientRect`, which excludes margin, and answers `posAtCoords` from those heights, so
+  spacing set as margin is space the height map cannot see and every click below it lands a line low —
+  worse the further down the document you go. Heading spacing, the table widget and block embeds all
+  had it. Use padding in that stylesheet, always. `editor-lab`'s `npm run drift` checks it.
+- **`WidgetType.ignoreEvent()` defaults to `true`** — "ignore all events". A live-preview widget that
+  does not override it swallows every click, and any `EditorView.domEventHandlers` registered for it
+  never fires: that is why ticking a checkbox did nothing at all for two milestones. Every widget in
+  `editor-document/src/editor/widgets.ts` now answers explicitly.
+- **Plugin manifests are not compiled by `build:plugins`** — `vite build` does not typecheck — which is
+  how four of the five went months without compiling after `structural` became required. The root
+  `npm run typecheck` now runs each plugin's own typecheck; keep new plugins in that list.
+- **The document editor is debugged in a separate workbench**, `../editor-lab`, a git worktree of this
+  repo on the `editor-lab` branch served on :8042 with no server, database or auth. It carries
+  fixtures for the awkward cases, a two-tab collaboration probe, and the click-drift check above.

@@ -156,6 +156,33 @@ describe("debounce", () => {
         expect(controller.status.value).toBe("idle");
     });
 
+    it("searches on a filter alone, with nothing typed", async () => {
+        // "Every document changed this week" is a question the API answers with an empty `q`, and the
+        // start page is where it is asked: pressing a filter pill has to be enough to get results.
+        controller.filters.types = ["document"];
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(defaultDebounceMs);
+
+        expect(runner.calls).toHaveLength(1);
+        expect(runner.calls[0]!.query.q).toBe("");
+        expect(runner.calls[0]!.query.type).toEqual(["document"]);
+    });
+
+    it("goes quiet again when the last filter is taken off an empty box", async () => {
+        controller.filters.types = ["document"];
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(defaultDebounceMs);
+        await runner.answer(0, [hit(containerId, "Notes")]);
+
+        controller.filters.types = [];
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(defaultDebounceMs);
+
+        expect(runner.calls).toHaveLength(1);
+        expect(controller.hits.value).toEqual([]);
+        expect(controller.status.value).toBe("idle");
+    });
+
     it("re-runs when a filter changes, not only when the term does", async () => {
         await type("note");
         controller.filters.types = ["document"];

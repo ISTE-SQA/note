@@ -193,7 +193,7 @@ test.describe("the document editor", () => {
         await page.getByText("Embed a container").click();
         const picker = page.getByRole("dialog");
         await expect(picker).toBeVisible();
-        await picker.getByLabel("Filter containers").fill(embedTarget);
+        await picker.getByLabel("Search containers").fill(embedTarget);
         await picker.locator("[data-slot=picker-option]").first().click();
 
         // The cursor is left inside the embed's own line, where live preview shows source, not a

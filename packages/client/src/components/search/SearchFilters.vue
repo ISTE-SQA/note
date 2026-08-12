@@ -1,39 +1,110 @@
 <script setup lang="ts">
+import ContainerTreePicker from "@/components/ContainerTreePicker.vue";
+import FilterBadge from "@/components/search/FilterBadge.vue";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { containersById, ensureContainer } from "@/state/containers";
-import { requestContainer } from "@/state/picker";
 import { containerTypes, ensureContainerTypes } from "@/state/search";
-import { FolderTree, X } from "@lucide/vue";
+import { Check } from "@lucide/vue";
 import { computed, onMounted, ref, watch } from "vue";
 
 /**
  * The filters the palette has no room for (Note.md §3.6): container type, a subtree, a date range.
  *
- * They are `defineModel` bindings rather than one mutated object because the controller owns the
- * filter state and a component that writes into its parent's reactive prop makes it impossible to see,
- * from the parent, what changed.
+ * A row of pills, each opening its own menu — volz-tool's filter bar — rather than the panel of type
+ * chips and bare date fields this used to be. The panel was honest and about a third of the start page
+ * tall, and most of that height was spent naming filters nobody was using. A pill says what it filters
+ * when it is off, says what it is set to when it is on, and keeps the menu out of the way in between.
+ *
+ * They are `defineModel` bindings rather than one mutated object because the controller owns the filter
+ * state and a component that writes into its parent's reactive prop makes it impossible to see, from
+ * the parent, what changed.
  */
 const types = defineModel<string[]>("types", { required: true });
 const containerId = defineModel<string | undefined>("containerId");
 const from = defineModel<string | undefined>("from");
 const to = defineModel<string | undefined>("to");
 
-const subtreeTitle = ref<string>();
-
 onMounted(() => {
     ensureIcons();
     void ensureContainerTypes();
 });
+
+// --- type ---------------------------------------------------------------------------------------
 
 const available = computed(() =>
     [...containerTypes.value].sort((left, right) => left.label.localeCompare(right.label))
 );
 
 const active = computed(() => new Set(types.value));
+
+function toggleType(type: string): void {
+    types.value = active.value.has(type) ? types.value.filter((entry) => entry !== type) : [...types.value, type];
+}
+
+/** The labels of the chosen types, which is what the pill says instead of its own name. */
+const typeChips = computed(() =>
+    types.value.map((type) => available.value.find((descriptor) => descriptor.type === type)?.label ?? type)
+);
+
+// --- changed ------------------------------------------------------------------------------------
+
+const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+
+/** `yyyy-mm-dd` as the date inputs and the query want it, in the reader's own timezone. */
+function isoDay(date: Date): string {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function label(value: string): string {
+    const parsed = new Date(`${value}T00:00:00`);
+    return Number.isNaN(parsed.getTime()) ? value : day.format(parsed);
+}
+
+const dateChips = computed(() => {
+    if (from.value && to.value) {
+        return [from.value === to.value ? label(from.value) : `${label(from.value)} – ${label(to.value)}`];
+    }
+    if (from.value) {
+        return [`after ${label(from.value)}`];
+    }
+    if (to.value) {
+        return [`before ${label(to.value)}`];
+    }
+    return [];
+});
+
+/**
+ * The ranges people actually mean. "Changed in the last week" is a question; "changed after the third"
+ * is that question already translated, and translating it is what a date field makes the user do.
+ */
+const quickRanges: { label: string; days: number }[] = [
+    { label: "Today", days: 0 },
+    { label: "Last 7 days", days: 7 },
+    { label: "Last 30 days", days: 30 },
+    { label: "Last year", days: 365 }
+];
+
+function pickRange(days: number): void {
+    const start = new Date();
+    start.setDate(start.getDate() - days);
+    from.value = isoDay(start);
+    to.value = undefined;
+}
+
+function clearDates(): void {
+    from.value = undefined;
+    to.value = undefined;
+}
+
+// --- inside -------------------------------------------------------------------------------------
+
+const insideOpen = ref(false);
+const subtreeTitle = ref<string>();
 
 watch(
     containerId,
@@ -42,8 +113,8 @@ watch(
         if (!id) {
             return;
         }
-        // The subtree may arrive from a shared URL, in which case nothing has ever loaded it. A failure
-        // is left to the search itself, which answers the same question authoritatively.
+        // The subtree may arrive from a seeded search, in which case nothing has ever loaded it. A
+        // failure is left to the search itself, which answers the same question authoritatively.
         void ensureContainer(id)
             .then((container) => {
                 if (containerId.value === id) {
@@ -57,101 +128,102 @@ watch(
     { immediate: true }
 );
 
-function toggleType(type: string): void {
-    types.value = active.value.has(type) ? types.value.filter((entry) => entry !== type) : [...types.value, type];
-}
+const insideChips = computed(() => (subtreeTitle.value ? [subtreeTitle.value] : []));
 
-async function chooseSubtree(): Promise<void> {
-    const chosen = await requestContainer({ title: "Search inside which container?" });
-    if (chosen) {
-        containerId.value = chosen;
-    }
-}
-
-const anyActive = computed(
-    () =>
-        types.value.length > 0 || containerId.value !== undefined || from.value !== undefined || to.value !== undefined
-);
-
-function clearAll(): void {
-    types.value = [];
-    containerId.value = undefined;
-    from.value = undefined;
-    to.value = undefined;
+function chooseSubtree(id: string): void {
+    containerId.value = id;
+    insideOpen.value = false;
 }
 </script>
 
 <template>
-    <div class="flex flex-col gap-3 rounded-lg border p-3" data-testid="search-filters">
-        <div v-if="available.length > 0" class="flex flex-wrap items-center gap-1.5">
-            <span class="mr-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Type</span>
-            <button
-                v-for="descriptor in available"
-                :key="descriptor.type"
-                type="button"
-                :aria-pressed="active.has(descriptor.type)"
-                :data-testid="`search-type-${descriptor.type}`"
-                :class="
-                    cn(
-                        'flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs',
-                        'hover:bg-accent hover:text-accent-foreground',
-                        active.has(descriptor.type) && 'border-primary bg-primary/10 text-foreground'
-                    )
-                "
-                @click="toggleType(descriptor.type)"
-            >
-                <component :is="resolveIcon(descriptor.icon)" class="size-3.5" />
-                {{ descriptor.label }}
-            </button>
-        </div>
-
-        <div class="flex flex-wrap items-end gap-3">
-            <div class="flex flex-col gap-1">
-                <Label class="text-xs text-muted-foreground" for="search-from">Changed after</Label>
-                <Input
-                    id="search-from"
-                    :model-value="from ?? ''"
-                    type="date"
-                    class="h-8 w-40"
-                    data-testid="search-from"
-                    @update:model-value="from = String($event) || undefined"
-                />
-            </div>
-            <div class="flex flex-col gap-1">
-                <Label class="text-xs text-muted-foreground" for="search-to">Changed before</Label>
-                <Input
-                    id="search-to"
-                    :model-value="to ?? ''"
-                    type="date"
-                    class="h-8 w-40"
-                    data-testid="search-to"
-                    @update:model-value="to = String($event) || undefined"
-                />
-            </div>
-
-            <div class="flex flex-col gap-1">
-                <span class="text-xs text-muted-foreground">Inside</span>
-                <div class="flex items-center gap-1">
-                    <Button variant="outline" size="sm" class="h-8" data-testid="search-subtree" @click="chooseSubtree">
-                        <FolderTree class="size-3.5" />
-                        {{ subtreeTitle ?? "Everywhere" }}
-                    </Button>
-                    <Button
-                        v-if="containerId"
-                        variant="ghost"
-                        size="icon"
-                        class="size-8"
-                        aria-label="Search everywhere again"
-                        @click="containerId = undefined"
+    <div class="flex flex-wrap items-center gap-1.5" data-testid="search-filters">
+        <FilterBadge label="Type" :chips="typeChips" menu-class="w-56 p-1" testid="filter-type" @clear="types = []">
+            <ScrollArea class="max-h-72">
+                <div class="flex flex-col">
+                    <button
+                        v-for="descriptor in available"
+                        :key="descriptor.type"
+                        type="button"
+                        :class="
+                            cn(
+                                'flex items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm',
+                                'hover:bg-accent hover:text-accent-foreground'
+                            )
+                        "
+                        :aria-pressed="active.has(descriptor.type)"
+                        :data-testid="`search-type-${descriptor.type}`"
+                        @click="toggleType(descriptor.type)"
                     >
-                        <X class="size-3.5" />
+                        <component :is="resolveIcon(descriptor.icon)" class="size-4 shrink-0 text-muted-foreground" />
+                        <span class="flex-1 truncate">{{ descriptor.label }}</span>
+                        <Check v-if="active.has(descriptor.type)" class="size-4 shrink-0 text-brand" />
+                    </button>
+                    <p v-if="available.length === 0" class="px-2 py-1.5 text-sm text-muted-foreground">
+                        No container types yet.
+                    </p>
+                </div>
+            </ScrollArea>
+        </FilterBadge>
+
+        <FilterBadge
+            label="Changed"
+            :chips="dateChips"
+            menu-class="w-72 p-3"
+            testid="filter-changed"
+            @clear="clearDates"
+        >
+            <div class="flex flex-col gap-3">
+                <div class="flex flex-wrap gap-1.5">
+                    <Button
+                        v-for="range in quickRanges"
+                        :key="range.label"
+                        variant="outline"
+                        size="sm"
+                        class="h-7 rounded-full text-xs"
+                        @click="pickRange(range.days)"
+                    >
+                        {{ range.label }}
                     </Button>
                 </div>
-            </div>
 
-            <Button v-if="anyActive" variant="ghost" size="sm" class="ml-auto h-8" @click="clearAll">
-                Clear filters
-            </Button>
-        </div>
+                <div class="flex items-end gap-2">
+                    <div class="flex flex-1 flex-col gap-1">
+                        <Label class="text-xs text-muted-foreground" for="search-from">After</Label>
+                        <Input
+                            id="search-from"
+                            :model-value="from ?? ''"
+                            type="date"
+                            class="h-8"
+                            data-testid="search-from"
+                            @update:model-value="from = String($event) || undefined"
+                        />
+                    </div>
+                    <div class="flex flex-1 flex-col gap-1">
+                        <Label class="text-xs text-muted-foreground" for="search-to">Before</Label>
+                        <Input
+                            id="search-to"
+                            :model-value="to ?? ''"
+                            type="date"
+                            class="h-8"
+                            data-testid="search-to"
+                            @update:model-value="to = String($event) || undefined"
+                        />
+                    </div>
+                </div>
+            </div>
+        </FilterBadge>
+
+        <!-- The subtree, picked out of the tree it lives in rather than named. -->
+        <FilterBadge
+            v-model:open="insideOpen"
+            label="Inside"
+            :chips="insideChips"
+            menu-class="w-80 p-2"
+            testid="filter-inside"
+            @clear="containerId = undefined"
+        >
+            <ContainerTreePicker @pick="chooseSubtree" />
+        </FilterBadge>
     </div>
 </template>

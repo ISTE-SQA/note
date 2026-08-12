@@ -118,7 +118,7 @@ async function openHit(containerId: string): Promise<void> {
 async function openFullSearch(): Promise<void> {
     const q = term.value.trim();
     paletteOpen.value = false;
-    await openStartPage({ mode: "search", term: q });
+    await openStartPage({ term: q });
 }
 </script>
 

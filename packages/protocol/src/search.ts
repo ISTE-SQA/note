@@ -10,7 +10,14 @@ import { idSchema } from "./ids.js";
  */
 
 export const searchQuerySchema = z.object({
-    q: z.string().min(1).max(500),
+    /**
+     * The words to match. **May be empty**, and then the filters below are the whole query: "every
+     * document changed this week", "everything inside this folder". The alternative was making the UI
+     * invent a term for a question that does not have one, and `websearch_to_tsquery('')` matches
+     * nothing at all — so an empty `q` switches the ranking from relevance to most recently changed.
+     * With no filters either, it is not a question, and the answer is empty.
+     */
+    q: z.string().max(500).default(""),
     /** Restrict to container types. Repeatable: `?type=document&type=file`. */
     type: z
         .union([z.string(), z.array(z.string())])

@@ -122,6 +122,15 @@ test.describe("the plugin system", () => {
         const probeTitle = `Probe ${Date.now()}`;
         await createProbe(page, probeTitle);
 
+        /**
+         * The measurement below reads `performance.getEntriesByType("resource")`, and the browser's
+         * buffer for those holds 250 entries by default. Vite serves every module as its own request
+         * in development, so the shell alone now fills it — silently, and *before* the plugin's
+         * bundle is ever asked for, which leaves the assertion looking at a window that closed. The
+         * buffer is raised for the load being measured rather than the assertion loosened: what this
+         * test is about is which requests happened and what they cost.
+         */
+        await page.addInitScript(() => performance.setResourceTimingBufferSize(5000));
         await page.reload();
         // Opened again by hand rather than left to the restored layout: what makes this a *second*
         // fetch of the plugin's bundle is that the page was thrown away in between, and waiting for

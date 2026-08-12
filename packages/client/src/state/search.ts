@@ -155,6 +155,19 @@ export function createSearchController(options: SearchControllerOptions = {}): S
      */
     let ticket = 0;
 
+    /**
+     * Whether anything besides the words narrows this search. A filter is a question on its own —
+     * "every document changed this week" — and since Milestone 6 the API takes one with an empty `q`.
+     */
+    function anyFilter(): boolean {
+        return (
+            filters.types.length > 0 ||
+            filters.containerId !== undefined ||
+            filters.from !== undefined ||
+            filters.to !== undefined
+        );
+    }
+
     function cancelInFlight(): void {
         inFlight?.abort();
         inFlight = undefined;
@@ -172,9 +185,10 @@ export function createSearchController(options: SearchControllerOptions = {}): S
         cancelInFlight();
 
         const trimmed = term.value.trim();
-        if (trimmed === "") {
-            // The API's `q` has a minimum length of one, and an empty box is not a question. The
-            // surface decides what to show instead — recently updated containers, the loaded tree.
+        if (trimmed === "" && !anyFilter()) {
+            // An empty box with nothing narrowing it is not a question — the API answers it with
+            // nothing, and asking would cost a round trip to be told so. The surface decides what to
+            // show instead: the start page offers what you have been opening.
             ticket += 1;
             hits.value = [];
             hasMore.value = false;

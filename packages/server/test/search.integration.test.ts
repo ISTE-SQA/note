@@ -305,6 +305,25 @@ describe("querying", () => {
         expect(hits).toEqual([]);
     });
 
+    it("answers a filter with no words at all, newest first", async () => {
+        // The start page's pills are a question on their own — "everything in this folder" — and there
+        // is nothing to type for it. Ranking has nothing to rank by here, so it falls back to recency.
+        const { hits } = await search(owner.token, `container=${folder}`);
+        expect(idsOf(hits)).toEqual([nested]);
+
+        const typed = await search(owner.token, `q=&container=${rootId}&type=document`);
+        expect(idsOf(typed.hits)).toEqual(expect.arrayContaining([fox, silver, nested]));
+        expect(typed.hits.every((entry) => entry.type === "document")).toBe(true);
+    });
+
+    it("refuses to list the instance for an empty query with no filters", async () => {
+        // Not an error, and not everything either: a blank box is not a question, and answering it
+        // would be the most expensive query in the instance run on every empty keystroke.
+        const { hits, hasMore } = await search(owner.token, "q=");
+        expect(hits).toEqual([]);
+        expect(hasMore).toBe(false);
+    });
+
     it("returns the ancestor chain of each hit, root first", async () => {
         const { hits } = await search(owner.token, `q=${nonce}&container=${folder}`);
         expect(hits[0]!.path.map((step) => step.id)).toEqual([rootId, folder]);

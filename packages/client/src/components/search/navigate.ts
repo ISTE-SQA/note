@@ -3,6 +3,7 @@ import { router } from "@/router";
 import { isStructural } from "@/state/container-types";
 import { ensureContainer, reveal, select } from "@/state/containers";
 import { ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
+import { forgetOpened, rememberOpened } from "@/state/recents";
 import { toast } from "vue-sonner";
 
 /**
@@ -25,11 +26,17 @@ export async function openContainer(containerId: string, options: { preview?: bo
         // deleted between indexing and clicking rather than a permission the user never had.
         logger.warn("could not open a container", containerId, error);
         toast.error("That container is no longer available");
+        // And it must stop being offered: the shortlist is the one place that would keep proposing a
+        // container the user can no longer open, once per start page, forever.
+        forgetOpened(containerId);
         return;
     }
     // Keeps the sidebar's highlight in step. The layout owns what is *shown*; the selection is still
     // what the tree draws a highlight on and what its context menu acts on.
     select(containerId);
+    // Every way in comes through here, which is why the shortlist the start page offers is recorded
+    // here too: one call site, one count per open, however the user got here.
+    rememberOpened(containerId);
 
     if (router.currentRoute.value.name !== "shell" && router.currentRoute.value.name !== "container") {
         // Opening from the full search view: the shell has to be on screen before a tab in it means

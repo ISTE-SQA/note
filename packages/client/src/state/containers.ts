@@ -136,6 +136,15 @@ export async function loadRoots(): Promise<void> {
 }
 
 /** Fetches exactly one level. Grandchildren wait until their own parent is expanded (§6.2). */
+/**
+ * Fetches a container's children unless they are already cached. For a view that browses the tree
+ * without *being* the sidebar — the container picker — which needs the loading but not the sidebar's
+ * expansion state: two trees on screen must be able to be open at different places.
+ */
+export function ensureChildren(parentId: string): Promise<void> {
+    return loadChildren(parentId);
+}
+
 async function loadChildren(parentId: string, force = false): Promise<void> {
     if (loadingChildren.has(parentId) || (!force && loadedChildren.has(parentId))) {
         return;

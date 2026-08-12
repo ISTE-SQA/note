@@ -150,6 +150,14 @@ export class SearchService {
         // (§8) will call this directly, and the defaults for `limit` and `offset` live in the schema.
         const { q, type, container, from, to, limit, offset } = searchQuerySchema.parse(query);
 
+        const words = q.trim();
+        const filtered = type.length > 0 || container !== undefined || from !== undefined || to !== undefined;
+        if (words === "" && !filtered) {
+            // Neither words nor filters is not a question. Answering it with "everything you can read,
+            // newest first" would make an empty search box the most expensive query in the instance.
+            return { hits: [], hasMore: false };
+        }
+
         const filters: SQL[] = [];
         if (type.length > 0) {
             filters.push(
@@ -175,8 +183,16 @@ export class SearchService {
 
         // `recursive` is a property of the WITH list, not of any one CTE, so the keyword is harmless
         // when the subtree walk is absent — which it is for a root scope and for no scope at all.
-        const tsquery = sql`query as (select websearch_to_tsquery(${textConfig}, ${q}) as tsq)`;
+        const tsquery = sql`query as (select websearch_to_tsquery(${textConfig}, ${words}) as tsq)`;
         const prelude = sql`with recursive ${subtree?.cte ? sql`${subtree.cte}, ${tsquery}` : tsquery}`;
+
+        // Without words there is nothing to match and nothing to rank by, so the filters stand alone
+        // and the order is the only one that means anything: most recently changed first.
+        const matches = words === "" ? sql`true` : sql`sd.tsv @@ query.tsq`;
+        const ranking =
+            words === ""
+                ? sql`sd.updated_at desc, sd.container_id desc`
+                : sql`ts_rank_cd(sd.tsv, query.tsq) desc, sd.updated_at desc, sd.container_id desc`;
 
         // The scan. Ranked ids only — `ts_headline` is expensive and is worth running exactly on the
         // page that survives, and the ACL filter needs nothing but the ids.
@@ -193,12 +209,12 @@ export class SearchService {
                 from ${searchDocuments} sd
                 join ${containers} c on c.id = sd.container_id
                 cross join query
-                where sd.tsv @@ query.tsq
+                where ${matches}
                     -- A container in the trash keeps its row until a sweep notices; hiding it here as
                     -- well means the trash never leaks into a result set even for that window.
                     and c.deleted_at is null
                     ${sql.join(filters, sql` `)}
-                order by ts_rank_cd(sd.tsv, query.tsq) desc, sd.updated_at desc, sd.container_id desc
+                order by ${ranking}
                 limit ${batch} offset ${scanned}
             `);
             scanned += candidates.length;
@@ -227,7 +243,7 @@ export class SearchService {
             return { hits: [], hasMore };
         }
 
-        const [rows, paths] = await Promise.all([this.hitRows(q, pageIds), this.paths(pageIds)]);
+        const [rows, paths] = await Promise.all([this.hitRows(words, pageIds), this.paths(pageIds)]);
         const byId = new Map(rows.map((row) => [row.container_id, row]));
 
         // Rebuilt in the scan's order: the detail query has no reason to preserve the ranking, and
@@ -422,6 +438,15 @@ export class SearchService {
 
     /** Title, icon, rank and snippet for one page of hits — one query, and the only `ts_headline`. */
     private async hitRows(q: string, ids: readonly string[]): Promise<HitRow[]> {
+        // With no words, `ts_headline` has nothing to highlight and would hand back the head of the
+        // body dressed as a match. The opening of the text is still the most useful thing to show, so
+        // it is taken plainly — escaped exactly as the highlighted one is, since the client renders a
+        // snippet as markup either way.
+        const snippet =
+            q === ""
+                ? sql`left(${escapedBody}, 200)`
+                : sql`ts_headline(${textConfig}, ${escapedBody}, query.tsq, ${headlineOptions})`;
+        const rank = q === "" ? sql`0` : sql`ts_rank_cd(sd.tsv, query.tsq)`;
         const idList = sql.join(
             ids.map((id) => sql`${id}::uuid`),
             sql`, `
@@ -436,8 +461,8 @@ export class SearchService {
                 c.title as title,
                 c.icon as icon,
                 sd.updated_at as updated_at,
-                ts_rank_cd(sd.tsv, query.tsq) as rank,
-                ts_headline(${textConfig}, ${escapedBody}, query.tsq, ${headlineOptions}) as snippet
+                ${rank} as rank,
+                ${snippet} as snippet
             from ${searchDocuments} sd
             join ${containers} c on c.id = sd.container_id
             cross join query

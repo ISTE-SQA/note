@@ -52,7 +52,7 @@ const actions: ShellAction[] = [
         id: "search",
         label: "Search with filters",
         keys: "Mod+Shift+F",
-        run: () => openStartPage({ mode: "search" })
+        run: () => openStartPage()
     },
     {
         /** The same page, under the name the other half of the keyboard reaches for. `Mod+T` is the
@@ -60,7 +60,7 @@ const actions: ShellAction[] = [
         id: "newTab",
         label: "New tab",
         keys: "Alt+T",
-        run: () => openStartPage({ mode: "search" })
+        run: () => openStartPage()
     },
     {
         /**

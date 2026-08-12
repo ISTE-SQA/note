@@ -315,7 +315,9 @@ export class ApiClient {
      */
     async search(query: SearchQuery, signal?: AbortSignal): Promise<SearchResponse> {
         const params = new URLSearchParams();
-        params.set("q", query.q);
+        // Sent even when empty: a filtered search with no words is a question the API answers, and
+        // leaving the parameter out would be a different one.
+        params.set("q", query.q ?? "");
         // Repeated rather than comma-joined: the server's schema takes `?type=a&type=b`, and a type
         // name is a plugin's to choose, so a separator character is not ours to reserve.
         const types = query.type === undefined ? [] : Array.isArray(query.type) ? query.type : [query.type];

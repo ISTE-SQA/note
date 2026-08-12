@@ -245,6 +245,39 @@ as-child` wrapped around a `TooltipTrigger as-child` leaves the menu with no usa
 - **The account tile is gone**; settings is the account. The rail had two tiles for one room, and the
   menu's contents — name, connection, sign out — were settings in every sense.
 
+### Milestone 6 — the AI agent (chat half)
+
+- **A chat is a container** of type `chat`, owned by the platform (**ADR 0009**) — the first type the
+  shell renders itself (`components/plugin/core-views.ts`, no shadow root: the isolation exists to
+  hold third-party code at arm's length, and this is our own bundle). It therefore has a sidebar row,
+  an ACL, a URL, a place in search and a tab, and the agent panel is one view of it rather than a
+  place where conversations live.
+- **The transcript is a tree in SQL, not a Loro doc.** `chat_message.parent_id` +
+  `active_child_id`; the visible conversation is the path the pointers describe. Edit and retry are
+  the _same_ operation — send again with the same parent — which is what makes the `< 1/2 >` version
+  switcher work, and switching is one UPDATE that brings a whole downstream conversation back. Fork
+  copies the active path into a new chat container and records where it came from. This is the one
+  content type that is not a CRDT; the reasoning, and the limits, are in the ADR.
+- **Streaming rides the `agent` WS channel and is ephemeral** (`ws/agent.ts`): tokens, thinking and
+  tool progress go to _every_ socket of that user, and only the settled node is persisted. Nothing is
+  replayed on reconnect — the client re-reads the transcript.
+- **The provider is behind an interface** (`agent/provider.ts`). `LLM_PROVIDER=mock` is the dev and
+  test default and answers without a model at all; `litellm` is one OpenAI-compatible endpoint away.
+  Two things about that wire format are worth knowing before touching `litellm.ts`: tool calls arrive
+  in fragments keyed by an `index` and must be accumulated, and reasoning comes beside the content in
+  `reasoning_content`.
+- **Tools act as the user, always** (`agent/tools.ts`) — the same `requirePermission` guard as REST,
+  with no agent principal anywhere. The guardrails of §8 are enforced by _absence_: there is no send
+  tool, no fetch tool and no HTTP client in that file.
+- **`CrdtService.mutate` has its first caller.** The agent writing a document goes through the server
+  as a full peer (D2) and is fanned out by `SyncHub.publishServerUpdate`, so an open editor sees the
+  agent type into it the way it sees another person.
+- **`PanelResizer.vue` replaced `SidebarResizer.vue`**, mirrored for both sides. The sidebar and the
+  agent panel are the same gesture, and the second copy would have been the second set of bugs.
+- A chat started from the panel lands in a **`Chats` directory** in the private root, found by title
+  and made on first use — the top level fills up otherwise. `e2e/global-setup.ts` empties it per run
+  the way it empties `Tests`.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |
@@ -262,7 +295,8 @@ as-child` wrapped around a `TooltipTrigger as-child` leaves the menu with no usa
 
 ## Not started, in the order PLAN.md wants them
 
-M6 agent · M7 diagrams · M8 integrations · M9 deployment/desktop.
+M6 workflows (§8.2, vue-flow + the BullMQ runner) · M7 diagrams · M8 integrations · M9
+deployment/desktop.
 
 ## Things the next session should know
 
@@ -320,5 +354,15 @@ M6 agent · M7 diagrams · M8 integrations · M9 deployment/desktop.
   run and leaves its containers behind, both of which pile up in the sidebar and the admin list.
   `npm run db:reset -- --yes` clears content and test accounts and keeps everything that makes the
   instance yours. Objects in rustfs are left alone — that is `docker compose down -v`.
+- **The agent's tool set is fixed, not plugin-extensible.** §2.5's capability registry is the door
+  that opens it, and per-type `agentSchema` (§5.4) is declared in manifests and read by nobody. Until
+  then `create_container`/`edit_container` can only fill a `document`, because `document@1` is the
+  one CRDT layout the platform itself knows.
+- **A turn does not survive a server restart**, and there is one running turn per user. Both are
+  deliberate (ADR 0009) and both are visible: the composer is disabled while an answer streams, and a
+  restart leaves a prompt with no reply.
+- **The agent has no memory between chats and no context compaction.** A long conversation will one
+  day be refused by the provider rather than summarised; volz-tool's `compact` node is the precedent
+  when that day arrives.
 - `Note.md` and `PLAN.md` live in the parent directory, outside this repository, and are therefore not
   version-controlled with the code that implements them.

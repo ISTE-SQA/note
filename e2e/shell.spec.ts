@@ -251,15 +251,16 @@ test.describe("the shell", () => {
         await expect(editor).toContainText("shortcut probe");
     });
 
-    test("opens the agent on a double-tap of Shift", async ({ page }) => {
+    test("opens the agent on a double-tap of Shift, and puts the cursor in it", async ({ page }) => {
         await signIn(page);
 
         await page.keyboard.press("Shift");
         await page.keyboard.press("Shift");
 
-        // Milestone 6 renders the agent; what Milestone 5 owes is that the shell captures the tap
-        // globally and says so. The toast is the shell's own honesty about which milestone this is.
-        await expect(page.getByText(/agent/i).first()).toBeVisible({ timeout: 5_000 });
+        // The shell captures the tap globally (§6.1) and the panel is what answers it. Focus is the
+        // other half: somebody who reaches for a shortcut wants to type, not to click into a box.
+        await expect(page.getByTestId("agent-panel")).toBeVisible({ timeout: 5_000 });
+        await expect(page.getByTestId("agent-composer")).toBeFocused();
     });
 
     test("delivers a plugin service's notification to the badge in under a second", async ({ page }) => {

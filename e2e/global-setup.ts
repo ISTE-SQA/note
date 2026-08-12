@@ -3,6 +3,9 @@ import { adminApi, privateRootId, testsRoot, type Admin } from "./fixtures.js";
 /** Where `npm run dev:plugins` serves the first-party bundles, as in `playwright.config.ts`. */
 const pluginOrigin = process.env.PLUGIN_ORIGIN ?? "http://127.0.0.1:4310";
 
+/** Where `ChatService` puts a chat the user did not choose a place for. */
+const chatsRoot = "Chats";
+
 /** Every first-party plugin, in no particular order: none of them depends on another. */
 const firstParty = ["directory", "document", "file", "probe"];
 
@@ -36,13 +39,17 @@ async function clearFixtures(admin: Admin): Promise<void> {
     const listed = await admin.api.get(`/api/containers/${home}/children`, {
         headers: { authorization: `Bearer ${admin.token}` }
     });
-    const previous = ((await listed.json()) as { items: { id: string; title: string }[] }).items.find(
-        (item) => item.title === testsRoot
-    );
-    if (previous) {
-        await admin.api.delete(`/api/containers/${previous.id}`, {
-            headers: { authorization: `Bearer ${admin.token}` }
-        });
+    const items = ((await listed.json()) as { items: { id: string; title: string }[] }).items;
+    // `Tests` is where every spec puts what it makes; `Chats` is where the agent panel puts a
+    // conversation that was started with no directory in mind, so the agent spec fills it without
+    // ever naming it. Both are the same kind of leftover.
+    for (const title of [testsRoot, chatsRoot]) {
+        const previous = items.find((item) => item.title === title);
+        if (previous) {
+            await admin.api.delete(`/api/containers/${previous.id}`, {
+                headers: { authorization: `Bearer ${admin.token}` }
+            });
+        }
     }
 }
 

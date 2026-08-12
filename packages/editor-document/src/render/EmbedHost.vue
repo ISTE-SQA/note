@@ -19,6 +19,15 @@ const props = defineProps<{ containerId: string; render?: EmbedRenderer; label?:
 
 const host = ref<HTMLDivElement>();
 const failed = ref(false);
+/**
+ * What the host asked to be drawn around this embed, from `ContainerTypeImpl.embedChrome`.
+ *
+ * It has to be carried up here because the card is drawn on the *wrapper* and the shell is handed the
+ * element inside it — so the attribute it sets lands one level below the border it is meant to remove,
+ * and an embedded table inside an embedded document kept the frame it had asked not to have. The
+ * editor's widget does not have this problem: there, the mount point and the card are one element.
+ */
+const chrome = ref<string>();
 let dispose: (() => void) | undefined;
 
 onMounted(async () => {
@@ -27,6 +36,7 @@ onMounted(async () => {
     }
     try {
         dispose = await props.render(props.containerId, host.value, { mode: "embed" });
+        chrome.value = host.value.dataset.noteEmbedChrome;
     } catch {
         failed.value = true;
     }
@@ -36,7 +46,7 @@ onBeforeUnmount(() => dispose?.());
 </script>
 
 <template>
-    <div class="note-embed" :data-note-embed="containerId">
+    <div class="note-embed" :data-note-embed="containerId" :data-note-embed-chrome="chrome">
         <div v-if="render && !failed" ref="host" class="note-embed-host"></div>
         <span v-else-if="failed" class="note-embed-failed">This container could not be loaded.</span>
         <span v-else class="note-embed-unmounted">{{ label ?? "Embedded container" }}</span>

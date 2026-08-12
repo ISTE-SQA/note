@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import BrandMark from "@/components/BrandMark.vue";
-import AccountButton from "@/components/rail/AccountButton.vue";
 import ViewGroupButton from "@/components/rail/ViewGroupButton.vue";
 import { ensureIcons } from "@/components/sidebar/icons";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -20,7 +19,7 @@ import { computed, onMounted } from "vue";
  *
  * Everything here is a door to somewhere else: the mark opens the hierarchical sidebar, the middle is
  * the list of view groups, the bottom is the things that are not a view group at all — the agent,
- * search, notifications, the account and settings. It owns no state of its own beyond
+ * search, notifications, and settings, which is the account too. It owns no state of its own beyond
  * `state/shell.ts`; the view groups live in `state/layout.ts`, server-side per user, because a saved
  * layout that only survived in this browser would not be saved.
  *
@@ -196,21 +195,25 @@ function openAgent(): void {
             </TooltipContent>
         </Tooltip>
 
-        <AccountButton />
-
+        <!--
+            One tile for settings *and* the account. There used to be two, and the second one's menu
+            offered a name, a connection light and a way out — all of which are things about you and
+            this session, which is what a settings dialog is for. Two doors to one room is one door
+            too many in a column this narrow.
+        -->
         <Tooltip>
             <TooltipTrigger as-child>
                 <button
                     type="button"
                     :class="railButton"
-                    aria-label="Settings"
+                    aria-label="Settings and account"
                     data-testid="rail-settings"
                     @click="openSettings()"
                 >
                     <Settings class="size-5" />
                 </button>
             </TooltipTrigger>
-            <TooltipContent side="right">Settings</TooltipContent>
+            <TooltipContent side="right">Settings and account</TooltipContent>
         </Tooltip>
     </nav>
 </template>

@@ -25,6 +25,39 @@ export function toggleSidebar(): void {
     sidebarVisible.value = !sidebarVisible.value;
 }
 
+/**
+ * How wide it is, in pixels — stored beside the flag above and for the same reason.
+ *
+ * `sidebarMinWidth` is where a container title stops being readable next to two levels of indent;
+ * `sidebarMaxWidth` is where the sidebar stops being a sidebar. Between the two, the number is
+ * whatever the person dragging it wants.
+ */
+export const sidebarWidth: RemovableRef<number> = useLocalStorage("note.sidebar-width", 256);
+
+export const sidebarMinWidth = 180;
+export const sidebarMaxWidth = 560;
+
+/**
+ * Drag the edge below this and the sidebar closes instead of getting narrower — and, dragged back out
+ * past it, opens again. It is deliberately below {@link sidebarMinWidth}: the gap between the two is
+ * the bit of travel that says "keep going and I will close" before anything actually happens, which
+ * is what makes the gesture feel like a threshold rather than a snap.
+ */
+export const sidebarCollapseAt = 120;
+
+/**
+ * Applies a dragged width, closing the sidebar rather than shrinking it past the threshold. The one
+ * place that decides what a width *means*, so the pointer drag and the keyboard both behave alike.
+ */
+export function resizeSidebar(width: number): void {
+    if (width < sidebarCollapseAt) {
+        sidebarVisible.value = false;
+        return;
+    }
+    sidebarVisible.value = true;
+    sidebarWidth.value = Math.round(Math.min(Math.max(width, sidebarMinWidth), sidebarMaxWidth));
+}
+
 /** Whether the agent pane has been asked for. Milestone 6 is what finally renders something for it. */
 export const agentPanelRequested: Ref<boolean> = ref(false);
 

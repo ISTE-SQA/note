@@ -217,6 +217,34 @@ by its own tests and by the server's integration tests rather than by a running 
 as-child` wrapped around a `TooltipTrigger as-child` leaves the menu with no usable anchor and it
   opens off-screen. Both fixed; the first has a regression test.
 
+### Structural container types, and the sidebar's second pass
+
+- **`structural` is a manifest flag** (`containerTypeManifestSchema` → `ContainerTypeDescriptor` →
+  `GET /api/container-types`). It means "a container of containers, with no view": the sidebar
+  expands such a row instead of opening it, `openContainer` reveals it in the tree whatever door it
+  came through, and `ContainerHost` refuses to mount a `full` view for one (which is what a layout
+  saved before the change restores into). `directory` declares it, in the plugin manifest _and_ in
+  the server's built-in floor. A structural type may still render an `embed` — the directory plugin
+  does, and that is now the only thing `DirectoryView` is.
+- **The client caches the type registry** (`state/container-types.ts`, one fetch, refreshed on
+  `pluginChanged`). The sidebar asks "is this structural" on every click and "what may be created
+  here" on every menu, and neither can be a promise — a row that awaited a fetch would do the wrong
+  thing for a frame, visibly.
+- **`manifestOf` parses instead of casting.** A manifest is stored at install time and never re-read,
+  so every row installed before a schema grew a field is missing it — and the response serializers
+  reject `undefined` where they want a boolean, which is a 500 on `GET /api/plugins` for a database
+  that has been through a milestone or two. Parsing on read applies the new defaults to old rows;
+  `e2e/global-setup.ts` additionally reinstalls the first-party plugins before every run, so no spec
+  depends on a manifest another spec happened to refresh.
+- **`min-h-full` inside a `ScrollArea` was a no-op.** reka wraps the slot in a div that shrink-wraps,
+  so the sidebar's "the space below the rows is the rest of the top level" ended 146 pixels down:
+  drops and right-clicks below the last row hit nothing. `.scroll-area-fill` in `index.css` stretches
+  that wrapper (`components/ui` is CLI-owned and not ours to edit); content goes in a `flex-1` child.
+- The sidebar is resizable and collapses past ~120px, and the same edge drags it back out
+  (`SidebarResizer.vue`, widths in `state/shell.ts`, per browser like the visibility flag).
+- **The account tile is gone**; settings is the account. The rail had two tiles for one room, and the
+  menu's contents — name, connection, sign out — were settings in every sense.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |

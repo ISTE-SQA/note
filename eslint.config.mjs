@@ -79,8 +79,9 @@ export default defineConfig(
         }
     },
     {
-        // The CLI entry points and the dev runner are the one place stdout is the interface.
-        files: ["packages/server/src/cli/**/*.ts", "scripts/**/*.mjs"],
+        // The CLI entry points, the dev runner and the suite's global setup are the places where
+        // stdout is the interface — a setup step has no logger and nobody to tell but the terminal.
+        files: ["packages/server/src/cli/**/*.ts", "scripts/**/*.mjs", "e2e/global-setup.ts"],
         rules: {
             "no-console": "off"
         }

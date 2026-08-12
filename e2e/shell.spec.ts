@@ -176,6 +176,36 @@ test.describe("the shell", () => {
         await expect(page.getByTestId("layout-pane")).toHaveCount(2);
     });
 
+    test("resizes the sidebar by its edge, and collapses it past the threshold", async ({ page }) => {
+        await signIn(page);
+
+        const sidebar = page.getByTestId("shell-sidebar");
+        const resizer = page.getByTestId("sidebar-resizer");
+        const before = (await sidebar.boundingBox())!;
+
+        /** Drags the divider to an absolute x, in the steps a real pointer would take. */
+        async function dragTo(x: number): Promise<void> {
+            const handle = (await resizer.boundingBox())!;
+            await page.mouse.move(handle.x, handle.y + handle.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(x, handle.y + handle.height / 2, { steps: 12 });
+            await page.mouse.up();
+        }
+
+        await dragTo(before.x + before.width + 90);
+        await expect.poll(async () => (await sidebar.boundingBox())!.width).toBeGreaterThan(before.width + 60);
+
+        // Dragged in past the collapse threshold the sidebar closes rather than becoming a sliver.
+        await dragTo(before.x + 40);
+        await expect(sidebar).toBeHidden();
+
+        // And the same edge brings it back, which is what stops the gesture from being one-way: the
+        // divider is still there when there is no sidebar behind it.
+        await dragTo(before.x + 300);
+        await expect(sidebar).toBeVisible();
+        await expect.poll(async () => (await sidebar.boundingBox())!.width).toBeGreaterThan(before.width);
+    });
+
     test("closing the last tab closes the view group", async ({ page }) => {
         await resetLayout(admin);
         const title = `Only tab ${Date.now()}`;

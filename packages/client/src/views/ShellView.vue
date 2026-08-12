@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import LayoutRoot from "@/components/layout/LayoutRoot.vue";
+import SidebarResizer from "@/components/layout/SidebarResizer.vue";
 import SideRail from "@/components/rail/SideRail.vue";
 import SettingsDialog from "@/components/settings/SettingsDialog.vue";
 import ContainerTree from "@/components/sidebar/ContainerTree.vue";
 import { connection } from "@/lib/connection";
 import { activeGroup, ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
 import { ensurePluginsLoaded } from "@/state/plugins";
-import { sidebarVisible } from "@/state/shell";
+import { sidebarVisible, sidebarWidth } from "@/state/shell";
 import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { findTab, leaves } from "@/lib/layout-tree";
@@ -83,12 +84,21 @@ watch(() => route.params.id, openDeepLink);
         <SideRail />
 
         <div class="flex min-h-0 min-w-0 flex-1">
-            <!-- Toggled from the rail's mark and from Mod+B (§6.1). `v-if` rather than a width
-                 transition: the tree is a live subscription, and a hidden sidebar should not keep
-                 reacting to changes nobody can see. -->
-            <aside v-if="sidebarVisible" class="flex w-64 shrink-0 flex-col border-r" data-testid="shell-sidebar">
+            <!-- Toggled from the rail's mark, from Mod+B (§6.1) and from the divider beside it.
+                 `v-if` rather than a width transition: the tree is a live subscription, and a hidden
+                 sidebar should not keep reacting to changes nobody can see. -->
+            <aside
+                v-if="sidebarVisible"
+                class="flex shrink-0 flex-col"
+                :style="{ width: `${sidebarWidth}px` }"
+                data-testid="shell-sidebar"
+            >
                 <ContainerTree />
             </aside>
+
+            <!-- The sidebar's right border, and the handle that resizes it. Rendered whether or not
+                 the sidebar is open, because dragging it back out is how a closed one comes back. -->
+            <SidebarResizer />
 
             <LayoutRoot class="min-h-0 min-w-0 flex-1" />
         </div>

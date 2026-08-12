@@ -15,11 +15,13 @@ async function signIn(page: Page, email = adminEmail, password = adminPassword):
 }
 
 /**
- * Opens the rail's account menu, which is where the shell now keeps everything about the session: who
- * is signed in, whether the socket is up, and the way out.
+ * Opens settings on its account section, which is where the shell keeps everything about the session:
+ * who is signed in, whether the socket is up, and the way out. There is no account tile in the rail
+ * any more — an account *is* settings, and two doors to one room was one too many.
  */
-async function openAccountMenu(page: Page): Promise<void> {
-    await page.getByTestId("rail-account").click();
+async function openAccount(page: Page): Promise<void> {
+    await page.getByTestId("rail-settings").click();
+    await page.getByRole("dialog").getByRole("button", { name: "Account" }).click();
     await expect(page.getByTestId("shell-user")).toBeVisible();
 }
 
@@ -52,11 +54,11 @@ test.describe("authentication", () => {
         await expect(page).not.toHaveURL(/\/login/);
         await expect(page.getByTestId("side-rail")).toBeVisible();
 
-        await openAccountMenu(page);
+        await openAccount(page);
         await expect(page.getByTestId("shell-user")).toHaveText("Administrator");
-        // The menu only reports "Connected" once the server has sent `welcome`, so this asserts the
-        // whole WebSocket handshake, not merely that a socket opened.
-        await expect(page.getByRole("menu")).toContainText("Connected", { timeout: 10_000 });
+        // It only reports "Connected" once the server has sent `welcome`, so this asserts the whole
+        // WebSocket handshake, not merely that a socket opened.
+        await expect(page.getByRole("dialog")).toContainText("Connected", { timeout: 10_000 });
     });
 
     test("the session survives a reload", async ({ page }) => {
@@ -66,10 +68,10 @@ test.describe("authentication", () => {
         await page.reload();
         // Not an assertion on the URL: since Milestone 5 the shell restores the view group it left
         // off in and rewrites the address to `/c/<id>` for whatever tab that puts in front of you.
-        // What survives a reload is the *session*, and the account menu's name is that.
-        await openAccountMenu(page);
+        // What survives a reload is the *session*, and the name in settings is that.
+        await openAccount(page);
         await expect(page.getByTestId("shell-user")).toHaveText("Administrator");
-        await expect(page.getByRole("menu")).toContainText("Connected", { timeout: 10_000 });
+        await expect(page.getByRole("dialog")).toContainText("Connected", { timeout: 10_000 });
     });
 
     test("the access token is never written to storage", async ({ page }) => {
@@ -86,7 +88,7 @@ test.describe("authentication", () => {
 
     test("signing out ends the session for good", async ({ page }) => {
         await signIn(page);
-        await openAccountMenu(page);
+        await openAccount(page);
         await page.getByTestId("shell-sign-out").click();
         await expect(page).toHaveURL(/\/login/);
 
@@ -115,7 +117,7 @@ test.describe("invitations", () => {
         await page.getByRole("button", { name: "Create account" }).click();
 
         await expect(page.getByTestId("side-rail")).toBeVisible();
-        await openAccountMenu(page);
+        await openAccount(page);
         await expect(page.getByTestId("shell-user")).toHaveText("Invited Person");
     });
 });

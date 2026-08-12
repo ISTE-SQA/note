@@ -93,6 +93,28 @@ const configSchema = z
          * the end-to-end suite signs the same account in a few dozen times a minute, on purpose.
          */
         LOGIN_RATE_LIMIT: z.coerce.number().int().min(5).max(10_000).default(30),
+        /**
+         * Plugin asset requests per minute. Counted **per address**, unavoidably: the route is
+         * unauthenticated by design (see `plugins/assets.ts`), so there is no account to count
+         * against, and one office behind one NAT is one bucket.
+         *
+         * Six hundred is a first page load for a person with a few plugins installed, several times
+         * over. It is a number rather than a constant for the same reason the one above is: the
+         * end-to-end suite runs its spec files in parallel, and eight cold browser contexts pulling
+         * every chunk of every plugin through one address is precisely the shape this refuses —
+         * which showed up as plugin views that never mounted, in whichever spec happened to be
+         * loading when the minute filled.
+         */
+        PLUGIN_ASSET_RATE_LIMIT: z.coerce.number().int().min(60).max(100_000).default(600),
+        /**
+         * Token refreshes per minute. Address-keyed for the same unavoidable reason as the two above:
+         * the refresh cookie *is* the credential, so there is no principal on the request to count
+         * against. Sixty is a tab that has been open a long time, several times over.
+         *
+         * Raised by the end-to-end run too — every test signs in a fresh browser context, and eight
+         * workers doing that come from one address.
+         */
+        REFRESH_RATE_LIMIT: z.coerce.number().int().min(10).max(100_000).default(60),
         /** Access token lifetime in seconds. Short by design: the refresh cookie is the durable credential. */
         ACCESS_TOKEN_TTL: z.coerce.number().int().min(60).max(3600).default(900),
         /** Refresh token lifetime in seconds. Rotated on every use. */

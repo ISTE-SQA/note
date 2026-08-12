@@ -402,6 +402,38 @@ A second pass over the shell, from live use — the sequel to the one above.
   (`useIntersectionObserver` on a sentinel, `root` being the pane's scroller rather than the window).
   The "Show more" button is gone, and so is the `Find something.` line under the mark.
 
+### The suites run in parallel
+
+`npm run check` was two and a half minutes of tests; it is about forty seconds. Nothing was skipped or
+loosened to get there — what came out was four things that made parallelism unsafe, and each of them
+was a real bug or a real limit.
+
+- **Vitest runs its files in parallel** (`fileParallelism: true`). The comment saying it could not —
+  "suites share one database" — had stopped being true: every integration suite namespaces its rows
+  behind `const prefix = \`<suite>-${Date.now()}\`` and deletes by that prefix, so no suite can see
+  another's. 22s → 4s.
+- **Playwright runs a worker per spec file, each with an account of its own.** That is the part that
+  needed building: almost everything a spec touches is per user — the view groups `resetLayout`
+  deletes, the `Tests` directory, the private root the sidebar draws, the ACL search filters by — so
+  on one shared account the workers delete each other's tabs. `globalSetup` provisions
+  `e2e-w<n>@note.local` through the invite flow (kept between runs) and clears each one's fixtures;
+  `e2e/fixtures.ts` picks this worker's from `TEST_PARALLEL_INDEX`, so every spec signs in exactly
+  the way it always did. `fullyParallel` stays **off**: a file is the unit of isolation.
+- **Two more rate limits are configurable now**, for the same reason `LOGIN_RATE_LIMIT` already was.
+  `/api/auth/refresh` and the plugin asset proxy are both unauthenticated by necessity — a refresh
+  cookie _is_ the credential, and `import()` cannot carry a header — so neither can be counted per
+  account, and eight workers share this machine's address. Both showed up as plugin views that never
+  mounted, in whichever spec happened to be loading when the minute filled, which is exactly the sort
+  of failure that gets blamed on "flaky tests" for a week. `REFRESH_RATE_LIMIT` and
+  `PLUGIN_ASSET_RATE_LIMIT`, raised in `playwright.config.ts` and in `.env` for a reused dev server.
+- **A real bug fell out of it.** Creating a container from the _tree's_ empty-space context menu left
+  the menu's focus restore to land on the scroll viewport a moment later, which blurred the rename box
+  that had just appeared — and `ContainerRow` reads a blur with a real `relatedTarget` as "the user
+  clicked away", so it committed `New directory` and vanished. `ContainerRow` has suppressed this on
+  its own menu since the beginning; the tree's menu is the second door to the same action and never
+  got it. It only bites when the create round trip is slow enough for the box to appear before the
+  menu has finished animating away, which is why it read as an occasional flake rather than a bug.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |

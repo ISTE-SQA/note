@@ -69,7 +69,7 @@ export async function registerAssetProxy(app: FastifyInstance): Promise<void> {
         {
             // Unauthenticated by design (see the file comment), so it gets its own address-keyed
             // budget: a first page load pulls a lot of files, a scraper pulls rather more.
-            config: { rateLimit: { max: 600, timeWindow: "1 minute" } }
+            config: { rateLimit: { max: app.config.PLUGIN_ASSET_RATE_LIMIT, timeWindow: "1 minute" } }
         },
         async (request, reply) => {
             const row = await app.pluginRegistry.row(request.params.id).catch(() => undefined);

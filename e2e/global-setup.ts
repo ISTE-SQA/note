@@ -1,4 +1,18 @@
-import { adminApi, privateRootId, testsRoot, type Admin } from "./fixtures.js";
+import type { FullConfig } from "@playwright/test";
+import { request as playwrightRequest } from "@playwright/test";
+import {
+    accountEmail,
+    accountName,
+    adminPassword,
+    privateRootId,
+    resetLayout,
+    seedEmail,
+    seedPassword,
+    serverUrl,
+    signInApi,
+    testsRoot,
+    type Admin
+} from "./fixtures.js";
 
 /** Where `npm run dev:plugins` serves the first-party bundles, as in `playwright.config.ts`. */
 const pluginOrigin = process.env.PLUGIN_ORIGIN ?? "http://127.0.0.1:4310";
@@ -10,8 +24,9 @@ const chatsRoot = "Chats";
 const firstParty = ["directory", "document", "file", "probe"];
 
 /**
- * Two things, before the run starts: throw away the previous run's fixtures, and bring the installed
- * plugins up to date with the bundles that were just built.
+ * Three things, before the run starts: make sure every worker has an account of its own, throw away
+ * the previous run's fixtures in each of them, and bring the installed plugins up to date with the
+ * bundles that were just built.
  *
  * Deleting at the start rather than at the end is deliberate: when a test fails, the containers it
  * made are still in the tree afterwards to be opened and looked at, and the next run still begins
@@ -23,15 +38,64 @@ const firstParty = ["directory", "document", "file", "probe"];
  * predate whatever the current build declares — and the shell believes the stored copy, because in
  * production it is the truth. `POST /api/plugins` upserts, so this is the same call an upgrade makes,
  * and it means no spec has to depend on a plugin having been installed by a spec that runs earlier.
+ * It is also the one piece of state the workers genuinely share, which is why it happens once, here,
+ * rather than in a `beforeAll` that several of them would race.
  */
-export default async function globalSetup(): Promise<void> {
-    const admin = await adminApi();
+export default async function globalSetup(config: FullConfig): Promise<void> {
+    const seed = await signInApi(seedEmail, seedPassword, "the seeded admin must be able to log in");
     try {
-        await clearFixtures(admin);
-        await installPlugins(admin);
+        await installPlugins(seed);
+        // Sequential on purpose: this is a handful of round trips against a server that is very
+        // probably still warming up, and a race here would be a race in the thing that exists to
+        // stop races.
+        for (let index = 0; index < config.workers; index += 1) {
+            const worker = await ensureAccount(seed, index);
+            try {
+                await clearFixtures(worker);
+                await resetLayout(worker);
+            } finally {
+                await worker.api.dispose();
+            }
+        }
     } finally {
-        await admin.api.dispose();
+        await seed.api.dispose();
     }
+}
+
+/**
+ * This worker's account, invited and redeemed if it is not there yet.
+ *
+ * Accounts are invitation-only (D15) and there is no other door, which is the right shape: the suite
+ * provisions itself through the same flow a person would, so a break in it fails here rather than
+ * halfway through `auth.spec.ts`. They are kept between runs — an account is not a fixture, and
+ * redeeming eight invites per run would be eight argon2 hashes nobody asked for.
+ */
+async function ensureAccount(seed: Admin, index: number): Promise<Admin> {
+    const email = accountEmail(index);
+    const api = await playwrightRequest.newContext({ baseURL: serverUrl });
+    const login = await api.post("/api/auth/login", { data: { email, password: adminPassword } });
+    if (login.ok()) {
+        const { accessToken } = (await login.json()) as { accessToken: string };
+        return { api, token: accessToken };
+    }
+    await api.dispose();
+
+    const invite = await seed.api.post("/api/auth/invites", {
+        headers: { authorization: `Bearer ${seed.token}` },
+        data: { email, role: "admin", ttlHours: 1 }
+    });
+    if (!invite.ok()) {
+        throw new Error(`could not invite ${email}: ${invite.status()} ${await invite.text()}`);
+    }
+    const { token } = (await invite.json()) as { token: string };
+
+    const redeemed = await seed.api.post("/api/auth/invites/redeem", {
+        data: { token, displayName: accountName(index), password: adminPassword }
+    });
+    if (!redeemed.ok()) {
+        throw new Error(`could not create ${email}: ${redeemed.status()} ${await redeemed.text()}`);
+    }
+    return signInApi(email, adminPassword, `the account just made for worker ${index} must log in`);
 }
 
 async function clearFixtures(admin: Admin): Promise<void> {
@@ -40,9 +104,9 @@ async function clearFixtures(admin: Admin): Promise<void> {
         headers: { authorization: `Bearer ${admin.token}` }
     });
     const items = ((await listed.json()) as { items: { id: string; title: string }[] }).items;
-    // `Tests` is where every spec puts what it makes; `Chats` is where the agent panel puts a
-    // conversation that was started with no directory in mind, so the agent spec fills it without
-    // ever naming it. Both are the same kind of leftover.
+    // `Tests` is where every spec puts what it makes; `Chats` is where the agent puts a conversation
+    // that was started with no directory in mind, so the agent spec fills it without ever naming it.
+    // Both are the same kind of leftover.
     for (const title of [testsRoot, chatsRoot]) {
         const previous = items.find((item) => item.title === title);
         if (previous) {

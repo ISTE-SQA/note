@@ -14,8 +14,19 @@ export default defineConfig({
         // alone eats a second or two, so the default 5s timeout is too tight for the auth flow.
         testTimeout: 30_000,
         hookTimeout: 30_000,
-        // Suites share one database; running files in parallel would have them deleting each other's
-        // rows. Within a file, tests are still ordered.
-        fileParallelism: false
+        /**
+         * Files run in parallel, one worker per core.
+         *
+         * They share one Postgres, which is the reason this used to be off — but sharing a database
+         * is not the same as colliding in it. Every integration suite already namespaces what it
+         * makes behind a `const prefix = \`<suite>-${Date.now()}\`` and deletes by that prefix in its
+         * `afterAll`, precisely so that a failed run leaves nothing for the next one to trip over. A
+         * suite therefore cannot see, let alone delete, another suite's rows, and running them at the
+         * same time asks nothing new of that invariant.
+         *
+         * Within a file, tests are still ordered — several of them depend on it, and a file is the
+         * unit of isolation the prefixes are drawn around.
+         */
+        fileParallelism: true
     }
 });

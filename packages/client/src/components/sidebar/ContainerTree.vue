@@ -62,10 +62,34 @@ const canEdit = computed(
     () => homeContainer.value !== undefined && permissionAtLeast(homeContainer.value.permission, "edit")
 );
 
+/**
+ * Closing a context menu returns focus to whatever opened it — here, the tree's own scroll viewport.
+ * The menu item's job was to put the caret in the new row's rename box, so that restore lands a
+ * fraction of a second later, blurs the box, and `ContainerRow` reads a blur with a real
+ * `relatedTarget` as "the user clicked away" and commits `New directory`.
+ *
+ * `ContainerRow` has suppressed this on its own menu since the beginning; the tree's empty space is
+ * the second door to the same action and never got it. It is only visible when the round trip is slow
+ * enough for the box to appear *before* the menu has finished animating away — which is why it read as
+ * an occasional flake in the suite rather than as a bug.
+ */
+const keepFocusOnClose = ref(false);
+
+function onCloseAutoFocus(event: Event): void {
+    if (keepFocusOnClose.value) {
+        event.preventDefault();
+        keepFocusOnClose.value = false;
+    }
+}
+
 async function createAtTopLevel(descriptor: ContainerTypeDescriptor): Promise<void> {
     const home = homeContainer.value;
-    if (home) {
-        await createInto(home.id, descriptor);
+    if (!home) {
+        return;
+    }
+    keepFocusOnClose.value = true;
+    if (!(await createInto(home.id, descriptor))) {
+        keepFocusOnClose.value = false;
     }
 }
 
@@ -182,7 +206,7 @@ async function onDrop(event: DragEvent): Promise<void> {
                     </div>
                 </ContextMenuTrigger>
 
-                <ContextMenuContent class="w-56" data-testid="tree-menu">
+                <ContextMenuContent class="w-56" data-testid="tree-menu" @close-auto-focus="onCloseAutoFocus">
                     <ContextMenuSub>
                         <ContextMenuSubTrigger :disabled="!canEdit">New…</ContextMenuSubTrigger>
                         <ContextMenuSubContent class="w-52">

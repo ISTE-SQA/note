@@ -26,8 +26,20 @@ export default defineConfig({
     // Deletes the `Tests` directory the whole suite keeps its fixtures in, so a run never starts on
     // top of the last one's leftovers. See `e2e/global-setup.ts` for why it is not a teardown.
     globalSetup: "./e2e/global-setup.ts",
+    /**
+     * A worker per spec file, each signed in as an account of its own (`e2e/fixtures.ts`).
+     *
+     * `fullyParallel` stays off, so the unit of parallelism is the **file**. That is not timidity: a
+     * spec's tests share a `beforeAll`, share the account's one sidebar and — through `resetLayout` —
+     * share the act of throwing every open tab away, so two tests of the same file running at once is
+     * exactly the interleaving nothing here survives. Two *files* running at once is fine, because
+     * the accounts are different and almost everything a test touches is per user.
+     *
+     * The number is capped near the file count on purpose: extra workers past that are browsers with
+     * nothing to do, and every one of them is a Chromium against one Fastify and one Postgres.
+     */
     fullyParallel: false,
-    workers: 1,
+    workers: process.env.CI ? 2 : 8,
     forbidOnly: Boolean(process.env.CI),
     retries: process.env.CI ? 1 : 0,
     reporter: process.env.CI ? "github" : "list",
@@ -53,13 +65,25 @@ export default defineConfig({
             reuseExistingServer: !process.env.CI,
             timeout: 60_000,
             /**
-             * The suite signs the seeded admin in once per test — dozens of times a minute, from one
-             * address, which is precisely the shape `/api/auth/login`'s rate limit exists to refuse.
+             * Three rate limits, raised for the run.
+             *
+             * The suite signs in once per test — dozens of times a minute across eight workers, from
+             * one address, which is precisely the shape `/api/auth/login`'s limit exists to refuse.
+             * Refreshes and plugin assets are worse: both routes are unauthenticated by necessity (a
+             * refresh cookie *is* the credential; `import()` cannot carry a header), so neither can
+             * count per account, and every worker shares this machine's address.
+             *
              * Raised here rather than worked around in the tests, because the tests are honest about
-             * what they do and the limit is policy. Note that `reuseExistingServer` means a server you
-             * already had running keeps its own value.
+             * what they do and the limits are policy. Note that `reuseExistingServer` means a server
+             * you already had running keeps its own value — `.env` carries the same numbers for that
+             * case.
              */
-            env: { ...process.env, LOGIN_RATE_LIMIT: "1000" }
+            env: {
+                ...process.env,
+                LOGIN_RATE_LIMIT: "1000",
+                REFRESH_RATE_LIMIT: "50000",
+                PLUGIN_ASSET_RATE_LIMIT: "50000"
+            }
         },
         {
             command: "npm run dev:client",

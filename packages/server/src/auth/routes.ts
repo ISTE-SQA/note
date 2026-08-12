@@ -89,7 +89,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     routes.post(
         "/api/auth/refresh",
         {
-            config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+            config: { rateLimit: { max: app.config.REFRESH_RATE_LIMIT, timeWindow: "1 minute" } },
             schema: {
                 tags: ["auth"],
                 response: { 200: authResultSchema, 401: apiErrorSchema }

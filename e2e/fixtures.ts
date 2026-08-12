@@ -9,12 +9,44 @@ import { expect, request as playwrightRequest, type APIRequestContext } from "@p
  * dozens of them per run, mixed in with real work. Inside one folder they are one row, and
  * `globalSetup` deletes that row at the *start* of a run: a failed run leaves its evidence behind to
  * be looked at, and no run inherits the last one's.
+ *
+ * ## One account per worker
+ *
+ * The suite runs its spec files in parallel, and almost everything a spec touches is **per user**:
+ * the view groups a test resets, the `Tests` directory it fills, the private root the sidebar draws,
+ * the ACL that decides what search returns. On one shared account those are shared, and `resetLayout`
+ * alone is fatal — it deletes *every* view group the account has, so one worker's tabs vanish in the
+ * middle of another worker's test.
+ *
+ * So each worker signs in as `e2e-w<n>@note.local`, provisioned by `globalSetup` and reused between
+ * runs. `TEST_PARALLEL_INDEX` is set by Playwright in the worker process, so this can be read at
+ * import time and every spec keeps signing in the one way it always did.
  */
 
-export const adminEmail = process.env.SEED_ADMIN_EMAIL ?? "admin@note.local";
+/** The account `npm run seed:admin` made. Only `globalSetup` uses it, to issue the invites below. */
+export const seedEmail = process.env.SEED_ADMIN_EMAIL ?? "admin@note.local";
 // `playwright.config.ts` loads `.env` before this is read; the fallbacks are the development defaults.
-export const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "admin";
+export const seedPassword = process.env.SEED_ADMIN_PASSWORD ?? "admin";
 export const serverUrl = process.env.SERVER_URL ?? "http://127.0.0.1:8080";
+
+/** Which worker this process is. Zero outside one — `globalSetup`, or a hand-run script. */
+export const workerIndex = Number(process.env.TEST_PARALLEL_INDEX ?? "0");
+
+/**
+ * This worker's account. An **admin**, because installing a plugin, issuing a service token and
+ * inviting somebody are all things the suite does, and a member account could do none of them.
+ */
+export const adminEmail = accountEmail(workerIndex);
+export const adminPassword = "e2e-worker-password";
+export const adminName = accountName(workerIndex);
+
+export function accountEmail(index: number): string {
+    return `e2e-w${index}@note.local`;
+}
+
+export function accountName(index: number): string {
+    return `E2E worker ${index}`;
+}
 
 /** The one directory the suite owns. Everything a spec creates goes in it. */
 export const testsRoot = "Tests";
@@ -24,11 +56,15 @@ export interface Admin {
     token: string;
 }
 
-/** Signs the seeded admin in over HTTP. The caller disposes the context. */
+/** Signs this worker's account in over HTTP. The caller disposes the context. */
 export async function adminApi(): Promise<Admin> {
+    return signInApi(adminEmail, adminPassword, "this worker's account must be able to log in");
+}
+
+export async function signInApi(email: string, password: string, why: string): Promise<Admin> {
     const api = await playwrightRequest.newContext({ baseURL: serverUrl });
-    const response = await api.post("/api/auth/login", { data: { email: adminEmail, password: adminPassword } });
-    expect(response.ok(), "the seeded admin must be able to log in").toBeTruthy();
+    const response = await api.post("/api/auth/login", { data: { email, password } });
+    expect(response.ok(), `${why} (${email} got ${response.status()})`).toBeTruthy();
     const { accessToken } = (await response.json()) as { accessToken: string };
     return { api, token: accessToken };
 }

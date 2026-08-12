@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { adminApi, adminEmail, adminPassword, resetLayout, testsRoot } from "./fixtures.js";
+import { adminApi, adminEmail, adminPassword, resetLayout, testsRoot, testsRootId } from "./fixtures.js";
 
 /**
  * Milestone 2's acceptance criteria, in a real browser against a real plugin origin:
@@ -70,6 +70,11 @@ test.describe("the plugin system", () => {
         const admin = await adminApi();
         await install(admin.api, admin.token, "directory");
         await install(admin.api, admin.token, "probe");
+        // The fixture directory every test here right-clicks to make a probe in. Made rather than
+        // assumed: `globalSetup` deletes it at the start of a run, the spec files run in parallel in
+        // accounts of their own, and a file that waits for another file to create its fixtures is a
+        // file that passes or fails depending on which of them the scheduler started first.
+        await testsRootId(admin);
 
         await admin.api.dispose();
     });

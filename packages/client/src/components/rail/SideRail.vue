@@ -10,7 +10,7 @@ import { createViewGroup, ensureViewGroupsLoaded, openGroups, savedGroups } from
 import { centreOpen, ensureNotificationsLoaded, unreadCount } from "@/state/notifications";
 import { openPalette } from "@/state/search";
 import { openSettings } from "@/state/settings";
-import { requestAgentPanel, sidebarVisible, toggleSidebar } from "@/state/shell";
+import { agentPanelRequested, sidebarVisible, toggleAgentPanel, toggleSidebar } from "@/state/shell";
 import { Bell, Bot, Plus, Search, Settings } from "@lucide/vue";
 import { computed, onMounted } from "vue";
 
@@ -75,12 +75,12 @@ function toggleNotifications(): void {
 }
 
 /**
- * The button is one of two doors — §6.1 gives the agent a global double-tap-Shift shortcut as well —
- * so everything it does, including saying that Milestone 6 is what finally builds the panel, lives in
- * `requestAgentPanel` where both doors share it.
+ * The agent has two doors — this one and §6.1's global double-tap Shift — and they differ by design.
+ * A tile in a rail is something you press to show a panel and press again to put it away, like the
+ * mark above it does for the sidebar; the shortcut only ever opens, and focuses the composer.
  */
 function openAgent(): void {
-    requestAgentPanel();
+    toggleAgentPanel();
 }
 </script>
 
@@ -143,8 +143,9 @@ function openAgent(): void {
             <TooltipTrigger as-child>
                 <button
                     type="button"
-                    :class="railButton"
+                    :class="cn(railButton, agentPanelRequested && 'bg-brand/15 text-foreground')"
                     aria-label="Agent"
+                    :aria-pressed="agentPanelRequested"
                     data-testid="rail-agent"
                     @click="openAgent"
                 >

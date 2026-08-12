@@ -52,9 +52,11 @@ const actions: ShellAction[] = [
     },
     {
         /**
-         * §6.1's agent shortcut: double-tap Shift, IntelliJ style. Milestone 6 is what finally renders
-         * something for it; the state it sets, and the fact that the shell captures the tap before any
-         * plugin editor sees it, are this milestone's half.
+         * §6.1's agent shortcut: double-tap Shift, IntelliJ style.
+         *
+         * It opens and focuses, and never closes — unlike the rail's button, which is a door and
+         * toggles like one. Somebody who taps Shift twice wants to type a question; answering that
+         * by closing the panel they were looking at would be the wrong half of a toggle.
          */
         id: "agent",
         label: "Open the agent",

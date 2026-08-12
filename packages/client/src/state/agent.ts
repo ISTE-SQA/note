@@ -1,0 +1,517 @@
+import { connection } from "@/lib/connection";
+import { logger } from "@/lib/logger";
+import { api, authStatus } from "@/state/auth";
+import type { AgentEvent, AgentModel, Chat, ChatNode, ChatStep, ChatSummary } from "@note/protocol";
+import { useLocalStorage, type RemovableRef } from "@vueuse/core";
+import { computed, ref, shallowRef, triggerRef, type ComputedRef, type Ref } from "vue";
+import { toast } from "vue-sonner";
+
+/**
+ * The agent's chats, client side (Note.md §8.1).
+ *
+ * A chat is a **tree of messages**, and this module is the tree plus the one turn that may be running
+ * in it. The three things the UI can do to the tree are all pointer work:
+ *
+ *  - **edit** a prompt or **retry** an answer — send again with the *same parent*, which makes the new
+ *    turn a sibling of the old one and turns on the `< 1/2 >` switcher;
+ *  - **switch** between those siblings — bend one pointer, and the whole conversation below it comes
+ *    back with it, because the conversation *is* the path the pointers describe;
+ *  - **fork** at a message — copy the path down to it into a new chat container and carry on there.
+ *
+ * Nothing is ever deleted by any of them. An edited prompt is still in the tree, with its answer, one
+ * arrow-click away — which is the property that makes editing safe enough to do casually.
+ *
+ * One session per chat container, cached: the agent panel and a chat open in a tab are two views of
+ * the same conversation and must not be two copies of it.
+ */
+
+/** A message as the timeline renders it, with everything the version switcher needs. */
+export interface ChatTurn {
+    node: ChatNode;
+    /** True while this is the answer being streamed rather than a stored one. */
+    streaming: boolean;
+    /** This message and its siblings — the versions of this turn — oldest first. */
+    versions: ChatNode[];
+    /** Which of them is showing. */
+    version: number;
+}
+
+/** What a turn looks like while it is happening. Discarded when the settled node arrives. */
+interface LiveTurn {
+    nodeId: string;
+    parentId: string;
+    answer: string;
+    thinking: string;
+    steps: ChatStep[];
+    startedAt: number;
+}
+
+export interface ChatSession {
+    readonly chatId: string;
+    readonly chat: Ref<Chat | undefined>;
+    /** The active conversation, root first. */
+    readonly turns: ComputedRef<ChatTurn[]>;
+    readonly loading: Ref<boolean>;
+    readonly streaming: ComputedRef<boolean>;
+    /** Set while a turn is running and the model has said nothing yet — the "working" row. */
+    readonly waiting: ComputedRef<boolean>;
+    readonly model: ComputedRef<string | undefined>;
+    load(): Promise<void>;
+    send(text: string, options?: { parentId?: string | null; context?: string[] }): void;
+    /** Re-ask an existing prompt with new words: a sibling of the same parent. */
+    edit(nodeId: string, text: string): void;
+    /** Ask the same thing again: a sibling carrying the same words. */
+    retry(nodeId: string): void;
+    switchVersion(nodeId: string, version: number): void;
+    /** "New chat from here". Resolves to the new chat's container id. */
+    fork(nodeId: string): Promise<string | undefined>;
+    abort(): void;
+    /** "Answer now" — finish from what has been gathered. */
+    finalize(): void;
+    setModel(model: string | null): Promise<void>;
+    /** Seeds a chat that was just created, so a new conversation renders without a round trip. */
+    adopt(chat: Chat): void;
+    handle(nodeId: string, event: AgentEvent): void;
+}
+
+const sessions = new Map<string, ChatSession>();
+
+/** The session for a chat container, created on first use and shared by every view of it. */
+export function chatSession(chatId: string): ChatSession {
+    let session = sessions.get(chatId);
+    if (!session) {
+        session = createChatSession(chatId);
+        sessions.set(chatId, session);
+    }
+    return session;
+}
+
+function createChatSession(chatId: string): ChatSession {
+    const chat = ref<Chat | undefined>(undefined);
+    /** Every node of the tree, including the versions that are not on the active path. */
+    const nodes = shallowRef(new Map<string, ChatNode>());
+    const live = ref<LiveTurn | undefined>(undefined);
+    const loading = ref(false);
+    /** The context the *next* turn carries; set by the panel from its view group. */
+    let context: string[] = [];
+    let loaded = false;
+
+    function put(node: ChatNode): void {
+        nodes.value.set(node.id, node);
+        triggerRef(nodes);
+    }
+
+    /** Points a parent — or the chat itself, for a root — at its new active child. */
+    function link(parentId: string | null, childId: string): void {
+        if (parentId === null) {
+            if (chat.value) {
+                chat.value = { ...chat.value, activeChildId: childId };
+            }
+            return;
+        }
+        const parent = nodes.value.get(parentId);
+        if (parent) {
+            nodes.value.set(parentId, { ...parent, activeChildId: childId });
+            triggerRef(nodes);
+        }
+    }
+
+    /** The children of a branch point, oldest first — the versions the switcher walks. */
+    function childrenOf(parentId: string | null): ChatNode[] {
+        return [...nodes.value.values()]
+            .filter((node) => node.parentId === parentId)
+            .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    }
+
+    const turns = computed<ChatTurn[]>(() => {
+        const list: ChatTurn[] = [];
+        let parentId: string | null = null;
+        let currentId = chat.value?.activeChildId ?? null;
+        // Bounded by the node count: the pointers are written by four different operations and a cycle
+        // among them would otherwise hang the render rather than show a wrong conversation.
+        for (let depth = 0; currentId && depth <= nodes.value.size; depth += 1) {
+            const node: ChatNode | undefined = nodes.value.get(currentId);
+            if (!node) {
+                break;
+            }
+            const versions = childrenOf(parentId);
+            list.push({
+                node,
+                streaming: false,
+                versions,
+                version: Math.max(
+                    0,
+                    versions.findIndex((candidate) => candidate.id === node.id)
+                )
+            });
+            parentId = node.id;
+            currentId = node.activeChildId;
+        }
+
+        // The turn in flight, which has no stored node yet. Appended only when it belongs at the end
+        // of *this* path — a turn started on a branch the user has since switched away from keeps
+        // streaming into that branch, and showing it here would attach it to the wrong prompt.
+        const running = live.value;
+        if (running && (list.at(-1)?.node.id === running.parentId || list.length === 0)) {
+            list.push({
+                node: {
+                    id: running.nodeId,
+                    chatId,
+                    parentId: running.parentId,
+                    activeChildId: null,
+                    role: "agent",
+                    content: running.answer,
+                    steps: running.thinking.trim()
+                        ? [...running.steps, { kind: "thinking", text: running.thinking }]
+                        : running.steps,
+                    status: "done",
+                    model: chat.value?.model ?? null,
+                    error: null,
+                    context: [],
+                    createdAt: new Date(running.startedAt).toISOString()
+                },
+                streaming: true,
+                versions: [],
+                version: 0
+            });
+        }
+        return list;
+    });
+
+    async function load(): Promise<void> {
+        if (loaded || loading.value) {
+            return;
+        }
+        loading.value = true;
+        try {
+            const transcript = await api.chatTranscript(chatId);
+            chat.value = transcript.chat;
+            const map = new Map<string, ChatNode>();
+            for (const node of transcript.nodes) {
+                map.set(node.id, node);
+            }
+            nodes.value = map;
+            loaded = true;
+        } catch (error) {
+            report("Could not open this chat", error);
+        } finally {
+            loading.value = false;
+        }
+    }
+
+    function send(text: string, options: { parentId?: string | null; context?: string[] } = {}): void {
+        const body = text.trim();
+        if (!body || live.value) {
+            return;
+        }
+        const parentId = options.parentId !== undefined ? options.parentId : (turns.value.at(-1)?.node.id ?? null);
+        if (options.context) {
+            context = options.context;
+        }
+
+        const userNodeId = crypto.randomUUID();
+        const agentNodeId = crypto.randomUUID();
+
+        // Rendered before the server has heard about it. The `accepted` event replaces this node with
+        // the stored one a moment later; until then the person sees what they just typed, which is the
+        // whole point of an optimistic write.
+        put({
+            id: userNodeId,
+            chatId,
+            parentId,
+            activeChildId: null,
+            role: "user",
+            content: body,
+            steps: [],
+            status: "done",
+            model: null,
+            error: null,
+            context,
+            createdAt: new Date().toISOString()
+        });
+        link(parentId, userNodeId);
+        live.value = {
+            nodeId: agentNodeId,
+            parentId: userNodeId,
+            answer: "",
+            thinking: "",
+            steps: [],
+            startedAt: Date.now()
+        };
+
+        connection.send({
+            channel: "agent",
+            type: "agentSend",
+            chatId,
+            userNodeId,
+            agentNodeId,
+            parentId,
+            text: body,
+            ...(chat.value?.model ? { model: chat.value.model } : {}),
+            context
+        });
+    }
+
+    function edit(nodeId: string, text: string): void {
+        const node = nodes.value.get(nodeId);
+        if (!node || node.role !== "user") {
+            return;
+        }
+        // The same parent, which is what makes this a *version* of the turn rather than a new one.
+        send(text, { parentId: node.parentId, context: node.context });
+    }
+
+    function retry(nodeId: string): void {
+        const node = nodes.value.get(nodeId);
+        if (!node) {
+            return;
+        }
+        // Retrying an answer means asking its question again, so the prompt above it is the subject.
+        const prompt = node.role === "user" ? node : nodes.value.get(node.parentId ?? "");
+        if (prompt?.role === "user") {
+            send(prompt.content, { parentId: prompt.parentId, context: prompt.context });
+        }
+    }
+
+    function switchVersion(nodeId: string, version: number): void {
+        const node = nodes.value.get(nodeId);
+        if (!node) {
+            return;
+        }
+        const versions = childrenOf(node.parentId);
+        const chosen = versions[version];
+        if (!chosen || chosen.id === nodeId) {
+            return;
+        }
+        link(node.parentId, chosen.id);
+        // Best-effort: the switch is a local truth the moment it is clicked, and a failed write means
+        // the next reload opens on the other version — not that the click did nothing.
+        void api
+            .setActiveChatNode(chatId, { parentId: node.parentId, childId: chosen.id })
+            .catch((error: unknown) => logger.warn("could not persist the active chat branch", error));
+    }
+
+    async function fork(nodeId: string): Promise<string | undefined> {
+        try {
+            const forked = await api.forkChat(chatId, { atNodeId: nodeId });
+            return forked.containerId;
+        } catch (error) {
+            report("Could not fork this chat", error);
+            return undefined;
+        }
+    }
+
+    function abort(): void {
+        if (live.value) {
+            connection.send({ channel: "agent", type: "agentAbort", chatId });
+        }
+    }
+
+    function finalize(): void {
+        if (live.value) {
+            connection.send({ channel: "agent", type: "agentFinalize", chatId });
+        }
+    }
+
+    async function setModel(model: string | null): Promise<void> {
+        const previous = chat.value;
+        if (previous) {
+            chat.value = { ...previous, model };
+        }
+        try {
+            chat.value = await api.updateChat(chatId, { model });
+        } catch (error) {
+            chat.value = previous;
+            report("Could not change the model", error);
+        }
+    }
+
+    /**
+     * One event of the running turn. Every window of the same user receives these, including windows
+     * that did not start the turn — which is why an `accepted` event can arrive for a turn this
+     * session knows nothing about, and is treated as a perfectly ordinary message to adopt.
+     */
+    function handle(nodeId: string, event: AgentEvent): void {
+        switch (event.kind) {
+            case "accepted":
+                put(event.node);
+                link(event.node.parentId, event.node.id);
+                if (!live.value) {
+                    live.value = {
+                        nodeId,
+                        parentId: event.node.id,
+                        answer: "",
+                        thinking: "",
+                        steps: [],
+                        startedAt: Date.now()
+                    };
+                }
+                break;
+            case "thinking":
+                if (live.value) {
+                    live.value = { ...live.value, thinking: live.value.thinking + event.delta };
+                }
+                break;
+            case "delta":
+                if (live.value) {
+                    live.value = { ...live.value, answer: live.value.answer + event.text };
+                }
+                break;
+            case "tool": {
+                const running = live.value;
+                if (!running) {
+                    break;
+                }
+                // The `running` step and the `done` step are the same call: matched on `callId` so the
+                // row grows a result and a duration in place instead of appearing twice.
+                const step = event.step;
+                const steps =
+                    step.kind === "tool"
+                        ? [...running.steps.filter((held) => held.kind !== "tool" || held.callId !== step.callId), step]
+                        : [...running.steps, step];
+                // A thinking block that preceded a tool call is finished by it: it is a separate row.
+                const thinking = running.thinking.trim();
+                live.value = {
+                    ...running,
+                    thinking: "",
+                    steps: thinking ? [{ kind: "thinking", text: thinking }, ...steps] : steps
+                };
+                break;
+            }
+            case "done":
+            case "error": {
+                put(event.node);
+                link(event.node.parentId, event.node.id);
+                live.value = undefined;
+                if (event.kind === "error") {
+                    logger.warn("the agent turn failed", event.message);
+                }
+                break;
+            }
+        }
+    }
+
+    return {
+        chatId,
+        chat,
+        turns,
+        loading,
+        streaming: computed(() => live.value !== undefined),
+        waiting: computed(() => live.value !== undefined && live.value.answer === "" && live.value.thinking === ""),
+        model: computed(() => chat.value?.model ?? undefined),
+        load,
+        send,
+        edit,
+        retry,
+        switchVersion,
+        fork,
+        abort,
+        finalize,
+        setModel,
+        adopt(seeded: Chat): void {
+            chat.value = seeded;
+            loaded = true;
+        },
+        handle
+    };
+}
+
+function report(message: string, error: unknown): void {
+    logger.warn(message, error);
+    toast.error(message, { description: error instanceof Error ? error.message : undefined });
+}
+
+// --- which chat the panel is showing -----------------------------------------------------------------
+
+/**
+ * The conversation in the agent panel, remembered per browser.
+ *
+ * Remembered because the panel is a place people leave open: reopening it — or reloading the page —
+ * and finding an empty chat where a half-finished conversation was is a small betrayal. It is only an
+ * id, so a chat that has since been deleted or shared away simply fails to load and a new one is
+ * started in its place.
+ */
+export const panelChatId: RemovableRef<string | null> = useLocalStorage<string | null>("note.agent-chat", null);
+
+export const recentChats: Ref<ChatSummary[]> = ref([]);
+
+export async function refreshRecentChats(): Promise<void> {
+    try {
+        recentChats.value = await api.listChats();
+    } catch (error) {
+        logger.warn("could not list recent chats", error);
+    }
+}
+
+/** Opens the panel's chat, creating one if there is none or if the remembered one is gone. */
+export async function ensurePanelChat(): Promise<string | undefined> {
+    const remembered = panelChatId.value;
+    if (remembered) {
+        try {
+            await chatSession(remembered).load();
+            return remembered;
+        } catch {
+            // Deleted, or no longer readable. Fall through and start a fresh one rather than showing
+            // an error about a chat the user has probably forgotten they had.
+        }
+    }
+    return startPanelChat();
+}
+
+/** Starts a new conversation and shows it. */
+export async function startPanelChat(): Promise<string | undefined> {
+    try {
+        const chat = await api.createChat({});
+        panelChatId.value = chat.containerId;
+        // Seeded rather than fetched: the session for a brand-new chat has nothing to load, and a
+        // round trip here would leave the panel blank for as long as it took.
+        chatSession(chat.containerId).adopt(chat);
+        void refreshRecentChats();
+        return chat.containerId;
+    } catch (error) {
+        report("Could not start a chat", error);
+        return undefined;
+    }
+}
+
+// --- the models on offer ---------------------------------------------------------------------------
+
+export const agentModels: Ref<AgentModel[]> = ref([]);
+/** Which provider is answering. `mock` is worth saying out loud rather than pretending otherwise. */
+export const agentProvider: Ref<"mock" | "litellm" | undefined> = ref(undefined);
+
+let modelsLoad: Promise<void> | undefined;
+
+export function ensureAgentModelsLoaded(): Promise<void> {
+    if (authStatus.value !== "authenticated") {
+        return Promise.resolve();
+    }
+    modelsLoad ??= api
+        .agentModels()
+        .then((response) => {
+            agentModels.value = response.models;
+            agentProvider.value = response.provider;
+        })
+        .catch((error: unknown) => {
+            modelsLoad = undefined;
+            logger.warn("could not load the agent's models", error);
+        });
+    return modelsLoad;
+}
+
+/** The default model's id, for a chat that has not chosen one. */
+export const defaultModel: ComputedRef<string | undefined> = computed(
+    () => agentModels.value.find((model) => model.isDefault)?.id ?? agentModels.value[0]?.id
+);
+
+// --- the one socket listener -------------------------------------------------------------------------
+
+connection.on((message) => {
+    if (message.channel !== "agent" || message.type !== "agentEvent") {
+        return;
+    }
+    // Only for chats somebody is looking at: a turn started in another window of the same account
+    // streams to this one too, and adopting it into a session nobody has open would build a
+    // transcript in memory that no view will ever read.
+    sessions.get(message.chatId)?.handle(message.nodeId, message.event);
+});

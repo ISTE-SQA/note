@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { logger } from "@/lib/logger";
 import { theme } from "@/lib/theme";
+import { coreViewFor } from "@/components/plugin/core-views";
 import { describeType, isStructural } from "@/state/container-types";
 import { containersById } from "@/state/containers";
 import {
@@ -90,12 +91,24 @@ const container = computed(() => containersById.get(props.containerId));
 const structural = computed(() => props.mode === "full" && isStructural(container.value?.type));
 const typeLabel = computed(() => describeType(container.value?.type)?.label.toLowerCase() ?? "container");
 
-const registration = computed(() => (structural.value ? undefined : containerTypeFor(container.value?.type)));
+/**
+ * A type the platform renders itself — the agent's chat, and so far nothing else (see `core-views`).
+ *
+ * Checked before the plugin registry and mounted as an ordinary component of this application: there
+ * is no shadow root, no separate Vue app and no error boundary, because all three exist to hold a
+ * third party at arm's length and this code is in the same bundle as the code hosting it.
+ */
+const coreView = computed(() => coreViewFor(container.value?.type, props.mode));
+
+const registration = computed(() =>
+    structural.value || coreView.value ? undefined : containerTypeFor(container.value?.type)
+);
 const epoch = computed(() => pluginEpoch(registration.value?.pluginId));
 const pending = computed(
     () =>
         !registration.value &&
         !structural.value &&
+        !coreView.value &&
         (pluginRegistryStatus.value === "idle" || pluginRegistryStatus.value === "loading")
 );
 
@@ -116,7 +129,7 @@ const problem = computed(() => {
             retry: () => mountInstance()
         };
     }
-    if (registration.value) {
+    if (registration.value || coreView.value) {
         return undefined;
     }
     const reload = () => void refreshPluginRegistry();
@@ -317,6 +330,8 @@ watch(theme, () => {
             <Skeleton class="h-4 w-full max-w-prose" />
             <Skeleton class="h-4 w-full max-w-sm" />
         </div>
+
+        <component :is="coreView" v-else-if="coreView" class="h-full" :container-id="containerId" :mode="mode" />
 
         <div v-else-if="structural" class="flex h-full items-center justify-center p-10">
             <p class="flex max-w-prose flex-col items-center gap-2 text-center text-sm text-muted-foreground">

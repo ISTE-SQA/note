@@ -1,6 +1,5 @@
 import { useLocalStorage, type RemovableRef } from "@vueuse/core";
 import { ref, type Ref } from "vue";
-import { toast } from "vue-sonner";
 
 /**
  * The two pieces of shell chrome the side rail owns (Note.md §6.1).
@@ -58,31 +57,47 @@ export function resizeSidebar(width: number): void {
     sidebarWidth.value = Math.round(Math.min(Math.max(width, sidebarMinWidth), sidebarMaxWidth));
 }
 
-/** Whether the agent pane has been asked for. Milestone 6 is what finally renders something for it. */
-export const agentPanelRequested: Ref<boolean> = ref(false);
+/** Whether the agent panel (§6.1, §8.1) is showing, and how wide it is. Stored like the sidebar's. */
+export const agentPanelRequested: RemovableRef<boolean> = useLocalStorage("note.agent-open", false);
+export const agentPanelWidth: RemovableRef<number> = useLocalStorage("note.agent-width", 420);
+
+export const agentMinWidth = 320;
+export const agentMaxWidth = 900;
+/** Dragged narrower than this, the panel closes rather than becoming a column of single words. */
+export const agentCollapseAt = 260;
 
 /**
  * Bumped by every request, including the ones made while the panel is already open.
  *
  * The flag alone cannot express "the user asked again" — a watcher on a boolean that is already `true`
  * never fires — and asking again is exactly what double-tapping Shift a second time means: focus the
- * agent, do not toggle it off.
+ * agent's composer, do not toggle it off.
  */
 export const agentRequests: Ref<number> = ref(0);
 
 export function requestAgentPanel(): void {
     agentPanelRequested.value = true;
     agentRequests.value += 1;
-    // Said here rather than on the rail's button, because the button is not the only door: §6.1 gives
-    // the agent a global double-tap-Shift shortcut too, and both have to behave identically. Milestone
-    // 6 builds the panel; until then the honest answer is a sentence, not an empty pane pretending to
-    // be a chat. The fixed id keeps a second press from stacking a second copy.
-    toast("The agent is not here yet", {
-        id: "agent-milestone",
-        description: "It arrives with its own milestone, in a split pane beside your tabs."
-    });
 }
 
 export function closeAgentPanel(): void {
     agentPanelRequested.value = false;
+}
+
+export function toggleAgentPanel(): void {
+    if (agentPanelRequested.value) {
+        closeAgentPanel();
+    } else {
+        requestAgentPanel();
+    }
+}
+
+/** The mirror of {@link resizeSidebar}, for the panel on the other side of the window. */
+export function resizeAgentPanel(width: number): void {
+    if (width < agentCollapseAt) {
+        agentPanelRequested.value = false;
+        return;
+    }
+    agentPanelRequested.value = true;
+    agentPanelWidth.value = Math.round(Math.min(Math.max(width, agentMinWidth), agentMaxWidth));
 }

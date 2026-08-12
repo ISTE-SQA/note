@@ -1,0 +1,44 @@
+import type { RenderMode } from "@note/protocol";
+import { defineAsyncComponent, type Component } from "vue";
+
+/**
+ * Container types the **platform itself** renders, as opposed to the ones a plugin provides.
+ *
+ * There is exactly one so far, and it should stay that way: the agent's `chat` (Note.md §8), which is
+ * a core feature rather than a plugin because its tools are the platform's own API and its authority
+ * is the user's whole ACL — the one thing no plugin may ever be handed (§2.4). Everything else that
+ * looks like a candidate for this list is a plugin, and the way to prove it is that the directory,
+ * document and file types all are.
+ *
+ * A core view is mounted **without a shadow root**. The isolation exists to protect the shell from
+ * third-party CSS and third-party CSS from the shell; code that ships in this bundle is neither, and
+ * putting it behind the boundary anyway would cost it the shell's own components for no benefit.
+ */
+const views: Record<string, () => Component> = {
+    // Lazy, because the panel is not open on every session and the markdown renderer is not free.
+    chat: () => defineAsyncComponent(() => import("@/components/agent/ChatContainerView.vue"))
+};
+
+const cache = new Map<string, Component>();
+
+/** The component for a core container type, or undefined if this type belongs to a plugin. */
+export function coreViewFor(type: string | undefined, mode: RenderMode): Component | undefined {
+    if (!type || mode === "sidebar") {
+        return undefined;
+    }
+    const factory = views[type];
+    if (!factory) {
+        return undefined;
+    }
+    let view = cache.get(type);
+    if (!view) {
+        view = factory();
+        cache.set(type, view);
+    }
+    return view;
+}
+
+/** Whether the platform renders this type itself. Read by the host before it looks for a plugin. */
+export function isCoreType(type: string | undefined): boolean {
+    return type !== undefined && type in views;
+}

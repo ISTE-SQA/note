@@ -1,10 +1,16 @@
 import type {
+    AgentModelsResponse,
     ApiError,
     AuthResult,
+    Chat,
+    ChatSummary,
+    ChatTranscript,
     Container,
     ContainerPage,
+    CreateChatRequest,
     CreateContainerRequest,
     ErrorCode,
+    ForkChatRequest,
     InstallPluginRequest,
     Invite,
     InviteCreateRequest,
@@ -17,6 +23,8 @@ import type {
     PluginRuntime,
     SearchQuery,
     SearchResponse,
+    SetActiveNodeRequest,
+    UpdateChatRequest,
     UpdateContainerRequest,
     UpdatePluginRequest,
     User,
@@ -414,6 +422,50 @@ export class ApiClient {
     /** Replaces the whole set — the settings dialog edits a list, not individual rules. */
     async setNotificationMutes(mutes: NotificationMute[]): Promise<NotificationMute[]> {
         return this.request<NotificationMute[]>("/api/notifications/mutes", { method: "PUT", body: { mutes } });
+    }
+
+    // --- the agent (§8.1) ---------------------------------------------------------------------------
+
+    /**
+     * The durable half of a chat. The other half — a turn in flight — is on the `agent` WS channel,
+     * because tokens are not a resource anybody fetches.
+     */
+    async chatTranscript(containerId: string): Promise<ChatTranscript> {
+        return this.request<ChatTranscript>(`/api/chats/${encodeURIComponent(containerId)}`);
+    }
+
+    /** Opens a chat container. Without a parent it lands in the user's private root. */
+    async createChat(request: CreateChatRequest = {}): Promise<Chat> {
+        return this.request<Chat>("/api/chats", { method: "POST", body: request });
+    }
+
+    async updateChat(containerId: string, patch: UpdateChatRequest): Promise<Chat> {
+        return this.request<Chat>(`/api/chats/${encodeURIComponent(containerId)}`, { method: "PATCH", body: patch });
+    }
+
+    /** The `< 1/2 >` switch: which child of a branch point the conversation continues with. */
+    async setActiveChatNode(containerId: string, request: SetActiveNodeRequest): Promise<void> {
+        await this.request<void>(`/api/chats/${encodeURIComponent(containerId)}/active`, {
+            method: "POST",
+            body: request
+        });
+    }
+
+    /** "New chat from here": a new chat container carrying the conversation down to that message. */
+    async forkChat(containerId: string, request: ForkChatRequest): Promise<Chat> {
+        return this.request<Chat>(`/api/chats/${encodeURIComponent(containerId)}/fork`, {
+            method: "POST",
+            body: request
+        });
+    }
+
+    /** The user's own chats, most recently used first — the panel's "recent" menu. */
+    async listChats(): Promise<ChatSummary[]> {
+        return this.request<ChatSummary[]>("/api/chats");
+    }
+
+    async agentModels(): Promise<AgentModelsResponse> {
+        return this.request<AgentModelsResponse>("/api/agent/models");
     }
 
     // --- plugin registry --------------------------------------------------------------------------

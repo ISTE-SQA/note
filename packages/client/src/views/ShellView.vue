@@ -1,13 +1,27 @@
 <script setup lang="ts">
+import AgentPanel from "@/components/agent/AgentPanel.vue";
 import LayoutRoot from "@/components/layout/LayoutRoot.vue";
-import SidebarResizer from "@/components/layout/SidebarResizer.vue";
+import PanelResizer from "@/components/layout/PanelResizer.vue";
 import SideRail from "@/components/rail/SideRail.vue";
 import SettingsDialog from "@/components/settings/SettingsDialog.vue";
 import ContainerTree from "@/components/sidebar/ContainerTree.vue";
 import { connection } from "@/lib/connection";
 import { activeGroup, ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
 import { ensurePluginsLoaded } from "@/state/plugins";
-import { sidebarVisible, sidebarWidth } from "@/state/shell";
+import {
+    agentCollapseAt,
+    agentMaxWidth,
+    agentPanelRequested,
+    agentPanelWidth,
+    resizeAgentPanel,
+    resizeSidebar,
+    sidebarCollapseAt,
+    sidebarMaxWidth,
+    sidebarVisible,
+    sidebarWidth,
+    toggleAgentPanel,
+    toggleSidebar
+} from "@/state/shell";
 import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { findTab, leaves } from "@/lib/layout-tree";
@@ -98,9 +112,41 @@ watch(() => route.params.id, openDeepLink);
 
             <!-- The sidebar's right border, and the handle that resizes it. Rendered whether or not
                  the sidebar is open, because dragging it back out is how a closed one comes back. -->
-            <SidebarResizer />
+            <PanelResizer
+                side="left"
+                :width="sidebarVisible ? sidebarWidth : 0"
+                :max="sidebarMaxWidth"
+                :collapse-at="sidebarCollapseAt"
+                label="Resize the sidebar"
+                testid="sidebar-resizer"
+                @resize="resizeSidebar"
+                @toggle="toggleSidebar"
+            />
 
             <LayoutRoot class="min-h-0 min-w-0 flex-1" />
+
+            <!-- The agent (§6.1): a split pane beside the tabs rather than a floating window, because
+                 it is used *while* looking at something and a thing that covers the work is a thing
+                 people close. Same divider as the sidebar's, mirrored. -->
+            <PanelResizer
+                side="right"
+                :width="agentPanelRequested ? agentPanelWidth : 0"
+                :max="agentMaxWidth"
+                :collapse-at="agentCollapseAt"
+                label="Resize the agent panel"
+                testid="agent-resizer"
+                @resize="resizeAgentPanel"
+                @toggle="toggleAgentPanel"
+            />
+
+            <div
+                v-if="agentPanelRequested"
+                class="flex shrink-0 flex-col"
+                :style="{ width: `${agentPanelWidth}px` }"
+                data-testid="shell-agent"
+            >
+                <AgentPanel />
+            </div>
         </div>
 
         <SettingsDialog />

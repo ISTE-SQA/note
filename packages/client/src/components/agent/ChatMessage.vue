@@ -1,0 +1,325 @@
+<script setup lang="ts">
+import EmbedChip from "@/components/agent/EmbedChip.vue";
+import StepRow from "@/components/agent/StepRow.vue";
+import ThinkingStep from "@/components/agent/ThinkingStep.vue";
+import ToolStep from "@/components/agent/ToolStep.vue";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { ChatTurn } from "@/state/agent";
+import type { EmbedRenderer } from "@note/editor-document";
+import { MarkdownView } from "@note/editor-document/render";
+import {
+    Check,
+    ChevronLeft,
+    ChevronRight,
+    CircleAlert,
+    Copy,
+    GitBranch,
+    LoaderCircle,
+    Pencil,
+    RotateCcw,
+    Square
+} from "@lucide/vue";
+import { computed, createApp, nextTick, ref, useTemplateRef } from "vue";
+
+/**
+ * One turn of the conversation: a prompt, or an answer with everything that went into it.
+ *
+ * The two roles are deliberately asymmetric. A prompt is a short thing somebody wrote, so it is a
+ * bubble against the right edge with its actions on hover. An answer is the content of the panel, so
+ * it is full width with no bubble at all — a chrome-free column of rendered markdown, preceded by the
+ * rail of what the agent did to produce it.
+ *
+ * **Versions.** When a turn has siblings — because it was edited or retried — a `< 1/2 >` switcher
+ * appears under the prompt. Switching restores that version's *whole* downstream conversation, since
+ * the conversation is the path through the tree and its versions are branches of it. Nothing is lost
+ * by editing, which is what makes editing worth offering.
+ */
+const props = defineProps<{ turn: ChatTurn; busy: boolean }>();
+
+const emit = defineEmits<{
+    edit: [nodeId: string, text: string];
+    retry: [nodeId: string];
+    fork: [nodeId: string];
+    switchVersion: [nodeId: string, version: number];
+    stop: [];
+    finalize: [];
+}>();
+
+const node = computed(() => props.turn.node);
+const isUser = computed(() => node.value.role === "user");
+
+/** Answers are markdown; a prompt is shown as the plain text it was typed as. */
+const answer = computed(() => node.value.content);
+
+const thinkingSteps = computed(() => node.value.steps);
+
+/** The trailing "working" row: a turn that has started but has produced nothing to show yet. */
+const working = computed(() => props.turn.streaming && node.value.steps.length === 0 && !answer.value);
+
+// --- editing a prompt ---------------------------------------------------------------------------
+
+const editing = ref(false);
+const draft = ref("");
+const editor = useTemplateRef<InstanceType<typeof Textarea>>("editor");
+
+function startEdit(): void {
+    draft.value = node.value.content;
+    editing.value = true;
+    void nextTick(() => {
+        const element = editor.value?.$el as HTMLTextAreaElement | undefined;
+        element?.focus();
+        element?.setSelectionRange(element.value.length, element.value.length);
+    });
+}
+
+function saveEdit(): void {
+    const text = draft.value.trim();
+    if (!text) {
+        return;
+    }
+    editing.value = false;
+    emit("edit", node.value.id, text);
+}
+
+function onEditKeydown(event: KeyboardEvent): void {
+    if (event.key === "Escape") {
+        event.preventDefault();
+        editing.value = false;
+    } else if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        saveEdit();
+    }
+}
+
+// --- copying ---------------------------------------------------------------------------------------
+
+const copied = ref(false);
+let copyTimer: ReturnType<typeof setTimeout> | undefined;
+
+async function copy(): Promise<void> {
+    try {
+        await navigator.clipboard.writeText(node.value.content);
+        copied.value = true;
+        clearTimeout(copyTimer);
+        copyTimer = setTimeout(() => (copied.value = false), 1500);
+    } catch {
+        // Clipboard denied (an insecure context, usually). Nothing to recover, and nothing to say.
+    }
+}
+
+// --- versions ---------------------------------------------------------------------------------------
+
+const versionCount = computed(() => props.turn.versions.length);
+
+function step(delta: number): void {
+    const next = props.turn.version + delta;
+    if (next >= 0 && next < versionCount.value) {
+        emit("switchVersion", node.value.id, next);
+    }
+}
+
+/**
+ * How an answer's embeds are mounted. The agent is told to write `!embed[id]{mode=link}` when it
+ * refers to a container, and a reference you cannot follow is a footnote — so each one becomes a chip
+ * that opens the real thing.
+ *
+ * A small application per chip, mounted imperatively, because that is the contract the markdown
+ * renderer offers (`EmbedRenderer`): it hands out an element and expects a disposer back.
+ */
+const embed: EmbedRenderer = async (containerId, element) => {
+    const app = createApp(EmbedChip, { containerId });
+    app.mount(element);
+    return () => app.unmount();
+};
+</script>
+
+<template>
+    <!-- A prompt ------------------------------------------------------------------------------- -->
+    <div v-if="isUser" class="group flex flex-col items-end gap-1" data-testid="chat-message" data-role="user">
+        <div v-if="editing" class="w-full rounded-lg border bg-card p-2">
+            <Textarea
+                ref="editor"
+                v-model="draft"
+                rows="3"
+                class="min-h-16 resize-y border-0 bg-transparent p-1 shadow-none focus-visible:ring-0"
+                @keydown="onEditKeydown"
+            />
+            <div class="mt-1 flex justify-end gap-1.5">
+                <Button variant="ghost" size="sm" @click="editing = false">Cancel</Button>
+                <Button size="sm" :disabled="!draft.trim() || busy" @click="saveEdit">Ask again</Button>
+            </div>
+        </div>
+
+        <template v-else>
+            <div
+                class="max-w-[85%] rounded-2xl rounded-br-sm bg-secondary px-3 py-2 text-sm whitespace-pre-wrap text-secondary-foreground"
+            >
+                {{ node.content }}
+            </div>
+
+            <div class="flex h-6 items-center gap-0.5 text-muted-foreground">
+                <div
+                    class="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
+                >
+                    <Tooltip>
+                        <TooltipTrigger as-child>
+                            <Button variant="ghost" size="icon-xs" aria-label="Copy" @click="copy">
+                                <Check v-if="copied" class="text-brand" />
+                                <Copy v-else />
+                            </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{{ copied ? "Copied" : "Copy" }}</TooltipContent>
+                    </Tooltip>
+                    <Tooltip>
+                        <TooltipTrigger as-child>
+                            <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label="Edit"
+                                :disabled="busy"
+                                data-testid="chat-edit"
+                                @click="startEdit"
+                            >
+                                <Pencil />
+                            </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>Edit — asks again as a new version</TooltipContent>
+                    </Tooltip>
+                    <Tooltip>
+                        <TooltipTrigger as-child>
+                            <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label="Ask again"
+                                :disabled="busy"
+                                data-testid="chat-retry"
+                                @click="emit('retry', node.id)"
+                            >
+                                <RotateCcw />
+                            </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>Ask again</TooltipContent>
+                    </Tooltip>
+                </div>
+
+                <!-- The version switcher stays put rather than appearing on hover: it is state, not
+                     an action, and a turn with three versions should say so without being touched. -->
+                <div v-if="versionCount > 1" class="flex items-center gap-0.5 text-xs" data-testid="chat-versions">
+                    <button
+                        type="button"
+                        class="rounded p-0.5 hover:text-foreground disabled:opacity-40"
+                        aria-label="Previous version"
+                        :disabled="turn.version === 0"
+                        @click="step(-1)"
+                    >
+                        <ChevronLeft class="size-3.5" />
+                    </button>
+                    <span class="tabular-nums">{{ turn.version + 1 }}/{{ versionCount }}</span>
+                    <button
+                        type="button"
+                        class="rounded p-0.5 hover:text-foreground disabled:opacity-40"
+                        aria-label="Next version"
+                        :disabled="turn.version === versionCount - 1"
+                        @click="step(1)"
+                    >
+                        <ChevronRight class="size-3.5" />
+                    </button>
+                </div>
+            </div>
+        </template>
+    </div>
+
+    <!-- An answer ----------------------------------------------------------------------------- -->
+    <div v-else class="group min-w-0 space-y-1" data-testid="chat-message" data-role="agent">
+        <div v-if="thinkingSteps.length || working">
+            <template v-for="(entry, index) in thinkingSteps" :key="index">
+                <ThinkingStep
+                    v-if="entry.kind === 'thinking'"
+                    :step="entry"
+                    :streaming="turn.streaming && index === thinkingSteps.length - 1 && !answer"
+                    :last="!working && index === thinkingSteps.length - 1"
+                />
+                <ToolStep
+                    v-else
+                    :step="entry"
+                    :first="index === 0"
+                    :last="!working && index === thinkingSteps.length - 1"
+                />
+            </template>
+            <StepRow v-if="working" :first="thinkingSteps.length === 0" :last="true">
+                <template #icon><LoaderCircle class="animate-spin" /></template>
+                <p class="py-1 text-xs text-muted-foreground">Working…</p>
+            </StepRow>
+        </div>
+
+        <!-- Wrapped rather than classed directly: `MarkdownView` renders through an inner component,
+             so attributes put on it do not reliably reach the element they are meant for. -->
+        <div v-if="answer" class="text-sm" data-testid="chat-answer">
+            <MarkdownView :source="answer" :embed="embed" />
+        </div>
+
+        <p v-if="node.status === 'error'" class="flex items-center gap-1.5 text-xs text-destructive">
+            <CircleAlert class="size-3.5 shrink-0" />
+            {{ node.error || "The agent could not finish this turn." }}
+        </p>
+        <p v-else-if="node.status === 'aborted'" class="text-xs text-muted-foreground italic">Stopped.</p>
+
+        <!-- While it runs: stop, or make it answer from what it already has. Both live here rather
+             than in the composer because they are about *this* turn, and the eye is already here. -->
+        <div v-if="turn.streaming" class="flex items-center gap-1.5 pt-1">
+            <Button variant="outline" size="xs" data-testid="chat-stop" @click="emit('stop')">
+                <Square />
+                Stop
+            </Button>
+            <Button variant="ghost" size="xs" data-testid="chat-finalize" @click="emit('finalize')">
+                Answer now
+            </Button>
+        </div>
+
+        <div
+            v-else-if="answer || node.status !== 'done'"
+            class="flex items-center gap-0.5 text-muted-foreground opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
+        >
+            <Tooltip>
+                <TooltipTrigger as-child>
+                    <Button variant="ghost" size="icon-xs" aria-label="Copy" @click="copy">
+                        <Check v-if="copied" class="text-brand" />
+                        <Copy v-else />
+                    </Button>
+                </TooltipTrigger>
+                <TooltipContent>{{ copied ? "Copied" : "Copy" }}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+                <TooltipTrigger as-child>
+                    <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label="Ask again"
+                        :disabled="busy"
+                        @click="emit('retry', node.id)"
+                    >
+                        <RotateCcw />
+                    </Button>
+                </TooltipTrigger>
+                <TooltipContent>Ask again</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+                <TooltipTrigger as-child>
+                    <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label="New chat from here"
+                        :disabled="busy"
+                        data-testid="chat-fork"
+                        @click="emit('fork', node.id)"
+                    >
+                        <GitBranch />
+                    </Button>
+                </TooltipTrigger>
+                <TooltipContent>New chat from here</TooltipContent>
+            </Tooltip>
+        </div>
+    </div>
+</template>

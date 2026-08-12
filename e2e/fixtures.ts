@@ -1,0 +1,90 @@
+import { expect, request as playwrightRequest, type APIRequestContext } from "@playwright/test";
+
+/**
+ * What every spec in this directory needs before it can assert anything: an admin API context, and a
+ * place to put the containers it makes.
+ *
+ * The place is a single top-level directory called `Tests`. The sidebar draws the private root's
+ * contents as its top level (Note.md §6.2), so fixtures dropped there are in the developer's face —
+ * dozens of them per run, mixed in with real work. Inside one folder they are one row, and
+ * `globalSetup` deletes that row at the *start* of a run: a failed run leaves its evidence behind to
+ * be looked at, and no run inherits the last one's.
+ */
+
+export const adminEmail = process.env.SEED_ADMIN_EMAIL ?? "admin@note.local";
+export const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "devadmin-password";
+export const serverUrl = process.env.SERVER_URL ?? "http://127.0.0.1:8080";
+
+/** The one directory the suite owns. Everything a spec creates goes in it. */
+export const testsRoot = "Tests";
+
+export interface Admin {
+    api: APIRequestContext;
+    token: string;
+}
+
+/** Signs the seeded admin in over HTTP. The caller disposes the context. */
+export async function adminApi(): Promise<Admin> {
+    const api = await playwrightRequest.newContext({ baseURL: serverUrl });
+    const response = await api.post("/api/auth/login", { data: { email: adminEmail, password: adminPassword } });
+    expect(response.ok(), "the seeded admin must be able to log in").toBeTruthy();
+    const { accessToken } = (await response.json()) as { accessToken: string };
+    return { api, token: accessToken };
+}
+
+function authorized(token: string): Record<string, string> {
+    return { authorization: `Bearer ${token}` };
+}
+
+/** The user's private root — the container whose contents the sidebar shows as its top level. */
+export async function privateRootId({ api, token }: Admin): Promise<string> {
+    const roots = await api.get("/api/containers/roots", { headers: authorized(token) });
+    expect(roots.ok(), "the private root must be readable").toBeTruthy();
+    return ((await roots.json()) as { id: string }[])[0]!.id;
+}
+
+/**
+ * The suite's `Tests` directory, made if this is the first spec of the run to ask.
+ *
+ * Find-or-create rather than create: the specs run in one process against one account, and each of
+ * them wants the same folder. `globalSetup` is what makes it new each run.
+ */
+export async function testsRootId(admin: Admin): Promise<string> {
+    const { api, token } = admin;
+    const home = await privateRootId(admin);
+    const listed = await api.get(`/api/containers/${home}/children`, { headers: authorized(token) });
+    expect(listed.ok(), "the top level must be readable").toBeTruthy();
+    const existing = ((await listed.json()) as { items: { id: string; title: string }[] }).items.find(
+        (item) => item.title === testsRoot
+    );
+    return existing?.id ?? (await createContainer(admin, home, "directory", testsRoot));
+}
+
+/** Creates a container through the API and returns its id. */
+export async function createContainer(
+    { api, token }: Admin,
+    parentId: string,
+    type: string,
+    title: string
+): Promise<string> {
+    const created = await api.post("/api/containers", {
+        headers: authorized(token),
+        data: { type, parentId, title }
+    });
+    expect(created.status(), `creating a ${type} returned ${created.status()}`).toBe(201);
+    return ((await created.json()) as { id: string }).id;
+}
+
+/**
+ * Removes every view group this account has, so a test starts from a shell with nothing open.
+ *
+ * The layout is server-side (Milestone 5) and so outlives the browser context: without this a test
+ * signs in to whatever tabs the previous test — or the previous run — left open, and a second mounted
+ * instance of the same plugin makes its markers ambiguous rather than wrong.
+ */
+export async function resetLayout({ api, token }: Admin): Promise<void> {
+    const listed = await api.get("/api/view-groups", { headers: authorized(token) });
+    for (const group of (await listed.json()) as { id: string }[]) {
+        await api.delete(`/api/view-groups/${group.id}`, { headers: authorized(token) });
+    }
+}

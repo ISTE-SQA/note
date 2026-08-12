@@ -1,4 +1,14 @@
-import { expect, request as playwrightRequest, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import {
+    adminApi,
+    adminEmail,
+    adminPassword,
+    createContainer,
+    resetLayout,
+    testsRoot,
+    testsRootId,
+    type Admin
+} from "./fixtures.js";
 
 /**
  * Milestone 5's acceptance criteria, whole: *layouts survive a reload, a plugin's editor never
@@ -14,20 +24,6 @@ import { expect, request as playwrightRequest, test, type APIRequestContext, typ
  * - and the notification travels a plugin service token → the ACL → Postgres → the `notify` channel →
  *   a badge, with a stopwatch on it.
  */
-
-const adminEmail = process.env.SEED_ADMIN_EMAIL ?? "admin@note.local";
-const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "devadmin-password";
-const serverUrl = process.env.SERVER_URL ?? "http://127.0.0.1:8080";
-
-async function adminApi(): Promise<{ api: APIRequestContext; token: string; userId: string }> {
-    const api = await playwrightRequest.newContext({ baseURL: serverUrl });
-    const login = await api.post("/api/auth/login", { data: { email: adminEmail, password: adminPassword } });
-    expect(login.ok(), "the seeded admin must be able to log in").toBeTruthy();
-    const { accessToken } = (await login.json()) as { accessToken: string };
-    const me = await api.get("/api/auth/me", { headers: { authorization: `Bearer ${accessToken}` } });
-    const { id } = (await me.json()) as { id: string };
-    return { api, token: accessToken, userId: id };
-}
 
 async function signIn(page: Page): Promise<void> {
     await page.goto("/login");
@@ -45,38 +41,34 @@ function tab(page: Page, title: string) {
     return page.getByTestId("layout-tab").filter({ hasText: title });
 }
 
-/** Creates a container under Home through the API, which is faster and less brittle than the menu. */
-async function createContainer(
-    api: APIRequestContext,
-    token: string,
-    type: string,
-    title: string
-): Promise<{ id: string; parentId: string }> {
-    const headers = { authorization: `Bearer ${token}` };
-    const roots = await api.get("/api/containers/roots", { headers });
-    const home = ((await roots.json()) as { id: string }[])[0]!;
-    const created = await api.post("/api/containers", { headers, data: { type, parentId: home.id, title } });
-    expect(created.status()).toBe(201);
-    return { id: ((await created.json()) as { id: string }).id, parentId: home.id };
+/** Creates a container inside the suite's fixture directory, which is faster than the menu. */
+async function seed(type: string, title: string): Promise<{ id: string }> {
+    return { id: await createContainer(admin, fixtureParent, type, title) };
 }
 
-/** Removes every view group this account has, so a test starts from a shell with nothing open. */
-async function resetLayout(api: APIRequestContext, token: string): Promise<void> {
-    const headers = { authorization: `Bearer ${token}` };
-    const listed = await api.get("/api/view-groups", { headers });
-    for (const group of (await listed.json()) as { id: string }[]) {
-        await api.delete(`/api/view-groups/${group.id}`, { headers });
-    }
+/**
+ * Opens the fixture directory and waits for one of this test's containers to appear in it.
+ *
+ * Everything the suite makes lives in `Tests` rather than at the top level, so the row a test wants
+ * to click is one chevron down — and the sidebar fetches that level only when it is opened.
+ */
+async function openFixtures(page: Page, expected: string): Promise<void> {
+    await row(page, testsRoot).getByRole("button").first().click();
+    await expect(row(page, expected)).toBeVisible();
 }
 
 /**
  * One API context for the whole file. Signing in is not free — it is argon2id on the server and a row
  * in `session` — and the point of these tests is the shell, not the login form.
  */
-let admin: { api: APIRequestContext; token: string; userId: string };
+let admin: Admin & { userId: string };
+let fixtureParent: string;
 
 test.beforeAll(async () => {
-    admin = await adminApi();
+    const context = await adminApi();
+    const me = await context.api.get("/api/auth/me", { headers: { authorization: `Bearer ${context.token}` } });
+    admin = { ...context, userId: ((await me.json()) as { id: string }).id };
+    fixtureParent = await testsRootId(admin);
 });
 
 test.afterAll(async () => {
@@ -85,15 +77,14 @@ test.afterAll(async () => {
 
 test.describe("the shell", () => {
     test("keeps a layout across a reload, in a second pane", async ({ page }) => {
-        const { api, token } = admin;
-        await resetLayout(api, token);
+        await resetLayout(admin);
         const first = `Layout A ${Date.now()}`;
         const second = `Layout B ${Date.now()}`;
-        await createContainer(api, token, "document", first);
-        await createContainer(api, token, "document", second);
+        await seed("document", first);
+        await seed("document", second);
 
         await signIn(page);
-        await row(page, "Home").getByRole("button").first().click();
+        await openFixtures(page, first);
 
         // A single click is a *preview* tab (§6.3): italic, and replaced by the next preview rather
         // than accumulating. So opening the second one this way must leave exactly one tab behind.
@@ -123,15 +114,14 @@ test.describe("the shell", () => {
     });
 
     test("keeps a tab's instance alive while another tab is in front of it", async ({ page }) => {
-        const { api, token } = admin;
-        await resetLayout(api, token);
+        await resetLayout(admin);
         const first = `Alive A ${Date.now()}`;
         const second = `Alive B ${Date.now()}`;
-        await createContainer(api, token, "document", first);
-        await createContainer(api, token, "document", second);
+        await seed("document", first);
+        await seed("document", second);
 
         await signIn(page);
-        await row(page, "Home").getByRole("button").first().click();
+        await openFixtures(page, first);
         await row(page, first).click();
 
         const editor = page.locator("[data-slot=note-editor] .cm-content");
@@ -163,15 +153,14 @@ test.describe("the shell", () => {
     });
 
     test("opens a container dragged out of the sidebar, and splits on an edge", async ({ page }) => {
-        const { api, token } = admin;
-        await resetLayout(api, token);
+        await resetLayout(admin);
         const first = `Dragged A ${Date.now()}`;
         const second = `Dragged B ${Date.now()}`;
-        await createContainer(api, token, "document", first);
-        await createContainer(api, token, "document", second);
+        await seed("document", first);
+        await seed("document", second);
 
         await signIn(page);
-        await row(page, "Home").getByRole("button").first().click();
+        await openFixtures(page, first);
         await row(page, first).click();
         await expect(page.getByTestId("layout-tab")).toHaveCount(1);
 
@@ -188,13 +177,12 @@ test.describe("the shell", () => {
     });
 
     test("closing the last tab closes the view group", async ({ page }) => {
-        const { api, token } = admin;
-        await resetLayout(api, token);
+        await resetLayout(admin);
         const title = `Only tab ${Date.now()}`;
-        await createContainer(api, token, "document", title);
+        await seed("document", title);
 
         await signIn(page);
-        await row(page, "Home").getByRole("button").first().click();
+        await openFixtures(page, title);
         await row(page, title).click();
         await expect(tab(page, title)).toBeVisible();
 
@@ -207,13 +195,12 @@ test.describe("the shell", () => {
     });
 
     test("gives a plugin's editor its own keys but never the shell's", async ({ page }) => {
-        const { api, token } = admin;
-        await resetLayout(api, token);
+        await resetLayout(admin);
         const title = `Shortcut ${Date.now()}`;
-        await createContainer(api, token, "document", title);
+        await seed("document", title);
 
         await signIn(page);
-        await row(page, "Home").getByRole("button").first().click();
+        await openFixtures(page, title);
         await row(page, title).click();
 
         // The editor is inside the container instance's shadow root. Typing into it proves the focus
@@ -248,7 +235,7 @@ test.describe("the shell", () => {
     test("delivers a plugin service's notification to the badge in under a second", async ({ page }) => {
         const { api, token, userId } = admin;
         const headers = { authorization: `Bearer ${token}` };
-        await resetLayout(api, token);
+        await resetLayout(admin);
 
         // A real service token for a real installed plugin, and a container of a type that plugin
         // owns — which is the whole of what the platform checks before it will let one account's
@@ -256,7 +243,7 @@ test.describe("the shell", () => {
         const issued = await api.post("/api/plugins/dev.note.document/token", { headers });
         expect(issued.status()).toBe(201);
         const serviceToken = ((await issued.json()) as { token: string }).token;
-        const target = await createContainer(api, token, "document", `Notified ${Date.now()}`);
+        const target = await seed("document", `Notified ${Date.now()}`);
 
         await signIn(page);
         await expect(page.getByTestId("rail-notifications")).toBeVisible();

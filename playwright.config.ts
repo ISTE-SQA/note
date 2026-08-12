@@ -12,6 +12,9 @@ const clientUrl = "http://127.0.0.1:4242";
 
 export default defineConfig({
     testDir: "./e2e",
+    // Deletes the `Tests` directory the whole suite keeps its fixtures in, so a run never starts on
+    // top of the last one's leftovers. See `e2e/global-setup.ts` for why it is not a teardown.
+    globalSetup: "./e2e/global-setup.ts",
     fullyParallel: false,
     workers: 1,
     forbidOnly: Boolean(process.env.CI),

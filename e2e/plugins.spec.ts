@@ -1,4 +1,13 @@
-import { expect, request as playwrightRequest, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import {
+    adminApi,
+    adminEmail,
+    adminPassword,
+    createContainer,
+    resetLayout,
+    testsRoot,
+    testsRootId
+} from "./fixtures.js";
 
 /**
  * Milestone 2's acceptance criteria, in a real browser against a real plugin origin:
@@ -12,18 +21,7 @@ import { expect, request as playwrightRequest, test, type APIRequestContext, typ
  * installed here through the admin API rather than seeded — installing by URL is itself the feature.
  */
 
-const adminEmail = process.env.SEED_ADMIN_EMAIL ?? "admin@note.local";
-const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "devadmin-password";
-const serverUrl = process.env.SERVER_URL ?? "http://127.0.0.1:8080";
 const pluginOrigin = process.env.PLUGIN_ORIGIN ?? "http://127.0.0.1:4310";
-
-async function adminApi(): Promise<{ api: APIRequestContext; token: string }> {
-    const api = await playwrightRequest.newContext({ baseURL: serverUrl });
-    const response = await api.post("/api/auth/login", { data: { email: adminEmail, password: adminPassword } });
-    expect(response.ok(), "the seeded admin must be able to log in").toBeTruthy();
-    const { accessToken } = (await response.json()) as { accessToken: string };
-    return { api, token: accessToken };
-}
 
 /**
  * Installs a first-party plugin by URL and leaves it in a known state.
@@ -59,27 +57,57 @@ function row(page: Page, title: string) {
     return page.getByRole("treeitem", { name: title, exact: true }).locator("[data-slot=container-row]").first();
 }
 
+/**
+ * The directory these tests open to get a plugin on screen, and the one child it lists.
+ *
+ * The private root is not a row — the sidebar is that container's view — so what a test can click is
+ * something further down. Made in `beforeAll` rather than taken from whatever is in the tree: a name
+ * this file did not create is a name that does not exist on a fresh database.
+ */
+const stamp = Date.now();
+const directoryTitle = `Plugins host ${stamp}`;
+const childTitle = `Plugins child ${stamp}`;
+
+/** Opens the fixture directory, one chevron above everything this file makes. */
+async function openFixtures(page: Page, expected: string): Promise<void> {
+    await row(page, testsRoot).getByRole("button").first().click();
+    await expect(row(page, expected)).toBeVisible();
+}
+
 test.describe("the plugin system", () => {
     test.beforeAll(async () => {
-        const { api, token } = await adminApi();
-        await install(api, token, "directory");
-        await install(api, token, "probe");
-        await api.dispose();
+        const admin = await adminApi();
+        await install(admin.api, admin.token, "directory");
+        await install(admin.api, admin.token, "probe");
+
+        const fixtures = await testsRootId(admin);
+        const host = await createContainer(admin, fixtures, "directory", directoryTitle);
+        await createContainer(admin, host, "directory", childTitle);
+
+        await admin.api.dispose();
+    });
+
+    test.beforeEach(async () => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        await admin.api.dispose();
     });
 
     test("renders a container with a plugin loaded from another origin", async ({ page }) => {
         await signIn(page);
-        await row(page, "Home").click();
+        await openFixtures(page, directoryTitle);
+        await row(page, directoryTitle).click();
 
         // The directory plugin's view, inside its shadow root. Playwright pierces open shadow roots,
         // which is exactly why the roots are open.
         await expect(page.getByTestId("directory-view")).toBeVisible({ timeout: 15_000 });
-        await expect(page.getByTestId("directory-view")).toContainText("Projects");
+        await expect(page.getByTestId("directory-view")).toContainText(childTitle);
     });
 
     test("keeps plugin styles inside the shadow root", async ({ page }) => {
         await signIn(page);
-        await row(page, "Home").click();
+        await openFixtures(page, directoryTitle);
+        await row(page, directoryTitle).click();
         await expect(page.getByTestId("directory-view")).toBeVisible({ timeout: 15_000 });
 
         // The probe plugin's stylesheet is deliberately hostile: `* { color: red !important }` and
@@ -88,13 +116,15 @@ test.describe("the plugin system", () => {
         await createProbe(page, probeTitle);
 
         await expect(page.getByTestId("probe-heading")).toHaveCSS("color", "rgb(255, 0, 0)");
-        const shellHeader = page.locator("header span", { hasText: "Note" }).first();
-        await expect(shellHeader).not.toHaveCSS("color", "rgb(255, 0, 0)");
+        // Something of the shell's own that the probe's `* { color: red !important }` would reach if
+        // it escaped: the sidebar row for this very container, one DOM away from the shadow root.
+        await expect(row(page, probeTitle)).not.toHaveCSS("color", "rgb(255, 0, 0)");
     });
 
     test("blocks a plugin from reaching an external origin", async ({ page }) => {
         await signIn(page);
-        await row(page, "Home").click();
+        await openFixtures(page, directoryTitle);
+        await row(page, directoryTitle).click();
         const probeTitle = `Probe ${Date.now()}`;
         await createProbe(page, probeTitle);
 
@@ -107,14 +137,16 @@ test.describe("the plugin system", () => {
 
     test("serves plugin assets from the service worker on a second load", async ({ page }) => {
         await signIn(page);
-        await row(page, "Home").click();
+        await openFixtures(page, directoryTitle);
+        await row(page, directoryTitle).click();
         await expect(page.getByTestId("directory-view")).toBeVisible({ timeout: 15_000 });
 
         await page.reload();
         // The selection is in-memory today — container deep links are Milestone 5's — so the second
         // load starts on the empty shell and the container has to be opened again. That is what makes
         // this a *second* fetch of the plugin's bundle, which is the thing being tested.
-        await row(page, "Home").click();
+        await openFixtures(page, directoryTitle);
+        await row(page, directoryTitle).click();
         await expect(page.getByTestId("directory-view")).toBeVisible({ timeout: 15_000 });
 
         const cached = await page.evaluate(async () => {
@@ -156,7 +188,8 @@ test.describe("the plugin system", () => {
 
     test("lists, configures and disables plugins from the settings dialog", async ({ page }) => {
         await signIn(page);
-        await row(page, "Home").click();
+        await openFixtures(page, directoryTitle);
+        await row(page, directoryTitle).click();
         const probeTitle = `Probe ${Date.now()}`;
         await createProbe(page, probeTitle);
 
@@ -220,9 +253,9 @@ async function closeSettings(page: Page): Promise<void> {
     await expect(page.getByRole("dialog")).toBeHidden();
 }
 
-/** Creates a probe container under Home through the sidebar and opens it. */
+/** Creates a probe container inside the fixture directory, through its context menu, and opens it. */
 async function createProbe(page: Page, title: string): Promise<void> {
-    await row(page, "Home").click({ button: "right" });
+    await row(page, testsRoot).click({ button: "right" });
     await page.getByRole("menuitem", { name: "New…" }).click();
     await page.getByRole("menuitem", { name: "Probe", exact: true }).click();
     const editor = page.getByLabel("Container name");

@@ -1,13 +1,11 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { adminEmail, adminPassword, serverUrl } from "./fixtures.js";
 
 /**
  * Milestone 0's acceptance criteria, as a test: log in, see the shell, reload without losing the
  * session, sign out. Everything here goes through the browser, because the things most likely to
  * break — cookie scope, the router guard, the WebSocket handshake — are invisible from a unit test.
  */
-
-const adminEmail = process.env.SEED_ADMIN_EMAIL ?? "admin@note.local";
-const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "devadmin-password";
 
 async function signIn(page: Page, email = adminEmail, password = adminPassword): Promise<void> {
     await page.goto("/login");
@@ -16,9 +14,18 @@ async function signIn(page: Page, email = adminEmail, password = adminPassword):
     await page.getByRole("button", { name: "Sign in" }).click();
 }
 
+/**
+ * Opens the rail's account menu, which is where the shell now keeps everything about the session: who
+ * is signed in, whether the socket is up, and the way out.
+ */
+async function openAccountMenu(page: Page): Promise<void> {
+    await page.getByTestId("rail-account").click();
+    await expect(page.getByTestId("shell-user")).toBeVisible();
+}
+
 /** Logs in over HTTP and returns the access token, for the admin-only calls a test needs to set up. */
 async function apiLogin(request: APIRequestContext): Promise<string> {
-    const response = await request.post("http://127.0.0.1:8080/api/auth/login", {
+    const response = await request.post(`${serverUrl}/api/auth/login`, {
         data: { email: adminEmail, password: adminPassword }
     });
     expect(response.status()).toBe(200);
@@ -44,10 +51,12 @@ test.describe("authentication", () => {
         // in front of you, so "did we leave the login page" is the honest question here.
         await expect(page).not.toHaveURL(/\/login/);
         await expect(page.getByTestId("side-rail")).toBeVisible();
-        await expect(page.getByText("Administrator")).toBeVisible();
-        // The connection indicator only reports "Connected" once the server has sent `welcome`,
-        // so this asserts the whole WebSocket handshake, not merely that a socket opened.
-        await expect(page.locator('[aria-label="Connected"]')).toBeVisible({ timeout: 10_000 });
+
+        await openAccountMenu(page);
+        await expect(page.getByTestId("shell-user")).toHaveText("Administrator");
+        // The menu only reports "Connected" once the server has sent `welcome`, so this asserts the
+        // whole WebSocket handshake, not merely that a socket opened.
+        await expect(page.getByRole("menu")).toContainText("Connected", { timeout: 10_000 });
     });
 
     test("the session survives a reload", async ({ page }) => {
@@ -57,9 +66,10 @@ test.describe("authentication", () => {
         await page.reload();
         // Not an assertion on the URL: since Milestone 5 the shell restores the view group it left
         // off in and rewrites the address to `/c/<id>` for whatever tab that puts in front of you.
-        // What survives a reload is the *session*, and the account's name in the header is that.
-        await expect(page.getByText("Administrator")).toBeVisible();
-        await expect(page.locator('[aria-label="Connected"]')).toBeVisible({ timeout: 10_000 });
+        // What survives a reload is the *session*, and the account menu's name is that.
+        await openAccountMenu(page);
+        await expect(page.getByTestId("shell-user")).toHaveText("Administrator");
+        await expect(page.getByRole("menu")).toContainText("Connected", { timeout: 10_000 });
     });
 
     test("the access token is never written to storage", async ({ page }) => {
@@ -76,7 +86,8 @@ test.describe("authentication", () => {
 
     test("signing out ends the session for good", async ({ page }) => {
         await signIn(page);
-        await page.getByRole("button", { name: "Sign out" }).click();
+        await openAccountMenu(page);
+        await page.getByTestId("shell-sign-out").click();
         await expect(page).toHaveURL(/\/login/);
 
         // A reload must not resurrect it: the refresh cookie has to be gone server-side too.
@@ -90,7 +101,7 @@ test.describe("invitations", () => {
         const accessToken = await apiLogin(request);
         const email = `e2e-${Date.now()}@example.test`;
 
-        const invite = await request.post("http://127.0.0.1:8080/api/auth/invites", {
+        const invite = await request.post(`${serverUrl}/api/auth/invites`, {
             headers: { authorization: `Bearer ${accessToken}` },
             data: { email, role: "member", ttlHours: 1 }
         });
@@ -104,6 +115,7 @@ test.describe("invitations", () => {
         await page.getByRole("button", { name: "Create account" }).click();
 
         await expect(page.getByTestId("side-rail")).toBeVisible();
-        await expect(page.getByText("Invited Person")).toBeVisible();
+        await openAccountMenu(page);
+        await expect(page.getByTestId("shell-user")).toHaveText("Invited Person");
     });
 });

@@ -1,4 +1,5 @@
-import { expect, request as playwrightRequest, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { adminApi, adminEmail, adminPassword, createContainer, testsRoot, testsRootId } from "./fixtures.js";
 
 /**
  * Milestone 3's acceptance criteria, in a real browser:
@@ -11,18 +12,7 @@ import { expect, request as playwrightRequest, test, type APIRequestContext, typ
  * The document plugin is installed the same way every plugin is — by URL, through the admin API.
  */
 
-const adminEmail = process.env.SEED_ADMIN_EMAIL ?? "admin@note.local";
-const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "devadmin-password";
-const serverUrl = process.env.SERVER_URL ?? "http://127.0.0.1:8080";
 const pluginOrigin = process.env.PLUGIN_ORIGIN ?? "http://127.0.0.1:4310";
-
-async function adminApi(): Promise<{ api: APIRequestContext; token: string }> {
-    const api = await playwrightRequest.newContext({ baseURL: serverUrl });
-    const response = await api.post("/api/auth/login", { data: { email: adminEmail, password: adminPassword } });
-    expect(response.ok(), "the seeded admin must be able to log in").toBeTruthy();
-    const { accessToken } = (await response.json()) as { accessToken: string };
-    return { api, token: accessToken };
-}
 
 async function signIn(page: Page): Promise<void> {
     await page.goto("/login");
@@ -39,18 +29,21 @@ function row(page: Page, title: string) {
 }
 
 /**
- * Opens Home. A second browser context starts with the tree collapsed, and the sidebar only fetches a
- * level when it is opened — so a document created in the first context is not merely unseen there, it
- * has never been asked for.
+ * Creates a directory inside the fixture directory, through the API.
+ *
+ * The embed test needs something that is *not* a document to embed, and it has to be something this
+ * run made: a title borrowed from whatever happens to be in the tree is a title that is missing on a
+ * fresh database.
  */
-async function expandHome(page: Page): Promise<void> {
-    await expect(row(page, "Home")).toBeVisible();
-    await row(page, "Home").getByRole("button").first().click();
+async function seedDirectory(title: string): Promise<void> {
+    const admin = await adminApi();
+    await createContainer(admin, await testsRootId(admin), "directory", title);
+    await admin.api.dispose();
 }
 
-/** Creates a document under Home through the sidebar and opens it. */
+/** Creates a document inside the fixture directory, through that row's context menu, and opens it. */
 async function createDocument(page: Page, title: string): Promise<void> {
-    await row(page, "Home").click({ button: "right" });
+    await row(page, testsRoot).click({ button: "right" });
     await page.getByRole("menuitem", { name: "New…" }).click();
     await page.getByRole("menuitem", { name: "Document", exact: true }).click();
     const editor = page.getByLabel("Container name");
@@ -59,6 +52,12 @@ async function createDocument(page: Page, title: string): Promise<void> {
     await editor.press("Enter");
     await row(page, title).click();
     await expect(shown(page).getByTestId("document-view").first()).toBeVisible({ timeout: 15_000 });
+}
+
+/** Opens the fixture directory, so that a container made in another context can be clicked here. */
+async function openFixtures(page: Page, expected: string): Promise<void> {
+    await row(page, testsRoot).getByRole("button").first().click();
+    await expect(row(page, expected)).toBeVisible();
 }
 
 /**
@@ -104,6 +103,8 @@ test.describe("the document editor", () => {
             });
             expect(response.ok(), `installing the ${name} plugin returned ${response.status()}`).toBeTruthy();
         }
+        // The fixture directory has to exist before a test can right-click it.
+        await testsRootId({ api, token });
         await api.dispose();
     });
 
@@ -146,7 +147,9 @@ test.describe("the document editor", () => {
             await type(pageOne, "One writes here.\n");
 
             await signIn(pageTwo);
-            await expandHome(pageTwo);
+            // The second context has never asked for this level: the sidebar fetches a level when it
+            // is opened, and this document was made in the other context after that.
+            await openFixtures(pageTwo, title);
             await row(pageTwo, title).click();
             await expect(pageTwo.getByTestId("document-view")).toBeVisible({ timeout: 15_000 });
             // The CRDT, not a reload: the second tab never asked for the text over REST.
@@ -168,11 +171,15 @@ test.describe("the document editor", () => {
 
     test("carries an embed through a copy-paste into another document", async ({ page, context }) => {
         await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-        await signIn(page);
 
         const stamp = Date.now();
         const source = `Source ${stamp}`;
         const destination = `Destination ${stamp}`;
+        const embedTarget = `Embedded directory ${stamp}`;
+        // Seeded before the sidebar loads, so the picker has it in the tree it filters.
+        await seedDirectory(embedTarget);
+
+        await signIn(page);
         await createDocument(page, source);
         await createDocument(page, destination);
 
@@ -186,7 +193,7 @@ test.describe("the document editor", () => {
         await page.getByText("Embed a container").click();
         const picker = page.getByRole("dialog");
         await expect(picker).toBeVisible();
-        await picker.getByLabel("Filter containers").fill("Home");
+        await picker.getByLabel("Filter containers").fill(embedTarget);
         await picker.locator("[data-slot=picker-option]").first().click();
 
         // The cursor is left inside the embed's own line, where live preview shows source, not a

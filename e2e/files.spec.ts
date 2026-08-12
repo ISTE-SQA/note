@@ -1,4 +1,13 @@
-import { expect, request as playwrightRequest, test, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import {
+    adminApi,
+    adminEmail,
+    adminPassword,
+    createContainer,
+    testsRoot,
+    testsRootId,
+    type Admin
+} from "./fixtures.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -19,9 +28,6 @@ import { fileURLToPath } from "node:url";
  * search assertion cannot pass by accident.
  */
 
-const adminEmail = process.env.SEED_ADMIN_EMAIL ?? "admin@note.local";
-const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "devadmin-password";
-const serverUrl = process.env.SERVER_URL ?? "http://127.0.0.1:8080";
 const pluginOrigin = process.env.PLUGIN_ORIGIN ?? "http://127.0.0.1:4310";
 
 const fixtureBytes = readFileSync(fileURLToPath(new URL("./fixtures/sample.pdf", import.meta.url)));
@@ -38,14 +44,6 @@ function upload(name: string) {
     return { name, mimeType: "application/pdf", buffer: fixtureBytes };
 }
 
-async function adminApi(): Promise<{ api: APIRequestContext; token: string }> {
-    const api = await playwrightRequest.newContext({ baseURL: serverUrl });
-    const response = await api.post("/api/auth/login", { data: { email: adminEmail, password: adminPassword } });
-    expect(response.ok(), "the seeded admin must be able to log in").toBeTruthy();
-    const { accessToken } = (await response.json()) as { accessToken: string };
-    return { api, token: accessToken };
-}
-
 async function signIn(page: Page): Promise<void> {
     await page.goto("/login");
     await page.getByLabel("Email").fill(adminEmail);
@@ -60,22 +58,20 @@ function row(page: Page, title: string) {
     return page.getByRole("treeitem", { name: title, exact: true }).locator("[data-slot=container-row]").first();
 }
 
-/** Creates a container of any type under Home, through the API, and returns its id. */
-async function createContainer(
-    api: APIRequestContext,
-    token: string,
-    type: string,
-    title: string
-): Promise<{ id: string }> {
-    const roots = await api.get("/api/containers/roots", { headers: { authorization: `Bearer ${token}` } });
-    expect(roots.ok()).toBeTruthy();
-    const [home] = (await roots.json()) as { id: string }[];
-    const created = await api.post("/api/containers", {
-        headers: { authorization: `Bearer ${token}` },
-        data: { type, parentId: home!.id, title }
-    });
-    expect(created.ok(), `creating a ${type} returned ${created.status()}`).toBeTruthy();
-    return (await created.json()) as { id: string };
+/** Creates a container of any type inside the suite's fixture directory, and returns its id. */
+async function seed(admin: Admin, type: string, title: string): Promise<{ id: string }> {
+    return { id: await createContainer(admin, await testsRootId(admin), type, title) };
+}
+
+/**
+ * Opens the fixture directory and waits for one of this test's containers to appear in it.
+ *
+ * Everything the suite makes lives in `Tests` rather than at the top level, so the row a test wants
+ * to click is one chevron down — and the sidebar fetches that level only when it is opened.
+ */
+async function openFixtures(page: Page, expected: string): Promise<void> {
+    await row(page, testsRoot).getByRole("button").first().click();
+    await expect(row(page, expected)).toBeVisible();
 }
 
 test.describe("files, search and export", () => {
@@ -94,12 +90,11 @@ test.describe("files, search and export", () => {
     test("uploads a PDF from the browser and renders it", async ({ page }) => {
         const { api, token } = await adminApi();
         const title = `Report ${Date.now()}.pdf`;
-        await createContainer(api, token, "file", title);
+        await seed({ api, token }, "file", title);
         await api.dispose();
 
         await signIn(page);
-        await expect(row(page, "Home")).toBeVisible();
-        await row(page, "Home").getByRole("button").first().click();
+        await openFixtures(page, title);
         await row(page, title).click();
 
         // Nothing is attached yet, so the container shows its drop zone.
@@ -130,11 +125,10 @@ test.describe("files, search and export", () => {
     test("finds the text inside the uploaded PDF", async ({ page }) => {
         const { api, token } = await adminApi();
         const title = `Searchable ${Date.now()}.pdf`;
-        const container = await createContainer(api, token, "file", title);
+        const container = await seed({ api, token }, "file", title);
 
         await signIn(page);
-        await expect(row(page, "Home")).toBeVisible();
-        await row(page, "Home").getByRole("button").first().click();
+        await openFixtures(page, title);
         await row(page, title).click();
         await page.getByTestId("file-input").setInputFiles(upload(title));
         await expect(page.getByTestId("file-viewer")).toBeVisible({ timeout: 30_000 });
@@ -166,8 +160,8 @@ test.describe("files, search and export", () => {
 
         const fileTitle = `Embedded ${Date.now()}.pdf`;
         const documentTitle = `Export ${Date.now()}`;
-        const file = await createContainer(api, token, "file", fileTitle);
-        const document = await createContainer(api, token, "document", documentTitle);
+        const file = await seed({ api, token }, "file", fileTitle);
+        const document = await seed({ api, token }, "document", documentTitle);
 
         // The document's body is written the only way a document is ever written: by a person typing
         // into it, through the CRDT. `!embed[<id>]` is the dialect's embed (ADR 0001), so this really
@@ -175,8 +169,7 @@ test.describe("files, search and export", () => {
         const authoring = await browser.newContext();
         const page = await authoring.newPage();
         await signIn(page);
-        await expect(row(page, "Home")).toBeVisible();
-        await row(page, "Home").getByRole("button").first().click();
+        await openFixtures(page, fileTitle);
 
         await row(page, fileTitle).click();
         await expect(page.getByTestId("file-dropzone")).toBeVisible({ timeout: 15_000 });

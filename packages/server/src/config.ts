@@ -30,10 +30,9 @@ const configSchema = z
         S3_ACCESS_KEY_ID: z.string().default(""),
         S3_SECRET_ACCESS_KEY: z.string().default(""),
         S3_FORCE_PATH_STYLE: booleanish.default(true),
-        /** Lifetime of a presigned upload or download URL. Minutes: long enough for a slow line. */
-        S3_PRESIGN_TTL: z.coerce.number().int().min(30).max(3600).default(300),
 
-        /** Largest single upload the platform will presign. Refused before any URL is issued. */
+        /** Largest single upload the platform accepts. Refused before a ticket is issued, and
+         * enforced again while the bytes stream past. */
         MAX_UPLOAD_BYTES: z.coerce
             .number()
             .int()

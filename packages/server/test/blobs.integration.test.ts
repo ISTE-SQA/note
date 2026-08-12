@@ -126,18 +126,21 @@ async function requestTicket(
     });
 }
 
-/** The PUT the browser would do. Exactly the headers the ticket named, or the signature will not match. */
-async function putToBucket(ticket: UploadTicket, bytes: Uint8Array): Promise<number> {
+/**
+ * The PUT the browser would do — to the platform, which is the only thing that ever addresses the
+ * store (ADR 0007). `inject` rather than `fetch`, like every other request in this suite.
+ */
+async function putBytes(ticket: UploadTicket, containerId: string, token: string, bytes: Uint8Array) {
     const upload = ticket.upload!;
-    const response = await fetch(upload.url, {
-        method: upload.method,
-        headers: upload.headers,
-        body: bytes
+    return app.server.inject({
+        method: "PUT",
+        url: `${upload.url}?containerId=${containerId}`,
+        headers: { ...auth(token), ...upload.headers },
+        payload: Buffer.from(bytes)
     });
-    return response.status;
 }
 
-/** All three steps, for the tests that are about something other than the three steps. */
+/** Both steps, for the tests that are about something other than the two steps. */
 async function upload(
     token: string,
     containerId: string,
@@ -148,17 +151,13 @@ async function upload(
     const ticketResponse = await requestTicket(token, containerId, bytes, contentType, role);
     expect(ticketResponse.statusCode).toBe(201);
     const ticket = ticketResponse.json() as UploadTicket;
-    if (ticket.upload) {
-        expect(await putToBucket(ticket, bytes)).toBe(200);
+    if (!ticket.upload) {
+        // Deduplicated: the instance already had these bytes and the reference is recorded.
+        return ticket.blob;
     }
-    const completed = await app.server.inject({
-        method: "POST",
-        url: `/api/blobs/${ticket.blob.id}/complete`,
-        headers: auth(token),
-        payload: { containerId }
-    });
-    expect(completed.statusCode).toBe(200);
-    return completed.json() as Blob;
+    const stored = await putBytes(ticket, containerId, token, bytes);
+    expect(stored.statusCode).toBe(200);
+    return stored.json() as Blob;
 }
 
 async function blobRow(blobId: string) {
@@ -234,8 +233,8 @@ afterAll(async () => {
     await close?.();
 });
 
-describe("the three steps of an upload", () => {
-    it("presigns a PUT, verifies the digest, and extracts the text of a PDF", async () => {
+describe("the two steps of an upload", () => {
+    it("takes the bytes, verifies the digest on the way past, and extracts a PDF's text", async () => {
         const bytes = tinyPdf(`Hello from ${prefix}`);
         const ticketResponse = await requestTicket(owner.token, folderA, bytes, "application/pdf");
         expect(ticketResponse.statusCode).toBe(201);
@@ -244,18 +243,14 @@ describe("the three steps of an upload", () => {
         expect(ticket.blob.status).toBe("pending");
         expect(ticket.upload).not.toBeNull();
         expect(ticket.upload!.method).toBe("PUT");
-        expect(await putToBucket(ticket, bytes)).toBe(200);
+        // A path on this origin, never a bucket URL (ADR 0007).
+        expect(ticket.upload!.url).toBe(`/api/blobs/${ticket.blob.id}/content`);
 
-        const completed = await app.server.inject({
-            method: "POST",
-            url: `/api/blobs/${ticket.blob.id}/complete`,
-            headers: auth(owner.token),
-            payload: { containerId: folderA }
-        });
-        expect(completed.statusCode).toBe(200);
-        const blob = completed.json() as Blob;
+        const stored = await putBytes(ticket, folderA, owner.token, bytes);
+        expect(stored.statusCode).toBe(200);
+        const blob = stored.json() as Blob;
         expect(blob.status).toBe("ready");
-        // Both corrected from the object's own HEAD rather than believed from the request.
+        // Counted as the bytes went past, rather than believed from the request.
         expect(blob.size).toBe(bytes.byteLength);
         expect(blob.contentType).toBe("application/pdf");
 
@@ -335,17 +330,10 @@ describe("the three steps of an upload", () => {
 
         const ticketResponse = await requestTicket(owner.token, folderA, claimed, "text/plain");
         const ticket = ticketResponse.json() as UploadTicket;
-        // The signature covers the length and the type, not the content: substituting bytes of the
-        // same size is exactly the attack the read-back exists to catch.
-        expect(await putToBucket(ticket, substituted)).toBe(200);
-
-        const completed = await app.server.inject({
-            method: "POST",
-            url: `/api/blobs/${ticket.blob.id}/complete`,
-            headers: auth(owner.token),
-            payload: { containerId: folderA }
-        });
-        expect(completed.statusCode).toBe(400);
+        // The ticket fixes the length and the type, not the content: sending different bytes of the
+        // same size is exactly the substitution the digest check exists to catch.
+        const stored = await putBytes(ticket, folderA, owner.token, substituted);
+        expect(stored.statusCode).toBe(400);
 
         expect(await blobRow(ticket.blob.id)).toBeUndefined();
         expect(await app.server.blobStorage.head(BlobStorage.key(ticket.blob.sha256))).toBeUndefined();
@@ -394,7 +382,7 @@ describe("a blob is reached through a container, never on its own", () => {
 });
 
 describe("GET /api/blobs/:id/content", () => {
-    it("redirects to a presigned URL that serves the bytes", async () => {
+    it("streams the bytes through the platform, with the disposition it decided", async () => {
         const bytes = tinyPdf(`Downloadable ${prefix}`);
         const blob = await upload(owner.token, folderA, bytes, "application/pdf");
 
@@ -403,18 +391,31 @@ describe("GET /api/blobs/:id/content", () => {
             url: `/api/blobs/${blob.id}/content?containerId=${folderA}&download=true`,
             headers: auth(viewer.token)
         });
-        expect(response.statusCode).toBe(302);
+        expect(response.statusCode).toBe(200);
+        expect(new Uint8Array(response.rawPayload)).toEqual(bytes);
 
-        const location = response.headers.location as string;
-        expect(location).toContain(blob.sha256);
-        // The disposition is decided by the platform on the signature, not read from the bucket, and
-        // the filename comes from the container the caller asked through.
-        expect(decodeURIComponent(location)).toContain("attachment");
-        expect(decodeURIComponent(location)).toContain("Quarterly report.pdf");
+        // Everything about the response is the platform's decision, not the store's: the filename
+        // comes from the container the caller asked through, and nothing here names a bucket.
+        expect(response.headers["content-type"]).toBe("application/pdf");
+        const disposition = String(response.headers["content-disposition"]);
+        expect(disposition).toContain("attachment");
+        expect(decodeURIComponent(disposition)).toContain("Quarterly report.pdf");
+        expect(response.headers["accept-ranges"]).toBe("bytes");
+        expect(response.headers.location).toBeUndefined();
+    });
 
-        const followed = await fetch(location);
-        expect(followed.status).toBe(200);
-        expect(new Uint8Array(await followed.arrayBuffer())).toEqual(bytes);
+    it("answers a range request with 206 and only those bytes", async () => {
+        const bytes = tinyPdf(`Seekable ${prefix}`);
+        const blob = await upload(owner.token, folderA, bytes, "application/pdf");
+
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${blob.id}/content?containerId=${folderA}`,
+            headers: { ...auth(owner.token), range: "bytes=0-9" }
+        });
+        expect(response.statusCode).toBe(206);
+        expect(new Uint8Array(response.rawPayload)).toEqual(bytes.slice(0, 10));
+        expect(response.headers["content-range"]).toBe(`bytes 0-9/${bytes.byteLength}`);
     });
 });
 

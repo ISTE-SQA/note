@@ -11,7 +11,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { unauthorized } from "../http/errors.js";
-import { refreshCookieName, refreshCookieOptions } from "./plugin.js";
+import { mediaCookieName, mediaCookieOptions, refreshCookieName, refreshCookieOptions } from "./plugin.js";
 import { TotpRequiredError, type IssuedSession, type SessionMeta } from "./service.js";
 
 function sessionMeta(request: FastifyRequest): SessionMeta {
@@ -21,10 +21,18 @@ function sessionMeta(request: FastifyRequest): SessionMeta {
     };
 }
 
-/** Splits the issued session: the refresh token goes into the cookie, the rest into the body. */
+/**
+ * Splits the issued session: the refresh token goes into its cookie, the rest into the body.
+ *
+ * The access token is additionally set as the media cookie (ADR 0007), which is the only way an
+ * `<img>` or an `<a download>` pointed at a blob can be authenticated — those carry cookies and
+ * nothing else. It is the same token, scoped to `/api/blobs`, and it is re-set on every refresh, so
+ * it is never valid for longer than the header form of itself.
+ */
 function sendSession(app: FastifyInstance, reply: FastifyReply, issued: IssuedSession) {
     const { refreshToken, ...body } = issued;
     void reply.setCookie(refreshCookieName, refreshToken, refreshCookieOptions(app.config));
+    void reply.setCookie(mediaCookieName, body.accessToken, mediaCookieOptions(app.config));
     return body;
 }
 
@@ -98,6 +106,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
                 // A refresh that fails leaves a cookie behind that will fail forever. Clear it so the
                 // client lands on the login screen instead of retrying on every page load.
                 void reply.clearCookie(refreshCookieName, refreshCookieOptions(app.config));
+                void reply.clearCookie(mediaCookieName, mediaCookieOptions(app.config));
                 throw error;
             }
         }
@@ -117,6 +126,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
                 await app.authService.logout(token);
             }
             void reply.clearCookie(refreshCookieName, refreshCookieOptions(app.config));
+            void reply.clearCookie(mediaCookieName, mediaCookieOptions(app.config));
             return reply.status(204).send(null);
         }
     );

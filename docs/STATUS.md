@@ -114,9 +114,14 @@ by its own tests and by the server's integration tests rather than by a running 
 
 ### Milestone 4 — files, blobs, search, export
 
-- **ADR 0005** settles uploads: a presigned `PUT` straight to the bucket, then a server-side read-back
-  that hashes the object before the blob may be served, deduplicated against or indexed. Content
-  addressing that believes the uploader's digest is a content-substitution primitive.
+- **ADR 0005** settles what a blob is: content-addressed, verified before it may be served or
+  deduplicated against, reached only through a container. Content addressing that believes the
+  uploader's digest is a content-substitution primitive.
+- **ADR 0007** settles how bytes travel, superseding 0005's transport: **everything goes through the
+  platform**. A `PUT` to `/api/blobs/:id/content` is streamed into the store while being hashed — so
+  an upload is two steps, not three, and there is no window in which an unverified object exists — and
+  a download is streamed back out, with `Range` passed through. The browser never addresses object
+  storage, so `connect-src` is `'self'` with nothing named in it and the bucket needs no CORS rule.
 - **ADR 0006** settles background work: BullMQ on the Redis that already carries the fan-out bus, with
   an in-process fallback when it is unreachable; and a **container-scoped, read-only render token** so
   the render service is not a standing ACL bypass.
@@ -194,13 +199,16 @@ M9 deployment/desktop.
   returns**, since the doc is forgotten at refcount zero. Commented at the release site.
 - The container picker filters the containers already loaded into the tree. It becomes a real query
   when `search_document` lands in M4; the callers do not change.
-- **An `<img src>` or an `<a href>` pointed at `/api/blobs/:id/content` will 401.** That route
-  authenticates by bearer token and a navigation sends no headers; the access token is in memory by
-  design. `/api/blobs/:id/link` hands over the presigned URL for those callers, and `blobs.bytes`
-  serves the rest. Do not "fix" this by moving the token into a cookie without thinking about CSRF.
-- **The bucket needs a CORS rule** for anything that _parses_ a blob (the PDF viewer): a `fetch` that
-  follows the platform's 302 is a cross-origin request. `BlobStorage.ensureBucket` sets one in
-  development; a production bucket must be provisioned with it.
+- **A second cookie exists: `note_media`.** An `<img src>` and an `<a download>` send cookies and no
+  headers, and the access token is in memory by design — so blob reads accept the same signed token
+  from a cookie scoped to `path=/api/blobs`, `httpOnly`, `SameSite=Strict`, `GET` on `/content` only.
+  It authenticates and decides nothing; `AclService.require` still answers every permission question.
+  Both `requireUser` **and** `requireUserOrService` have to know about it — the first version only
+  taught one of them, and every download 401'd.
+- **Fastify's built-in parsers consume a request body before the handler runs.** The upload route
+  therefore calls `removeAllContentTypeParsers()` in its own encapsulated scope; a catch-all `*`
+  parser is not enough, because `text/plain` and `application/json` already have one. The symptom is
+  a zero-byte upload that the client believes succeeded.
 - **The dev Vite proxy masks a dead API server**: with the server down, `/api/...` falls through to the
   SPA fallback and returns `index.html` with a 200, which surfaces as `items is not iterable` in
   `loadRoots`. Harmless, dev-only, and worth recognising rather than debugging twice.

@@ -28,17 +28,8 @@ import type { Plugin } from "vite";
  *
  * - **`img-src data: blob:`** — `data:` for inlined icons (Vite inlines assets under 4 kB), `blob:`
  *   for object URLs, which is how the file plugin shows a blob it has read through the platform.
- *
- * - **`connect-src <object storage>`** — the one external origin in this policy, and the only one
- *   there will ever be. An upload goes straight from the browser to the bucket through a presigned
- *   `PUT` (ADR 0005), and a presigned URL is by construction on the storage origin. Nothing else
- *   needs it: a *download* is a 302 from the platform's own route, and a redirect target is not
- *   re-checked against the policy, so reads stay covered by `'self'`.
- *
- *   This is narrower than it looks. It names one origin — the instance's own object store — rather
- *   than a wildcard, and a request to it without a valid signature is refused by the bucket, so it is
- *   not an exfiltration channel for a plugin: there is nowhere to send anything *to*. What D4
- *   forbids is a plugin reaching arbitrary origins, and that is exactly as forbidden as before.
+ *   Object *storage* is deliberately absent: no byte ever travels between the browser and the bucket,
+ *   in either direction, so there is no origin here to name (ADR 0007).
  *
  * - **`font-src data:`** — the same Vite inlining threshold applies to fonts in a plugin's bundle,
  *   and the plugin's build is not ours to configure per plugin.
@@ -59,27 +50,10 @@ import type { Plugin } from "vite";
  */
 
 interface PolicyOptions {
-    /** Extra `connect-src` sources — the object store, and in development the HMR socket. */
+    /** Extra `connect-src` sources — the dev server's HMR socket, and nothing else. */
     connect?: string[];
     /** `frame-ancestors` is ignored in a `<meta>` policy, so it is only emitted as a header. */
     frameAncestors: boolean;
-}
-
-/**
- * Where the browser PUTs an upload to. Read from the environment at build time because it is a
- * property of the deployment, not of the code: a production instance builds with its own bucket's
- * origin, and a checkout with none gets the one `infra/docker-compose.yaml` provides.
- *
- * `S3_PUBLIC_ORIGIN` exists separately from `S3_ENDPOINT` for the ordinary case where the server
- * reaches the store on an internal address the browser cannot resolve.
- */
-function objectStorageOrigin(): string {
-    const configured = process.env.S3_PUBLIC_ORIGIN ?? process.env.S3_ENDPOINT ?? "http://127.0.0.1:9000";
-    try {
-        return new URL(configured).origin;
-    } catch {
-        return "http://127.0.0.1:9000";
-    }
 }
 
 function policy({ connect = [], frameAncestors }: PolicyOptions): string {
@@ -122,7 +96,7 @@ export function contentSecurityPolicy(): Plugin {
         configureServer(server) {
             const port = server.config.server.port ?? 5173;
             const header = policy({
-                connect: [objectStorageOrigin(), ...devConnectSources(port)],
+                connect: devConnectSources(port),
                 frameAncestors: true
             });
             server.middlewares.use((request, response, next) => {
@@ -152,7 +126,7 @@ export function contentSecurityPolicy(): Plugin {
                                 // `frame-ancestors` is ignored in a meta policy by specification, so
                                 // clickjacking protection in production has to come from whatever
                                 // serves this file — a header on the Fastify static route.
-                                content: policy({ connect: [objectStorageOrigin()], frameAncestors: false })
+                                content: policy({ frameAncestors: false })
                             },
                             injectTo: "head-prepend"
                         }

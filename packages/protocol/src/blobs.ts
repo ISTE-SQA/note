@@ -3,13 +3,13 @@ import { idSchema } from "./ids.js";
 
 /**
  * Blobs (Note.md §3.4, §7.2). Bytes live in object storage; this is everything the browser is allowed
- * to know about them.
+ * to know about them — which does not include that object storage exists (ADR 0007).
  *
- * The browser never holds S3 credentials. It asks the platform for a presigned URL, uploads straight
- * to the bucket, and then asks the platform to confirm — at which point the platform reads the object
- * back and verifies the digest itself. Uploading through the API instead would put every byte of a
- * 200 MB attachment through Node for no gain; trusting the digest the uploader claims would let one
- * account decide what another account's file contains.
+ * Every byte travels through the platform, in both directions. The browser hashes a file, asks
+ * whether the instance already has it, and if not `PUT`s it to a route on this origin; the platform
+ * writes it through to the store while hashing it, and refuses it if the digest is not the one that
+ * was claimed. Reading is the mirror image. The store's address, its credentials and any URL naming
+ * it stay inside the server.
  */
 
 export const blobSafetyLevels = ["safe", "unsafe"] as const;
@@ -66,27 +66,20 @@ export const uploadTicketSchema = z.object({
     blob: blobSchema,
     /**
      * Absent when the instance already had these bytes: the reference has been recorded and there is
-     * nothing to upload. Present otherwise, and valid for minutes rather than hours.
+     * nothing to send. Present otherwise, and always a path on this origin — the platform is the only
+     * thing that ever addresses object storage.
      */
     upload: z
         .object({
-            url: z.url(),
+            /** Relative on purpose: a client that had to be told an origin could be told the wrong one. */
+            url: z.string().startsWith("/api/"),
             method: z.literal("PUT"),
-            /** Send exactly these, or the signature will not match. */
-            headers: z.record(z.string(), z.string()),
-            expiresAt: z.iso.datetime()
+            headers: z.record(z.string(), z.string())
         })
         .nullable()
 });
 
 export type UploadTicket = z.infer<typeof uploadTicketSchema>;
-
-/** Step three: the bytes are in the bucket. The platform verifies them and makes the blob usable. */
-export const completeUploadRequestSchema = z.object({
-    containerId: idSchema
-});
-
-export type CompleteUploadRequest = z.infer<typeof completeUploadRequestSchema>;
 
 /**
  * The `safe`/`unsafe` override (§7.2). Requires `edit` on a container that references the blob — the
@@ -98,22 +91,6 @@ export const updateBlobRequestSchema = z.object({
 });
 
 export type UpdateBlobRequest = z.infer<typeof updateBlobRequestSchema>;
-
-/**
- * A URL the browser may go to for the bytes, without carrying a credential of its own.
- *
- * The platform's own content route answers a 302, which is the right answer to a `fetch` — but a
- * `<a download>` and an `<img>` are navigations, and a navigation cannot send the `Authorization`
- * header the access token lives in (it lives in memory, not in a cookie, deliberately). So an
- * authorised caller asks for the presigned URL itself and points the element at that. It is the same
- * URL the redirect would have sent it to, minutes long and good for one object.
- */
-export const blobLinkSchema = z.object({
-    url: z.url(),
-    expiresAt: z.iso.datetime()
-});
-
-export type BlobLink = z.infer<typeof blobLinkSchema>;
 
 /** Every blob route names the container the caller is reading it through; that is what the ACL guards. */
 export const blobAccessQuerySchema = z.object({

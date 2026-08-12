@@ -11,10 +11,10 @@ import type { Blob as BlobRecord, UploadTicket } from "@note/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The client half of the upload protocol (ADR 0005). What is worth testing here is the *order* — the
- * digest is computed before anything is sent, the bytes go to the bucket and not through the API, and
- * the container is never told about a blob the platform has not confirmed — plus the deduplication
- * shortcut, which is the one path where two of those three steps do not happen at all.
+ * The client half of the upload protocol (ADR 0005, ADR 0007). What is worth testing here is the
+ * *order* — the digest is computed before anything is sent, the bytes go to a route on this origin
+ * carrying the session's own credential, and the blob that comes back is the verified one — plus the
+ * deduplication shortcut, which is the path where no bytes are sent at all.
  */
 
 const containerId = "01912f00-0000-7000-8000-000000000001";
@@ -61,17 +61,21 @@ function ticket(upload: UploadTicket["upload"]): UploadTicket {
     return { blob: blob({ status: upload ? "pending" : "ready" }), upload };
 }
 
-const presigned = {
-    url: "https://bucket.example/blobs/aa/bb/cc?signature=x",
+/** What the platform answers with: a path on its own origin, never anything naming a bucket. */
+const destination = {
+    url: `/api/blobs/${blobId}/content`,
     method: "PUT" as const,
-    headers: { "content-type": "text/plain", "x-amz-checksum": "abc" },
-    expiresAt: "2026-08-12T00:05:00.000Z"
+    headers: { "content-type": "text/plain" }
 };
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
-    fetchMock = vi.fn(async () => new Response(null, { status: 200 }));
+    // The upload route answers with the verified blob, which is what `uploadBlob` resolves to.
+    fetchMock = vi.fn(
+        async () =>
+            new Response(JSON.stringify(blob()), { status: 200, headers: { "content-type": "application/json" } })
+    );
     vi.stubGlobal("fetch", fetchMock);
 });
 
@@ -98,15 +102,15 @@ describe("blobContentUrl", () => {
 });
 
 describe("uploadBlob", () => {
-    it("asks for a ticket with the digest, PUTs to the bucket, then completes", async () => {
+    it("asks for a ticket with the digest, then PUTs the bytes to the platform", async () => {
         const api = new FakeApi();
-        api.answers.set("POST /api/blobs", ticket(presigned));
-        api.answers.set(`POST /api/blobs/${blobId}/complete`, blob());
+        api.answers.set("POST /api/blobs", ticket(destination));
 
         const file = new File(["abc"], "notes.txt", { type: "text/plain" });
         const result = await uploadBlob(api, file, { containerId });
 
-        expect(api.calls.map((call) => call.path)).toEqual(["/api/blobs", `/api/blobs/${blobId}/complete`]);
+        // One JSON call. The bytes are the second request, and it goes to this origin as well.
+        expect(api.calls.map((call) => call.path)).toEqual(["/api/blobs"]);
 
         const created = api.calls[0].options?.body as Record<string, unknown>;
         expect(created).toMatchObject({
@@ -118,12 +122,14 @@ describe("uploadBlob", () => {
             safety: "safe"
         });
 
-        // The bytes went straight to object storage, with exactly the headers that were signed.
         expect(fetchMock).toHaveBeenCalledTimes(1);
         const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-        expect(url).toBe(presigned.url);
+        // A relative path — nothing here knows an origin other than its own — carrying the container
+        // the ACL is checked through and the session's bearer token.
+        expect(url).toBe(`${destination.url}?containerId=${containerId}`);
+        expect(url.startsWith("/api/")).toBe(true);
         expect(init.method).toBe("PUT");
-        expect(init.headers).toEqual(presigned.headers);
+        expect(init.headers).toEqual({ ...destination.headers, authorization: "Bearer a-token" });
 
         expect(result.status).toBe("ready");
     });
@@ -138,7 +144,7 @@ describe("uploadBlob", () => {
             onProgress: ({ loaded }) => progress.push(loaded)
         });
 
-        // No PUT, and no `complete`: the object was hashed when whoever uploaded it first finished.
+        // No PUT at all: the bytes were hashed when whoever uploaded them first sent them.
         expect(fetchMock).not.toHaveBeenCalled();
         expect(api.calls).toHaveLength(1);
         expect(result.id).toBe(blobId);
@@ -167,20 +173,21 @@ describe("uploadBlob", () => {
         expect(api.calls[0].options?.body).toMatchObject({ contentType: "application/octet-stream" });
     });
 
-    it("does not complete an upload the bucket rejected", async () => {
+    it("reports an upload the platform refused rather than resolving to a pending blob", async () => {
         const api = new FakeApi();
-        api.answers.set("POST /api/blobs", ticket(presigned));
-        fetchMock.mockResolvedValue(new Response(null, { status: 403 }));
+        api.answers.set("POST /api/blobs", ticket(destination));
+        // What a digest mismatch looks like from here.
+        fetchMock.mockResolvedValue(new Response(null, { status: 400 }));
 
-        await expect(uploadBlob(api, new File(["abc"], "notes.txt"), { containerId })).rejects.toThrow(/403/);
+        await expect(uploadBlob(api, new File(["abc"], "notes.txt"), { containerId })).rejects.toThrow(/400/);
 
-        // Only the ticket request happened: a blob nobody confirmed stays `pending` and unserved.
+        // Only the ticket request happened: a blob nobody verified stays `pending` and unserved.
         expect(api.calls).toHaveLength(1);
     });
 });
 
 describe("fetchBlobBytes", () => {
-    it("reads the platform URL with the user's token and lets the redirect do the rest", async () => {
+    it("reads the platform URL with the user's token", async () => {
         const api = new FakeApi();
         fetchMock.mockResolvedValue(new Response(new TextEncoder().encode("abc")));
 

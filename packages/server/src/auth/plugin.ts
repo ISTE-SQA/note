@@ -21,6 +21,44 @@ export function refreshCookieOptions(config: { NODE_ENV: string; REFRESH_TOKEN_T
     };
 }
 
+/**
+ * The cookie that lets the *browser itself* fetch bytes (ADR 0007).
+ *
+ * An `<img src>`, an `<a download>` and a `<video>` are navigations: they carry cookies and nothing
+ * else, and the access token lives in memory precisely so that no script on the page can read it. So
+ * blob reads accept a second, deliberately smaller credential.
+ *
+ * What keeps it small:
+ *
+ * - **Path `/api/blobs`.** It is never attached to any other route, so it cannot stand in for an
+ *   access token anywhere that matters.
+ * - **`GET` only**, enforced below. Uploading, marking a file safe and every other mutation still
+ *   need the bearer.
+ * - **`SameSite=Strict`**, so another site cannot make the browser send it at all — which is what
+ *   makes a read-only cookie safe without a CSRF token to go with it.
+ * - **`httpOnly`**, so it is no more readable by a plugin than the refresh cookie is.
+ *
+ * It carries the same signed access token the header would, and expires with it; the client re-sets
+ * it on every refresh. The permission check is completely unchanged — this decides *who is asking*,
+ * and `AclService` still decides what they may have.
+ */
+export const mediaCookieName = "note_media";
+
+export function mediaCookieOptions(config: { NODE_ENV: string; ACCESS_TOKEN_TTL: number }) {
+    return {
+        httpOnly: true,
+        sameSite: "strict" as const,
+        secure: config.NODE_ENV !== "development",
+        path: "/api/blobs",
+        maxAge: config.ACCESS_TOKEN_TTL
+    };
+}
+
+/** The blob reads the media cookie is allowed to authenticate, and nothing else. */
+function isMediaRead(request: FastifyRequest): boolean {
+    return request.method === "GET" && request.url.split("?", 1)[0]!.endsWith("/content");
+}
+
 function bearerToken(request: FastifyRequest): string | undefined {
     const header = request.headers.authorization;
     if (!header?.startsWith("Bearer ")) {
@@ -84,7 +122,9 @@ function enforceScope(request: FastifyRequest): void {
 }
 
 async function authenticate(app: FastifyInstance, request: FastifyRequest): Promise<void> {
-    const token = bearerToken(request);
+    // The header first, always: the cookie is a fallback for the requests a browser makes on its own,
+    // not an alternative a caller may choose.
+    const token = bearerToken(request) ?? (isMediaRead(request) ? request.cookies[mediaCookieName] : undefined);
     if (!token) {
         throw unauthorized("Missing access token");
     }
@@ -141,7 +181,10 @@ export const authPlugin = fp(
          * `AclService.requireActor`'s decision alone.
          */
         app.decorate("requireUserOrService", async function (request: FastifyRequest, _reply: FastifyReply) {
-            const token = bearerToken(request);
+            // Same order as `authenticate`: the header is the credential, and the media cookie is the
+            // fallback for the one thing that cannot send a header — a browser fetching bytes for an
+            // element it is rendering. A service token never arrives that way.
+            const token = bearerToken(request) ?? (isMediaRead(request) ? request.cookies[mediaCookieName] : undefined);
             if (!token) {
                 throw unauthorized("Missing access token");
             }

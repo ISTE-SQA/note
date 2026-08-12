@@ -2,9 +2,7 @@ import {
     apiErrorSchema,
     blobAccessQuerySchema,
     blobContentQuerySchema,
-    blobLinkSchema,
     blobSchema,
-    completeUploadRequestSchema,
     createUploadRequestSchema,
     idSchema,
     updateBlobRequestSchema,
@@ -16,10 +14,13 @@ import { z } from "zod";
 import type { Actor } from "../auth/principal.js";
 
 /**
- * Upload, download and safety-flag routes (ADR 0005). An upload is three steps — ticket, PUT straight
- * to the bucket, confirm — and a download is a 302 to a presigned GET, because a redirect target is
- * not re-checked against the Content Security Policy and the bytes therefore never travel through
- * Node in either direction.
+ * Upload, download and safety-flag routes (ADR 0005, ADR 0007). An upload is two steps — ask, then
+ * `PUT` the bytes here — and a download is this process reading the object and writing it to the
+ * response. **Nothing outside the server ever addresses object storage**, which is what keeps
+ * `connect-src 'self'` intact and leaves exactly one place where a permission is checked.
+ *
+ * Both directions stream: a 200 MB attachment occupies a socket and a few buffers, never a copy of
+ * itself in memory.
  *
  * Every route names the container the caller is reading the blob through. A blob is not an
  * access-control subject: deduplication means one object can belong to several people's containers,
@@ -59,18 +60,86 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
         }
     );
 
-    routes.post(
-        "/api/blobs/:id/complete",
+    /**
+     * The bytes, on their way in. Hashed as they pass and written through to the store, so there is
+     * no moment at which an unverified object exists and no second pass to read it back.
+     *
+     * Registered in its own encapsulated scope for the sake of one line: a content-type parser that
+     * hands the request over untouched. Fastify's own parsers assemble a body before the handler
+     * runs, which for a file is the whole thing in memory — the outcome a streaming path exists to
+     * prevent — and a catch-all is needed because a browser sends the file's own type, not a fixed
+     * one. Encapsulated so that decision reaches this route and no other.
+     *
+     * Note that `bodyLimit` does **not** apply to a parser that declines to read: the limit is
+     * enforced by `BlobService` as it counts the bytes past, which is the only place that knows how
+     * many were promised.
+     */
+    await app.register(async (scope) => {
+        // Every parser, not just a catch-all: Fastify ships parsers for JSON and text, and those
+        // *consume* the request before the handler runs. A `text/plain` upload would otherwise arrive
+        // here already drained — which it did, and the store rejected a zero-byte body while the
+        // client believed it had sent a file.
+        scope.removeAllContentTypeParsers();
+        scope.addContentTypeParser("*", (_request, payload, done) => {
+            done(null, payload);
+        });
+
+        scope.withTypeProvider<ZodTypeProvider>().put(
+            "/api/blobs/:id/content",
+            {
+                preHandler: app.requireUserOrService,
+                schema: {
+                    tags: ["blobs"],
+                    params: paramsSchema,
+                    querystring: blobAccessQuerySchema,
+                    response: { 200: blobSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+                }
+            },
+            async (request) =>
+                blobs.receiveUpload(actorOf(request), request.params.id, request.query.containerId, request.raw)
+        );
+    });
+
+    /**
+     * The bytes, on their way out: read from the store and written to the response.
+     *
+     * A `Range` header is passed through, so a media element can seek and an interrupted download can
+     * resume without this route learning how either works. `private` caching, because the answer
+     * depends on who asked — the same URL is a 404 for the next person.
+     */
+    routes.get(
+        "/api/blobs/:id/content",
         {
             preHandler: app.requireUserOrService,
             schema: {
                 tags: ["blobs"],
                 params: paramsSchema,
-                body: completeUploadRequestSchema,
-                response: { 200: blobSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+                querystring: blobContentQuerySchema
+                // No `response` schema, deliberately. What this route sends is a stream, which Fastify
+                // pipes rather than serialises, and declaring a shape for it would only teach the type
+                // provider to reject the two statuses that are the point of the route (200 and 206).
+                // Errors still go through the one error handler, in the one shape, as everywhere else.
             }
         },
-        async (request) => blobs.completeUpload(actorOf(request), request.params.id, request.body.containerId)
+        async (request, reply) => {
+            const content = await blobs.openContent(actorOf(request), request.params.id, request.query.containerId, {
+                download: request.query.download,
+                ...(request.headers.range && { range: request.headers.range })
+            });
+            reply
+                .status(content.status)
+                .header("content-type", content.contentType)
+                .header("content-disposition", content.disposition)
+                .header("accept-ranges", "bytes")
+                .header("cache-control", "private, max-age=0, must-revalidate");
+            if (content.contentLength !== undefined) {
+                reply.header("content-length", String(content.contentLength));
+            }
+            if (content.contentRange) {
+                reply.header("content-range", content.contentRange);
+            }
+            return reply.send(content.body);
+        }
     );
 
     routes.get(
@@ -85,60 +154,6 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
             }
         },
         async (request) => blobs.get(actorOf(request), request.params.id, request.query.containerId)
-    );
-
-    /**
-     * The bytes, as a redirect. Never a proxied body: a 200 MB attachment would otherwise be read
-     * into this process and written out again for every viewer, and the CSP would still forbid the
-     * browser from fetching the bucket directly (ADR 0005).
-     */
-    routes.get(
-        "/api/blobs/:id/content",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["blobs"],
-                params: paramsSchema,
-                querystring: blobContentQuerySchema,
-                response: { 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request, reply) => {
-            const url = await blobs.contentUrl(actorOf(request), request.params.id, request.query.containerId, {
-                download: request.query.download
-            });
-            // 302 rather than 307: the follow-up is a GET whatever this request was, and the signature
-            // already fixes the method the bucket will accept.
-            return reply.redirect(url, 302);
-        }
-    );
-
-    /**
-     * The same signature the route above redirects to, handed over as JSON instead.
-     *
-     * A `fetch` follows a 302 happily; an `<img>` or an `<a download>` cannot, because neither can
-     * carry the `Authorization` header — the access token is held in memory rather than in a cookie
-     * (`lib/api.ts`), so nothing the browser initiates by itself is authenticated. Rather than move
-     * the credential somewhere a navigation would send it, an authorised caller asks for the URL and
-     * points the element at it. The ACL check is identical; only the shape of the answer differs.
-     */
-    routes.get(
-        "/api/blobs/:id/link",
-        {
-            preHandler: app.requireUserOrService,
-            schema: {
-                tags: ["blobs"],
-                params: paramsSchema,
-                querystring: blobContentQuerySchema,
-                response: { 200: blobLinkSchema, 403: apiErrorSchema, 404: apiErrorSchema }
-            }
-        },
-        async (request) => {
-            const url = await blobs.contentUrl(actorOf(request), request.params.id, request.query.containerId, {
-                download: request.query.download
-            });
-            return { url, expiresAt: new Date(Date.now() + app.config.S3_PRESIGN_TTL * 1000).toISOString() };
-        }
     );
 
     routes.patch(

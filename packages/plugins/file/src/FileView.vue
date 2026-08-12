@@ -54,36 +54,23 @@ const unsafe = computed(() => blob.value === undefined || blob.value.safety === 
 const previewable = computed(() => !unsafe.value || revealed.value);
 
 /**
- * Downloading is a click, not an `href`.
- *
- * The platform's content route answers a 302 to a presigned URL, but it authenticates by bearer token
- * and a navigation sends no headers — so an anchor pointed at it would 401. The presigned URL can be
- * asked for instead, and then it is better fetched at the moment of the click than held in the DOM:
- * it lasts minutes, and a tab left open overnight would otherwise carry a dead link.
+ * Downloading is an ordinary link again (ADR 0007): the bytes come from the platform's own origin, and
+ * a browser sends the media cookie with a navigation, so the file streams to disk without this
+ * component ever holding it.
  */
-async function download(): Promise<void> {
-    const current = config.value;
-    if (!current) {
-        return;
-    }
-    try {
-        const url = await props.ctx.blobs.link(current.blobId, props.ctx.containerId, { download: true });
-        // The signature carries `Content-Disposition: attachment`, so this downloads rather than
-        // navigating away from the shell.
-        window.location.assign(url);
-    } catch (error) {
-        failure.value = error instanceof Error ? error.message : "This file could not be downloaded.";
-    }
-}
+const downloadUrl = computed(() =>
+    config.value ? props.ctx.blobs.contentUrl(config.value.blobId, props.ctx.containerId, { download: true }) : ""
+);
 
 /**
- * Images are read through the plugin API and shown from an object URL, rather than pointing an
- * `<img>` at a presigned URL directly.
+ * Images are read through the plugin API and shown from an object URL rather than pointed at that
+ * same origin directly.
  *
- * Both would work. This one fails *closed*: the fetch goes through the platform, so a permission
- * revoked five minutes ago stops the next render, whereas a signature issued before the revocation
- * keeps serving bytes until it lapses. The cost is that the image is held in memory, which for the
- * kind of file a person embeds in a page is the right trade.
+ * Both would work now. This one fails *closed*: the fetch carries the session's bearer token and is
+ * re-authorised on every render, where a cookie-authenticated `<img>` would keep painting until the
+ * cookie's own expiry. The cost is one copy of the image in memory, which for something a person
+ * embedded in a page is the right trade — and it is also the only path that works inside the render
+ * service's browser, which has a render token and no cookie at all.
  */
 const objectUrl = ref<string>();
 const imageUrl = computed(() => objectUrl.value ?? "");
@@ -209,9 +196,9 @@ async function upload(file: File): Promise<void> {
             <header v-if="ctx.mode === 'full'" class="note-file-header">
                 <span class="note-file-name">{{ config.filename }}</span>
                 <span class="note-file-meta">{{ formatSize(config.size) }} · {{ config.contentType }}</span>
-                <button type="button" class="note-file-action" data-testid="file-download" @click="download">
+                <a class="note-file-action" :href="downloadUrl" :download="config.filename" data-testid="file-download">
                     Download
-                </button>
+                </a>
             </header>
 
             <p v-if="failure" class="note-file-error" data-testid="file-error">{{ failure }}</p>
@@ -229,7 +216,7 @@ async function upload(file: File): Promise<void> {
                 </p>
                 <div class="note-file-unsafe-actions">
                     <button type="button" data-testid="file-reveal" @click="revealed = true">Show it anyway</button>
-                    <button type="button" data-testid="file-unsafe-download" @click="download">Download</button>
+                    <a :href="downloadUrl" :download="config.filename" data-testid="file-unsafe-download">Download</a>
                 </div>
             </div>
 
@@ -251,9 +238,14 @@ async function upload(file: File): Promise<void> {
                 <div v-else class="note-file-card" data-testid="file-card">
                     <p class="note-file-name">{{ config.filename }}</p>
                     <p class="note-file-meta">{{ formatSize(config.size) }} · {{ config.contentType }}</p>
-                    <button type="button" class="note-file-action" data-testid="file-card-download" @click="download">
+                    <a
+                        class="note-file-action"
+                        :href="downloadUrl"
+                        :download="config.filename"
+                        data-testid="file-card-download"
+                    >
                         Download
-                    </button>
+                    </a>
                 </div>
             </div>
         </template>

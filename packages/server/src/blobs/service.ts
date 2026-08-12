@@ -1,6 +1,7 @@
 import type { Blob, BlobSafety, CreateUploadRequest, UploadTicket } from "@note/protocol";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
+import { Transform, type Readable } from "node:stream";
 import { uuidv7 } from "uuidv7";
 import type { Actor } from "../auth/principal.js";
 import type { Config } from "../config.js";
@@ -25,12 +26,12 @@ import { BlobStorage } from "./storage.js";
  * Two invariants hold everything else together:
  *
  * - **Only a `ready` blob is served, deduplicated against or listed.** The digest is the uploader's
- *   claim until the platform has read the object back and hashed it; believing it earlier would let
- *   one account decide what another account's file contains (ADR 0005).
+ *   claim until the platform has hashed the bytes on their way through; believing it earlier would
+ *   let one account decide what another account's file contains (ADR 0005, ADR 0007).
  * - **`refcount` counts the containers referencing bytes that exist.** A `blob_reference` row is
- *   written the moment an upload is requested, so the role survives the round trip to the bucket, but
- *   it only starts counting when the blob turns `ready` — which is exactly what makes an upload that
- *   was abandoned halfway look like an orphan to the collector, with no second rule to say so.
+ *   written the moment an upload is requested, so the role survives until the bytes arrive, but it
+ *   only starts counting when the blob turns `ready` — which is exactly what makes an upload that was
+ *   abandoned halfway look like an orphan to the collector, with no second rule to say so.
  */
 export class BlobService {
     constructor(
@@ -58,7 +59,7 @@ export class BlobService {
         }, gcSweepIntervalMs).unref();
     }
 
-    /** Step one of an upload: quota and size checks, deduplication, and a presigned PUT. */
+    /** Step one of an upload: quota and size checks, deduplication, and where to send the bytes. */
     async requestUpload(actor: Actor, request: CreateUploadRequest): Promise<UploadTicket> {
         await this.acl.requireActor(actor, request.containerId, "edit");
         if (request.size > this.config.MAX_UPLOAD_BYTES) {
@@ -87,49 +88,81 @@ export class BlobService {
               await this.refreshPending(existing.id, request)
             : await this.insertPending(actor, request, storageKey);
 
-        // Written now rather than at completion, because `complete` is told only the container
-        // (the protocol's `completeUploadRequestSchema`) and the role would otherwise be lost.
+        // Written now rather than when the bytes land, because the PUT that carries them names only
+        // the container and the role would otherwise be lost.
         await this.db.transaction(async (tx) => {
             await this.addReference(tx, row.id, request.containerId, request.role, false);
         });
 
-        const upload = await this.storage.presignPut(storageKey, request.contentType, request.size);
+        // A route on this origin, not a signature on the store's (ADR 0007). Nothing about the bucket
+        // — not its address, not its credentials, not a URL good for one object — leaves this process.
         return {
             blob: toDto(row),
             upload: {
-                url: upload.url,
+                url: `/api/blobs/${row.id}/content`,
                 method: "PUT",
-                // The signature covers both, so a client that sends anything else gets a 403 from the
-                // bucket rather than an object the platform would have to reject later.
-                headers: { "content-type": request.contentType, "content-length": String(request.size) },
-                expiresAt: upload.expiresAt.toISOString()
+                headers: { "content-type": request.contentType }
             }
         };
     }
 
     /**
-     * Step three: the platform reads the object back, verifies its digest against the one the uploader
-     * claimed, and only then marks the blob usable and queues its text extraction.
+     * Step two, and the last one: the bytes arrive here, on this origin, and are written through to
+     * the store as they come (ADR 0007).
+     *
+     * The digest is computed **while streaming**, which is what makes this simpler than the presigned
+     * arrangement it replaced rather than merely different: the platform is holding the bytes anyway,
+     * so there is no separate read-back pass and no window in which an object exists unverified. If
+     * the digest does not match what the ticket claimed, the object is deleted and the pending row
+     * goes with it — a client cannot decide what another account's file contains, which was the whole
+     * reason verification exists.
      */
-    async completeUpload(actor: Actor, blobId: string, containerId: string): Promise<Blob> {
+    async receiveUpload(actor: Actor, blobId: string, containerId: string, body: Readable): Promise<Blob> {
         await this.acl.requireActor(actor, containerId, "edit");
         const row = await this.row(blobId);
 
-        // Completing twice is not an error: a client that retried a timed-out request must not be told
-        // its upload failed. The reference is made sure of, and the verified row is answered as is.
+        // Uploading twice is not an error: a client that retried a request whose response it never saw
+        // must not be told its upload failed. The bytes are already verified, so they are not read
+        // again — the reference is made sure of and the finished row is answered as it stands.
         if (row.status === "ready") {
+            body.resume();
             await this.db.transaction(async (tx) => {
                 await this.addReference(tx, row.id, containerId, defaultRole, true);
             });
             return toDto((await this.byId(row.id)) ?? row);
         }
 
-        const head = await this.storage.head(row.storageKey);
-        if (!head) {
-            throw badRequest("The bytes for this upload are not in the bucket");
+        const hash = createHash("sha256");
+        const limit = row.size;
+        let received = 0;
+        const digesting = body.pipe(
+            new Transform({
+                transform(chunk: Buffer, _encoding, callback) {
+                    received += chunk.length;
+                    if (received > limit) {
+                        // The route cannot enforce a body limit here: a content-type parser that hands
+                        // over the raw stream is one Fastify never reads, so its own limit never runs.
+                        // This is where the promise made when the ticket was issued is kept, and it is
+                        // kept while the bytes are in flight rather than after they have all arrived.
+                        callback(new Error(`upload exceeded the ${limit} bytes it declared`));
+                        return;
+                    }
+                    hash.update(chunk);
+                    callback(null, chunk);
+                }
+            })
+        );
+
+        try {
+            await this.storage.write(row.storageKey, digesting, row.contentType, row.size);
+        } catch (error) {
+            // A length that does not match the ticket lands here, as does a store that refused the
+            // write. Either way nothing usable exists, and the pending row is left for the collector.
+            this.log.warn({ err: error, blobId, received, expected: row.size }, "an upload could not be stored");
+            throw badRequest("The upload could not be stored");
         }
 
-        const actual = await this.digestOf(row.storageKey);
+        const actual = hash.digest("hex");
         if (actual !== row.sha256) {
             // The bytes are not what was promised, so nothing that referenced this digest may keep
             // pointing at them: the object goes, and the pending row goes with its references. That a
@@ -149,10 +182,10 @@ export class BlobService {
                 .update(blobs)
                 .set({
                     status: "ready",
-                    // Corrected from the object itself: the size and type in the request were the
-                    // uploader's description of a file the platform had not seen yet.
-                    size: head.size,
-                    contentType: head.contentType,
+                    // The count of what the platform actually received, rather than what it was told
+                    // to expect. They agree — the store enforces the length — but the row should
+                    // record the measurement, not the promise.
+                    size: received,
                     refcount: referenceCount(blobId),
                     updatedAt: new Date()
                 })
@@ -162,7 +195,7 @@ export class BlobService {
         });
 
         await this.jobs.enqueue("extract", { blobId }, { key: blobId });
-        this.log.info({ blobId, size: head.size, containerId }, "verified an upload");
+        this.log.info({ blobId, size: received, containerId }, "stored and verified an upload");
         return toDto(verified);
     }
 
@@ -182,16 +215,29 @@ export class BlobService {
         return rows.map((row) => toDto(row.blob));
     }
 
-    /** A presigned URL for the bytes. The caller redirects to it rather than proxying it. */
-    async contentUrl(
+    /**
+     * The bytes, as a stream this process reads from the store and writes to the response.
+     *
+     * Everything the response says about the content is decided here, from the row and from the
+     * container the caller asked through — never read back from whatever the store happens to have
+     * recorded. `range` is passed through so a media element can seek without this route learning how.
+     */
+    async openContent(
         actor: Actor,
         blobId: string,
         containerId: string,
-        options: { download: boolean }
-    ): Promise<string> {
+        options: { download: boolean; range?: string }
+    ): Promise<{
+        body: Readable;
+        contentType: string;
+        disposition: string;
+        status: 200 | 206;
+        contentLength?: number;
+        contentRange?: string;
+    }> {
         const row = await this.reachable(actor, blobId, containerId, "view");
         if (row.status !== "ready") {
-            // Unverified bytes are not served at all; there is nothing to hand out a signature for.
+            // Unverified bytes are not served at all, to anyone, for any reason.
             throw notFound("No such blob");
         }
 
@@ -206,11 +252,15 @@ export class BlobService {
             .limit(1);
         const filename = container?.title.trim() ? container.title.trim() : row.id;
 
-        return this.storage.presignGet(row.storageKey, {
+        const object = await this.storage.read(row.storageKey, options.range);
+        return {
+            body: object.body,
             contentType: row.contentType,
-            filename,
-            download: options.download
-        });
+            disposition: contentDisposition(filename, options.download),
+            status: object.contentRange ? 206 : 200,
+            ...(object.contentLength !== undefined && { contentLength: object.contentLength }),
+            ...(object.contentRange !== undefined && { contentRange: object.contentRange })
+        };
     }
 
     /** The `safe`/`unsafe` override (§7.2). */
@@ -498,15 +548,6 @@ export class BlobService {
         }
     }
 
-    /** Hashes an object by streaming it, so verifying a 200 MB upload costs one buffer, not 200 MB. */
-    private async digestOf(storageKey: string): Promise<string> {
-        const hash = createHash("sha256");
-        for await (const chunk of (await this.storage.read(storageKey)) as AsyncIterable<Uint8Array>) {
-            hash.update(chunk);
-        }
-        return hash.digest("hex");
-    }
-
     /**
      * The whole object in memory, for an extractor that needs random access to it. Assembled into a
      * plain `Uint8Array` rather than a `Buffer`: pdfjs refuses a Buffer outright, because a Node view
@@ -516,7 +557,8 @@ export class BlobService {
     private async readAll(storageKey: string): Promise<Uint8Array> {
         const chunks: Uint8Array[] = [];
         let total = 0;
-        for await (const chunk of (await this.storage.read(storageKey)) as AsyncIterable<Uint8Array>) {
+        const { body } = await this.storage.read(storageKey);
+        for await (const chunk of body as AsyncIterable<Uint8Array>) {
             chunks.push(chunk);
             total += chunk.byteLength;
         }
@@ -593,6 +635,19 @@ export class BlobService {
             .set({ extractionStatus: status, extractedText: text, updatedAt: new Date() })
             .where(eq(blobs.id, blobId));
     }
+}
+
+/**
+ * RFC 6266, with an ASCII fallback so a non-ASCII file name survives a client that ignores the
+ * extended form. Written here rather than taken from a dependency because it is six lines and the
+ * header is one this service is the only producer of.
+ */
+function contentDisposition(filename: string, download: boolean): string {
+    const ascii = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+    return (
+        `${download ? "attachment" : "inline"}; filename="${ascii}"; ` +
+        `filename*=UTF-8''${encodeURIComponent(filename)}`
+    );
 }
 
 /** The role a reference gets when nobody said otherwise — a file container's own bytes. */

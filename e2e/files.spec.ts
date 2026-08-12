@@ -112,6 +112,16 @@ test.describe("files, search and export", () => {
         const canvas = page.getByTestId("file-pdf").locator("canvas").first();
         await expect(canvas).toBeVisible();
         expect((await canvas.boundingBox())?.width ?? 0).toBeGreaterThan(50);
+
+        // The download link is an ordinary `<a href>` on this origin, and what makes that work is the
+        // media cookie (ADR 0007): this request carries the browser's cookies and no `Authorization`
+        // header at all, exactly as a click would.
+        const href = await page.getByTestId("file-download").getAttribute("href");
+        expect(href).toMatch(/^\/api\/blobs\/[0-9a-f-]+\/content\?/);
+        const downloaded = await page.request.get(`${new URL(page.url()).origin}${href}`);
+        expect(downloaded.status()).toBe(200);
+        expect(downloaded.headers()["content-disposition"]).toContain("attachment");
+        expect((await downloaded.body()).subarray(0, 5).toString("latin1")).toBe("%PDF-");
     });
 
     test("finds the text inside the uploaded PDF", async ({ page }) => {
@@ -205,12 +215,11 @@ test.describe("files, search and export", () => {
         expect(finished.status).toBe("done");
         expect(finished.blobId).not.toBeNull();
 
-        // And the bytes are a PDF. Fetched through the platform, which redirects to a presigned URL.
-        const link = await api.get(`/api/blobs/${finished.blobId}/link?containerId=${document.id}`, { headers });
-        expect(link.ok()).toBeTruthy();
-        const { url } = (await link.json()) as { url: string };
-        const bytes = await (await playwrightRequest.newContext()).get(url);
+        // And the bytes are a PDF, streamed out of the platform — there is no other way to reach
+        // them, and nothing in this test ever learns that object storage exists (ADR 0007).
+        const bytes = await api.get(`/api/blobs/${finished.blobId}/content?containerId=${document.id}`, { headers });
         expect(bytes.ok()).toBeTruthy();
+        expect(bytes.headers()["content-type"]).toBe("application/pdf");
         expect((await bytes.body()).subarray(0, 5).toString("latin1")).toBe("%PDF-");
 
         await api.dispose();

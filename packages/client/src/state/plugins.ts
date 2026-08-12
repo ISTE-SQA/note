@@ -4,15 +4,7 @@ import {
     unregisterCapabilitiesOf,
     type ContainerContextFactory
 } from "@/lib/capabilities";
-import {
-    blobContentUrl,
-    blobLink,
-    fetchBlobBytes,
-    getBlob,
-    listContainerBlobs,
-    setBlobSafety,
-    uploadBlob
-} from "@/lib/blobs";
+import { blobContentUrl, fetchBlobBytes, getBlob, listContainerBlobs, setBlobSafety, uploadBlob } from "@/lib/blobs";
 import { connection } from "@/lib/connection";
 import { documents } from "@/lib/document";
 import { logger } from "@/lib/logger";
@@ -407,18 +399,16 @@ const containerApi: ContainerApi = {
  * Bytes in object storage, as a plugin sees them (ADR 0005). Every call names the container the blob
  * is reached through, and no S3 credential is reachable from any of them.
  *
- * `bytes` and `link` are the two with no counterpart a plugin could write itself, for the same
- * reason: the access token lives in this module's `api` and never crosses the plugin boundary. A PDF
- * renderer that has to *parse* a file borrows the shell's credentials for one fetch; an `<a download>`
- * cannot borrow anything at all — a navigation sends no headers — so it is given the presigned URL,
- * which is the same one the platform's own redirect would have sent it to.
+ * `bytes` is the one with no counterpart a plugin could write itself: the access token lives in this
+ * module's `api` and never crosses the plugin boundary, so a PDF renderer that has to *parse* a file
+ * borrows the shell's credentials for one fetch. Everything a browser fetches on its own goes to
+ * `contentUrl` and is authenticated by the media cookie instead.
  */
 const blobApi: BlobApi = {
     upload: (containerId, file, options) => uploadBlob(api, file, { ...options, containerId }),
     list: (containerId) => listContainerBlobs(api, containerId),
     get: (blobId, containerId) => getBlob(api, blobId, containerId),
     contentUrl: (blobId, containerId, options) => blobContentUrl(blobId, containerId, options),
-    link: (blobId, containerId, options) => blobLink(api, blobId, containerId, options),
     bytes: (blobId, containerId, options) => fetchBlobBytes(api, blobId, containerId, options),
     setSafety: (blobId, containerId, safety) => setBlobSafety(api, blobId, containerId, safety)
 };

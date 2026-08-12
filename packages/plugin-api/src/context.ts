@@ -60,7 +60,7 @@ export interface BlobUploadOptions {
      * nobody chose — a mail attachment, a fetched mirror — passes `unsafe`.
      */
     safety?: BlobSafety;
-    /** Called while the bytes are on their way to object storage. Absent for a deduplicated upload. */
+    /** Called while the bytes are on their way to the platform. Absent for a deduplicated upload. */
     onProgress?(progress: { loaded: number; total: number }): void;
     signal?: AbortSignal;
 }
@@ -72,44 +72,36 @@ export interface BlobUploadOptions {
  * ACL guard understands: deduplication means one object can belong to a mail attachment and to
  * somebody else's file container at the same time, so a blob has no permissions of its own.
  *
- * There is deliberately no way to obtain an S3 credential or a bucket URL from here. {@link contentUrl}
- * returns a **platform** URL that answers 302 to a short-lived presigned one; a redirect target is not
- * re-checked against the Content Security Policy, which is how `img-src 'self'` and bytes served
- * straight from the bucket coexist.
+ * There is deliberately no way to obtain an S3 credential or a bucket URL from here, because there is
+ * no such thing to obtain: every byte enters and leaves through the platform, so `connect-src 'self'`
+ * and `img-src 'self'` hold with nothing named in them (ADR 0007).
  */
 export interface BlobApi {
     /**
-     * The three-step upload of ADR 0005 — digest, presigned PUT, verify — as one call. Resolves once
-     * the platform has read the object back and agreed that its digest is the one it was promised, so
-     * a blob that comes out of here is `ready` and safe to reference.
+     * The upload of ADR 0005 as one call: digest here, send the bytes to the platform, and resolve
+     * once it has hashed them on their way to storage and agreed they are what was promised. A blob
+     * that comes out of here is `ready` and safe to reference.
      */
     upload(containerId: string, file: File, options?: BlobUploadOptions): Promise<BlobRecord>;
     /** Every blob referenced by a container, in the order the platform stores the references. */
     list(containerId: string): Promise<BlobRecord[]>;
     get(blobId: string, containerId: string): Promise<BlobRecord>;
     /**
-     * The platform URL for the bytes, which answers 302 to a short-lived presigned one.
+     * The URL the bytes are served from — on the platform's own origin, always (ADR 0007).
      *
-     * Usable by anything that sends the session's credentials — which is `fetch` through the shell,
-     * and nothing else. **An `<img src>` or an `<a href>` pointed at this will fail**: a navigation
-     * cannot carry an `Authorization` header, and the access token lives in memory rather than in a
-     * cookie on purpose. Those want {@link link}.
+     * Usable directly as an `<img src>`, an `<a href download>` or a `<video src>`: a browser sends
+     * the media cookie with those, and the platform streams the object through after the same ACL
+     * check every other read goes through. There is no bucket URL to be had here or anywhere else.
+     *
+     * The one place it does not work is the render service's browser, which holds a render token
+     * rather than a session — an export that needs the bytes reads them with {@link bytes}.
      */
     contentUrl(blobId: string, containerId: string, options?: { download?: boolean }): string;
     /**
-     * A URL an element can be pointed at directly — the presigned one, handed over after the same ACL
-     * check the redirect would have made. Short-lived and good for one object, so it is fetched when
-     * something is about to be shown and not held.
-     *
-     * This is what a download link and a `<video>` want. An image can use it too, though the file
-     * plugin reads image bytes instead so that a revoked permission takes effect on the next render
-     * rather than when the signature lapses.
-     */
-    link(blobId: string, containerId: string, options?: { download?: boolean }): Promise<string>;
-    /**
-     * The bytes themselves. A plugin cannot fetch {@link contentUrl} itself — the access token lives in
-     * the shell and never crosses into plugin code — so anything that needs to *parse* a blob rather
-     * than hand it to the browser (a PDF renderer, above all) asks for it here.
+     * The bytes themselves. A plugin cannot fetch {@link contentUrl} with `fetch` itself — the access
+     * token lives in the shell and never crosses into plugin code, and the media cookie is only sent
+     * on requests the *browser* originates — so anything that needs to *parse* a blob rather than hand
+     * it to an element (a PDF renderer, above all) asks for it here.
      */
     bytes(blobId: string, containerId: string, options?: { signal?: AbortSignal }): Promise<ArrayBuffer>;
     /**

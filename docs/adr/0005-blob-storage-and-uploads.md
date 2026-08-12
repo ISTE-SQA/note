@@ -1,7 +1,12 @@
 # 0005 — How bytes get in and out of object storage
 
-- **Status:** accepted
+- **Status:** partially superseded by [0007](0007-every-byte-through-the-platform.md)
 - **Date:** 2026-08-12
+
+> The **transport** decided here — a presigned `PUT` straight to the bucket and a 302 to a presigned
+> `GET` — was reversed by ADR 0007 after implementation showed what it cost the Content Security
+> Policy and the deployment. Everything else in this record still holds: content addressing, digest
+> verification before a blob may be served, refcounts, and reaching a blob only through a container.
 
 ## Context
 

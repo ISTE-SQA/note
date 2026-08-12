@@ -1,21 +1,21 @@
 import type { Blob as BlobRecord, BlobSafety, CreateUploadRequest, UploadTicket } from "@note/protocol";
 
 /**
- * The client half of the upload protocol (ADR 0005, Note.md §3.4).
+ * The client half of the upload protocol (ADR 0005, ADR 0007, Note.md §3.4).
  *
- * An upload is three steps and one of them does not go through the platform at all:
+ * Two steps, both to this origin:
  *
  * 1. `POST /api/blobs` with the digest the browser computed — the platform checks the ACL and the
- *    quota, deduplicates, and hands back a presigned PUT (or nothing at all, if it already has these
- *    exact bytes).
- * 2. `PUT` straight to object storage. A 200 MB attachment must not travel through Node twice.
- * 3. `POST /api/blobs/:id/complete`, where the platform reads the object back and hashes it itself.
- *    Until that returns, the digest is a *claim*; afterwards it is a fact, and only then is the blob
- *    served or deduplicated against. That round trip is the whole reason content addressing here is
- *    not a content-substitution primitive.
+ *    quota, deduplicates, and answers with where to send the bytes (or with nothing to send, if it
+ *    already has these exact bytes).
+ * 2. `PUT` them there. The platform hashes them as they pass on their way to storage, and refuses the
+ *    upload if the digest is not the one that was claimed. Until that returns the digest is a
+ *    *claim*; afterwards it is a fact, and only then is the blob served or deduplicated against —
+ *    which is the whole reason content addressing here is not a content-substitution primitive.
  *
- * Everything is expressed against a small {@link BlobTransport} rather than against the `ApiClient`
- * singleton, so the dance can be tested without a session and without a bucket.
+ * The browser never learns that object storage exists. Everything is expressed against a small
+ * {@link BlobTransport} rather than against the `ApiClient` singleton, so the exchange can be tested
+ * without a session.
  */
 
 export interface BlobRequestOptions {
@@ -64,13 +64,11 @@ export async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
 }
 
 /**
- * Where the platform serves a blob's bytes. **Never a bucket URL** — this answers 302 to a short-lived
- * presigned one, and a redirect target is not re-checked against the Content Security Policy, which is
- * how `img-src 'self'` and bytes coming straight from object storage coexist (ADR 0005).
+ * Where the platform serves a blob's bytes. There is no other URL: the store is never addressed from
+ * outside the server, so this origin is the whole of it.
  *
- * It is only usable by a caller that can set headers, because the route is authenticated by the
- * bearer token. Anything the browser fetches on its own — an `<img>`, an `<a download>` — wants
- * {@link blobLink}, which is the same signature handed over rather than redirected to.
+ * Safe to put straight into an `<img src>` or an `<a href download>`: those send the media cookie,
+ * which the platform accepts for blob reads and for nothing else (ADR 0007).
  */
 export function blobContentUrl(blobId: string, containerId: string, options: { download?: boolean } = {}): string {
     const query = new URLSearchParams({ containerId });
@@ -78,31 +76,6 @@ export function blobContentUrl(blobId: string, containerId: string, options: { d
         query.set("download", "1");
     }
     return `/api/blobs/${encodeURIComponent(blobId)}/content?${query.toString()}`;
-}
-
-/**
- * The presigned URL itself, for an element to be pointed at.
- *
- * Fetched when something is about to be shown rather than held: it expires in minutes, and a URL that
- * has been sitting in a `src` attribute since the tab was opened is one that will quietly stop
- * working. The permission was checked when this was issued — which is also why the file plugin reads
- * *image* bytes through {@link fetchBlobBytes} instead, so that losing access takes effect at the
- * next render rather than whenever the signature lapses.
- */
-export async function blobLink(
-    transport: BlobTransport,
-    blobId: string,
-    containerId: string,
-    options: { download?: boolean } = {}
-): Promise<string> {
-    const query = new URLSearchParams({ containerId });
-    if (options.download) {
-        query.set("download", "1");
-    }
-    const link = await transport.request<{ url: string; expiresAt: string }>(
-        `/api/blobs/${encodeURIComponent(blobId)}/link?${query.toString()}`
-    );
-    return link.url;
 }
 
 export async function listContainerBlobs(transport: BlobTransport, containerId: string): Promise<BlobRecord[]> {
@@ -151,11 +124,11 @@ export async function fetchBlobBytes(
 }
 
 /**
- * Steps one to three, in order. Resolves to a blob the platform has verified and will serve.
+ * Both steps, in order. Resolves to a blob the platform has verified and will serve.
  *
  * A ticket with no `upload` means the instance already had these bytes: the reference has been
- * recorded, there is nothing to send, and there is nothing to verify either — the object was hashed
- * when whoever uploaded it first completed *their* upload.
+ * recorded, there is nothing to send, and there is nothing to verify either — the bytes were hashed
+ * when whoever uploaded them first sent them.
  */
 export async function uploadBlob(transport: BlobTransport, file: File, options: UploadOptions): Promise<BlobRecord> {
     const bytes = await file.arrayBuffer();
@@ -181,18 +154,12 @@ export async function uploadBlob(transport: BlobTransport, file: File, options: 
         return ticket.blob;
     }
 
-    await putBytes(ticket.upload, bytes, options);
-
-    return transport.request<BlobRecord>(`/api/blobs/${encodeURIComponent(ticket.blob.id)}/complete`, {
-        method: "POST",
-        body: { containerId: options.containerId },
-        signal: options.signal
-    });
+    const url = `${ticket.upload.url}?containerId=${encodeURIComponent(options.containerId)}`;
+    return putBytes({ ...ticket.upload, url }, bytes, await transport.validToken(), options);
 }
 
 /**
- * The PUT to object storage, with exactly the headers the signature was computed over — one extra or
- * one missing header and the bucket rejects it.
+ * The PUT that carries the bytes, and the blob the platform answers with once it has verified them.
  *
  * `XMLHttpRequest` rather than `fetch`, because `fetch` still has no upload progress in any shipping
  * browser and a 200 MB attachment with no progress bar looks like a hung tab. Where there is no
@@ -202,26 +169,29 @@ export async function uploadBlob(transport: BlobTransport, file: File, options: 
 async function putBytes(
     upload: NonNullable<UploadTicket["upload"]>,
     bytes: ArrayBuffer,
+    token: string | undefined,
     options: UploadOptions
-): Promise<void> {
+): Promise<BlobRecord> {
+    const headers = { ...upload.headers, ...(token && { authorization: `Bearer ${token}` }) };
+
     if (typeof XMLHttpRequest === "undefined") {
         const response = await fetch(upload.url, {
             method: upload.method,
-            headers: upload.headers,
+            headers,
             body: bytes,
             signal: options.signal
         });
         if (!response.ok) {
-            throw new Error(`The upload was rejected by object storage (${response.status})`);
+            throw new Error(`The upload was rejected (${response.status})`);
         }
         options.onProgress?.({ loaded: bytes.byteLength, total: bytes.byteLength });
-        return;
+        return (await response.json()) as BlobRecord;
     }
 
-    await new Promise<void>((resolve, reject) => {
+    return new Promise<BlobRecord>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open(upload.method, upload.url, true);
-        for (const [name, value] of Object.entries(upload.headers)) {
+        for (const [name, value] of Object.entries(headers)) {
             xhr.setRequestHeader(name, value);
         }
         xhr.upload.addEventListener("progress", (event) => {
@@ -229,12 +199,16 @@ async function putBytes(
         });
         xhr.addEventListener("load", () => {
             if (xhr.status >= 200 && xhr.status < 300) {
-                resolve();
+                try {
+                    resolve(JSON.parse(xhr.responseText) as BlobRecord);
+                } catch {
+                    reject(new Error("The upload finished but the platform's answer could not be read"));
+                }
             } else {
-                reject(new Error(`The upload was rejected by object storage (${xhr.status})`));
+                reject(new Error(`The upload was rejected (${xhr.status})`));
             }
         });
-        xhr.addEventListener("error", () => reject(new Error("The upload could not reach object storage")));
+        xhr.addEventListener("error", () => reject(new Error("The upload could not reach the platform")));
         xhr.addEventListener("abort", () => reject(new Error("The upload was cancelled")));
         options.signal?.addEventListener("abort", () => xhr.abort(), { once: true });
         xhr.send(bytes);

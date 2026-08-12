@@ -94,12 +94,18 @@ watch(
         <div
             class="mx-auto w-full max-w-3xl rounded-xl border bg-card shadow-xs transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
         >
+            <!--
+                `dark:bg-transparent` as well as `bg-transparent`. The field's own dark variant is a
+                4.5% white wash — invisible against a page, unmissable inside a card — so the box was
+                one colour above the fold and another under it, with the seam running across the
+                middle of the composer.
+            -->
             <Textarea
                 ref="box"
                 v-model="text"
                 :rows="rows"
                 :placeholder="placeholder ?? 'Ask about your containers…'"
-                class="max-h-48 min-h-9 resize-none border-0 bg-transparent px-3 py-2.5 text-sm shadow-none focus-visible:ring-0"
+                class="max-h-48 min-h-9 resize-none border-0 bg-transparent px-3 py-2.5 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
                 data-testid="agent-composer"
                 @keydown="onKeydown"
             />

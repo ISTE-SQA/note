@@ -12,6 +12,7 @@ import {
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { Bookmark, Pencil, Shapes, Trash2, X } from "@lucide/vue";
 import { requestConfirmation } from "@/state/confirm";
 import { vTooltip } from "@/state/tooltip";
 import {
@@ -152,12 +153,29 @@ function chooseIcon(name: string | null): void {
         </ContextMenuTrigger>
 
         <ContextMenuContent class="w-56">
-            <ContextMenuItem :disabled="group.pinned" @select="savePinned">Save as pinned layout</ContextMenuItem>
-            <ContextMenuItem @select="startRename">Rename…</ContextMenuItem>
-            <ContextMenuItem @select="pickingIcon = true">Change icon…</ContextMenuItem>
+            <!-- "Save layout", not "Save as pinned layout": pinning is what the code calls it, and
+                 what the person doing it means is that this window should be kept. -->
+            <ContextMenuItem :disabled="group.pinned" @select="savePinned">
+                <Bookmark class="size-4 text-muted-foreground" />
+                Save layout
+            </ContextMenuItem>
+            <ContextMenuItem @select="startRename">
+                <Pencil class="size-4 text-muted-foreground" />
+                Rename…
+            </ContextMenuItem>
+            <ContextMenuItem @select="pickingIcon = true">
+                <Shapes class="size-4 text-muted-foreground" />
+                Change icon…
+            </ContextMenuItem>
             <ContextMenuSeparator />
-            <ContextMenuItem variant="destructive" @select="remove">Delete</ContextMenuItem>
-            <ContextMenuItem :disabled="!group.open" @select="close">Close</ContextMenuItem>
+            <ContextMenuItem variant="destructive" @select="remove">
+                <Trash2 class="size-4" />
+                Delete
+            </ContextMenuItem>
+            <ContextMenuItem :disabled="!group.open" @select="close">
+                <X class="size-4 text-muted-foreground" />
+                Close
+            </ContextMenuItem>
         </ContextMenuContent>
     </ContextMenu>
 

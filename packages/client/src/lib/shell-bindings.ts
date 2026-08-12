@@ -22,6 +22,12 @@ import { openStartPage } from "@/state/start";
  * shell actions that would want them — close tab, new view group — sit on `Alt`, which nothing in a
  * browser claims. `Mod+B`, `Mod+K` and `Mod+,` are safe and are the shortcuts people already have in
  * their fingers from VS Code.
+ *
+ * An action may name **more than one chord**, which is how the browser's own reservations are handled
+ * without giving up the obvious key. `Mod+T` is what a hand reaches for to open a tab, and a browser
+ * tab never delivers it — but an installed app window and the desktop shell (ADR 0002) do, and there
+ * it is the right key. So it is bound as well as `Alt+T`, and the palette advertises the one that
+ * works everywhere: a hint that does nothing on the machine reading it is worse than no hint.
  */
 
 const shellCommands = createCommandRegistry(shellOwnerId);
@@ -32,7 +38,8 @@ const signedIn = () => authStatus.value === "authenticated";
 interface ShellAction {
     id: string;
     label: string;
-    keys: string;
+    /** Every chord that runs it. The first is the one the palette shows. */
+    keys: [string, ...string[]];
     run(): void | Promise<void>;
 }
 
@@ -40,7 +47,7 @@ const actions: ShellAction[] = [
     {
         id: "palette",
         label: "Search everything",
-        keys: "Mod+K",
+        keys: ["Mod+K"],
         run: () => {
             paletteOpen.value = !paletteOpen.value;
         }
@@ -52,15 +59,20 @@ const actions: ShellAction[] = [
          */
         id: "search",
         label: "Search with filters",
-        keys: "Mod+Shift+F",
+        keys: ["Mod+Shift+F"],
         run: () => openStartPage()
     },
     {
-        /** The same page, under the name the other half of the keyboard reaches for. `Mod+T` is the
-         *  browser's, so this sits on `Alt` with the other two the browser would have swallowed. */
+        /**
+         * A new tab is the start page, so this is the same action the "+" in the strip performs.
+         *
+         * `Mod+T` is the chord people mean, and it is bound — but a browser tab keeps it for itself
+         * and never delivers the event, so `Alt+T` is here too and is the one the palette shows. In
+         * an installed window, where `Mod+T` does arrive, both work.
+         */
         id: "newTab",
         label: "New tab",
-        keys: "Alt+T",
+        keys: ["Alt+T", "Mod+T"],
         run: () => openStartPage()
     },
     {
@@ -73,19 +85,19 @@ const actions: ShellAction[] = [
          */
         id: "agent",
         label: "Open the agent",
-        keys: "Shift Shift",
+        keys: ["Shift Shift"],
         run: () => void openAgent()
     },
     {
         id: "toggleSidebar",
         label: "Show or hide the sidebar",
-        keys: "Mod+B",
+        keys: ["Mod+B"],
         run: () => toggleSidebar()
     },
     {
         id: "notifications",
         label: "Notifications",
-        keys: "Alt+B",
+        keys: ["Alt+B"],
         run: () => {
             centreOpen.value = !centreOpen.value;
         }
@@ -93,19 +105,19 @@ const actions: ShellAction[] = [
     {
         id: "newViewGroup",
         label: "New view group",
-        keys: "Alt+N",
+        keys: ["Alt+N"],
         run: () => void createViewGroup({ activate: true })
     },
     {
         id: "closeTab",
         label: "Close the current tab",
-        keys: "Alt+W",
+        keys: ["Alt+W"],
         run: () => closeActiveTab()
     },
     {
         id: "settings",
         label: "Settings",
-        keys: "Mod+,",
+        keys: ["Mod+,"],
         run: () => openSettings()
     }
 ];
@@ -118,19 +130,24 @@ export function installShellBindings(): () => void {
     const disposers = [installKeybindings(), bindPluginCommands()];
 
     for (const action of actions) {
+        // One binding per chord — the id has to differ, since a binding id is the slot it occupies.
+        action.keys.forEach((keys, index) => {
+            disposers.push(
+                registerBinding({
+                    id: index === 0 ? `shell.${action.id}` : `shell.${action.id}.${index}`,
+                    keys,
+                    label: action.label,
+                    ownerId: shellOwnerId,
+                    when: signedIn,
+                    run: () => void action.run()
+                })
+            );
+        });
         disposers.push(
-            registerBinding({
-                id: `shell.${action.id}`,
-                keys: action.keys,
-                label: action.label,
-                ownerId: shellOwnerId,
-                when: signedIn,
-                run: () => void action.run()
-            }),
             shellCommands.register({
                 id: action.id,
                 label: action.label,
-                keys: [action.keys],
+                keys: [action.keys[0]],
                 run: action.run
             })
         );

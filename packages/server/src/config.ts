@@ -79,6 +79,12 @@ const configSchema = z
          * bearer credential for one container, minted per job.
          */
         EXPORT_TOKEN_TTL: z.coerce.number().int().min(30).max(1800).default(300),
+        /**
+         * Shared secret the render service authenticates its two callbacks with. Empty disables those
+         * routes outright — an instance that has not deployed a renderer must not expose an endpoint
+         * that stores blobs and completes jobs on presentation of nothing at all.
+         */
+        RENDER_SERVICE_TOKEN: z.string().default(""),
 
         AUTH_SECRET: z.string().min(8),
         /** Access token lifetime in seconds. Short by design: the refresh cookie is the durable credential. */

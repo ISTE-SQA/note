@@ -179,7 +179,10 @@ const zoneClass = computed(() => {
         @pointerdown.capture="focusPane(pane.id)"
         @focusin="focusPane(pane.id)"
     >
-        <TabStrip :pane="pane" :focused="focused" />
+        <!-- No tabs, no strip. A bar carrying nothing but a "+" over a page that is itself the offer
+             to open something is furniture describing its own emptiness; the start page below is the
+             whole of what a group with nothing in it has to say. -->
+        <TabStrip v-if="pane.tabs.length > 0" :pane="pane" :focused="focused" />
 
         <div class="relative min-h-0 flex-1" @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop">
             <!--

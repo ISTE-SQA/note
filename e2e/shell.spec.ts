@@ -206,7 +206,7 @@ test.describe("the shell", () => {
         await expect.poll(async () => (await sidebar.boundingBox())!.width).toBeGreaterThan(before.width);
     });
 
-    test("closing the last tab closes the view group", async ({ page }) => {
+    test("closing the last tab closes the view group, unless it is the last one", async ({ page }) => {
         await resetLayout(admin);
         const title = `Only tab ${Date.now()}`;
         await seed("document", title);
@@ -215,14 +215,26 @@ test.describe("the shell", () => {
         await openFixtures(page, title);
         await row(page, title).click();
         await expect(tab(page, title)).toBeVisible();
+        await expect(page.getByTestId("rail-view-group")).toHaveCount(1);
 
         await tab(page, title).getByTestId("layout-tab-close").click();
 
-        // §6.1: "a view group closes automatically when its last tab closes". The shell is left with
-        // one group rather than none — there is always somewhere for the next container to go — and
-        // that group opens on the start page, the same offer the new-tab button makes (§6.3).
-        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
-        await expect(page.getByTestId("layout-tab")).toContainText("New tab");
+        // §6.1 closes a view group when its last tab does — but not this one. Closing it would create
+        // a successor in the same place showing the same start page, so the whole event would be a
+        // flicker that threw away the group's name and icon on the way past. An empty group is a fine
+        // thing to be now that it is the start page rather than a strip with nothing in it (§6.3).
+        await expect(page.getByTestId("start-page")).toBeVisible();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(0);
+        await expect(page.getByTestId("rail-view-group")).toHaveCount(1);
+
+        // With somewhere else to go, the rule still applies: this group empties and is gone, and the
+        // shell falls back to the other one.
+        await page.getByTestId("rail-new-view-group").click();
+        await expect(page.getByTestId("rail-view-group")).toHaveCount(2);
+        await row(page, title).click();
+        await expect(tab(page, title)).toBeVisible();
+
+        await tab(page, title).getByTestId("layout-tab-close").click();
         await expect(page.getByTestId("rail-view-group")).toHaveCount(1);
     });
 

@@ -169,9 +169,9 @@ test.describe("the container tree", () => {
         // so the whole row is a chevron. Clicking it shows what is inside and opens nothing.
         await row(page, place).click();
         await expect(row(page, thing)).toBeVisible();
-        // Nothing was opened: the strip still holds only the start page the group came up on.
-        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
-        await expect(page.getByTestId("layout-tab")).toContainText("New tab");
+        // Nothing was opened: the group is still the start page it came up on, with no tabs at all.
+        await expect(page.getByTestId("layout-tab")).toHaveCount(0);
+        await expect(page.getByTestId("start-page")).toBeVisible();
 
         // And it is a toggle, not a one-way door.
         await row(page, place).click();

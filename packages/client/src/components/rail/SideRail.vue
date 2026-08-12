@@ -19,8 +19,9 @@ import { computed, onMounted } from "vue";
  * Everything here is a door to somewhere else: the mark opens the hierarchical sidebar, the middle is
  * the list of view groups, the bottom is the things that are not a view group at all — notifications,
  * and settings, which is the account too. It owns no state of its own beyond `state/shell.ts`; the
- * view groups live in `state/layout.ts`, server-side per user, because a saved layout that only
- * survived in this browser would not be saved.
+ * view groups live in `state/layout.ts`, where the **saved** ones are server-side per user — a saved
+ * layout that only survived in this browser would not be saved — and the open ones are this browser's
+ * alone, because where one window happens to be pointing is not news for the other machines.
  *
  * Two tiles used to live at the bottom and no longer do. **Search** left because it opened a page of
  * its own, and that page is now the start page every empty pane and every new tab already shows —

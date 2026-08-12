@@ -1,12 +1,13 @@
 import { ApiRequestError } from "@/lib/api";
+import { isLocalGroupId, newLocalGroupId, readLocalGroups, writeLocalGroups } from "@/lib/local-view-groups";
 import { logger } from "@/lib/logger";
 import { shellEvents } from "@/lib/shell-events";
 // A namespace import, unusually for this codebase: the store's own exports are `closeTab`,
 // `moveTab`, `setSizes` and friends — the same names the pure module uses — and aliasing eight of
 // them one by one reads far worse than `tree.` at the call site.
 import * as tree from "@/lib/layout-tree";
-import { api } from "@/state/auth";
-import { compareSiblings } from "@note/container-model";
+import { api, currentUser } from "@/state/auth";
+import { appendAfter, compareSiblings } from "@note/container-model";
 import { emptyLayout, validateLayout, type Layout, type ViewGroup, type ViewGroupUpdateRequest } from "@note/protocol";
 import { computed, reactive, ref, type ComputedRef } from "vue";
 import { toast } from "vue-sonner";
@@ -24,6 +25,12 @@ import { toast } from "vue-sonner";
  *   A splitter drag emits a layout per frame; none of them may become a request, and the last one
  *   must survive the tab being closed — hence {@link flushLayout} and the `keepalive` listeners.
  * - **Failure.** The same `report()` toast-and-log as the container store.
+ *
+ * **Where a group is written back to depends on whether it is pinned.** A pinned group is a saved
+ * layout and goes to the server, so it is the same on every machine; an unpinned one is only where
+ * this window is pointing and stays in this browser's local storage (`lib/local-view-groups.ts`).
+ * Everything below is written so that this is a question about *transport* and nothing else — one
+ * `save()`, one debounce, one `groupsById`, two destinations.
  */
 
 /** How long a burst of mutations is allowed to coalesce before it is written back. */
@@ -76,16 +83,21 @@ export function ensureViewGroupsLoaded(): Promise<void> {
 }
 
 async function load(): Promise<void> {
+    // This browser's own groups first, and without awaiting anything: they are already here, and the
+    // shell should not wait on a round trip to show the window the user closed it as.
+    for (const group of readLocalGroups(localOwner())) {
+        adopt(group);
+    }
     try {
         for (const group of await api.listViewGroups()) {
             adopt(group);
         }
     } catch (error) {
-        // Cleared so that a later caller retries: an empty shell is not a state to be stuck in.
+        // Cleared so that a later caller retries: a shell with no saved layouts in it is not a state
+        // to be stuck in. The local groups are already adopted, so the window still opens on what it
+        // was showing — which is most of what the user wanted from this call anyway.
         loading = undefined;
-        report("Could not load your layouts", error);
-        layoutReady.value = true;
-        return;
+        report("Could not load your saved layouts", error);
     }
 
     const restored = mostRecent(openGroups.value);
@@ -106,21 +118,49 @@ function mostRecent(groups: readonly ViewGroup[]): ViewGroup | undefined {
 
 // --- view groups ------------------------------------------------------------------------------------
 
+/**
+ * Opens a new view group.
+ *
+ * The layout it starts with is **empty** — one pane, no tabs — and that is what the start page is for:
+ * a group with nothing in it is the question "what now?", and a tab strip carrying a single "New tab"
+ * above the page that answers it is a bar announcing that nothing is open. The first thing opened
+ * from the page, or the agent, is what makes the first tab (§6.3).
+ */
 export async function createViewGroup(
     options: { name?: string; pinned?: boolean; activate?: boolean } = {}
 ): Promise<ViewGroup | undefined> {
+    const layout = emptyLayout(tree.nextNodeId());
+    // Unpinned, which is every group the rail's "+" makes, is this browser's business alone. Nothing
+    // is sent, so there is nothing to fail and no round trip before the group is on screen.
+    if (options.pinned !== true) {
+        const now = new Date().toISOString();
+        const created: ViewGroup = {
+            id: newLocalGroupId(),
+            name: options.name ?? "Workspace",
+            icon: null,
+            pinned: false,
+            open: true,
+            sortKey: appendAfter(viewGroups.value.at(-1)?.sortKey ?? null),
+            layout,
+            lastActiveAt: now,
+            createdAt: now,
+            updatedAt: now
+        };
+        groupsById.set(created.id, created);
+        if (options.activate !== false) {
+            activeId.value = created.id;
+        }
+        persistLocal();
+        return created;
+    }
+
     try {
         const created = await api.createViewGroup({
             name: options.name ?? "Workspace",
-            ...(options.pinned === true && { pinned: true }),
+            pinned: true,
             // Sent rather than left to the server so that the pane id is one this session generated
             // and can be handed straight back to the tree functions.
-            //
-            // With a start tab in it, not empty. A brand new group is the state the shell is in most
-            // often — first sign-in, and every time the last group is closed — and an empty one showed
-            // a tab strip with no tabs in it above a page with no tab behind it: the same start page,
-            // wearing a bar that said there was nothing open. A group opens the way pressing "+" does.
-            layout: tree.openBlankTab(emptyLayout(tree.nextNodeId()), "start", { tabId: tree.nextTabId() }).layout
+            layout
         });
         adopt(created);
         if (options.activate !== false) {
@@ -146,6 +186,10 @@ export async function activateViewGroup(id: string): Promise<void> {
         return;
     }
     groupsById.set(id, { ...group, open: true, lastActiveAt: new Date().toISOString() });
+    if (isLocalGroupId(id)) {
+        persistLocal();
+        return;
+    }
     const patch: ViewGroupUpdateRequest = group.open ? { active: true } : { open: true, active: true };
     try {
         adopt(await api.updateViewGroup(id, patch));
@@ -181,6 +225,10 @@ export async function closeViewGroup(id: string): Promise<void> {
         activeId.value = undefined;
         await succeed(id);
     }
+    if (isLocalGroupId(id)) {
+        persistLocal();
+        return;
+    }
     try {
         if (group.pinned) {
             adopt(await api.updateViewGroup(id, { open: false, ...(unsaved && { layout: group.layout }) }));
@@ -202,6 +250,10 @@ export async function deleteViewGroup(id: string): Promise<void> {
         activeId.value = undefined;
         await succeed(id);
     }
+    if (isLocalGroupId(id)) {
+        persistLocal();
+        return;
+    }
     try {
         await api.deleteViewGroup(id);
     } catch (error) {
@@ -219,8 +271,46 @@ async function succeed(closed: string): Promise<void> {
     }
 }
 
+/**
+ * Pinning is the one direction a group crosses the wire in: it stops being where this window is
+ * pointing and becomes a saved layout, which is a thing the account owns rather than the browser.
+ *
+ * For a local group that means a POST rather than a PATCH, and the id changes — the server issues its
+ * own, and a `local-…` one is by construction not a row. Everything holding the old id has to be told,
+ * which is exactly the active group and nothing else, because a group id does not appear in any
+ * layout.
+ */
 export async function saveViewGroupAsPinned(id: string): Promise<void> {
-    await patchGroup(id, { pinned: true }, (group) => ({ ...group, pinned: true }), "Could not save that layout");
+    const group = groupsById.get(id);
+    if (!group) {
+        return;
+    }
+    if (!isLocalGroupId(id)) {
+        await patchGroup(
+            id,
+            { pinned: true },
+            (current) => ({ ...current, pinned: true }),
+            "Could not save that layout"
+        );
+        return;
+    }
+    cancelSave(id);
+    try {
+        const created = await api.createViewGroup({
+            name: group.name,
+            icon: group.icon,
+            pinned: true,
+            layout: group.layout
+        });
+        groupsById.delete(id);
+        adopt(created);
+        if (activeId.value === id) {
+            activeId.value = created.id;
+        }
+        persistLocal();
+    } catch (error) {
+        report("Could not save that layout", error);
+    }
 }
 
 export async function renameViewGroup(id: string, name: string): Promise<void> {
@@ -243,6 +333,10 @@ async function patchGroup(
         return;
     }
     groupsById.set(id, apply(group));
+    if (isLocalGroupId(id)) {
+        persistLocal();
+        return;
+    }
     try {
         adopt(await api.updateViewGroup(id, patch));
     } catch (error) {
@@ -374,6 +468,12 @@ export function closeActiveTab(): void {
  * The §6.1 rule lives here rather than in any single operation, because *any* of them can be the one
  * that empties a group — closing the last tab, dragging it into another group's pane later, or a
  * container being deleted underneath it.
+ *
+ * **Unless it is the only one left.** A group closing produces a successor, and when there is no other
+ * open group the successor is a brand new group in the same place, showing the same start page: the
+ * whole event is a flicker, a rail tile replaced by an identical rail tile, and whatever the user had
+ * pinned to that window — its name, its icon — is thrown away for nothing. An empty group is a
+ * perfectly good state now that it is the start page rather than a bar with no tabs in it.
  */
 function mutate(groupId: string | undefined, apply: (layout: Layout) => Layout): void {
     const group = groupId ? groupsById.get(groupId) : undefined;
@@ -386,7 +486,8 @@ function mutate(groupId: string | undefined, apply: (layout: Layout) => Layout):
     }
     const emptied = tree.tabCount(group.layout) > 0 && tree.tabCount(next) === 0;
     groupsById.set(group.id, { ...group, layout: next });
-    if (emptied && !group.pinned) {
+    const elsewhere = openGroups.value.some((candidate) => candidate.id !== group.id);
+    if (emptied && !group.pinned && elsewhere) {
         // A view group closes when its last tab does. Saving the empty layout first would be a
         // request for a row that is about to be deleted.
         void closeViewGroup(group.id);
@@ -461,6 +562,11 @@ function save(id: string, options: { keepalive?: boolean } = {}): Promise<void> 
         logger.error("refusing to save a layout that is not a tree", problem, layout);
         return Promise.resolve();
     }
+    if (isLocalGroupId(id)) {
+        // Synchronous, so `keepalive` means nothing here: there is no request to outlive the page.
+        persistLocal();
+        return Promise.resolve();
+    }
 
     const run = async (): Promise<void> => {
         try {
@@ -502,6 +608,29 @@ window.addEventListener("pagehide", () => {
 });
 
 // --- internals --------------------------------------------------------------------------------------
+
+/**
+ * Whose local groups these are. Signed out — which only happens on the way to the login screen, with
+ * the shell already unmounted — everything lands under one anonymous key that is never read back.
+ */
+function localOwner(): string {
+    return currentUser.value?.id ?? "anonymous";
+}
+
+/**
+ * Writes every unpinned group to this browser's storage, as one value.
+ *
+ * All of them rather than the one that changed, because they are stored as one array: reading,
+ * splicing and writing back per group would cost the same and would be a merge, which is a thing to
+ * get wrong. There are at most a handful, and the write is debounced by {@link schedule} exactly as
+ * the API call is.
+ */
+function persistLocal(): void {
+    writeLocalGroups(
+        localOwner(),
+        viewGroups.value.filter((group) => isLocalGroupId(group.id))
+    );
+}
 
 /**
  * Writes a group from the server into the cache. A group with an unsaved layout keeps the local one:

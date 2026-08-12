@@ -169,17 +169,20 @@ test.describe("the agent", () => {
         await resetLayout(admin);
         await signIn(page);
 
-        // A fresh view group opens on the start page, so the strip has exactly one tab in it.
-        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
-        await expect(page.getByTestId("layout-tab").first()).toContainText("New tab");
+        // A fresh view group is the start page and nothing else: no tabs, and no strip above them
+        // (§6.3). The agent's button is one of the two things that can make the first tab.
+        await expect(page.getByTestId("start-page")).toBeVisible();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(0);
 
         await page.getByTestId("shell-agent-button").click();
         const tab = page.getByTestId("layout-tab").filter({ hasText: "New chat" });
         await expect(tab).toHaveCount(1);
         await expect(panel(page).getByTestId("agent-composer")).toBeFocused();
 
-        // Asking again is "put the cursor in the box", not "give me a second agent".
-        await page.getByTestId("layout-tab").first().click();
+        // Asking again is "put the cursor in the box", not "give me a second agent". Somewhere else
+        // first, so that the button has to find the tab rather than already being on it.
+        await page.getByTestId("layout-tab-new").click();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(2);
         await page.getByTestId("shell-agent-button").click();
         await expect(tab).toHaveCount(1);
         await expect(panel(page).getByTestId("agent-composer")).toBeFocused();

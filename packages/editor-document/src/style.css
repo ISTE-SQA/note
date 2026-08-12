@@ -67,14 +67,24 @@
  * one box and scrolling another — so the native bar is dressed as that one instead. Anything else
  * that scrolls inside a document (a wide code block, an embedded container) gets it by descent.
  *
- * Both mechanisms are here on purpose: `scrollbar-width`/`scrollbar-color` are the standard ones and
- * are inherited, which covers Firefox and every descendant in one rule; `::-webkit-scrollbar` is the
- * only way to get the exact geometry in Chromium and Safari, and it is not inherited.
+ * The two mechanisms are mutually exclusive, and the `@supports` is what keeps them apart. Chromium
+ * turns `::-webkit-scrollbar` styling *off* for any element that sets a standard scrollbar property,
+ * so declaring both unconditionally means the pseudo-elements below are dead everywhere and the bar
+ * is whatever `thin` happens to look like. Firefox has only the standard properties; WebKit and
+ * Blink have the pseudo-elements and the geometry we actually want. Each gets the one it does best.
+ *
+ * `scrollbar-color` is inherited but `scrollbar-width` is not, hence the descendant selector: without
+ * it the rule lands on the host and the bar it is aimed at — CodeMirror's `.cm-scroller`, a child —
+ * keeps the platform default.
  */
-.cm-note-host,
-.note-markdown {
-    scrollbar-width: thin;
-    scrollbar-color: var(--border, currentColor) transparent;
+@supports not selector(::-webkit-scrollbar) {
+    .cm-note-host,
+    .cm-note-host *,
+    .note-markdown,
+    .note-markdown * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--border, currentColor) transparent;
+    }
 }
 
 .cm-note-host::-webkit-scrollbar,
@@ -228,11 +238,17 @@
  * paying the space back as padding turns each fence into the block's top and bottom margin, which is
  * what a rendered code block looks like. The top strip is deeper because the header sits in it.
  *
- * `line-height` alone, and not `font-size`: the block's width is measured in `ch`, which is a unit of
- * the element's own font, and a zeroed font size would make these two lines nought columns wide
- * while the code between them stayed put.
+ * `height`, and not `font-size: 0`, which is what used to do this. The block's width is measured in
+ * `ch` — a unit of the element's own font — so zeroing the font size on the fence lines made them
+ * nought columns wide while the code between them stayed put, and the background went ragged.
+ * Zeroing the height instead collapses the same line box (CodeMirror puts a `cm-widgetBuffer` on any
+ * line holding a widget, and that buffer is an inline box a zero `line-height` alone does not flatten)
+ * and leaves the font alone. The padding is outside the height, so the strip keeps its depth, and
+ * the header stays visible because nothing here clips: `overflow: hidden` would cut off the very
+ * thing this line exists to show.
  */
 .cm-note-host .cm-line.cm-note-fence-hidden {
+    height: 0;
     line-height: 0;
 }
 

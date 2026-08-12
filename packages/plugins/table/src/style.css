@@ -14,9 +14,12 @@
  * A stylesheet is adopted per shadow root, so this cannot be inherited from the page and has to be
  * restated — see the matching block in `editor-document/src/style.css`.
  */
-.note-table {
-    scrollbar-width: thin;
-    scrollbar-color: var(--border, currentColor) transparent;
+@supports not selector(::-webkit-scrollbar) {
+    .note-table,
+    .note-table * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--border, currentColor) transparent;
+    }
 }
 
 .note-table ::-webkit-scrollbar {

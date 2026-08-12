@@ -199,10 +199,16 @@
  *
  * It stops at the shadow boundary, as every stylesheet of ours does, so a plugin restates it in the
  * stylesheet it adopts. `editor-document` and `table` both do.
+ *
+ * The `@supports` keeps the two mechanisms apart: Chromium disables `::-webkit-scrollbar` styling on
+ * any element that sets a standard scrollbar property, so declaring both would leave every browser
+ * with the generic `thin` bar instead of this one.
  */
-* {
-    scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
+@supports not selector(::-webkit-scrollbar) {
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--border) transparent;
+    }
 }
 
 ::-webkit-scrollbar {

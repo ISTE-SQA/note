@@ -27,7 +27,11 @@ import type { EmbedRef } from "@note/editor-model";
 export type EmbedRenderer = (
     containerId: string,
     element: HTMLElement,
-    options?: { mode?: "full" | "embed" | "sidebar" }
+    options?: {
+        mode?: "full" | "embed" | "sidebar";
+        /** The host is a reading surface, so what is mounted must be one too. See `UiApi.embed`. */
+        readonly?: boolean;
+    }
 ) => Promise<() => void>;
 
 /** The `-` of a bullet list, once it is allowed to look like a bullet. */

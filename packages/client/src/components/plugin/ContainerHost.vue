@@ -68,7 +68,7 @@ import {
  * shadow root is what stops Excalidraw's or MediaWiki's global CSS from repainting the shell; the
  * separate application is what stops a plugin's render error from unmounting it.
  */
-const props = defineProps<{ containerId: string; mode: RenderMode }>();
+const props = defineProps<{ containerId: string; mode: RenderMode; readonly?: boolean }>();
 
 const hostRef = useTemplateRef<HTMLElement>("host");
 const failure = ref<{ pluginId: string; message: string } | undefined>(undefined);
@@ -230,7 +230,13 @@ function prepare(
     root: ShadowRoot
 ): { ctx: ContainerContext; view: Component } | undefined {
     try {
-        const context = createContainerContext({ pluginId, containerId: props.containerId, mode: props.mode, root });
+        const context = createContainerContext({
+            pluginId,
+            containerId: props.containerId,
+            mode: props.mode,
+            readonly: props.readonly === true,
+            root
+        });
         // Registered before `render` runs, so a throw from `render` still releases the context.
         disposeContext = context.dispose;
         return { ctx: context.ctx, view: active.impl.render(props.mode) };

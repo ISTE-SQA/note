@@ -615,6 +615,7 @@ const ui: UiApi = {
         // same answer goes in as a prop, because the caption belongs to whatever the frame contains.
         const chrome = await embedChromeFor(containerId);
         element.dataset.noteEmbedChrome = chrome;
+        const readonly = options?.readonly === true;
 
         if ((await whenConnected(element)) && containerChain(element).includes(containerId)) {
             // A document that embeds itself — or a pair that embed each other — would mount for as
@@ -630,7 +631,7 @@ const ui: UiApi = {
         point.className = "note-embedded-root";
         root.replaceChildren(point);
 
-        const app = createApp(EmbeddedContainer, { containerId, mode: options?.mode ?? "embed", chrome });
+        const app = createApp(EmbeddedContainer, { containerId, mode: options?.mode ?? "embed", chrome, readonly });
         app.config.errorHandler = (error, _instance, info) => {
             logger.error(`embedded container ${containerId} failed`, info, error);
         };
@@ -721,6 +722,17 @@ export interface ContainerContextOptions {
     containerId: string;
     mode: RenderMode;
     root: ShadowRoot;
+    /**
+     * Mounted inside a host that is itself a reading surface, so `permission` is reported as `view`
+     * whatever the row says.
+     *
+     * A clamp and never a grant — it can only lower what the server already decided, and every write
+     * still goes through the API, which does not take this component's word for anything. What it
+     * buys is that a plugin gets one question to answer instead of two: "may I edit?" rather than
+     * "may I edit, and am I somewhere that edits are meaningful?". The table asked only the first and
+     * offered grips, an add-row button and editable cells inside a document being read.
+     */
+    readonly?: boolean;
 }
 
 /**
@@ -756,7 +768,7 @@ export function createContainerContext(options: ContainerContextOptions): {
         ...createPluginContext(options.pluginId, options.containerId, disposers),
         containerId: options.containerId,
         container,
-        permission: computed(() => container.value.permission),
+        permission: computed(() => (options.readonly === true ? "view" : container.value.permission)),
         mode: options.mode,
         root: options.root,
         onDispose(fn: () => void) {

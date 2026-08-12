@@ -35,7 +35,10 @@ onMounted(async () => {
         return;
     }
     try {
-        dispose = await props.render(props.containerId, host.value, { mode: "embed" });
+        // `readonly` because *this* renderer is the read-only one: rendered markdown is a reading
+        // surface, and a container mounted inside it is being read too. The editor's widget passes
+        // no such flag, which is what keeps a table editable in place in a document (§7.1).
+        dispose = await props.render(props.containerId, host.value, { mode: "embed", readonly: true });
         chrome.value = host.value.dataset.noteEmbedChrome;
     } catch {
         failed.value = true;

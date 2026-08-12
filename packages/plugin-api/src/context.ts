@@ -194,7 +194,26 @@ export interface UiApi {
      * shell precisely so it can be made without telling the plugin anything, including the title
      * (§3.3).
      */
-    embed(containerId: string, element: HTMLElement, options?: { mode?: RenderMode }): Promise<() => void>;
+    embed(
+        containerId: string,
+        element: HTMLElement,
+        options?: {
+            mode?: RenderMode;
+            /**
+             * Mount it as a reading surface: no edit controls, whatever the user's permission on the
+             * container itself.
+             *
+             * Set by a host that is *itself* read-only — rendered markdown, an export — because the
+             * embedded container has no way to know what it is inside. Without it a table embedded in
+             * a document being read offered grips, an add-row button and editable cells, on a page
+             * where nothing else could be touched.
+             *
+             * This is a clamp, never a grant: a reader still cannot edit a container they may not
+             * edit, and editing an embed means opening it.
+             */
+            readonly?: boolean;
+        }
+    ): Promise<() => void>;
     /**
      * Asks the user to choose a container, resolving to its id or `null` if they cancelled.
      *

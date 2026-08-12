@@ -29,7 +29,7 @@ import { computed, onMounted, ref } from "vue";
  * "Notes" are indistinguishable without the path. A contained one gets nothing at all: labelling a
  * table "Table, in this document" is a caption that says what the reader can already see.
  */
-const props = defineProps<{ containerId: string; mode: RenderMode; chrome?: "card" | "none" }>();
+const props = defineProps<{ containerId: string; mode: RenderMode; chrome?: "card" | "none"; readonly?: boolean }>();
 
 const state = ref<"loading" | "ready" | "denied">("loading");
 const path = ref<Container[]>([]);
@@ -91,7 +91,7 @@ onMounted(async () => {
             <span v-if="location" class="note-embedded-where">{{ location }}</span>
         </button>
 
-        <ContainerHost v-if="state === 'ready'" :container-id="containerId" :mode="mode" />
+        <ContainerHost v-if="state === 'ready'" :container-id="containerId" :mode="mode" :readonly="readonly" />
         <p v-else-if="state === 'denied'" class="note-embedded-message">You do not have access to this container.</p>
         <p v-else class="note-embedded-message">Loading…</p>
     </div>

@@ -112,7 +112,29 @@ export function livePreview(options: LivePreviewOptions = {}): Extension {
         }
     );
 
-    return [blocks, inline];
+    return [blocks, inline, caretOnBlock(blocks)];
+}
+
+/**
+ * Marks the editor while the caret sits on a line a block widget replaced.
+ *
+ * `drawSelection` draws the caret as tall as the position it is at, and the position of a block
+ * widget is the whole widget — so clicking beside an embed produced a caret the height of the embed,
+ * a two-pixel line a hundred and thirty pixels tall down the left of the card. The selection is not
+ * wrong (that is the line Backspace deletes, and it should be); only its drawing is, so this says so
+ * in an attribute and the stylesheet cuts it back to the height of a line of text.
+ */
+function caretOnBlock(blocks: StateField<DecorationSet>): Extension {
+    return EditorView.editorAttributes.compute([blocks, "selection"], (state) => {
+        const head = state.selection.main.head;
+        let onBlock = false;
+        state.field(blocks).between(head, head, () => {
+            onBlock = true;
+            return false;
+        });
+        const attributes: Record<string, string> = onBlock ? { class: "cm-note-block-caret" } : {};
+        return attributes;
+    });
 }
 
 /**

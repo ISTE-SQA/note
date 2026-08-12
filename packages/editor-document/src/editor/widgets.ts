@@ -376,6 +376,10 @@ export class EmbedWidget extends WidgetType {
     /**
      * The embed's own controls: a `⋯` in the corner of the card, and the little menu it opens.
      *
+     * The wrapper is a *corner zone* rather than a floating button — see the stylesheet. It is why
+     * `data-open` is written here: while the menu is open the button has to stay visible even though
+     * the pointer has moved off the zone and onto the menu it opened.
+     *
      * Block embeds only. An inline embed is a chip inside a sentence with nowhere to put a button,
      * and nothing to gain from being editable in place either.
      *
@@ -400,10 +404,12 @@ export class EmbedWidget extends WidgetType {
         list.className = "cm-note-embed-menu-list";
         list.hidden = true;
 
-        const close = (): void => {
-            list.hidden = true;
-            button.setAttribute("aria-expanded", "false");
+        const open = (next: boolean): void => {
+            list.hidden = !next;
+            button.setAttribute("aria-expanded", String(next));
+            wrap.toggleAttribute("data-open", next);
         };
+        const close = (): void => open(false);
         // Any press anywhere else closes it, which is what every other menu in the product does.
         const onPointerDown = (event: MouseEvent): void => {
             if (!wrap.contains(event.target as Node)) {
@@ -431,8 +437,7 @@ export class EmbedWidget extends WidgetType {
 
         button.addEventListener("click", (event) => {
             event.preventDefault();
-            list.hidden = !list.hidden;
-            button.setAttribute("aria-expanded", String(!list.hidden));
+            open(list.hidden);
         });
 
         wrap.append(button, list);

@@ -59,6 +59,16 @@
     margin-left: -1px;
 }
 
+/*
+ * On a line that a block widget replaced — an embed, a rule — the caret is drawn as tall as the thing
+ * it is on, which for an embedded table is the whole card. `max-height` rather than `height` on
+ * purpose: CodeMirror writes the measured height inline, and a *different* property is the one way to
+ * cut it back without `!important`. See `caretOnBlock` for who sets the class.
+ */
+.cm-note-host .cm-editor.cm-note-block-caret .cm-cursor {
+    max-height: 1.4em;
+}
+
 /* --- scrollbars -------------------------------------------------------------------------------
  *
  * The shell scrolls with reka-ui's `ScrollArea` everywhere (CLAUDE.md §3): a 10px overlay bar, no
@@ -571,28 +581,42 @@
  * On the *wrapper*, not the card: the card is a shadow host, so a child appended to it would never be
  * rendered — there is no slot in the root the shell attaches. The wrapper also escapes the card's
  * `overflow: hidden`, which would otherwise clip a menu that opens downwards.
+ *
+ * The wrapper is a *zone*, not a button: it is a corner of the embed, padded out to something a
+ * pointer can find, and the button inside it only appears once the pointer is in that corner. A
+ * button that appeared on hovering the embed *anywhere* sat on top of whatever the embed's own first
+ * line was — a table's first cell, a document's first word — from the moment the mouse crossed it.
  */
 .cm-note-embed-menu {
     position: absolute;
-    top: 0.9rem;
-    right: 0.4rem;
+    top: 0.5rem;
+    right: 0;
     z-index: 2;
-    opacity: 0;
-    transition: opacity 120ms ease;
+    /* The hit area. Bottom and left are the generous sides: the pointer arrives from the content. */
+    padding: 0.4rem 0.4rem 0.8rem 0.9rem;
 }
 
 .cm-note-embed-block {
     position: relative;
 }
 
-.cm-note-embed-block:hover .cm-note-embed-menu,
-.cm-note-embed-menu:focus-within {
-    opacity: 1;
+/*
+ * And while it is showing, the embed's own content is pushed clear of it, so the button never covers
+ * a word. Padding on the host: that element is the shadow host the container is mounted into, so its
+ * padding is space the container lays out *within*, which no amount of styling from out here could
+ * otherwise reach.
+ */
+.cm-note-embed-block:has(> .cm-note-embed-menu:hover) > .cm-note-embed,
+.cm-note-embed-block:has(> .cm-note-embed-menu:focus-within) > .cm-note-embed,
+.cm-note-embed-block:has(> .cm-note-embed-menu[data-open]) > .cm-note-embed {
+    padding-right: 2.25rem;
 }
 
 .cm-note-embed-more {
     display: flex;
     align-items: center;
+    opacity: 0;
+    transition: opacity 120ms ease;
     justify-content: center;
     width: 1.4rem;
     height: 1.4rem;
@@ -607,14 +631,21 @@
     line-height: 1;
 }
 
+.cm-note-embed-menu:hover .cm-note-embed-more,
+.cm-note-embed-menu:focus-within .cm-note-embed-more,
+.cm-note-embed-menu[data-open] .cm-note-embed-more {
+    opacity: 1;
+}
+
 .cm-note-embed-more:hover {
     color: var(--foreground, inherit);
 }
 
 .cm-note-embed-menu-list {
     position: absolute;
-    top: 1.7rem;
-    right: 0;
+    /* Under the button, measured from the zone's own edge: 0.4rem of padding plus the button. */
+    top: 2rem;
+    right: 0.4rem;
     display: flex;
     flex-direction: column;
     min-width: 8rem;

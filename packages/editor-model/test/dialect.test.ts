@@ -23,8 +23,8 @@ function node(source: string, name: string): { from: number; to: number } {
 }
 
 describe("the dialect", () => {
-    it("is gfm plus the embed, minus indented code", () => {
-        expect(noteMarkdownExtensions).toHaveLength(6);
+    it("is gfm plus the embed, minus indented code and tables", () => {
+        expect(noteMarkdownExtensions).toHaveLength(5);
     });
 
     it("does not parse indented code — four spaces are prose", () => {
@@ -32,8 +32,13 @@ describe("the dialect", () => {
         expect(nodeNames("```\ncode\n```")).toContain("FencedCode");
     });
 
-    it("parses tables, task lists, strikethrough and autolinks", () => {
-        expect(nodeNames("| a |\n| - |\n| b |")).toContain("Table");
+    it("does not parse tables — pipe syntax is prose until the importer takes it", () => {
+        const names = nodeNames("| a |\n| - |\n| b |");
+        expect(names).not.toContain("Table");
+        expect(names).toContain("Paragraph");
+    });
+
+    it("parses task lists, strikethrough and autolinks", () => {
         expect(nodeNames("- [x] done")).toContain("TaskMarker");
         expect(nodeNames("~~gone~~")).toContain("Strikethrough");
         expect(nodeNames("<https://x.dev>")).toContain("Autolink");

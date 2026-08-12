@@ -1,5 +1,5 @@
 import { syntaxTree } from "@codemirror/language";
-import type { Extension } from "@codemirror/state";
+import type { EditorState, Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { encodeEmbed } from "@note/editor-model";
 import type { ContainerContext } from "@note/plugin-api";
@@ -23,7 +23,15 @@ import type { ContainerContext } from "@note/plugin-api";
  *
  * This plugin owns markdown and can recognise a table; the table plugin owns `table@1` and can fill
  * one. Neither imports the other, so a document still opens with the table plugin uninstalled — the
- * lookup returns undefined and the markdown table simply stays markdown.
+ * lookup returns undefined and the pipes simply stay pipes.
+ *
+ * ## Why it scans text rather than the syntax tree
+ *
+ * It used to ask the parser for a `Table` node. The dialect has none any more (`dialect.ts`), which
+ * is the whole point: nothing in the product renders pipe syntax, so the only thing that may know
+ * about it is the importer. The scan below is therefore the last reader of GFM table syntax, and it
+ * is deliberately strict — a header row, a delimiter row with a matching cell count, both at the top
+ * level — because a paragraph that merely contains a `|` must stay a paragraph.
  */
 export function tableImport(ctx: ContainerContext): Extension {
     let busy = false;
@@ -35,7 +43,7 @@ export function tableImport(ctx: ContainerContext): Extension {
         if (ctx.permission.value !== "edit" && ctx.permission.value !== "admin") {
             return;
         }
-        if (!firstTable(update.view)) {
+        if (!firstTable(update.state)) {
             return;
         }
         busy = true;
@@ -45,27 +53,76 @@ export function tableImport(ctx: ContainerContext): Extension {
     });
 }
 
-interface FoundTable {
+export interface FoundTable {
     from: number;
     to: number;
     source: string;
 }
 
-function firstTable(view: EditorView): FoundTable | null {
-    let found: FoundTable | null = null;
-    syntaxTree(view.state).iterate({
+/**
+ * A row of a table, as opposed to a line that happens to contain a pipe: at the top level (a quoted
+ * or list-indented table converts into an embed in a place the embed cannot live), and with a pipe
+ * in it. GFM's three-space tolerance is honoured because a pasted table often has one.
+ */
+function isRow(text: string): boolean {
+    return /^ {0,3}\S/.test(text) && !text.startsWith(">") && text.includes("|");
+}
+
+/**
+ * `| --- | :--: |`, and it must contain a pipe.
+ *
+ * Without that last condition `Title` over `-----` — a setext heading, which the dialect does have —
+ * would read as a one-column table and be swallowed.
+ */
+function isDelimiter(text: string): boolean {
+    return text.includes("|") && /^ {0,3}[\s:|-]*-[\s:|-]*$/.test(text);
+}
+
+/** Fenced code is not markdown. A `| --- |` in a code sample is the sample, not a table. */
+function fencedRanges(state: EditorState): { from: number; to: number }[] {
+    const ranges: { from: number; to: number }[] = [];
+    syntaxTree(state).iterate({
         enter: (node) => {
-            if (found) {
-                return false;
-            }
-            if (node.name === "Table") {
-                found = { from: node.from, to: node.to, source: view.state.doc.sliceString(node.from, node.to) };
+            if (node.name === "FencedCode") {
+                ranges.push({ from: node.from, to: node.to });
                 return false;
             }
             return undefined;
         }
     });
-    return found;
+    return ranges;
+}
+
+export function firstTable(state: EditorState): FoundTable | null {
+    const doc = state.doc;
+    const fenced = fencedRanges(state);
+
+    for (let number = 1; number < doc.lines; number++) {
+        const header = doc.line(number);
+        const delimiter = doc.line(number + 1);
+        if (!isRow(header.text) || isDelimiter(header.text) || !isDelimiter(delimiter.text)) {
+            continue;
+        }
+        // GFM's own rule, and the one that keeps prose out: the delimiter says how many columns
+        // there are, and a header that disagrees is not a table header.
+        if (splitRow(header.text).length !== splitRow(delimiter.text).length) {
+            continue;
+        }
+        if (fenced.some((range) => header.from >= range.from && header.from <= range.to)) {
+            continue;
+        }
+
+        let last = delimiter;
+        for (let next = number + 2; next <= doc.lines; next++) {
+            const line = doc.line(next);
+            if (!isRow(line.text)) {
+                break;
+            }
+            last = line;
+        }
+        return { from: header.from, to: last.to, source: doc.sliceString(header.from, last.to) };
+    }
+    return null;
 }
 
 /**
@@ -73,8 +130,8 @@ function firstTable(view: EditorView): FoundTable | null {
  *
  * Creating the container is asynchronous, and the document is live while it happens — a colleague's
  * keystroke three lines up moves every offset. Rather than mapping positions through changes that
- * may not have arrived yet, the tree is walked again and the table is matched by its text; if it is
- * gone or has changed, the conversion is abandoned rather than applied to the wrong span.
+ * may not have arrived yet, the document is scanned again and the table is matched by its text; if
+ * it is gone or has changed, the conversion is abandoned rather than applied to the wrong span.
  */
 async function convertAll(ctx: ContainerContext, view: EditorView): Promise<void> {
     // Each conversion is its own transaction, and the `docChanged` it raises arrives while this is
@@ -89,7 +146,7 @@ async function convertAll(ctx: ContainerContext, view: EditorView): Promise<void
 }
 
 async function convertOne(ctx: ContainerContext, view: EditorView): Promise<boolean> {
-    const table = firstTable(view);
+    const table = firstTable(view.state);
     if (!table) {
         return false;
     }
@@ -122,7 +179,7 @@ async function convertOne(ctx: ContainerContext, view: EditorView): Promise<bool
         return false;
     }
 
-    const still = firstTable(view);
+    const still = firstTable(view.state);
     if (!still || still.source !== table.source) {
         ctx.log.warn("the table moved while it was being converted; leaving it alone", {});
         return false;

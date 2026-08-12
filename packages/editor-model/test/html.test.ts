@@ -31,13 +31,8 @@ describe("astToHtml", () => {
         expect(html("- [ ] todo")).toBe('<ul>\n<li><input type="checkbox" disabled> todo</li>\n</ul>');
     });
 
-    it("renders table alignment as an inline style", () => {
-        expect(html("| a | b |\n| :- | -: |\n| 1 | 2 |")).toBe(
-            "<table>" +
-                '<thead><tr><th style="text-align:left">a</th><th style="text-align:right">b</th></tr></thead>' +
-                '<tbody><tr><td style="text-align:left">1</td><td style="text-align:right">2</td></tr></tbody>' +
-                "</table>"
-        );
+    it("renders pipe syntax as the paragraph it is — nothing here knows about tables", () => {
+        expect(html("| a | b |\n| :- | -: |")).toBe("<p>| a | b |\n| :- | -: |</p>");
     });
 
     it("renders an embed as an attributed span that another editor can carry", () => {
@@ -105,10 +100,15 @@ describe("htmlToMarkdown on a realistic paste", () => {
         ]);
     });
 
-    it("keeps the table, including its alignment", () => {
-        const table = toAst(markdown).blocks.find((block) => block.kind === "table")!;
-        expect(table).toMatchObject({ align: [null, "right"] });
-        expect(table.kind === "table" && table.rows).toHaveLength(2);
+    /**
+     * The one place pipe syntax is still written. It is an import format: `table-import.ts` reads
+     * this out of the document and replaces it with a real table container, so losing it here would
+     * lose a pasted table outright.
+     */
+    it("writes the table as pipe syntax for the importer to pick up", () => {
+        expect(markdown).toContain("| Year | Value |");
+        expect(markdown).toContain("| 1990 | 1.5 |");
+        expect(markdown).toContain("| 2000 | 2.5 |");
     });
 
     it("drops the head, the styles and the scripts", () => {

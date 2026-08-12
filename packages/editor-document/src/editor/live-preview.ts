@@ -6,7 +6,6 @@ import {
     EmbedWidget,
     ImageWidget,
     RuleWidget,
-    TableWidget,
     TaskHandleWidget
 } from "./widgets.js";
 import type { EmbedRenderer } from "./widgets.js";
@@ -127,8 +126,6 @@ function buildBlocks(state: EditorState, options: LivePreviewOptions): Decoratio
             switch (node.name) {
                 case "Embed":
                     return blockEmbed(node, state, decorations, options);
-                case "Table":
-                    return table(node, state, decorations);
                 case "HorizontalRule":
                     return rule(node, state, decorations);
                 default:
@@ -188,18 +185,6 @@ function blockEmbed(
     return false;
 }
 
-function table(node: SyntaxNodeRef, state: EditorState, out: Range<Decoration>[]): boolean {
-    if (!rangeIsActive(state, node.from, node.to)) {
-        out.push(
-            Decoration.replace({
-                widget: new TableWidget(state.doc.sliceString(node.from, node.to)),
-                block: true
-            }).range(node.from, node.to)
-        );
-    }
-    return false;
-}
-
 function rule(node: SyntaxNodeRef, state: EditorState, out: Range<Decoration>[]): boolean {
     if (!lineIsActive(state, node.from)) {
         out.push(Decoration.replace({ widget: new RuleWidget(), block: true }).range(node.from, node.to));
@@ -246,6 +231,13 @@ function decorate(
         // it becomes the block's padding instead of a blank row of code. Revealed, it is a line of
         // source like any other.
         const collapsed = !lineIsActive(state, node.from);
+        // The block is drawn as wide as its widest line and no wider (see `style.css`). Measured over
+        // every line including the fences, so that revealing the source does not resize the block
+        // under the pointer.
+        let columns = 0;
+        for (let number = first; number <= last; number++) {
+            columns = Math.max(columns, state.doc.line(number).length);
+        }
         for (let number = first; number <= last; number++) {
             const line = state.doc.line(number);
             const classes = ["cm-note-codeblock"];
@@ -258,7 +250,12 @@ function decorate(
             if (collapsed && (number === first || number === last)) {
                 classes.push("cm-note-fence-hidden");
             }
-            out.push(Decoration.line({ class: classes.join(" ") }).range(line.from));
+            out.push(
+                Decoration.line({
+                    class: classes.join(" "),
+                    attributes: { style: `--cm-note-cols: ${columns}` }
+                }).range(line.from)
+            );
         }
         fences(node, state, out);
         // Do not descend. The generic `HIDDEN_MARKS` rule would hide every `CodeMark` in the block,
@@ -267,10 +264,10 @@ function decorate(
         return false;
     }
 
-    // Tables and rules are replaced wholesale by the block field; decorating their insides would be
-    // decorating something nobody can see, and a line decoration inside a replaced block is a
-    // conflict rather than a no-op.
-    if (name === "Table" || name === "HorizontalRule") {
+    // A rule is replaced wholesale by the block field; decorating its insides would be decorating
+    // something nobody can see, and a line decoration inside a replaced block is a conflict rather
+    // than a no-op.
+    if (name === "HorizontalRule") {
         return false;
     }
 

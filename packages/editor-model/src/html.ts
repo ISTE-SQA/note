@@ -1,4 +1,4 @@
-import type { Block, DocumentAst, Inline, ListItem, TableAlign } from "./ast.js";
+import type { Block, DocumentAst, Inline, ListItem } from "./ast.js";
 import type { EmbedMode, EmbedRef } from "./embeds.js";
 import { decodeEmbed, encodeEmbed } from "./embeds.js";
 import { decodeEntities, escapeHtmlAttribute, escapeHtmlText } from "./entities.js";
@@ -37,8 +37,6 @@ function blockToHtml(block: Block): string {
             const language = block.language ? ` class="language-${escapeHtmlAttribute(block.language)}"` : "";
             return `<pre><code${language}>${escapeHtmlText(block.value)}</code></pre>`;
         }
-        case "table":
-            return tableToHtml(block.header, block.align, block.rows);
         case "embed":
             // Wrapped so that reading it back yields a paragraph containing only the embed, which is
             // exactly the shape `toAst` calls a block embed.
@@ -68,18 +66,6 @@ function itemContentToHtml(blocks: readonly Block[]): string {
         return inlinesToHtml(blocks[0]!.children);
     }
     return blocks.map(blockToHtml).join("\n");
-}
-
-function tableToHtml(header: readonly Inline[][], align: readonly TableAlign[], rows: readonly Inline[][][]): string {
-    const style = (column: number): string => {
-        const alignment = align[column];
-        return alignment ? ` style="text-align:${alignment}"` : "";
-    };
-    const row = (cells: readonly Inline[][], tag: "th" | "td"): string =>
-        `<tr>${cells.map((cell, index) => `<${tag}${style(index)}>${inlinesToHtml(cell)}</${tag}>`).join("")}</tr>`;
-    const head = header.length > 0 ? `<thead>${row(header, "th")}</thead>` : "";
-    const body = rows.length > 0 ? `<tbody>${rows.map((cells) => row(cells, "td")).join("\n")}</tbody>` : "";
-    return `<table>${head}${body}</table>`;
 }
 
 function inlinesToHtml(inlines: readonly Inline[]): string {
@@ -498,6 +484,14 @@ function renderList(node: HtmlElement, ordered: boolean): string {
     }
     return items.join("\n");
 }
+
+/**
+ * Pipe syntax is written on the way *in* and never read on the way out, because the dialect has no
+ * table (see `dialect.ts`). A pasted `<table>` becomes `| a | b |` here, and `table-import.ts` turns
+ * that into a real table container the moment it lands in a document — so the escaping below is the
+ * last place in the product where a `|` means anything.
+ */
+type TableAlign = "left" | "center" | "right" | null;
 
 function tableRows(node: HtmlElement): HtmlElement[] {
     const rows: HtmlElement[] = [];

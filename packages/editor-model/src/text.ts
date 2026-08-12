@@ -38,12 +38,6 @@ function blockToText(block: Block): string {
                 .join("\n");
         case "code":
             return block.value.replace(/\n+$/, "");
-        case "table":
-            // Tab-separated rows: the cheapest layout that keeps cells from merging into one word.
-            return [block.header, ...block.rows]
-                .map((row) => row.map(inlinesToText).join("\t"))
-                .filter((row) => row.trim().length > 0)
-                .join("\n");
         case "embed":
         case "thematicBreak":
             return "";

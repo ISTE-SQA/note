@@ -1,0 +1,162 @@
+import {
+    addColumn,
+    addRow,
+    cellKey,
+    fillFromCells,
+    initialise,
+    readGrid,
+    removeColumn,
+    removeRow,
+    setCellText
+} from "../src/model.js";
+import { LoroDoc } from "loro-crdt";
+import { describe, expect, it } from "vitest";
+
+/**
+ * The `table@1` schema.
+ *
+ * Two things are worth a test rather than a reading. The first is that content survives *untouched* —
+ * that is the whole promise of a table stopping being markdown, and a stray trim or escape anywhere
+ * in the write path would break it silently. The second is that structural edits keep the grid
+ * rectangular and take their cells with them, because a leaked cell is invisible until it reappears.
+ */
+
+function docWith(cells: string[][]): LoroDoc {
+    const doc = new LoroDoc();
+    fillFromCells(doc, cells);
+    return doc;
+}
+
+function value(doc: LoroDoc, row: number, column: number): string {
+    const grid = readGrid(doc);
+    const blocks = grid.cells[cellKey(grid.rows[row]!.id, grid.columns[column]!.id)] ?? [];
+    const text = blocks.find((block) => block.kind === "text");
+    return text?.kind === "text" ? text.text : "";
+}
+
+describe("the table model", () => {
+    it("fills a grid from strings", () => {
+        const grid = readGrid(
+            docWith([
+                ["a", "b"],
+                ["c", "d"]
+            ])
+        );
+        expect(grid.rows).toHaveLength(2);
+        expect(grid.columns).toHaveLength(2);
+    });
+
+    it("stores content nobody has to escape", () => {
+        // Every one of these is either impossible or requires an escape in a markdown table.
+        const awkward = "a | b\nsecond line\t\\| **not bold** `x` 😀";
+        const doc = docWith([[awkward]]);
+        expect(value(doc, 0, 0)).toBe(awkward);
+    });
+
+    it("pads a ragged import to the widest row", () => {
+        const grid = readGrid(docWith([["a"], ["b", "c", "d"]]));
+        expect(grid.columns).toHaveLength(3);
+        expect(grid.rows).toHaveLength(2);
+    });
+
+    it("edits one cell without touching its neighbours", () => {
+        const doc = docWith([
+            ["a", "b"],
+            ["c", "d"]
+        ]);
+        const grid = readGrid(doc);
+        setCellText(doc, grid.rows[0]!.id, grid.columns[0]!.id, null, "changed");
+        expect(value(doc, 0, 0)).toBe("changed");
+        expect(value(doc, 0, 1)).toBe("b");
+        expect(value(doc, 1, 0)).toBe("c");
+    });
+
+    it("keeps a concurrent edit to another cell", () => {
+        // The reason `setCellText` diffs rather than replacing: two peers, two cells, one merge.
+        const a = docWith([["one", "two"]]);
+        const b = new LoroDoc();
+        b.import(a.export({ mode: "snapshot" }));
+
+        const grid = readGrid(a);
+        setCellText(a, grid.rows[0]!.id, grid.columns[0]!.id, null, "one edited");
+        setCellText(b, grid.rows[0]!.id, grid.columns[1]!.id, null, "two edited");
+
+        a.import(b.export({ mode: "update" }));
+        b.import(a.export({ mode: "update" }));
+        expect(value(a, 0, 0)).toBe("one edited");
+        expect(value(a, 0, 1)).toBe("two edited");
+    });
+
+    it("merges two people typing in the same cell", () => {
+        const a = docWith([["start"]]);
+        const b = new LoroDoc();
+        b.import(a.export({ mode: "snapshot" }));
+        const grid = readGrid(a);
+        const cell = { row: grid.rows[0]!.id, column: grid.columns[0]!.id };
+
+        // Each appends at its own end. A wholesale replace would lose one of them.
+        setCellText(a, cell.row, cell.column, null, "start A");
+        setCellText(b, cell.row, cell.column, null, "B start");
+        a.import(b.export({ mode: "update" }));
+
+        const merged = value(a, 0, 0);
+        expect(merged).toContain("A");
+        expect(merged).toContain("B");
+    });
+
+    it("takes the cells with a deleted row", () => {
+        const doc = docWith([
+            ["a", "b"],
+            ["c", "d"]
+        ]);
+        const before = readGrid(doc);
+        removeRow(doc, before.rows[0]!.id);
+        const after = readGrid(doc);
+        expect(after.rows).toHaveLength(1);
+        expect(Object.keys(after.cells)).toHaveLength(2);
+        expect(value(doc, 0, 0)).toBe("c");
+    });
+
+    it("takes the cells with a deleted column", () => {
+        const doc = docWith([
+            ["a", "b"],
+            ["c", "d"]
+        ]);
+        const before = readGrid(doc);
+        removeColumn(doc, before.columns[0]!.id);
+        const after = readGrid(doc);
+        expect(after.columns).toHaveLength(1);
+        expect(Object.keys(after.cells)).toHaveLength(2);
+        expect(value(doc, 0, 0)).toBe("b");
+    });
+
+    it("keeps every cell addressed when a column is inserted in the middle", () => {
+        const doc = docWith([
+            ["a", "b"],
+            ["c", "d"]
+        ]);
+        addColumn(doc, 1);
+        expect(readGrid(doc).columns).toHaveLength(3);
+        expect(value(doc, 0, 0)).toBe("a");
+        // The old second column is now third, and still holds what it held.
+        expect(value(doc, 0, 2)).toBe("b");
+    });
+
+    it("adds a row without inventing cells", () => {
+        const doc = docWith([["a", "b"]]);
+        addRow(doc);
+        const grid = readGrid(doc);
+        expect(grid.rows).toHaveLength(2);
+        expect(grid.cells[cellKey(grid.rows[1]!.id, grid.columns[0]!.id)]).toBeUndefined();
+    });
+
+    it("initialises a blank table only once", () => {
+        const doc = new LoroDoc();
+        initialise(doc, { rows: 2, columns: 2 });
+        const first = readGrid(doc).rows[0]!.id;
+        initialise(doc, { rows: 5, columns: 5 });
+        const grid = readGrid(doc);
+        expect(grid.rows).toHaveLength(2);
+        expect(grid.rows[0]!.id).toBe(first);
+    });
+});

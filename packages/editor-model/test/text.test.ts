@@ -22,8 +22,8 @@ describe("toPlainText", () => {
         expect(toPlainText("```ts\nconst x = 1;\nconst y = 2;\n```")).toBe("const x = 1;\nconst y = 2;");
     });
 
-    it("reads a table one row per line", () => {
-        expect(toPlainText("| A | B |\n| - | - |\n| 1 | 2 |")).toBe("A\tB\n1\t2");
+    it("reads pipe syntax as the prose it is — the dialect has no table", () => {
+        expect(toPlainText("| A | B |\n| - | - |\n| 1 | 2 |")).toBe("| A | B |\n| - | - |\n| 1 | 2 |");
     });
 
     it("unwraps blockquotes", () => {

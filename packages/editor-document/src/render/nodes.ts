@@ -51,37 +51,6 @@ function renderBlock(block: Block, options: RenderOptions, key: number): VNode {
             return h("pre", { key }, [
                 h("code", { class: block.language ? `language-${block.language}` : undefined }, block.value)
             ]);
-        case "table":
-            return h("table", { key }, [
-                h("thead", [
-                    h(
-                        "tr",
-                        block.header.map((cell, cellKey) =>
-                            h(
-                                "th",
-                                { key: cellKey, style: alignment(block.align[cellKey]) },
-                                renderInlines(cell, options)
-                            )
-                        )
-                    )
-                ]),
-                h(
-                    "tbody",
-                    block.rows.map((row, rowKey) =>
-                        h(
-                            "tr",
-                            { key: rowKey },
-                            row.map((cell, cellKey) =>
-                                h(
-                                    "td",
-                                    { key: cellKey, style: alignment(block.align[cellKey]) },
-                                    renderInlines(cell, options)
-                                )
-                            )
-                        )
-                    )
-                )
-            ]);
         case "embed":
             return h(EmbedHost, { key, containerId: block.ref.containerId, render: options.embed });
         case "thematicBreak":
@@ -120,8 +89,4 @@ function renderInline(inline: Inline, options: RenderOptions, key: number): VNod
         case "break":
             return h("br", { key });
     }
-}
-
-function alignment(align: "left" | "center" | "right" | null | undefined): Record<string, string> | undefined {
-    return align ? { textAlign: align } : undefined;
 }

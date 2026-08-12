@@ -1,6 +1,6 @@
 import type { SyntaxNode, Tree } from "@lezer/common";
 import type { MarkdownConfig, MarkdownExtension, MarkdownParser } from "@lezer/markdown";
-import { Autolink, parser, Strikethrough, Table, TaskList } from "@lezer/markdown";
+import { Autolink, parser, Strikethrough, TaskList } from "@lezer/markdown";
 import { idSchema } from "@note/protocol";
 
 /**
@@ -110,15 +110,26 @@ export const Embed: MarkdownConfig = {
  */
 const NoIndentedCode: MarkdownExtension = { remove: ["IndentedCode"] };
 
-/** GFM minus indented code, plus the embed. Subset it for a smaller surface (chat compose). */
-export const noteMarkdownExtensions: MarkdownExtension[] = [
-    Table,
-    TaskList,
-    Strikethrough,
-    Autolink,
-    Embed,
-    NoIndentedCode
-];
+/**
+ * GFM tables are not in the dialect either, and that is a bigger decision than it looks.
+ *
+ * A table is a container type (`table@1`). Its cells hold arbitrary content — a newline, a pipe, a
+ * backtick, another container — because a cell is a CRDT list of blocks rather than a run of text
+ * between two delimiters. The markdown table cannot hold any of that: `|` is structural, so every
+ * pipe in a cell has to be escaped, a cell cannot contain a line break at all, and the column widths
+ * are whitespace that a collaborative edit immediately ruins.
+ *
+ * Supporting both would mean two things called "table" that behave differently, and a user picking
+ * between them by remembering which one they made. So there is one, and `| a | b |` is prose.
+ *
+ * Pipe syntax survives as an *import* format only: `table-import.ts` recognises it in the text,
+ * builds a real container from it and replaces it with an embed. Pasting from a browser, from Word or
+ * from a document written before the container type existed still gives a table — it just gives the
+ * real one. Nothing here parses it, which is what makes that conversion the only path.
+ */
+
+/** GFM minus indented code and tables, plus the embed. Subset it for a smaller surface (chat compose). */
+export const noteMarkdownExtensions: MarkdownExtension[] = [TaskList, Strikethrough, Autolink, Embed, NoIndentedCode];
 
 export const noteMarkdownParser: MarkdownParser = parser.configure(noteMarkdownExtensions);
 

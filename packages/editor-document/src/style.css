@@ -59,6 +59,61 @@
     margin-left: -1px;
 }
 
+/* --- scrollbars -------------------------------------------------------------------------------
+ *
+ * The shell scrolls with reka-ui's `ScrollArea` everywhere (CLAUDE.md §3): a 10px overlay bar, no
+ * track, a rounded `--border` thumb. CodeMirror cannot use it — the scroller is the element it
+ * virtualises the viewport against, and wrapping it in someone else's transform would mean measuring
+ * one box and scrolling another — so the native bar is dressed as that one instead. Anything else
+ * that scrolls inside a document (a wide code block, an embedded container) gets it by descent.
+ *
+ * Both mechanisms are here on purpose: `scrollbar-width`/`scrollbar-color` are the standard ones and
+ * are inherited, which covers Firefox and every descendant in one rule; `::-webkit-scrollbar` is the
+ * only way to get the exact geometry in Chromium and Safari, and it is not inherited.
+ */
+.cm-note-host,
+.note-markdown {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border, currentColor) transparent;
+}
+
+.cm-note-host::-webkit-scrollbar,
+.cm-note-host ::-webkit-scrollbar,
+.note-markdown::-webkit-scrollbar,
+.note-markdown ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+.cm-note-host::-webkit-scrollbar-track,
+.cm-note-host ::-webkit-scrollbar-track,
+.cm-note-host::-webkit-scrollbar-corner,
+.cm-note-host ::-webkit-scrollbar-corner,
+.note-markdown::-webkit-scrollbar-track,
+.note-markdown ::-webkit-scrollbar-track,
+.note-markdown::-webkit-scrollbar-corner,
+.note-markdown ::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+/* A transparent border with `background-clip: content-box` is the inset — a thumb cannot have padding. */
+.cm-note-host::-webkit-scrollbar-thumb,
+.cm-note-host ::-webkit-scrollbar-thumb,
+.note-markdown::-webkit-scrollbar-thumb,
+.note-markdown ::-webkit-scrollbar-thumb {
+    background-color: var(--border, currentColor);
+    background-clip: content-box;
+    border: 1px solid transparent;
+    border-radius: 9999px;
+}
+
+.cm-note-host::-webkit-scrollbar-thumb:hover,
+.cm-note-host ::-webkit-scrollbar-thumb:hover,
+.note-markdown::-webkit-scrollbar-thumb:hover,
+.note-markdown ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted-foreground, currentColor);
+}
+
 /* --- live preview: block structure ------------------------------------------------------------
  *
  * Every rule that puts space on a line is written `.cm-note-host .cm-line.cm-note-*` and uses
@@ -111,23 +166,56 @@
     padding-left: 0;
 }
 
+/*
+ * A code block is as wide as its code, not as wide as the page.
+ *
+ * A fenced block is not one element — it is N `.cm-line`s, each a block box filling the content
+ * width — so there is nothing to shrink-wrap. What makes it look like a single slab is that they all
+ * carry the same background, and the block therefore stretches to the right margin however short the
+ * code is, which reads as a full-width banner around three words.
+ *
+ * The width is instead measured where it is known: `live-preview.ts` counts the longest line of the
+ * block and publishes it as `--cm-note-cols` on every line of that block. The font is monospace, so
+ * `1ch` is one column exactly, and `min(100%, …)` means a block wider than the page falls back to
+ * wrapping the way it always did.
+ *
+ * It is painted by a pseudo-element rather than by narrowing the line, and that is the important
+ * part: `.cm-line` keeps its full width, so CodeMirror's height map and `posAtCoords` see exactly the
+ * boxes they saw before and a click to the right of a short code line still lands in that line.
+ */
 .cm-note-host .cm-line.cm-note-codeblock {
-    background: var(--muted, rgb(0 0 0 / 4%));
+    position: relative;
+    z-index: 0;
     font-family: ui-monospace, "SFMono-Regular", "Menlo", monospace;
     font-size: 0.9em;
     padding-left: 0.75rem;
     padding-right: 0.75rem;
+    --cm-note-block-width: min(100%, calc(var(--cm-note-cols, 80) * 1ch + 1.5rem));
+}
+
+.cm-note-host .cm-line.cm-note-codeblock::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    width: var(--cm-note-block-width);
+    background: var(--muted, rgb(0 0 0 / 4%));
 }
 
 .cm-note-host .cm-line.cm-note-codeblock-open {
-    position: relative;
     padding-top: 0.5rem;
+}
+
+.cm-note-host .cm-line.cm-note-codeblock-open::before {
     border-top-left-radius: var(--radius, 0.625rem);
     border-top-right-radius: var(--radius, 0.625rem);
 }
 
 .cm-note-host .cm-line.cm-note-codeblock-close {
     padding-bottom: 0.5rem;
+}
+
+.cm-note-host .cm-line.cm-note-codeblock-close::before {
     border-bottom-left-radius: var(--radius, 0.625rem);
     border-bottom-right-radius: var(--radius, 0.625rem);
 }
@@ -139,9 +227,12 @@
  * position below it out of step — but it does not have to be a line *high*. Zeroing the line box and
  * paying the space back as padding turns each fence into the block's top and bottom margin, which is
  * what a rendered code block looks like. The top strip is deeper because the header sits in it.
+ *
+ * `line-height` alone, and not `font-size`: the block's width is measured in `ch`, which is a unit of
+ * the element's own font, and a zeroed font size would make these two lines nought columns wide
+ * while the code between them stayed put.
  */
 .cm-note-host .cm-line.cm-note-fence-hidden {
-    font-size: 0;
     line-height: 0;
 }
 
@@ -163,7 +254,9 @@
 .cm-note-code-header {
     position: absolute;
     top: 0.35rem;
-    right: 0.6rem;
+    /* The right edge of the *block*, which is `--cm-note-block-width` in from the left, not the right
+       edge of the line — the line runs to the margin and the block usually does not. */
+    right: calc(100% - var(--cm-note-block-width, 100%) + 0.6rem);
     display: block;
     line-height: 1.4;
 }
@@ -376,44 +469,6 @@
     border-radius: var(--radius, 0.625rem);
 }
 
-/*
- * The table widget spaces itself with padding on the wrapper, not margin on the table — a block
- * widget's height is measured the same way a line's is, and a margin would escape the measurement
- * and put every click below the table on the wrong line. See the block-structure note above.
- */
-.cm-note-table {
-    padding: 0.5rem 0;
-}
-
-.cm-note-table table {
-    margin: 0;
-}
-
-.cm-note-table table,
-.note-markdown table {
-    border-collapse: collapse;
-    font-size: 0.95em;
-}
-
-.note-markdown table {
-    margin: 0.5rem 0;
-}
-
-.cm-note-table th,
-.cm-note-table td,
-.note-markdown th,
-.note-markdown td {
-    border: 1px solid var(--border, currentColor);
-    padding: 0.3rem 0.6rem;
-    text-align: left;
-}
-
-.cm-note-table th,
-.note-markdown th {
-    font-weight: 600;
-    background: var(--muted, rgb(0 0 0 / 4%));
-}
-
 /* --- embeds ----------------------------------------------------------------------------------- */
 
 .cm-note-embed,
@@ -596,11 +651,14 @@
     color: var(--muted-foreground, inherit);
 }
 
+/* As wide as the code, like the editor's own blocks — see the `--cm-note-cols` note above. */
 .note-markdown pre {
     background: var(--muted, rgb(0 0 0 / 4%));
     border-radius: var(--radius, 0.625rem);
     padding: 0.75rem 1rem;
     overflow-x: auto;
+    width: fit-content;
+    max-width: 100%;
 }
 
 .note-markdown code {

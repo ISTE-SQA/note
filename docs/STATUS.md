@@ -432,3 +432,13 @@ deployment/desktop.
   absolute, resolved against the _page's_ origin, 404 every time. It only bites a plugin that
   code-splits, which is why it lay dormant until the document plugin gained lazy language grammars.
   `scripts/vite-note-plugin.mjs` sets `base: "./"`; do not remove it.
+- **There is no markdown table anywhere in the product, on purpose.** `Table` is out of the dialect,
+  so pipe syntax parses as a paragraph and no renderer, exporter or clipboard path knows about it.
+  Tables are the `table@1` container type, whose cells hold arbitrary content — which a `|`-delimited
+  row cannot, at any amount of escaping. The one remaining reader of pipe syntax is
+  `plugins/document/src/table-import.ts`: it scans the text (there is no `Table` node to ask the
+  parser for any more), builds a real container through the `table.fromCells` capability, and
+  replaces the pipes with an embed. That runs only on a focused document with write permission, so
+  two clients opening the same document cannot both convert it. Pasted HTML tables still arrive as
+  pipes from `htmlToMarkdown` — that is the input to the importer, and the last place a `|` means
+  anything.

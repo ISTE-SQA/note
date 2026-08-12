@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { containerDrop, embedCommands } from "./embeds";
+import { containerDrop, embedCommands, tableImport } from "./embeds";
 import { MarkdownView, NoteEditor, documentText } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import { onBeforeUnmount, ref, shallowRef, watchEffect } from "vue";
@@ -62,7 +62,7 @@ onBeforeUnmount(() => release?.());
                 :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
                 :embed="embed"
                 :commands="embedCommands(ctx)"
-                :extensions="[containerDrop()]"
+                :extensions="[containerDrop(), tableImport(ctx)]"
                 placeholder="Write something, or press / for commands"
             />
             <MarkdownView v-else :source="source" :embed="embed" />

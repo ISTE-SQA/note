@@ -1,5 +1,5 @@
-import { type EditorView, WidgetType } from "@codemirror/view";
-import { astToHtml, toAst, type EmbedRef } from "@note/editor-model";
+import { WidgetType } from "@codemirror/view";
+import type { EmbedRef } from "@note/editor-model";
 
 /**
  * The rendered half of live preview: what stands in for source text when the cursor is elsewhere.
@@ -19,9 +19,8 @@ import { astToHtml, toAst, type EmbedRef } from "@note/editor-model";
  * - **Stand-ins for source text** — the bullet, the checkbox, the rule, the image — say `false`.
  *   They are rendered markdown and clicking them means "put me in this text".
  * - **Chrome and other people's DOM** — the embed, the drag grip, the code header, the table — say
- *   `true` and handle what they need themselves. An embed's clicks belong to the container inside it;
- *   the grip and the header are controls; the table maps the click to the cell you actually hit,
- *   which CodeMirror could not do because it sees one opaque block.
+ *   `true` and handle what they need themselves. An embed's clicks belong to the container inside it,
+ *   and the grip and the header are controls rather than text.
  */
 
 /** Renders another container inline. Supplied by the host — `ContainerContext.ui.embed`. */
@@ -213,103 +212,6 @@ export class ImageWidget extends WidgetType {
     override ignoreEvent(): boolean {
         return false;
     }
-}
-
-/**
- * A GFM table, rendered.
- *
- * Tables whose cells hold containers are a container type of their own (ADR 0001) and arrive here as
- * an embed, not as this. What this renders is the markdown table — which exists so that pasting one
- * in from anywhere else does not lose it, and so a document that only needs a grid of text does not
- * have to allocate a container to get one.
- */
-export class TableWidget extends WidgetType {
-    constructor(private readonly source: string) {
-        super();
-    }
-
-    override eq(other: TableWidget): boolean {
-        return other.source === this.source;
-    }
-
-    override toDOM(view: EditorView): HTMLElement {
-        const wrapper = document.createElement("div");
-        wrapper.className = "cm-note-table";
-        // `astToHtml` escapes text and rejects dangerous URLs; this is the same renderer the export
-        // path and the clipboard's `text/html` flavour use, so a table cannot look one way here and
-        // another way in a PDF.
-        wrapper.innerHTML = astToHtml(toAst(this.source));
-
-        // Rendered rows map to source lines one for one, skipping the `| --- |` delimiter: the
-        // header is line 0 and body row *n* is line *n + 1*. That correspondence is what lets a click
-        // land in the cell it was aimed at instead of at the end of the table.
-        const offsets = cellOffsets(this.source);
-        wrapper.querySelectorAll("tr").forEach((row, index) => {
-            const cells = offsets[index === 0 ? 0 : index + 1] ?? [];
-            row.querySelectorAll("th, td").forEach((cell, column) => {
-                const offset = cells[column];
-                if (offset != null) {
-                    cell.setAttribute("data-note-offset", String(offset));
-                }
-            });
-        });
-
-        wrapper.addEventListener("mousedown", (event) => {
-            const cell = (event.target as HTMLElement | null)?.closest?.("[data-note-offset]");
-            const offset = cell ? Number(cell.getAttribute("data-note-offset")) : 0;
-            // `posAtDOM` rather than a stored offset: the table's position changes with every edit
-            // above it, and holding it in the widget would mean rebuilding this on every keystroke.
-            const base = view.posAtDOM(wrapper);
-            event.preventDefault();
-            view.focus();
-            view.dispatch({
-                selection: { anchor: Math.min(base + offset, base + this.source.length) },
-                userEvent: "select.pointer"
-            });
-        });
-        return wrapper;
-    }
-
-    /**
-     * True — and the click handling above is why.
-     *
-     * Left to CodeMirror, a click anywhere in the table resolves to one position for the whole
-     * replaced range, so every cell put the cursor in the same place. It sees a block; only this
-     * widget knows the grid inside it.
-     */
-    override ignoreEvent(): boolean {
-        return true;
-    }
-}
-
-/**
- * The offset of each cell's content, per source line, relative to the start of the table.
- *
- * GFM rows are `|`-separated and line-based, so this is a scan rather than a parse. The pipes that
- * open and close a row are delimiters, not empty cells at either end, and a `\|` is content.
- */
-function cellOffsets(source: string): number[][] {
-    const rows: number[][] = [];
-    let lineStart = 0;
-    for (const line of source.split("\n")) {
-        const cells: number[] = [];
-        let start = line.startsWith("|") ? 1 : 0;
-        for (let i = start; i <= line.length; i++) {
-            const end = i === line.length;
-            if (!end && !(line[i] === "|" && line[i - 1] !== "\\")) {
-                continue;
-            }
-            const text = line.slice(start, i);
-            // A trailing `|` closes the last cell rather than opening an empty one.
-            if (!(end && text.trim() === "" && line[i - 1] === "|")) {
-                cells.push(lineStart + start + (text.length - text.trimStart().length));
-            }
-            start = i + 1;
-        }
-        rows.push(cells);
-        lineStart += line.length + 1;
-    }
-    return rows;
 }
 
 /**

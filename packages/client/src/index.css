@@ -187,3 +187,42 @@
     flex-direction: column;
     min-height: 100%;
 }
+
+/**
+ * The fallback scrollbar, for the scrollers reka's `ScrollArea` does not own.
+ *
+ * `ScrollArea` is the rule (CLAUDE.md §3) and it draws its own bar, but it cannot be the rule
+ * everywhere: the page itself scrolls, `<textarea>` scrolls, and a plugin that owns its scrolling —
+ * CodeMirror most of all — has to keep owning it. Those all fall back to the platform bar, which is
+ * a different width and a different colour and reads as a seam between our chrome and everyone
+ * else's. This dresses them as the component instead: 10px, no track, a rounded `--border` thumb.
+ *
+ * It stops at the shadow boundary, as every stylesheet of ours does, so a plugin restates it in the
+ * stylesheet it adopts. `editor-document` and `table` both do.
+ */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+}
+
+::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+/* A transparent border with `background-clip: content-box` is the inset — a thumb cannot have padding. */
+::-webkit-scrollbar-thumb {
+    background-color: var(--border);
+    background-clip: content-box;
+    border: 1px solid transparent;
+    border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted-foreground);
+}

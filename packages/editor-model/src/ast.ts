@@ -38,8 +38,6 @@ export type ListItem = Span & {
     children: Block[];
 };
 
-export type TableAlign = "left" | "center" | "right" | null;
-
 export type Block = Span &
     (
         | { kind: "paragraph"; children: Inline[] }
@@ -47,7 +45,6 @@ export type Block = Span &
         | { kind: "blockquote"; children: Block[] }
         | { kind: "list"; ordered: boolean; start?: number; items: ListItem[] }
         | { kind: "code"; language?: string; value: string }
-        | { kind: "table"; header: Inline[][]; align: TableAlign[]; rows: Inline[][][] }
         | { kind: "embed"; ref: EmbedRef }
         | { kind: "thematicBreak" }
     );
@@ -71,7 +68,6 @@ const MARKS: ReadonlySet<string> = new Set([
     "QuoteMark",
     "ListMark",
     "TaskMarker",
-    "TableDelimiter",
     "CodeInfo",
     "CodeText"
 ]);
@@ -289,53 +285,6 @@ function codeValue(node: SyntaxNode, source: string): string {
     return value;
 }
 
-function cellsOf(row: SyntaxNode, source: string): Inline[][] {
-    const cells: Inline[][] = [];
-    for (let cell = row.firstChild; cell; cell = cell.nextSibling) {
-        if (cell.name === "TableCell") {
-            cells.push(collectInlines(cell, source, cell.from, cell.to));
-        }
-    }
-    return cells;
-}
-
-function alignmentsOf(delimiter: string): TableAlign[] {
-    const parts = delimiter.split("|");
-    if (parts[0]!.trim() === "") {
-        parts.shift();
-    }
-    if (parts.length > 0 && parts[parts.length - 1]!.trim() === "") {
-        parts.pop();
-    }
-    return parts.map((part) => {
-        const spec = part.trim();
-        const left = spec.startsWith(":");
-        const right = spec.endsWith(":");
-        return left && right ? "center" : left ? "left" : right ? "right" : null;
-    });
-}
-
-function tableBlock(node: SyntaxNode, source: string): Block {
-    const header = childNamed(node, "TableHeader");
-    const rows: Inline[][][] = [];
-    let align: TableAlign[] = [];
-    for (let child = node.firstChild; child; child = child.nextSibling) {
-        if (child.name === "TableRow") {
-            rows.push(cellsOf(child, source));
-        } else if (child.name === "TableDelimiter") {
-            align = alignmentsOf(source.slice(child.from, child.to));
-        }
-    }
-    return {
-        kind: "table",
-        from: node.from,
-        to: node.to,
-        header: header ? cellsOf(header, source) : [],
-        align,
-        rows
-    };
-}
-
 function listItem(node: SyntaxNode, source: string): ListItem {
     const item: ListItem = { from: node.from, to: node.to, children: [] };
     for (let child = node.firstChild; child; child = child.nextSibling) {
@@ -431,8 +380,6 @@ function blockFromNode(node: SyntaxNode, source: string): Block | null {
                 value: codeValue(node, source)
             };
         }
-        case "Table":
-            return tableBlock(node, source);
         case "HorizontalRule":
             return { kind: "thematicBreak", from: node.from, to: node.to };
         // A link definition renders as nothing; turning it into visible prose would be worse than

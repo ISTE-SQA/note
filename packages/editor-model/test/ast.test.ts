@@ -88,20 +88,11 @@ describe("blocks", () => {
         expect(only("    indented\n    lines")).toMatchObject({ kind: "paragraph" });
     });
 
-    it("reads tables with alignment", () => {
-        const table = only("| A | B | C | D |\n| :- | :-: | -: | - |\n| 1 | 2 | 3 | 4 |");
-        expect(table).toMatchObject({ kind: "table", align: ["left", "center", "right", null] });
-        if (table.kind !== "table") {
-            throw new Error("expected a table");
-        }
-        expect(table.header.map((cell) => cell[0])).toMatchObject([
-            { value: "A" },
-            { value: "B" },
-            { value: "C" },
-            { value: "D" }
-        ]);
-        expect(table.rows).toHaveLength(1);
-        expect(table.rows[0]![2]).toMatchObject([{ kind: "text", value: "3" }]);
+    it("reads a markdown table as the prose it now is", () => {
+        // There is no table in the dialect. Pipe syntax reaches the AST as paragraph text and is
+        // read by `table-import.ts` alone, which replaces it with an embed of a real container.
+        const source = "| A | B |\n| :- | -: |\n| 1 | 2 |";
+        expect(only(source)).toMatchObject({ kind: "paragraph" });
     });
 
     it("reads thematic breaks", () => {
@@ -227,13 +218,6 @@ describe("source offsets", () => {
                     for (const item of block.items) {
                         check(source, item, block);
                         walkBlocks(source, item.children, item);
-                    }
-                    break;
-                case "table":
-                    for (const row of [block.header, ...block.rows]) {
-                        for (const cell of row) {
-                            walkInlines(source, cell, block);
-                        }
                     }
                     break;
                 default:

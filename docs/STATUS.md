@@ -330,17 +330,34 @@ A second pass over the shell, from live use — the sequel to the one above.
   restores like any other. Opening anything from a start tab takes its place, the way a browser's new
   tab page gives way to what you opened from it (`openTab`'s second replace rule, beside the preview
   one). A pane keeps at most one; pressing `+` again shows the one it has.
-- **The start page is search and the agent in one control.** The mode follows the caret: focusing the
-  search box opens the filters and live results under it, focusing the agent box swaps them for the
-  model select and the hint. Both drawers animate on `grid-template-rows` and are `inert` while shut.
+- **The start page is one search box**, live as you type. It had a second box for the agent for about
+  an hour; two boxes mean deciding which one you are in before you can type, for a thing that already
+  has a button in the corner of every pane. The agent's half is gone, and `state/start.ts` is a term
+  seed and nothing else.
+- **The filters are pills with menus** (`FilterBadge.vue`, volz-tool's filter bar, which is Google
+  Drive's): grey with the name of what they filter when off, spelling out their values with a joined ✕
+  when on. _Changed_ carries the ranges people actually mean (today, last 7/30/365 days) as well as
+  two date fields. The always-open panel it replaced was a third of the page spent naming filters
+  nobody was using. `popover` came from the shadcn CLI for it.
+- **_Inside_ is a real picker.** `ContainerTreePicker.vue` browses the tree — chevrons, lazy children,
+  local expansion state so the sidebar behind it does not move — and takes over with index results the
+  moment anything is typed, with the loaded tree's title matches merged in so a container created a
+  second ago is findable before the index has caught up. `ContainerPickerDialog` is now a dialog around
+  the same component, so `UiApi.pickContainer` and the document plugin's embed flow got it too.
+- **A filter is a query on its own.** `q` may be empty (protocol + `SearchService`): with at least one
+  filter the scan drops `tsv @@ tsq` and ranks by last change instead of relevance, and the snippet is
+  the head of the body rather than a headline with nothing to highlight. With neither words nor
+  filters the answer is empty — listing the instance is not what a blank box means.
+- **With nothing asked for, the page offers what you keep opening.** `state/recents.ts` is a frecency
+  shortlist in local storage (a count that halves every fortnight), recorded in the shell's one door,
+  `openContainer` — so a sidebar click, a hit, a deep link and a plugin's `ui.open` all count once.
 - **`/search` and `SearchView.vue` are gone**, and so is the rail's search tile. The palette's "search
   everything for …" and `Mod+Shift+F` both open a start tab with the term already in the box
   (`state/start.ts` seeds it, addressed to the tab it just made). `Mod+K` is unchanged; `Alt+T` is new.
 - **The agent's chat is lazy.** Opening the panel used to `POST /api/chats` before it had drawn, so
   every glance left an empty conversation in the `Chats` directory, the recent list and the index. The
   panel now opens a _draft_ (`DraftChat.vue` — the blurb and a live composer over no container) and
-  `createChat()` runs with the first message. The start page's agent box does the same thing and then
-  opens the conversation as a tab in that pane.
+  `createChat()` runs with the first message.
 - **The agent's button left the rail** for a floating one in the bottom right corner of the panes,
   beside the panel it opens rather than diagonally across the window from it. Rounded square, spark
   rather than a robot, and it stays put while the panel is open because it still closes it.
@@ -443,7 +460,8 @@ deployment/desktop.
   `getBoundingClientRect`, which excludes margin, and answers `posAtCoords` from those heights, so
   spacing set as margin is space the height map cannot see and every click below it lands a line low —
   worse the further down the document you go. Heading spacing, the table widget and block embeds all
-  had it. Use padding in that stylesheet, always. `editor-lab`'s `npm run drift` checks it.
+  had it. Use padding in that stylesheet, always. The `npm run drift` check that caught it lived in
+  the editor workbench, which is gone.
 - **`WidgetType.ignoreEvent()` defaults to `true`** — "ignore all events". A live-preview widget that
   does not override it swallows every click, and any `EditorView.domEventHandlers` registered for it
   never fires: that is why ticking a checkbox did nothing at all for two milestones. Every widget in
@@ -492,7 +510,7 @@ deployment/desktop.
   inheritance: `--foreground` and friends declared on `:root` are readable inside every shadow tree.
   The code-token palette therefore lives in `client/src/index.css` under `:root` and `.dark`, and
   `editor-document/style.css` only reads it with a mid-lightness fallback for hosts that set nothing.
-  Declaring a fallback *as a property* on `.cm-note-host` is the trap: a local declaration shadows the
+  Declaring a fallback _as a property_ on `.cm-note-host` is the trap: a local declaration shadows the
   inherited one, so the host's palette is silently overridden on exactly the elements it was for.
 - **A container embedded in a reading surface is read-only, and only the host can say so.** An
   embedded container has no way to know what it is mounted inside, so `permission` was the only signal
@@ -503,7 +521,7 @@ deployment/desktop.
   grants anything: the API still decides.
 - **CodeMirror base themes cannot be beaten from an adopted stylesheet.** Their selectors are three
   and four classes deep (`.ͼ1 .cm-tooltip.cm-tooltip-autocomplete > ul > li`) and CodeMirror injects
-  them into the same shadow root as a `<style>` element — and a shadow root's *adopted* sheets are
+  them into the same shadow root as a `<style>` element — and a shadow root's _adopted_ sheets are
   ordered before its own, so an equally specific rule in `style.css` loses every tie. `EditorView.theme`
   is mounted after every base theme by construction; that is where the slash menu's look lives.
 - **The rendered markdown path is a second renderer, and it drifts.** `render/nodes.ts` is what an

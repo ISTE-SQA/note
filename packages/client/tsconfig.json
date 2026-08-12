@@ -4,7 +4,13 @@
     "compilerOptions": {
         "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
         "types": ["node"],
-        "baseUrl": ".",
+        // No `baseUrl`, deliberately: newer TypeScript versions flag it, and `paths` has been resolved
+        // relative to the tsconfig that declares it since 4.1, so it was only ever ceremony here.
+        // Adding one back would also be a regression on its own terms — `baseUrl` makes *every* bare
+        // specifier resolvable as a path from that directory, so a mistyped `import "src/thing"`
+        // would compile silently. This is the only package with an alias; the plugin packages have
+        // none, because their Vite builds define none and a mapping the bundler does not share is a
+        // module that typechecks and then fails to build.
         "paths": {
             "@/*": ["./src/*"]
         }

@@ -6,10 +6,6 @@
         "types": ["node"],
         // `vite.config.ts` imports the shared build plugin, which is plain ESM with JSDoc types.
         // Without this, typechecking the config is an implicit-any error on a file we do not own.
-        "allowJs": true,
-        "baseUrl": ".",
-        "paths": {
-            "@/*": ["./src/*"]
-        }
+        "allowJs": true
     }
 }

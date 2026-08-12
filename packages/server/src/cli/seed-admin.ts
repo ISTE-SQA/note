@@ -53,7 +53,9 @@ async function main(): Promise<void> {
             }
         }
 
-        if (password.length < 12) {
+        // Development is allowed a short one: the account this makes on a laptop is typed into a
+        // login form twenty times a day and guards nothing. `set-password` draws the line the same way.
+        if (password.length < 12 && config.NODE_ENV !== "development") {
             throw new Error("Password must be at least 12 characters");
         }
 

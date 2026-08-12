@@ -12,7 +12,8 @@ import { expect, request as playwrightRequest, type APIRequestContext } from "@p
  */
 
 export const adminEmail = process.env.SEED_ADMIN_EMAIL ?? "admin@note.local";
-export const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "devadmin-password";
+// `playwright.config.ts` loads `.env` before this is read; the fallbacks are the development defaults.
+export const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? "admin";
 export const serverUrl = process.env.SERVER_URL ?? "http://127.0.0.1:8080";
 
 /** The one directory the suite owns. Everything a spec creates goes in it. */

@@ -11,6 +11,7 @@
         "db:generate": "drizzle-kit generate",
         "db:migrate": "tsx --env-file-if-exists=../../.env src/cli/migrate.ts",
         "seed:admin": "tsx --env-file-if-exists=../../.env src/cli/seed-admin.ts",
+        "set:password": "tsx --env-file-if-exists=../../.env src/cli/set-password.ts",
         "db:reset": "tsx --env-file-if-exists=../../.env src/cli/reset-content.ts",
         "clean": "rm -rf dist *.tsbuildinfo"
     },

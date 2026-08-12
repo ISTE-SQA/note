@@ -201,8 +201,9 @@ by its own tests and by the server's integration tests rather than by a running 
 - **The title bar is gone.** Theme moved into settings, search and the account became rail buttons,
   and the connection light became a line in the account menu. What was left was a row of chrome
   saying the product's own name back to the person using it.
-- **A brand colour exists** (`--brand`, blue, lighter in dark mode). It marks the current view group
-  and nothing else in the chrome; `--primary` is shadcn's near-black and stays a button colour.
+- **A brand colour exists** (`--brand`). It marks the current view group and nothing else in the
+  chrome; `--primary` is shadcn's near-black and stays a button colour. It was blue until the mark
+  arrived — see “The mark, and the colour it brought with it” at the end of this file.
 - Sidebar rows and tabs follow mdeo-cloud's shapes: `h-8` rounded rows with a rule down each nesting
   level instead of growing padding, and tabs as pills in a padded strip rather than full-height panels.
 - **Double-clicking a row opens the container permanently** (the other half of the preview-tab rule).
@@ -277,6 +278,37 @@ as-child` wrapped around a `TooltipTrigger as-child` leaves the menu with no usa
 - A chat started from the panel lands in a **`Chats` directory** in the private root, found by title
   and made on first use — the top level fills up otherwise. `e2e/global-setup.ts` empties it per run
   the way it empties `Tests`.
+
+- **A bug the browser found, not the tests**: “new chat” left the previous conversation on screen for
+  the length of the `POST` that made the new one, and the composer under it was still bound to the old
+  chat — so a sentence typed in that window was sent to the conversation you had just left and then
+  disappeared as the panel switched. It looked like a message that vanished. The panel now goes blank
+  while a chat is being made (nothing to type into), and `panelChatRequest` makes the last caller win
+  when two round trips race, so the panel never switches back to a chat it superseded. The agent
+  end-to-end tests had been failing one-in-three on exactly this and reading as flake.
+
+### The mark, and the colour it brought with it
+
+- **The logo is a real design now**, delivered as an archive and kept in [`docs/brand/`](brand/) —
+  three variants, the raw path data, and the Python that solved the geometry. `BrandMark.vue` is the
+  badge variant inlined, `public/favicon.svg` is the same file, and `public/icon-180.png` is what iOS
+  and the install prompt take instead of an SVG. The mark's colours are literal hexes, not tokens: a
+  logo that changes hue between light and dark is two logos.
+- **`--brand` is that mark's amber**, and there are two of them. `--brand` (bright, `#F7B01E`) fills
+  and tints — the current view group's tile, the notification badge. `--brand-ink` (`#A85B06` on
+  light, `#FFD24D` on dark) draws every _line_: drop indicators, focus rings, the resizer, small
+  glyphs. The split exists because the bright amber is 1.9:1 against white, which makes a beautiful
+  tint and an invisible 2px drop indicator. Same hue in both, so nothing reads as a second colour.
+- **The login and invite screens wear the mark**, and both forms now put `name` on every field. A
+  password manager parses a form the way a server would: a field it cannot submit is not a credential
+  however it is labelled, which is why Chrome ignored the pair. The password input also stays in the
+  DOM (disabled) while a second factor is asked for — a form that loses its password field mid-flow
+  never gets the offer to remember it.
+- **`npm run set:password -- <email> [password]`** is new. `seed:admin` only ever creates, on purpose,
+  so the forgotten-password case had no answer. It revokes the account's live sessions with the
+  change, and allows a short password only when `NODE_ENV=development` — which is also why the
+  development admin is now `admin`/`admin`, in `.env` and in `playwright.config.ts`, which loads
+  `.env` so the suite signs in with whatever that machine's admin actually uses.
 
 ## Deviations from the spec
 

@@ -10,6 +10,17 @@ import { defineConfig, devices } from "@playwright/test";
  */
 const clientUrl = "http://127.0.0.1:4242";
 
+/**
+ * The servers below get `.env` from their own npm scripts (`--env-file-if-exists`), but this process
+ * does not, and it is the one that has to sign in as the seeded admin. Without this the suite falls
+ * back to a hard-coded password and fails on any machine whose admin has a different one.
+ */
+try {
+    process.loadEnvFile(".env");
+} catch {
+    // No `.env` — the defaults in `e2e/fixtures.ts` are the development ones and will do.
+}
+
 export default defineConfig({
     testDir: "./e2e",
     // Deletes the `Tests` directory the whole suite keeps its fixtures in, so a run never starts on

@@ -17,11 +17,13 @@ docker compose -f infra/docker-compose.yaml up -d   # postgres, redis, rustfs
 npm install
 npm run build            # builds the shared packages the server and client import
 npm run db:migrate
-SEED_ADMIN_PASSWORD=change-me-locally npm run seed:admin
+npm run seed:admin       # reads SEED_ADMIN_EMAIL/SEED_ADMIN_PASSWORD, or asks
 npm run dev              # tsc --watch + Fastify on :8080 + Vite on :4242
 ```
 
-Then open <http://localhost:4242> and sign in as `admin@note.local`.
+Then open <http://localhost:4242> and sign in as `admin@note.local`. Forgotten it, or want a shorter
+one on a development box? `npm run set:password -- admin@note.local` — it revokes that account's
+sessions with the change.
 
 There is no public signup: further accounts are created by an administrator issuing an invitation,
 which is redeemed at `/invite/<token>`.

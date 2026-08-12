@@ -420,6 +420,19 @@ export class SyncHub {
         }
     }
 
+    /**
+     * A change the **server itself** made to a document (`CrdtService.mutate`) on its way to everyone
+     * watching it — the agent writing a summary into a document is the first caller (§8.1).
+     *
+     * It takes the same two steps a client update does: the local subscribers, then the bus for the
+     * other instances. The `origin` is this instance rather than a client id, which is what stops a
+     * browser from mistaking the bytes for its own echo and skipping them.
+     */
+    publishServerUpdate(containerId: string, payload: Uint8Array): void {
+        this.fanOutUpdate(containerId, payload, `server:${this.bus.instanceId}`, undefined);
+        this.bus.publish(topics.update, { containerId, origin: `server:${this.bus.instanceId}` }, payload);
+    }
+
     private fanOutUpdate(
         containerId: string,
         payload: Uint8Array,

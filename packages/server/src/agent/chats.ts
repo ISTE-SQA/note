@@ -1,0 +1,458 @@
+import {
+    chatNodeSchema,
+    chatStepSchema,
+    type Chat,
+    type ChatNode,
+    type ChatStep,
+    type ChatSummary,
+    type ChatTranscript,
+    type CreateChatRequest,
+    type UpdateChatRequest
+} from "@note/protocol";
+import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import type { AclService } from "../containers/acl.js";
+import type { ContainerService } from "../containers/service.js";
+import type { Database } from "../db/index.js";
+import { chatMessages, chats, containers, type ChatMessageRow } from "../db/schema.js";
+import { badRequest, conflict, notFound } from "../http/errors.js";
+import type { Logger } from "../logger.js";
+
+/**
+ * The chat transcript: a **tree of messages** hanging off a chat container (Note.md §8.1, ADR 0009).
+ *
+ * The tree is the whole design. A linear list would make an edited prompt either destroy the answer
+ * it produced or duplicate the conversation; a tree makes it a *sibling*, and the `< 1/2 >` switcher
+ * everybody knows from ChatGPT is then a pointer flip rather than a rewrite. Three operations fall
+ * out of that shape and nothing else is needed:
+ *
+ *  - **send** — insert a node under a parent, and make it that parent's active child;
+ *  - **switch** — bend one `active_child_id` pointer to a sibling;
+ *  - **fork** — copy the active path down to a node into a *new* chat container, and carry on there.
+ *
+ * The active conversation is what you get by following `active_child_id` from the chat's root. Every
+ * node is kept, so nothing a person said is ever thrown away by an edit.
+ */
+
+/** The container type a chat is. Core, not a plugin — §8 makes the agent a platform feature. */
+export const chatContainerType = "chat";
+
+/** The directory a chat started from the agent panel lands in. */
+const chatHomeTitle = "Chats";
+
+/** What a chat is called before its first prompt names it. */
+const untitledChat = "New chat";
+
+/** How much of the first prompt becomes the container's title. */
+const titleChars = 60;
+
+export interface AppendUserNode {
+    id: string;
+    parentId: string | null;
+    content: string;
+    context: string[];
+}
+
+export interface AppendAgentNode {
+    id: string;
+    parentId: string;
+    content: string;
+    steps: ChatStep[];
+    status: "done" | "error" | "aborted";
+    model: string | null;
+    error: string | null;
+}
+
+export class ChatService {
+    constructor(
+        private readonly db: Database,
+        private readonly acl: AclService,
+        private readonly containers: ContainerService,
+        private readonly log: Logger
+    ) {}
+
+    /**
+     * Creates a chat container and its state row.
+     *
+     * Without a parent it lands in a `Chats` directory of its own, made on first use. The rail's
+     * agent button has no place in mind — a chat started from the panel is a chat, not a chat *in*
+     * something — and the alternative, the private root, fills the top level of the sidebar with a
+     * conversation per question within a week. The sidebar's "New… → Chat" passes the directory the
+     * user right-clicked, and that wins over both.
+     */
+    async create(userId: string, request: CreateChatRequest): Promise<Chat> {
+        const parentId = request.parentId ?? (await this.home(userId)).id;
+        const container = await this.containers.create(userId, {
+            type: chatContainerType,
+            parentId,
+            title: request.title ?? untitledChat,
+            icon: null,
+            config: null
+        });
+        const [row] = await this.db.insert(chats).values({ containerId: container.id }).returning();
+        return this.toDto(row!, container.title);
+    }
+
+    /**
+     * The `Chats` directory in the user's private root, made on first use.
+     *
+     * Find-or-create by title, which is deliberately loose: if somebody renames or moves it, the next
+     * chat starts a new one rather than chasing it. A directory the platform *owns* would need a flag
+     * on the container and a rule that it cannot be renamed, and a folder people are not allowed to
+     * tidy is worse than an occasional second folder.
+     */
+    private async home(userId: string): Promise<{ id: string }> {
+        const root = await this.containers.ensureUserRoot(userId);
+        const children = await this.containers.children(userId, root.id, { limit: 200, includeDeleted: false });
+        const existing = children.items.find((child) => child.type === "directory" && child.title === chatHomeTitle);
+        if (existing) {
+            return existing;
+        }
+        return this.containers.create(userId, {
+            type: "directory",
+            parentId: root.id,
+            title: chatHomeTitle,
+            icon: "bot",
+            config: null
+        });
+    }
+
+    /**
+     * The chat's state, creating the row if the container was made through the ordinary container API
+     * (the sidebar's "New…" menu, an import, a test). A chat container without a chat row is a chat
+     * with no messages, not an error — the row carries state, not existence.
+     */
+    async ensure(userId: string, containerId: string): Promise<Chat> {
+        const container = await this.containers.get(userId, containerId);
+        if (container.type !== chatContainerType) {
+            throw badRequest("That container is not a chat");
+        }
+        const [existing] = await this.db.select().from(chats).where(eq(chats.containerId, containerId)).limit(1);
+        if (existing) {
+            return this.toDto(existing, container.title);
+        }
+        const [created] = await this.db
+            .insert(chats)
+            .values({ containerId })
+            // Two windows opening the same fresh chat at once is a race the database can settle.
+            .onConflictDoNothing()
+            .returning();
+        if (created) {
+            return this.toDto(created, container.title);
+        }
+        const [row] = await this.db.select().from(chats).where(eq(chats.containerId, containerId)).limit(1);
+        return this.toDto(row!, container.title);
+    }
+
+    /**
+     * The user's own chats, most recently used first — the panel's "recent" menu.
+     *
+     * Scoped to ownership rather than to permission on purpose: a chat shared with you is a container
+     * in your sidebar like any other, and it does not belong in the list of conversations *you* have
+     * been having. Ordered by the chat's own `updated_at`, which a turn bumps and a rename does not.
+     */
+    async list(userId: string, limit = 30): Promise<ChatSummary[]> {
+        const rows = await this.db
+            .select({ containerId: chats.containerId, title: containers.title, updatedAt: chats.updatedAt })
+            .from(chats)
+            .innerJoin(containers, eq(containers.id, chats.containerId))
+            .where(and(eq(containers.ownerId, userId), isNull(containers.deletedAt)))
+            .orderBy(desc(chats.updatedAt))
+            .limit(limit);
+        return rows.map((row) => ({ ...row, updatedAt: row.updatedAt.toISOString() }));
+    }
+
+    /** Every node, not just the active path: the versions are what the switcher walks. */
+    async transcript(userId: string, containerId: string): Promise<ChatTranscript> {
+        const chat = await this.ensure(userId, containerId);
+        const rows = await this.db
+            .select()
+            .from(chatMessages)
+            .where(eq(chatMessages.chatId, containerId))
+            .orderBy(asc(chatMessages.createdAt));
+        return { chat, nodes: rows.map(toNode) };
+    }
+
+    async update(userId: string, containerId: string, patch: UpdateChatRequest): Promise<Chat> {
+        await this.acl.require(userId, containerId, "edit");
+        const chat = await this.ensure(userId, containerId);
+        const [row] = await this.db
+            .update(chats)
+            .set({ ...(patch.model !== undefined && { model: patch.model }), updatedAt: new Date() })
+            .where(eq(chats.containerId, containerId))
+            .returning();
+        return this.toDto(row!, chat.title);
+    }
+
+    /**
+     * The `< 1/2 >` switch. `parentId` null flips which *root* version the chat opens on, which is the
+     * case for an edit of the very first prompt.
+     */
+    async setActive(userId: string, containerId: string, parentId: string | null, childId: string): Promise<void> {
+        await this.acl.require(userId, containerId, "edit");
+        await this.ensure(userId, containerId);
+        const child = await this.node(containerId, childId);
+        if (!child) {
+            throw notFound("No such message");
+        }
+        if ((child.parentId ?? null) !== parentId) {
+            // Pointing a parent at somebody else's child would detach a branch and orphan another.
+            throw conflict("That message is not a child of that branch point");
+        }
+        if (parentId === null) {
+            await this.db
+                .update(chats)
+                .set({ activeChildId: childId, updatedAt: new Date() })
+                .where(eq(chats.containerId, containerId));
+            return;
+        }
+        await this.db
+            .update(chatMessages)
+            .set({ activeChildId: childId })
+            .where(and(eq(chatMessages.chatId, containerId), eq(chatMessages.id, parentId)));
+        await this.touch(containerId);
+    }
+
+    /**
+     * "New chat from here" (§8.1, volz-tool's fork). Everything from the root down to `atNodeId` along
+     * the active path is copied into a **new chat container** beside this one, which then goes its own
+     * way; the origin is untouched and is recorded on the copy so its timeline can link back.
+     *
+     * Node ids are reused deliberately: they are unique per chat, and keeping them means a client that
+     * already holds these messages does not have to reconcile two ids for the same text.
+     */
+    async fork(userId: string, containerId: string, atNodeId: string): Promise<Chat> {
+        const origin = await this.ensure(userId, containerId);
+        const container = await this.containers.get(userId, containerId);
+        const path = await this.activePath(containerId);
+        const cut = path.findIndex((node) => node.id === atNodeId);
+        if (cut === -1) {
+            throw badRequest("That message is not on the active path of this chat");
+        }
+        const inherited = path.slice(0, cut + 1);
+
+        const created = await this.containers.create(userId, {
+            type: chatContainerType,
+            parentId: container.parentId,
+            title: container.title,
+            icon: null,
+            config: null
+        });
+        const [row] = await this.db
+            .insert(chats)
+            .values({
+                containerId: created.id,
+                model: origin.model,
+                activeChildId: inherited[0]?.id ?? null,
+                forkOfContainerId: containerId,
+                forkAtNodeId: atNodeId
+            })
+            .returning();
+
+        if (inherited.length > 0) {
+            await this.db.insert(chatMessages).values(
+                inherited.map((node, index) => ({
+                    id: node.id,
+                    chatId: created.id,
+                    parentId: node.parentId,
+                    // The last inherited node is a leaf again: what follows it is the fork's own future.
+                    activeChildId: inherited[index + 1]?.id ?? null,
+                    role: node.role,
+                    content: node.content,
+                    steps: node.steps as unknown[],
+                    status: node.status,
+                    model: node.model,
+                    error: node.error,
+                    context: node.context
+                }))
+            );
+        }
+        this.log.debug({ from: containerId, to: created.id, at: atNodeId }, "forked a chat");
+        return this.toDto(row!, created.title);
+    }
+
+    // --- what the turn runtime uses ----------------------------------------------------------------
+
+    /** The conversation as it is displayed: root, then `active_child_id` all the way down. */
+    async activePath(containerId: string): Promise<ChatNode[]> {
+        const rows = await this.db.select().from(chatMessages).where(eq(chatMessages.chatId, containerId));
+        const byId = new Map(rows.map((row) => [row.id, row]));
+        const [chat] = await this.db.select().from(chats).where(eq(chats.containerId, containerId)).limit(1);
+
+        const path: ChatNode[] = [];
+        let current = chat?.activeChildId ? byId.get(chat.activeChildId) : undefined;
+        // Bounded by the node count: a cycle in the pointers would otherwise be an infinite loop, and
+        // the pointers are written by three different operations.
+        for (let depth = 0; current && depth <= rows.length; depth += 1) {
+            path.push(toNode(current));
+            current = current.activeChildId ? byId.get(current.activeChildId) : undefined;
+        }
+        return path;
+    }
+
+    async node(containerId: string, nodeId: string): Promise<ChatNode | undefined> {
+        const [row] = await this.db
+            .select()
+            .from(chatMessages)
+            .where(and(eq(chatMessages.chatId, containerId), eq(chatMessages.id, nodeId)))
+            .limit(1);
+        return row ? toNode(row) : undefined;
+    }
+
+    /**
+     * Stores the user's message and makes it the active continuation of its parent.
+     *
+     * A parent that already has children keeps them: this is what an edit or a retry does — the new
+     * node becomes the active one and the previous version is a sibling the switcher can walk back to.
+     */
+    async appendUser(containerId: string, node: AppendUserNode): Promise<ChatNode> {
+        if (await this.node(containerId, node.id)) {
+            throw conflict("That message id already exists in this chat");
+        }
+        const [row] = await this.db
+            .insert(chatMessages)
+            .values({
+                id: node.id,
+                chatId: containerId,
+                parentId: node.parentId,
+                role: "user",
+                content: node.content,
+                context: node.context
+            })
+            .returning();
+        await this.link(containerId, node.parentId, node.id);
+        await this.nameFromFirstPrompt(containerId, node.content);
+        return toNode(row!);
+    }
+
+    /** Stores a settled answer. Called once per turn, when the stream is over. */
+    async appendAgent(containerId: string, node: AppendAgentNode): Promise<ChatNode> {
+        const [row] = await this.db
+            .insert(chatMessages)
+            .values({
+                id: node.id,
+                chatId: containerId,
+                parentId: node.parentId,
+                role: "agent",
+                content: node.content,
+                steps: node.steps as unknown[],
+                status: node.status,
+                model: node.model,
+                error: node.error
+            })
+            .onConflictDoUpdate({
+                target: [chatMessages.chatId, chatMessages.id],
+                set: {
+                    content: node.content,
+                    steps: node.steps as unknown[],
+                    status: node.status,
+                    model: node.model,
+                    error: node.error
+                }
+            })
+            .returning();
+        await this.link(containerId, node.parentId, node.id);
+        return toNode(row!);
+    }
+
+    /** Points a parent (or the chat itself) at its new active child. */
+    private async link(containerId: string, parentId: string | null, childId: string): Promise<void> {
+        if (parentId === null) {
+            await this.db
+                .update(chats)
+                .set({ activeChildId: childId, updatedAt: new Date() })
+                .where(eq(chats.containerId, containerId));
+            return;
+        }
+        await this.db
+            .update(chatMessages)
+            .set({ activeChildId: childId })
+            .where(and(eq(chatMessages.chatId, containerId), eq(chatMessages.id, parentId)));
+        await this.touch(containerId);
+    }
+
+    /**
+     * Names the container after the first thing the user said, while it still has its placeholder
+     * name. Deliberately a truncation rather than a model-written summary: a title should not cost a
+     * generation, and this one is already there before the first token of the answer.
+     */
+    private async nameFromFirstPrompt(containerId: string, prompt: string): Promise<void> {
+        const [container] = await this.db
+            .select({ title: containers.title, parentId: containers.parentId })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        if (!container || (container.title !== untitledChat && container.title !== "")) {
+            return;
+        }
+        const line = prompt.trim().split("\n")[0] ?? "";
+        const title = line.length > titleChars ? `${line.slice(0, titleChars).trimEnd()}…` : line;
+        if (!title) {
+            return;
+        }
+        await this.db.update(containers).set({ title, updatedAt: new Date() }).where(eq(containers.id, containerId));
+        this.containers.emit({ containerId, parentId: container.parentId, change: "updated" });
+    }
+
+    private async touch(containerId: string): Promise<void> {
+        await this.db.update(chats).set({ updatedAt: new Date() }).where(eq(chats.containerId, containerId));
+    }
+
+    private async toDto(row: typeof chats.$inferSelect, title: string): Promise<Chat> {
+        return {
+            containerId: row.containerId,
+            title,
+            model: row.model,
+            activeChildId: row.activeChildId,
+            forkOf: await this.forkOrigin(row),
+            createdAt: row.createdAt.toISOString(),
+            updatedAt: row.updatedAt.toISOString()
+        };
+    }
+
+    /**
+     * The origin of a fork, with its *current* title — the divider in the timeline is a link, and a
+     * link labelled with a name from three renames ago is a link to somewhere the reader does not
+     * recognise. A deleted origin degrades to no divider at all rather than to a dead link.
+     */
+    private async forkOrigin(row: typeof chats.$inferSelect): Promise<Chat["forkOf"]> {
+        if (!row.forkOfContainerId || !row.forkAtNodeId) {
+            return null;
+        }
+        const [origin] = await this.db
+            .select({ title: containers.title, deletedAt: containers.deletedAt })
+            .from(containers)
+            .where(eq(containers.id, row.forkOfContainerId))
+            .limit(1);
+        if (!origin || origin.deletedAt) {
+            return null;
+        }
+        return { containerId: row.forkOfContainerId, title: origin.title, at: row.forkAtNodeId };
+    }
+}
+
+function toNode(row: ChatMessageRow): ChatNode {
+    // Parsed rather than cast: `steps` is JSON the platform wrote, but it was written by an older
+    // build the moment this file changes, and a step shape that no longer validates should degrade to
+    // "no steps" rather than break a whole transcript.
+    return chatNodeSchema.parse({
+        id: row.id,
+        chatId: row.chatId,
+        parentId: row.parentId,
+        activeChildId: row.activeChildId,
+        role: row.role,
+        content: row.content,
+        steps: safeSteps(row.steps),
+        status: row.status,
+        model: row.model,
+        error: row.error,
+        context: row.context,
+        createdAt: row.createdAt.toISOString()
+    });
+}
+
+function safeSteps(value: unknown): unknown[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    return value.filter((step) => chatStepSchema.safeParse(step).success);
+}

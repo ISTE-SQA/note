@@ -1,4 +1,6 @@
 import type { preHandlerHookHandler } from "fastify";
+import type { ChatService } from "./agent/chats.js";
+import type { LlmProvider } from "./agent/provider.js";
 import type { AuthPrincipal, ServicePrincipal } from "./auth/principal.js";
 import type { AuthService } from "./auth/service.js";
 import type { BlobService } from "./blobs/service.js";
@@ -36,6 +38,10 @@ declare module "fastify" {
         /** Per-user view groups and their pane layouts (§6.1, §6.3). */
         viewGroups: ViewGroupService;
         notifications: NotificationService;
+        /** The agent's chats: the message tree behind every `chat` container (§8.1). */
+        chats: ChatService;
+        /** Whatever answers a turn — LiteLLM in a deployment, the mock provider in development. */
+        llmProvider: LlmProvider;
         /** preHandler: rejects with 401 unless a valid access token is present. */
         requireUser: preHandlerHookHandler;
         /** preHandler: `requireUser` plus an admin role check. */

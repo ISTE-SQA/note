@@ -1,0 +1,305 @@
+import type { AgentEvent, ChatNode, ChatStep } from "@note/protocol";
+import type { AclService } from "../containers/acl.js";
+import type { ContainerService } from "../containers/service.js";
+import type { Logger } from "../logger.js";
+import type { SearchService } from "../search/service.js";
+import type { ChatService } from "./chats.js";
+import { buildMessages, contextBlock, finishingInstruction } from "./prompt.js";
+import { ProviderError, type LlmProvider, type LlmToolCall } from "./provider.js";
+import { buildTools, type AgentTool, type ToolDeps } from "./tools.js";
+
+/**
+ * One turn, from the user's message to the settled answer (Note.md §8.1).
+ *
+ * The loop is the classical one — ask the model, run whatever tools it asked for, ask again with the
+ * results — with three properties that are worth naming because they are what makes it usable rather
+ * than merely correct:
+ *
+ *  - **It streams.** Every token, every thinking fragment and every tool call is emitted as it
+ *    happens, because a research turn takes ten seconds and a spinner for ten seconds is indistinguishable
+ *    from a hang.
+ *  - **It ends.** `maxRounds` bounds the tool loop, and the round after the last one runs with no
+ *    tools at all and an instruction to answer from what it has. A model that would otherwise search
+ *    forever produces an incomplete answer that says it is incomplete, which is the useful failure.
+ *  - **It is interruptible.** Stopping keeps the partial answer (`aborted`); "answer now" skips
+ *    straight to the finishing round. Both are the same mechanism as the bound above.
+ *
+ * What it never does is act on its own: a turn exists because somebody sent a message, and nothing
+ * here runs on a timer.
+ */
+
+/** How many tool rounds one turn may take before the finishing round is forced. */
+const maxRounds = 6;
+
+export interface TurnRequest {
+    userId: string;
+    chatId: string;
+    userNodeId: string;
+    agentNodeId: string;
+    parentId: string | null;
+    text: string;
+    model?: string | undefined;
+    context: string[];
+}
+
+/** The two out-of-band controls a running turn listens to. */
+export interface TurnControl {
+    signal: AbortSignal;
+    /** True once the user has pressed "answer now". Polled between rounds. */
+    finalizing(): boolean;
+}
+
+export type TurnSink = (event: AgentEvent) => void;
+
+export interface RuntimeDeps extends ToolDeps {
+    acl: AclService;
+    containers: ContainerService;
+    chats: ChatService;
+    search: SearchService;
+    provider: LlmProvider;
+    log: Logger;
+}
+
+export class AgentRuntime {
+    constructor(private readonly deps: RuntimeDeps) {}
+
+    async run(request: TurnRequest, control: TurnControl, emit: TurnSink): Promise<void> {
+        // Writing into a chat is a write. The guard runs here, once, before anything is stored — every
+        // tool the turn goes on to call runs it again for its own container.
+        await this.deps.acl.require(request.userId, request.chatId, "edit");
+        const chat = await this.deps.chats.ensure(request.userId, request.chatId);
+        const model = request.model ?? chat.model ?? this.deps.provider.defaultModel();
+
+        const userNode = await this.deps.chats.appendUser(request.chatId, {
+            id: request.userNodeId,
+            parentId: request.parentId,
+            content: request.text,
+            context: request.context
+        });
+        emit({ kind: "accepted", node: userNode });
+
+        const steps: ChatStep[] = [];
+        let answer = "";
+        try {
+            answer = await this.converse(request, control, emit, model, steps);
+        } catch (error) {
+            const message = describe(error);
+            this.deps.log.warn({ err: error, chatId: request.chatId }, "agent turn failed");
+            const node = await this.settle(request, steps, answer, "error", model, message);
+            emit({ kind: "error", node, message });
+            return;
+        }
+
+        const status = control.signal.aborted ? "aborted" : "done";
+        const node = await this.settle(request, steps, answer, status, model, null);
+        emit({ kind: "done", node });
+        // The transcript is indexed text like anything else (§3.6), so a chat is findable by what was
+        // said in it. Scheduled rather than written: the index job is debounced per container.
+        await this.deps.search.schedule(request.chatId);
+    }
+
+    /** The model/tool loop. Returns the answer text; throws only on a provider failure. */
+    private async converse(
+        request: TurnRequest,
+        control: TurnControl,
+        emit: TurnSink,
+        model: string,
+        steps: ChatStep[]
+    ): Promise<string> {
+        const tools = await buildTools(this.deps);
+        const byName = new Map(tools.map((tool) => [tool.spec.name, tool]));
+
+        const path = await this.deps.chats.activePath(request.chatId);
+        const context = await contextBlock(this.deps.containers, request.userId, request.context);
+        const messages = buildMessages(path, context);
+
+        let answer = "";
+        for (let round = 0; round <= maxRounds; round += 1) {
+            if (control.signal.aborted) {
+                return answer;
+            }
+            // The last round, the one after "answer now", and the one a stopped-but-not-aborted turn
+            // reaches are all the same thing: no tools, and a nudge to finish.
+            const finishing = round === maxRounds || control.finalizing();
+            if (finishing) {
+                messages.push({ role: "system", content: finishingInstruction });
+            }
+
+            const round0 = Date.now();
+            let thinking = "";
+            let text = "";
+            let calls: LlmToolCall[] = [];
+
+            try {
+                for await (const event of this.deps.provider.stream({
+                    model,
+                    messages,
+                    tools: finishing ? [] : tools.map((tool) => tool.spec),
+                    signal: control.signal
+                })) {
+                    if (control.signal.aborted) {
+                        break;
+                    }
+                    switch (event.type) {
+                        case "reasoning":
+                            thinking += event.delta;
+                            emit({ kind: "thinking", delta: event.delta });
+                            break;
+                        case "text":
+                            text += event.delta;
+                            emit({ kind: "delta", text: event.delta });
+                            break;
+                        case "toolCalls":
+                            calls = event.calls;
+                            break;
+                    }
+                }
+            } catch (error) {
+                // Stopping mid-stream aborts the underlying fetch, and an aborted fetch throws. That
+                // is the *expected* end of a stopped turn, not a failure: what was streamed so far is
+                // kept and the turn settles as `aborted` a few lines below.
+                if (!control.signal.aborted) {
+                    throw error;
+                }
+                if (thinking.trim()) {
+                    steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
+                }
+                return answer + text;
+            }
+
+            if (thinking.trim()) {
+                steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
+            }
+            answer += text;
+
+            if (calls.length === 0 || control.signal.aborted) {
+                return answer;
+            }
+
+            // The assistant turn that asked for the tools has to be in the history, or the results
+            // that follow are answers to a question the model never sees itself having asked.
+            messages.push({ role: "assistant", content: text, toolCalls: calls });
+            for (const call of calls) {
+                const result = await this.callTool(byName, request, call, emit, steps);
+                messages.push({ role: "tool", toolCallId: call.id, content: result });
+            }
+        }
+        return answer;
+    }
+
+    /**
+     * Runs one tool call and reports it twice: to the UI as a step, and to the model as a result.
+     *
+     * A failure is a *result*, never an exception. The model asked for something it could not have —
+     * a container the user cannot read, an id it invented, markdown into a container whose content is
+     * not markdown — and the useful thing to do is tell it so and let it try something else. Only a
+     * provider failure ends a turn.
+     */
+    private async callTool(
+        tools: Map<string, AgentTool>,
+        request: TurnRequest,
+        call: LlmToolCall,
+        emit: TurnSink,
+        steps: ChatStep[]
+    ): Promise<string> {
+        const started = Date.now();
+        // A model that produced invalid JSON gets an empty argument object and, a moment later, the
+        // tool's own complaint about what is missing — which it can act on. Refusing the call here
+        // would end the turn over a typo.
+        const args = parseArguments(call.arguments);
+
+        const running: ChatStep = {
+            kind: "tool",
+            callId: call.id,
+            tool: call.name,
+            args,
+            state: "running",
+            summary: "",
+            detail: ""
+        };
+        emit({ kind: "tool", step: running });
+
+        const tool = tools.get(call.name);
+        if (!tool) {
+            const step: ChatStep = {
+                ...running,
+                state: "error",
+                summary: "unknown tool",
+                detail: `There is no tool called ${call.name}.`,
+                seconds: seconds(started)
+            };
+            steps.push(step);
+            emit({ kind: "tool", step });
+            return step.detail;
+        }
+
+        try {
+            const outcome = await tool.run({ userId: request.userId }, args);
+            const step: ChatStep = {
+                ...running,
+                state: "done",
+                summary: outcome.summary,
+                detail: outcome.detail,
+                seconds: seconds(started)
+            };
+            steps.push(step);
+            emit({ kind: "tool", step });
+            return outcome.detail;
+        } catch (error) {
+            const message = describe(error);
+            const step: ChatStep = {
+                ...running,
+                state: "error",
+                summary: "failed",
+                detail: message,
+                seconds: seconds(started)
+            };
+            steps.push(step);
+            emit({ kind: "tool", step });
+            this.deps.log.debug({ err: error, tool: call.name }, "an agent tool call failed");
+            return `That failed: ${message}`;
+        }
+    }
+
+    private async settle(
+        request: TurnRequest,
+        steps: ChatStep[],
+        answer: string,
+        status: "done" | "error" | "aborted",
+        model: string,
+        error: string | null
+    ): Promise<ChatNode> {
+        return this.deps.chats.appendAgent(request.chatId, {
+            id: request.agentNodeId,
+            parentId: request.userNodeId,
+            content: answer,
+            steps,
+            status,
+            model,
+            error
+        });
+    }
+}
+
+function parseArguments(raw: string): Record<string, unknown> {
+    try {
+        return raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    } catch {
+        return {};
+    }
+}
+
+function seconds(since: number): number {
+    return Math.round((Date.now() - since) / 100) / 10;
+}
+
+/** What the user is shown when something failed. Provider detail included; stack traces never. */
+function describe(error: unknown): string {
+    if (error instanceof ProviderError) {
+        return error.message;
+    }
+    if (error instanceof Error) {
+        return error.message;
+    }
+    return String(error);
+}

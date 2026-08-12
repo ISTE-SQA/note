@@ -9,6 +9,7 @@ import {
     jsonb,
     pgEnum,
     pgTable,
+    primaryKey,
     text,
     timestamp,
     uniqueIndex,
@@ -592,6 +593,73 @@ export const plugins = pgTable(
 );
 
 export type PluginRow = typeof plugins.$inferSelect;
+
+// --- the agent's chats -------------------------------------------------------------------------------
+
+export const chatRole = pgEnum("chat_role", ["user", "agent"]);
+export const chatNodeStatus = pgEnum("chat_node_status", ["done", "error", "aborted"]);
+
+/**
+ * A chat's own state (Note.md §8.1, ADR 0009). The transcript is *not* a CRDT document: the agent is
+ * the only writer of an answer, a turn lands whole or not at all, and the branching the UI needs —
+ * edit, retry, fork — is a pointer flip rather than a text merge. There is nothing here for a merge
+ * algorithm to decide, so the platform's one exception to "content lives in a Loro doc" is written
+ * down in an ADR rather than assumed.
+ *
+ * Keyed by the chat *container*, which is what carries the title, the ACL and the place in the tree.
+ */
+export const chats = pgTable("chat", {
+    containerId: uuid("container_id")
+        .primaryKey()
+        .references(() => containers.id, { onDelete: "cascade" }),
+    /** The first node of the active path. Null until the first turn. */
+    activeChildId: uuid("active_child_id"),
+    /** The model the next turn uses. Null means the instance default. */
+    model: text("model"),
+    /** Set on a fork: the chat it was taken from, and the node it was taken at. */
+    forkOfContainerId: uuid("fork_of_container_id").references(() => containers.id, { onDelete: "set null" }),
+    forkAtNodeId: uuid("fork_at_node_id"),
+    createdAt,
+    updatedAt
+});
+
+/**
+ * One message. A **tree**, not a list: `parentId` is the message it follows and `activeChildId` says
+ * which of its children the conversation currently continues with. Editing a prompt or retrying an
+ * answer inserts a sibling, and the `< 1/2 >` switcher walks the siblings of a parent.
+ *
+ * Node ids come from the client so that an optimistically rendered message and the stored one are the
+ * same object. They are UUIDs and unique per chat only — a fork copies a prefix under a new chat id
+ * without touching the rows it copied.
+ */
+export const chatMessages = pgTable(
+    "chat_message",
+    {
+        id: uuid("id").notNull(),
+        chatId: uuid("chat_id")
+            .notNull()
+            .references(() => chats.containerId, { onDelete: "cascade" }),
+        parentId: uuid("parent_id"),
+        activeChildId: uuid("active_child_id"),
+        role: chatRole("role").notNull(),
+        content: text("content").notNull().default(""),
+        /** The visible timeline: thinking blocks and tool calls, in order (`ChatStep[]`). */
+        steps: jsonb("steps").$type<unknown[]>().notNull().default([]),
+        status: chatNodeStatus("status").notNull().default("done"),
+        model: text("model"),
+        error: text("error"),
+        /** The containers this turn was given as context — the view group's open tabs (§8.1). */
+        context: jsonb("context").$type<string[]>().notNull().default([]),
+        createdAt
+    },
+    (table) => [
+        primaryKey({ name: "chat_message_pk", columns: [table.chatId, table.id] }),
+        index("chat_message_parent_idx").on(table.chatId, table.parentId)
+    ]
+);
+
+export type ChatRow = typeof chats.$inferSelect;
+export type ChatMessageRow = typeof chatMessages.$inferSelect;
 
 export type ContainerRow = typeof containers.$inferSelect;
 export type NewContainerRow = typeof containers.$inferInsert;

@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
 import type { AuthPrincipal, ServicePrincipal } from "../auth/principal.js";
 import { verifyAccessToken } from "../auth/tokens.js";
+import type { AgentHub } from "./agent.js";
 import type { SyncHub } from "./sync.js";
 
 /**
@@ -104,7 +105,8 @@ export class ConnectionRegistry {
 export async function registerWebSocketGateway(
     app: FastifyInstance,
     registry: ConnectionRegistry,
-    sync: SyncHub
+    sync: SyncHub,
+    agent: AgentHub
 ): Promise<void> {
     app.get("/api/ws", { websocket: true }, (socket, request) => {
         const log = request.log.child({ scope: "ws" });
@@ -303,6 +305,18 @@ export async function registerWebSocketGateway(
                     case "awareness":
                         sync.presence(connection, message);
                         return;
+                    case "agentSend":
+                        // Runs for seconds. That is safe here because every frame is handled in its
+                        // own task (the IIFE above), so a turn in progress does not stop the socket
+                        // from reading the abort that ends it.
+                        await agent.send(connection, message);
+                        return;
+                    case "agentAbort":
+                        agent.abort(connection);
+                        return;
+                    case "agentFinalize":
+                        agent.finalize(connection);
+                        return;
                 }
             })();
         });
@@ -313,6 +327,9 @@ export async function registerWebSocketGateway(
             if (connection) {
                 sync.detach(connection);
                 registry.remove(connection);
+                // After `remove`, so "is anybody else of this user still listening" is answered
+                // without counting the socket that is closing.
+                agent.detach(connection);
                 log.debug({ userId: connection.principal.userId }, "socket closed");
             }
             if (service) {

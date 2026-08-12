@@ -6,7 +6,7 @@ import type { AclService } from "../containers/acl.js";
 import type { ContainerService } from "../containers/service.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
-import { blobReferences, containers, searchDocuments, searchTextConfig } from "../db/schema.js";
+import { blobReferences, chatMessages, containers, searchDocuments, searchTextConfig } from "../db/schema.js";
 import type { Jobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
 
@@ -20,6 +20,8 @@ import type { Logger } from "../logger.js";
 const documentType = "document";
 /** The container type whose body is its blob's extracted text. */
 const fileType = "file";
+/** The agent's chats (§8.1, ADR 0009): a transcript is text, and a conversation is worth finding. */
+const chatType = "chat";
 /** The `blob_reference` role holding a file container's own bytes, as opposed to a thumbnail. */
 const contentRole = "content";
 
@@ -320,6 +322,16 @@ export class SearchService {
                     .orderBy(blobReferences.createdAt)
                     .limit(1);
                 return reference ? await this.blobs.text(reference.blobId) : "";
+            }
+            if (type === chatType) {
+                // Every node, not only the active path: a version somebody switched away from is
+                // still something they said, and "where did I ask about X" must find it.
+                const rows = await this.db
+                    .select({ content: chatMessages.content })
+                    .from(chatMessages)
+                    .where(eq(chatMessages.chatId, containerId))
+                    .orderBy(chatMessages.createdAt);
+                return rows.map((row) => row.content).join("\n\n");
             }
             return "";
         } catch (error) {

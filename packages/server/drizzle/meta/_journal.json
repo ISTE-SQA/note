@@ -43,6 +43,13 @@
       "when": 1786534367377,
       "tag": "0005_sort_key_collation",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1786547328008,
+      "tag": "0006_agent_chats",
+      "breakpoints": true
     }
   ]
 }

@@ -35,8 +35,14 @@ export interface ContainerTypeDescriptor {
 }
 
 /**
- * The floor. A fresh instance with no plugins installed must still be usable — the seed script creates
- * directories, and a directory is the one type the platform itself understands.
+ * The floor: the types the **platform itself** provides, which are therefore present on a fresh
+ * instance with no plugins installed at all.
+ *
+ * There are two, and they are here for different reasons. A `directory` is what the tree is made of —
+ * the seed script creates one before any plugin exists. A `chat` is the AI agent (§8), which the spec
+ * makes a core platform feature rather than a plugin: its content is a message tree the server owns,
+ * its tools are the platform's own API, and a plugin could not be given the one thing it would need
+ * (the user's whole ACL) without breaking the rule that no plugin ever gets it.
  */
 const builtIn: ContainerTypeDescriptor[] = [
     {
@@ -47,6 +53,15 @@ const builtIn: ContainerTypeDescriptor[] = [
         creatableIn: ["directory"],
         requiresConfiguration: false,
         structural: true
+    },
+    {
+        type: "chat",
+        pluginId: "note.core",
+        label: "Chat",
+        icon: "bot",
+        creatableIn: ["directory"],
+        requiresConfiguration: false,
+        structural: false
     }
 ];
 

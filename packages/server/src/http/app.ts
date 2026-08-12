@@ -6,6 +6,12 @@ import websocket from "@fastify/websocket";
 import { LogController, fastify, type FastifyInstance, type FastifyRequest } from "fastify";
 import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { ChatService } from "../agent/chats.js";
+import { LiteLlmProvider } from "../agent/litellm.js";
+import { MockProvider } from "../agent/mock.js";
+import type { LlmProvider } from "../agent/provider.js";
+import { registerAgentRoutes } from "../agent/routes.js";
+import { AgentRuntime } from "../agent/runtime.js";
 import { authPlugin } from "../auth/plugin.js";
 import { registerAuthRoutes } from "../auth/routes.js";
 import { AuthService } from "../auth/service.js";
@@ -31,6 +37,7 @@ import { SearchService } from "../search/service.js";
 import { NotificationService } from "../shell/notifications.js";
 import { registerShellRoutes } from "../shell/routes.js";
 import { ViewGroupService } from "../shell/view-groups.js";
+import { AgentHub } from "../ws/agent.js";
 import { RedisBus, type Bus } from "../ws/bus.js";
 import { ConnectionRegistry, registerWebSocketGateway } from "../ws/gateway.js";
 import { NotifyHub } from "../ws/notify.js";
@@ -85,6 +92,9 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const exportService = new ExportService(db, acl, blobService, jobs, config, server.log);
     const viewGroupService = new ViewGroupService(db);
     const notificationService = new NotificationService(db, acl, server.log);
+    const chatService = new ChatService(db, acl, containerService, server.log);
+    const llmProvider: LlmProvider =
+        config.LLM_PROVIDER === "litellm" ? new LiteLlmProvider(config, server.log) : new MockProvider();
 
     server.decorate("config", config);
     server.decorate("db", db);
@@ -102,6 +112,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("exportService", exportService);
     server.decorate("viewGroups", viewGroupService);
     server.decorate("notifications", notificationService);
+    server.decorate("chats", chatService);
+    server.decorate("llmProvider", llmProvider);
 
     await server.register(helmet, {
         // The API serves JSON and WebSocket upgrades only; the client is a separate origin in
@@ -141,6 +153,22 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const bus: Bus = await RedisBus.connect(config, server.log, instanceId);
     const sync = new SyncHub(connections, crdt, acl, bus, server.log);
     const notify = new NotifyHub(connections, bus);
+    // The agent runs *in* the platform rather than beside it: its tools are these same services, and
+    // its ACL is the caller's, which is why it takes them by injection and holds no credential itself.
+    const agentRuntime = new AgentRuntime({
+        db,
+        acl,
+        containers: containerService,
+        types: containerTypes,
+        projection: documentProjection,
+        crdt,
+        search: searchService,
+        sync,
+        chats: chatService,
+        provider: llmProvider,
+        log: server.log
+    });
+    const agent = new AgentHub(connections, agentRuntime, server.log);
 
     crdt.start();
     sync.start();
@@ -235,7 +263,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     await registerExportRoutes(server);
     await registerShellRoutes(server);
     await registerPluginRoutes(server);
-    await registerWebSocketGateway(server, connections, sync);
+    await registerAgentRoutes(server);
+    await registerWebSocketGateway(server, connections, sync, agent);
 
     // Awaited so a development or e2e instance has its plugins before the first request arrives.
     // Every failure inside is logged and swallowed, and every fetch has a deadline, so the worst case

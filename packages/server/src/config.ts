@@ -123,9 +123,28 @@ const configSchema = z
             )
             .pipe(z.array(z.url())),
 
+        /**
+         * Who answers the agent (Note.md §8.1). `mock` is the development default because a laptop
+         * has no GPU and the end-to-end suite must not need one; `litellm` is every real deployment,
+         * where one proxy holds the keys, the budgets and the routing and the platform holds a URL.
+         */
+        LLM_PROVIDER: z.enum(["mock", "litellm"]).default("mock"),
         LLM_BASE_URL: z.string().default("http://127.0.0.1:4000"),
         LLM_API_KEY: z.string().default(""),
-        LLM_MODEL: z.string().default("mock")
+        LLM_MODEL: z.string().default("mock"),
+        /**
+         * The models offered in the chat's selector. Empty asks LiteLLM what the key is scoped to,
+         * which is the right default; a list narrows that to the ones an instance wants people using.
+         */
+        LLM_MODELS: z
+            .string()
+            .default("")
+            .transform((value) =>
+                value
+                    .split(",")
+                    .map((model) => model.trim())
+                    .filter((model) => model.length > 0)
+            )
     })
     .superRefine((value, ctx) => {
         if (value.NODE_ENV !== "development" && value.AUTH_SECRET === "dev-insecure-change-me") {

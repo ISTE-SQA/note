@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import ContainerHost from "@/components/plugin/ContainerHost.vue";
-import { ensureContainer } from "@/state/containers";
-import type { RenderMode } from "@note/protocol";
-import { onMounted, ref } from "vue";
+import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
+import { openContainer } from "@/components/search/navigate";
+import { describeType } from "@/state/container-types";
+import { containersById, ensureContainer, homeContainer, loadAncestors } from "@/state/containers";
+import type { Container, RenderMode } from "@note/protocol";
+import { computed, onMounted, ref } from "vue";
 
 /**
  * What `UiApi.embed` mounts: one embedded container, inside its own shadow root inside the embedding
@@ -12,10 +15,42 @@ import { onMounted, ref } from "vue";
  * explicit that an embed the user may not read shows a placeholder and **never leaks the title**, so
  * the container row is fetched first and a refusal stops here — before anything with a title in it
  * has been rendered, and before the target plugin has been asked to do anything.
+ *
+ * ## The header, and why only some embeds get one
+ *
+ * An embed is two quite different things wearing the same syntax. A table created by `/table` is
+ * *part of this page* — it was made here, it lives here, and it is only a container because that is
+ * how concurrent editing of a grid works. An embed made by `/embed` points at something that exists
+ * somewhere else and has a life of its own.
+ *
+ * The second one needs a caption and the first one does not, which is what `embedChrome` decides. A
+ * referenced container gets its title, its type and where it lives, because "a document is quoted
+ * here" is only useful if the reader can tell *which* document and go to it — two containers called
+ * "Notes" are indistinguishable without the path. A contained one gets nothing at all: labelling a
+ * table "Table, in this document" is a caption that says what the reader can already see.
  */
-const props = defineProps<{ containerId: string; mode: RenderMode }>();
+const props = defineProps<{ containerId: string; mode: RenderMode; chrome?: "card" | "none" }>();
 
 const state = ref<"loading" | "ready" | "denied">("loading");
+const path = ref<Container[]>([]);
+
+const container = computed(() => containersById.get(props.containerId));
+const icon = computed(() => resolveIcon(container.value?.icon ?? describeType(container.value?.type)?.icon));
+const typeLabel = computed(() => describeType(container.value?.type)?.label ?? container.value?.type);
+
+/**
+ * The location, as titles from the top down. The private root is dropped for the same reason the
+ * sidebar does not draw it as a row (§3.2): it is the floor everything stands on, so naming it in
+ * every path says only "in your own account".
+ */
+const location = computed(() =>
+    path.value
+        .filter((ancestor) => ancestor.id !== homeContainer.value?.id)
+        .map((ancestor) => ancestor.title)
+        .join(" / ")
+);
+
+const captioned = computed(() => props.chrome !== "none" && state.value === "ready" && !!container.value);
 
 onMounted(async () => {
     try {
@@ -25,12 +60,37 @@ onMounted(async () => {
         // Deleted and forbidden are the same placeholder on purpose: telling them apart tells the
         // reader whether a container they cannot see exists.
         state.value = "denied";
+        return;
+    }
+    if (props.chrome !== "none") {
+        ensureIcons();
+        // Deliberately not awaited before the body is shown. The path is a caption; making the
+        // embedded container wait for a chain of fetches to render would trade the thing the reader
+        // came for against the label on it.
+        path.value = await loadAncestors(props.containerId);
     }
 });
 </script>
 
 <template>
     <div class="note-embedded">
+        <!--
+            A button, not a heading with a link in it: the whole strip is the target, and its one
+            action is the shell's one door — open this container in a tab (§6.3).
+        -->
+        <button
+            v-if="captioned"
+            type="button"
+            class="note-embedded-head"
+            :title="`Open ${container!.title}`"
+            @click="openContainer(containerId)"
+        >
+            <component :is="icon" class="note-embedded-icon" aria-hidden="true" />
+            <span class="note-embedded-title">{{ container!.title || "Untitled" }}</span>
+            <span v-if="typeLabel" class="note-embedded-type">{{ typeLabel }}</span>
+            <span v-if="location" class="note-embedded-where">{{ location }}</span>
+        </button>
+
         <ContainerHost v-if="state === 'ready'" :container-id="containerId" :mode="mode" />
         <p v-else-if="state === 'denied'" class="note-embedded-message">You do not have access to this container.</p>
         <p v-else class="note-embedded-message">Loading…</p>

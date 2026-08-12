@@ -433,6 +433,70 @@ embedSheet.replaceSync(`
         color: var(--muted-foreground);
         font-size: 0.875rem;
     }
+
+    /*
+     * The caption on a referenced embed. It sits *inside* the card the host drew, as its top strip,
+     * so the border already on screen is the caption's border too and the embed does not grow a
+     * second outline. Contained types never get here — see \`EmbeddedContainer\`.
+     */
+    .note-embedded-head {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        inline-size: 100%;
+        padding: 0.375rem 0.625rem;
+        border: 0;
+        border-block-end: 1px solid var(--border);
+        background: var(--muted);
+        color: var(--muted-foreground);
+        font: inherit;
+        font-size: 0.8125rem;
+        line-height: 1.4;
+        text-align: start;
+        cursor: pointer;
+    }
+    .note-embedded-head:hover { color: var(--foreground); }
+    .note-embedded-head:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+
+    .note-embedded-icon { inline-size: 0.875rem; block-size: 0.875rem; flex: none; }
+
+    /*
+     * The caption is one line and stays one line. A wrapped three-line header above a one-line quote
+     * reads as the embed's content rather than its label, so everything here is \`nowrap\` and the two
+     * flexible parts ellipsize instead — \`min-inline-size: 0\` because a flex item's floor is its
+     * content width, and without it the title pushes the location out of the strip rather than
+     * shortening.
+     */
+    .note-embedded-title {
+        min-inline-size: 0;
+        color: var(--foreground);
+        font-weight: 500;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .note-embedded-type {
+        flex: none;
+        padding: 0.0625rem 0.375rem;
+        border-radius: 9999px;
+        background: var(--background);
+        font-size: 0.6875rem;
+        text-transform: lowercase;
+    }
+    /*
+     * The location gives up its space first. Which of the two matters more depends on the reader, but
+     * the title is what identifies the container and the path only tells them apart — so when the card
+     * is a table cell wide, the title is the half worth keeping.
+     */
+    .note-embedded-where {
+        min-inline-size: 0;
+        margin-inline-start: auto;
+        padding-inline-start: 0.5rem;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        opacity: 0.75;
+    }
 `);
 
 /**
@@ -491,6 +555,31 @@ function placeholder(message: string): HTMLElement {
     return element;
 }
 
+/**
+ * What a container type asks its host to draw around it when it is embedded, or `card` when it has no
+ * opinion (`ContainerTypeImpl.embedChrome`).
+ *
+ * Answering this is the *host's* job, and for a long time nobody did it: the property was declared,
+ * the table plugin set it to `none`, the editor had the rule that honours it, and no code ever put
+ * the attribute on the element — so an embedded table was drawn inside a card it had explicitly asked
+ * not to have, a second frame around content that has borders of its own.
+ *
+ * Both lookups can miss, and a miss is not an error. The type is unknown until the container row has
+ * been fetched, and `embedChrome` is unknown until the plugin that declares the type has loaded; both
+ * fall back to `card`, which is the documented default and the safer thing to draw.
+ */
+async function embedChromeFor(containerId: string): Promise<"card" | "none"> {
+    try {
+        const container = containersById.get(containerId) ?? (await ensureContainer(containerId));
+        await ensurePluginsLoaded();
+        return containerTypeFor(container.type)?.impl.embedChrome ?? "card";
+    } catch {
+        // Forbidden, deleted, or a registry that will not load. `EmbeddedContainer` renders the
+        // placeholder for the first two, and a placeholder wants the card.
+        return "card";
+    }
+}
+
 const ui: UiApi = {
     toast(message, options) {
         const detail = options?.description ? { description: options.description } : undefined;
@@ -520,6 +609,13 @@ const ui: UiApi = {
         const root = element.shadowRoot ?? element.attachShadow({ mode: "open" });
         root.adoptedStyleSheets = [embedSheet];
 
+        // Marked on the element the caller owns rather than passed to what is mounted inside it: the
+        // frame is drawn by the *host* — the editor's `.cm-note-embed` rule — and it is drawn around
+        // this element, which the embedded container cannot reach from inside its shadow root. The
+        // same answer goes in as a prop, because the caption belongs to whatever the frame contains.
+        const chrome = await embedChromeFor(containerId);
+        element.dataset.noteEmbedChrome = chrome;
+
         if ((await whenConnected(element)) && containerChain(element).includes(containerId)) {
             // A document that embeds itself — or a pair that embed each other — would mount for as
             // long as the browser had memory. Nothing in the data model forbids writing it, because
@@ -534,7 +630,7 @@ const ui: UiApi = {
         point.className = "note-embedded-root";
         root.replaceChildren(point);
 
-        const app = createApp(EmbeddedContainer, { containerId, mode: options?.mode ?? "embed" });
+        const app = createApp(EmbeddedContainer, { containerId, mode: options?.mode ?? "embed", chrome });
         app.config.errorHandler = (error, _instance, info) => {
             logger.error(`embedded container ${containerId} failed`, info, error);
         };

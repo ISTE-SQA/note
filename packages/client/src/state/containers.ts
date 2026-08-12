@@ -255,6 +255,37 @@ export async function ensureContainer(id: string): Promise<Container> {
 }
 
 /**
+ * Where a container sits, from the root down to its parent — the answer to "where is this thing?"
+ * for something the user is looking at somewhere other than where it lives.
+ *
+ * A request per level, which is the price of a flat cache with no path endpoint behind it, and it is
+ * paid at most once per ancestor for the whole tab: each fetch lands in `containersById`, so the
+ * second embed from the same folder resolves without touching the network.
+ *
+ * Stops on the first ancestor it may not read rather than failing. A container shared out of somebody
+ * else's tree is exactly the case where the location matters most, and the visible part of the path is
+ * a better answer than none — the reader gets "… / Handover" instead of nothing, and never learns the
+ * title of a folder they have no access to.
+ */
+export async function loadAncestors(id: string, limit = 8): Promise<Container[]> {
+    const chain: Container[] = [];
+    const seen = new Set<string>([id]);
+    let next = containersById.get(id)?.parentId ?? null;
+    while (next && chain.length < limit && !seen.has(next)) {
+        seen.add(next);
+        let parent: Container;
+        try {
+            parent = await ensureContainer(next);
+        } catch {
+            break;
+        }
+        chain.unshift(parent);
+        next = parent.parentId;
+    }
+    return chain;
+}
+
+/**
  * Creation is server-confirmed rather than optimistic: the id, the sort key and the resolved icon all
  * come from the server, and a fake row that later jumps to a different position is worse than a short
  * wait. Returns the new container so the caller can start an inline rename on it.

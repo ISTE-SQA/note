@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vTooltip } from "@/state/tooltip";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -140,6 +141,7 @@ function choose(name: string | null): void {
             <ScrollArea class="min-h-0 flex-1">
                 <div class="grid grid-cols-8 gap-1 pr-3">
                     <button
+                        v-tooltip="'No icon'"
                         type="button"
                         :class="
                             cn(
@@ -149,7 +151,6 @@ function choose(name: string | null): void {
                             )
                         "
                         aria-label="No icon"
-                        title="No icon"
                         data-testid="icon-picker-none"
                         @click="choose(null)"
                     >
@@ -159,6 +160,7 @@ function choose(name: string | null): void {
                     <button
                         v-for="name in shown"
                         :key="name"
+                        v-tooltip="label(name)"
                         type="button"
                         :class="
                             cn(
@@ -168,7 +170,6 @@ function choose(name: string | null): void {
                             )
                         "
                         :aria-label="label(name)"
-                        :title="label(name)"
                         data-testid="icon-picker-option"
                         :data-icon="name"
                         @click="choose(name)"

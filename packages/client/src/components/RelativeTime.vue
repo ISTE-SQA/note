@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useTimeAgo } from "@vueuse/core";
 import { computed, toRef } from "vue";
 
@@ -17,6 +18,10 @@ import { computed, toRef } from "vue";
  *
  * `<time>` rather than a span: the machine-readable instant belongs in the markup, and a screen reader
  * announcing "3 minutes ago" is reading the same thing the eye is.
+ *
+ * The hover is the shell's tooltip rather than a `title` attribute. The native one is a different
+ * typeface, a different delay and a different corner of the pointer from every other label in the
+ * product, and it is the giveaway of a control nobody styled.
  */
 const props = defineProps<{ value: string }>();
 
@@ -36,5 +41,10 @@ const absolute = computed(() => parsed.value?.toLocaleString() ?? "");
 </script>
 
 <template>
-    <time v-if="label" :datetime="value" :title="absolute">{{ label }}</time>
+    <Tooltip v-if="label">
+        <TooltipTrigger as-child>
+            <time :datetime="value">{{ label }}</time>
+        </TooltipTrigger>
+        <TooltipContent>{{ absolute }}</TooltipContent>
+    </Tooltip>
 </template>

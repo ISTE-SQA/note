@@ -21,6 +21,7 @@ import { requestConfirmation } from "@/state/confirm";
 import { openContainer } from "@/components/search/navigate";
 import { containersById, ensureContainer } from "@/state/containers";
 import { requestContainer } from "@/state/picker";
+import { attachTooltip } from "@/state/tooltip";
 import type {
     BlobApi,
     CapabilityRegistry,
@@ -638,7 +639,8 @@ const ui: UiApi = {
         app.mount(point);
         return () => app.unmount();
     },
-    pickContainer: (options) => requestContainer(options)
+    pickContainer: (options) => requestContainer(options),
+    tooltip: (element, label, options) => attachTooltip(element, label, options)
 };
 
 function createPluginLogger(pluginId: string): PluginLogger {

@@ -9,6 +9,7 @@ import {
     ContextMenuSubTrigger,
     ContextMenuTrigger
 } from "@/components/ui/context-menu";
+import { vTooltip } from "@/state/tooltip";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ContainerTypeDescriptor } from "@/lib/api";
@@ -390,6 +391,7 @@ async function onDrop(event: DragEvent): Promise<void> {
         <ContextMenu>
             <ContextMenuTrigger as-child>
                 <div
+                    v-tooltip="container.title"
                     data-slot="container-row"
                     class="group relative flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm select-none hover:bg-accent/75"
                     :class="[
@@ -401,7 +403,6 @@ async function onDrop(event: DragEvent): Promise<void> {
                     ]"
                     :data-container-id="container.id"
                     :data-dropping-files="droppingFiles || undefined"
-                    :title="container.title"
                     draggable="true"
                     @click="open"
                     @dblclick="openPermanently"

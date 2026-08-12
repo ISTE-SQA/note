@@ -221,6 +221,26 @@ export interface UiApi {
      * permissions. A plugin that built its own would show containers the user cannot open.
      */
     pickContainer(options?: { title?: string; types?: string[] }): Promise<string | null>;
+    /**
+     * Labels one of the plugin's own elements with the shell's tooltip, and returns the detacher.
+     *
+     * It is here rather than left to each plugin because the alternative is `title`, and a native
+     * browser tooltip in an application that has a designed one is immediately recognisable as a
+     * control somebody forgot about. The shell draws it in its own DOM, where it cannot be clipped by
+     * the plugin's scroll containers — a table's column menu button lives inside a horizontal
+     * scroller, and a label drawn beside it would be cut off at the edge of the grid.
+     *
+     * `label` may be a ref so that a control whose meaning changes — "Column 3" after a move — does
+     * not have to be re-attached.
+     *
+     * A tooltip is a convenience, not a name: give the control an `aria-label` as well. This one is
+     * outside the plugin's tree and cannot be pointed at with `aria-describedby`.
+     */
+    tooltip(
+        element: HTMLElement,
+        label: string | Ref<string>,
+        options?: { side?: "top" | "bottom" | "left" | "right" }
+    ): () => void;
 }
 
 /**

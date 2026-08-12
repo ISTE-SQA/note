@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ContainerHost from "@/components/plugin/ContainerHost.vue";
+import { vTooltip } from "@/state/tooltip";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { openContainer } from "@/components/search/navigate";
 import { describeType } from "@/state/container-types";
@@ -80,9 +81,9 @@ onMounted(async () => {
         -->
         <button
             v-if="captioned"
+            v-tooltip="`Open ${container!.title}`"
             type="button"
             class="note-embedded-head"
-            :title="`Open ${container!.title}`"
             @click="openContainer(containerId)"
         >
             <component :is="icon" class="note-embedded-icon" aria-hidden="true" />

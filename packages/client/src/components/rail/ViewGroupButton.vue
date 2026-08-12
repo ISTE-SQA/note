@@ -11,9 +11,9 @@ import {
 } from "@/components/ui/context-menu";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { requestConfirmation } from "@/state/confirm";
+import { vTooltip } from "@/state/tooltip";
 import {
     activateViewGroup,
     activeGroupId,
@@ -117,37 +117,39 @@ function chooseIcon(name: string | null): void {
 
 <template>
     <ContextMenu>
-        <Tooltip>
-            <ContextMenuTrigger as-child>
-                <TooltipTrigger as-child>
-                    <button
-                        type="button"
-                        :class="
-                            cn(
-                                'flex size-10 shrink-0 items-center justify-center rounded-lg text-sm font-medium',
-                                'transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                                isCurrent
-                                    ? 'bg-brand/20 text-brand dark:bg-brand/30'
-                                    : group.open
-                                      ? 'bg-accent text-accent-foreground'
-                                      : 'text-foreground/70 hover:bg-accent hover:text-accent-foreground'
-                            )
-                        "
-                        :aria-label="`${displayName} view group (${stateLabel})`"
-                        :aria-current="isCurrent ? 'true' : undefined"
-                        data-testid="rail-view-group"
-                        :data-group-id="group.id"
-                        :data-group-state="stateLabel"
-                        :data-pinned="group.pinned || undefined"
-                        @click="activate"
-                    >
-                        <component :is="icon" v-if="icon" class="size-5" />
-                        <span v-else aria-hidden="true">{{ initial }}</span>
-                    </button>
-                </TooltipTrigger>
-            </ContextMenuTrigger>
-            <TooltipContent side="right">{{ displayName }}</TooltipContent>
-        </Tooltip>
+        <!--
+            The label is the directive rather than reka's tooltip, because this button is already a
+            context menu's `as-child` trigger and two of those on one element is one too many: nested,
+            the menu lost the pointer position it anchors to and opened 350 pixels above the window.
+            Same label, same delay, one component writing to the element.
+        -->
+        <ContextMenuTrigger as-child>
+            <button
+                v-tooltip:right="displayName"
+                type="button"
+                :class="
+                    cn(
+                        'flex size-10 shrink-0 items-center justify-center rounded-lg text-sm font-medium',
+                        'transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                        isCurrent
+                            ? 'bg-brand/20 text-brand dark:bg-brand/30'
+                            : group.open
+                              ? 'bg-accent text-accent-foreground'
+                              : 'text-foreground/70 hover:bg-accent hover:text-accent-foreground'
+                    )
+                "
+                :aria-label="`${displayName} view group (${stateLabel})`"
+                :aria-current="isCurrent ? 'true' : undefined"
+                data-testid="rail-view-group"
+                :data-group-id="group.id"
+                :data-group-state="stateLabel"
+                :data-pinned="group.pinned || undefined"
+                @click="activate"
+            >
+                <component :is="icon" v-if="icon" class="size-5" />
+                <span v-else aria-hidden="true">{{ initial }}</span>
+            </button>
+        </ContextMenuTrigger>
 
         <ContextMenuContent class="w-56">
             <ContextMenuItem :disabled="group.pinned" @select="savePinned">Save as pinned layout</ContextMenuItem>

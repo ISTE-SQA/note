@@ -14,8 +14,16 @@ import { h, type VNode } from "vue";
  */
 
 export interface RenderOptions {
-    /** Mounts an embedded container. Absent outside the shell; embeds then show their reference. */
+    /** Mounts an embedded container. Absent outside the shell; embeds then show a placeholder. */
     embed?: EmbedRenderer;
+    /**
+     * What to call an embed that will not be mounted — the render service's PDF, mainly.
+     *
+     * Synchronous, and therefore the caller's problem to have resolved beforehand: the render service
+     * screenshots the first settled paint, so a title that arrived a tick later would be a title that
+     * was not in the file. Returning undefined is fine and means "call it a container".
+     */
+    embedLabel?: (containerId: string) => string | undefined;
 }
 
 export function renderBlocks(blocks: Block[], options: RenderOptions = {}): VNode[] {
@@ -52,7 +60,12 @@ function renderBlock(block: Block, options: RenderOptions, key: number): VNode {
                 h("code", { class: block.language ? `language-${block.language}` : undefined }, block.value)
             ]);
         case "embed":
-            return h(EmbedHost, { key, containerId: block.ref.containerId, render: options.embed });
+            return h(EmbedHost, {
+                key,
+                containerId: block.ref.containerId,
+                render: options.embed,
+                label: options.embedLabel?.(block.ref.containerId)
+            });
         case "thematicBreak":
             return h("hr", { key });
     }
@@ -85,7 +98,12 @@ function renderInline(inline: Inline, options: RenderOptions, key: number): VNod
         case "image":
             return h("img", { key, src: inline.src, alt: inline.alt, title: inline.title });
         case "embed":
-            return h(EmbedHost, { key, containerId: inline.ref.containerId, render: options.embed });
+            return h(EmbedHost, {
+                key,
+                containerId: inline.ref.containerId,
+                render: options.embed,
+                label: options.embedLabel?.(inline.ref.containerId)
+            });
         case "break":
             return h("br", { key });
     }

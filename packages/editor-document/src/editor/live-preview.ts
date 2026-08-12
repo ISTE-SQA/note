@@ -5,6 +5,7 @@ import {
     CodeBlockHeaderWidget,
     EmbedWidget,
     ImageWidget,
+    OrderedMarkWidget,
     RuleWidget,
     TaskHandleWidget
 } from "./widgets.js";
@@ -316,6 +317,13 @@ function decorate(
         }
         if (node.node.parent?.parent?.name === "BulletList") {
             out.push(Decoration.replace({ widget: new BulletWidget() }).range(node.from, node.to));
+            return;
+        }
+        if (node.node.parent?.parent?.name === "OrderedList") {
+            const label = orderedLabel(node, state);
+            if (label !== null) {
+                out.push(Decoration.replace({ widget: new OrderedMarkWidget(label) }).range(node.from, node.to));
+            }
         }
         return;
     }
@@ -346,6 +354,52 @@ function decorate(
         // rule of its own.
         out.push(hiddenMark.range(node.from, hideTo(state, name, node)));
     }
+}
+
+/**
+ * What number an ordered item should *show*, as against the one it is written with.
+ *
+ * CommonMark takes the start from the first item's number and counts from there, ignoring what the
+ * later items say — which is why `1.` on every line is the idiomatic way to write a list you intend to
+ * reorder. Every renderer prints 1, 2, 3; live preview printed 1, 1, 1, and the document looked wrong
+ * while being right.
+ *
+ * The position is counted rather than read from the item, so it survives the things that make a
+ * document's list numbering interesting: a list starting at 5, a nested list restarting at 1 (its own
+ * `OrderedList` node, so its items are counted against that one), and a paragraph splitting one list
+ * into two, which is two `OrderedList` nodes and therefore two counts.
+ *
+ * Returns null when the shape is not what it claims to be — an unnumbered mark, or an item that is
+ * somehow not among its parent's children — and the mark is then left exactly as written. Showing the
+ * source is always a defensible answer; showing an invented number is not.
+ */
+function orderedLabel(mark: SyntaxNodeRef, state: EditorState): string | null {
+    const item = mark.node.parent;
+    const list = item?.parent;
+    if (!item || !list) {
+        return null;
+    }
+    const delimiter = /^\d+([.)])/.exec(state.doc.sliceString(mark.from, mark.to))?.[1];
+    if (!delimiter) {
+        return null;
+    }
+
+    let start: number | undefined;
+    let index = 0;
+    for (let child = list.firstChild; child; child = child.nextSibling) {
+        if (child.name !== "ListItem") {
+            continue;
+        }
+        if (start === undefined && child.firstChild?.name === "ListMark") {
+            const first = state.doc.sliceString(child.firstChild.from, child.firstChild.to);
+            start = Number(/^(\d+)/.exec(first)?.[1] ?? 1);
+        }
+        if (child.from === item.from) {
+            return `${(start ?? 1) + index}${delimiter}`;
+        }
+        index++;
+    }
+    return null;
 }
 
 /**

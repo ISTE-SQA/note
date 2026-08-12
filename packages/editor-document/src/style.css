@@ -124,6 +124,17 @@
     background-color: var(--muted-foreground, currentColor);
 }
 
+/*
+ * The slash menu is *not* styled here, and it is the one editor surface that is not.
+ *
+ * It is CodeMirror's completion tooltip, and every rule it comes with lives in a base theme —
+ * `.ͼ1 .cm-tooltip.cm-tooltip-autocomplete > ul > li` and friends, four classes deep, injected into
+ * this same shadow root as a `<style>` element. A shadow root's *adopted* stylesheets are ordered
+ * before its own, so a rule here loses every tie and has to outrun the base theme class by class.
+ * `EditorView.theme` is the mechanism that exists for this: themes are mounted after base themes by
+ * construction, so they win without counting selectors. See `editor/slash.ts`.
+ */
+
 /* --- live preview: block structure ------------------------------------------------------------
  *
  * Every rule that puts space on a line is written `.cm-note-host .cm-line.cm-note-*` and uses
@@ -329,6 +340,16 @@
 .cm-note-bullet {
     color: var(--muted-foreground, inherit);
     padding-right: 0.15em;
+}
+
+/*
+ * The rendered number of an ordered item. Tabular figures so that a list crossing 9 to 10 does not
+ * shift its text sideways — the digits are the same width either way, which the proportional default
+ * does not guarantee.
+ */
+.cm-note-ordered {
+    color: var(--muted-foreground, inherit);
+    font-variant-numeric: tabular-nums;
 }
 
 .cm-note-task {

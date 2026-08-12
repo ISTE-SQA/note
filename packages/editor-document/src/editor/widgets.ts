@@ -49,6 +49,39 @@ export class BulletWidget extends WidgetType {
 }
 
 /**
+ * The number an ordered list item is rendered with, which is not always the one it is written with.
+ *
+ * Markdown numbers a list from its first item and ignores the rest — `1.` on every line is idiomatic,
+ * because it means a list can be reordered without renumbering it, and every renderer in the world
+ * prints 1, 2, 3. Live preview showed the digits as typed, so a list written that way rendered as
+ * "1. 1. 1." and looked broken while being perfectly correct markdown.
+ *
+ * The source is untouched: this replaces the mark only while the line is inactive, so putting the
+ * cursor on a line still shows the `1.` that is really there and typing still edits that. It is the
+ * same bargain as the `##` of a heading — see `live-preview.ts`.
+ */
+export class OrderedMarkWidget extends WidgetType {
+    constructor(private readonly label: string) {
+        super();
+    }
+
+    override eq(other: OrderedMarkWidget): boolean {
+        return other.label === this.label;
+    }
+
+    override toDOM(): HTMLElement {
+        const span = document.createElement("span");
+        span.className = "cm-note-ordered";
+        span.textContent = this.label;
+        return span;
+    }
+
+    override ignoreEvent(): boolean {
+        return false;
+    }
+}
+
+/**
  * The grip that makes a task item draggable, standing in for the `-` of its list mark.
  *
  * It takes the mark's place rather than being added beside it: the `-` is list syntax with no
@@ -257,9 +290,10 @@ export class EmbedWidget extends WidgetType {
 
         if (!this.render) {
             // Standalone use — mail compose before a draft exists, a unit test, the render service
-            // rendering a fragment with no shell around it. Showing the reference is more honest than
-            // showing nothing, and it is what the source says anyway.
-            host.textContent = `!embed[${this.ref.containerId}]`;
+            // rendering a fragment with no shell around it. A placeholder is more honest than showing
+            // nothing; it is deliberately *not* the source, because a uuid on the page tells the
+            // reader how embeds are stored and nothing they can use.
+            host.textContent = "Embedded container";
             host.classList.add("cm-note-embed-unmounted");
             return root;
         }

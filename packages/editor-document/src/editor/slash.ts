@@ -5,7 +5,7 @@ import {
     autocompletion
 } from "@codemirror/autocomplete";
 import type { Extension } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
+import { EditorView } from "@codemirror/view";
 
 /**
  * Slash commands (§7.1), built on CodeMirror's completion machinery rather than a bespoke popup.
@@ -65,13 +65,83 @@ export const defaultSlashCommands: SlashCommand[] = [
     { id: "rule", label: "Divider", keywords: ["hr", "horizontal"], apply: insert("---\n") }
 ];
 
+/**
+ * The menu's appearance, as a CodeMirror theme rather than a rule in `style.css`.
+ *
+ * Everything else this editor draws is styled in that file, adopted into the plugin's shadow root.
+ * The tooltip cannot be, and the reason is ordering rather than taste: its looks come from *base*
+ * themes — `@codemirror/view` paints `.cm-tooltip` `#f5f5f5` with a grey border, `@codemirror/autocomplete`
+ * paints the selected row `#17c` — whose selectors are three and four classes deep and are injected
+ * into the same shadow root as a `<style>` element. Adopted stylesheets are ordered *before* a shadow
+ * root's own, so an equally specific rule in `style.css` silently loses, and beating them means
+ * outrunning generated class names by hand. A theme is mounted after every base theme by
+ * construction, which is exactly the guarantee needed here.
+ *
+ * The values are the shell's tokens, which reach in by inheritance across the shadow boundary like
+ * every other colour in this package. The fallbacks are for the editor used outside the shell.
+ */
+const slashTheme = EditorView.theme({
+    ".cm-tooltip.cm-tooltip-autocomplete": {
+        border: "1px solid var(--border, #d4d4d8)",
+        borderRadius: "calc(var(--radius, 0.625rem) - 2px)",
+        background: "var(--popover, var(--background, #fff))",
+        color: "var(--popover-foreground, var(--foreground, inherit))",
+        boxShadow: "0 10px 24px -8px rgb(0 0 0 / 25%)",
+        overflow: "hidden",
+
+        "& > ul": {
+            // Not monospace, which is the base theme's choice and the right one for identifiers.
+            // These are sentences — "Bulleted list", "Embed a container".
+            fontFamily: "inherit",
+            fontSize: "0.875rem",
+            maxHeight: "17rem",
+            padding: "0.25rem"
+        },
+
+        "& > ul > li": {
+            display: "flex",
+            alignItems: "baseline",
+            gap: "0.5rem",
+            padding: "0.3rem 0.5rem",
+            borderRadius: "calc(var(--radius, 0.625rem) - 4px)",
+            lineHeight: 1.4
+        },
+
+        // `[aria-selected]` and not `:hover`: this is a keyboard menu that also takes the mouse, and
+        // CodeMirror moves the selection on pointer move — so the two never disagree, and styling
+        // hover separately would light two rows at once.
+        "& > ul > li[aria-selected]": {
+            background: "var(--accent, #e4e4e7)",
+            color: "var(--accent-foreground, inherit)"
+        },
+
+        "& .cm-completionLabel": {
+            flex: "1 1 auto",
+            minWidth: 0,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap"
+        },
+
+        "& .cm-completionDetail": {
+            flex: "none",
+            color: "var(--muted-foreground, #71717a)",
+            fontStyle: "normal",
+            fontSize: "0.8125rem"
+        }
+    }
+});
+
 export function slashCommands(commands: SlashCommand[] = defaultSlashCommands): Extension {
-    return autocompletion({
-        override: [(context) => complete(context, commands)],
-        // The list is short and known; showing it the moment `/` is typed is the point.
-        activateOnTyping: true,
-        icons: false
-    });
+    return [
+        autocompletion({
+            override: [(context) => complete(context, commands)],
+            // The list is short and known; showing it the moment `/` is typed is the point.
+            activateOnTyping: true,
+            icons: false
+        }),
+        slashTheme
+    ];
 }
 
 function complete(context: CompletionContext, commands: SlashCommand[]): CompletionResult | null {

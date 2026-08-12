@@ -4,6 +4,9 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+        <!-- Rasterised for the two places an SVG icon is still refused: iOS home screens, and the
+             Android install prompt. Both come from `docs/brand`. -->
+        <link rel="apple-touch-icon" href="/icon-180.png" />
         <title>Note</title>
         <!-- Blocking on purpose: it must run before the first paint. Not inline, because the CSP has
              no `'unsafe-inline'` in `script-src` — see `csp.ts` and `public/theme.js`. -->

@@ -127,7 +127,7 @@ function chooseIcon(name: string | null): void {
                                 'flex size-10 shrink-0 items-center justify-center rounded-lg text-sm font-medium',
                                 'transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                                 isCurrent
-                                    ? 'bg-brand/20 text-brand'
+                                    ? 'bg-brand/25 text-brand-ink'
                                     : group.open
                                       ? 'bg-accent text-accent-foreground'
                                       : 'text-foreground/70 hover:bg-accent hover:text-accent-foreground'

@@ -2,20 +2,23 @@
 import { useId } from "vue";
 
 /**
- * The Note mark: a hexagon badge, a book, a spark.
+ * The Note mark: a hexagon holding three lines of text, the last of them closed by a spark.
  *
- * Three ingredients, one each: the hexagon is the family resemblance to the other tools in this
- * house, the book is what the platform holds, and the spark is the agent that reads it. They are
- * stacked rather than merged so the mark survives being 20 pixels wide in the side rail — at that
- * size the eye gets the silhouette (a hexagon), one interior shape (a book) and one accent (a
- * spark), and anything more becomes texture.
+ * Three ingredients, one each — the hexagon is the family resemblance to the other tools in this
+ * house, the lines are what the platform holds, and the spark is the agent that reads them. The
+ * geometry is drawn on Lucide's 24 × 24 grid so the mark sits correctly beside the icons it shares a
+ * rail with, and it is deliberately solid rather than stroked: five stroked elements turn to grey
+ * texture at the twenty pixels this thing spends its life at, while a filled hexagon keeps its
+ * silhouette all the way down to a favicon.
  *
- * The badge is filled from the brand token rather than from `currentColor`, because this is the one
- * place in the shell that is allowed to be a colour instead of a shade; the spark is the exception's
- * exception, and stays warm in both themes so it reads as *light* rather than as another blue shape.
+ * The colours are literal, not tokens. Everything else in the shell is a shade that follows the
+ * theme; this is the one element that *is* a colour, and a logo that changes hue between light and
+ * dark is two logos. The amber ramp here is the same one `--brand` is cut from, which is why the
+ * active view group and this mark read as the same thing.
+ *
+ * Ids must be unique per instance: two marks on one page would otherwise share a gradient, and
+ * whichever unmounts first takes it away from the other.
  */
-// Ids must be unique per instance: two marks on one page would otherwise share a gradient, and
-// whichever unmounts first takes it away from the other.
 const gradientId = useId();
 </script>
 
@@ -23,40 +26,35 @@ const gradientId = useId();
     <!-- `class` reaches the svg through attribute fallthrough; there is no prop for it on purpose. -->
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <defs>
-            <linearGradient :id="gradientId" x1="4" y1="2" x2="20" y2="21" gradientUnits="userSpaceOnUse">
-                <stop offset="0" stop-color="var(--brand)" />
-                <stop offset="1" stop-color="var(--brand)" stop-opacity="0.72" />
+            <linearGradient :id="gradientId" x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#FFD24D" />
+                <stop offset=".55" stop-color="#F7B01E" />
+                <stop offset="1" stop-color="#E07C0A" />
             </linearGradient>
         </defs>
 
-        <!-- The badge. Rounded joins rather than a rounded-rect approximation: a hexagon read at this
-             size is mostly its corners. -->
+        <!-- The badge. A regular pointy-top hexagon with 3.4 corners, solved for Lucide's padding
+             rules rather than drawn: `docs/brand/generator` has the Python that solved it. -->
         <path
-            d="M12 1.9 20.2 6.6 20.2 15.9 12 20.6 3.8 15.9 3.8 6.6Z"
+            d="M 10.3 2.781 A 3.4 3.4 0 0 1 13.7 2.781 L 19.133 5.919 A 3.4 3.4 0 0 1 20.833 8.863 L 20.833 15.137 A 3.4 3.4 0 0 1 19.133 18.081 L 13.7 21.219 A 3.4 3.4 0 0 1 10.3 21.219 L 4.867 18.081 A 3.4 3.4 0 0 1 3.167 15.137 L 3.167 8.863 A 3.4 3.4 0 0 1 4.867 5.919 L 10.3 2.781 Z"
             :fill="`url(#${gradientId})`"
-            :stroke="`url(#${gradientId})`"
-            stroke-width="1.7"
-            stroke-linejoin="round"
         />
 
-        <!-- A book, closed, seen from the front: one shape and its spine, and nothing else. Ruled
-             lines were the obvious next detail and they are exactly what turns to grey mush at the
-             twenty pixels this mark spends its life at. Drawn in the badge's foreground so it stays
-             legible whatever the gradient is doing behind it. -->
-        <path
-            d="M8.3 7.5h7.4a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H8.3a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z"
-            fill="var(--brand-foreground)"
-            fill-opacity="0.95"
-        />
-        <path d="M10 7.5v9" stroke="var(--brand)" stroke-opacity="0.5" stroke-width="1" />
+        <!-- Three lines of text, tapering, knocked out of the badge. -->
+        <g stroke="#1B1408" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M 6.797 8.463 H 16.4" />
+            <path d="M 6.797 11.968 H 13.204" />
+            <path d="M 6.797 15.474 H 10.502" />
+        </g>
 
-        <!-- The spark, overlapping the top-right edge so it belongs to the badge without being locked
-             inside it. Its own outline keeps it separate from the gradient underneath. -->
+        <!-- The spark, filled rather than stroked on purpose: at this size a stroked four-point star
+             collapses into a blob, and the solid mass is what still reads at 16 px. Its dark outline
+             is what keeps it separate from the third line it overlaps. -->
         <path
-            d="M18.4 2.2c.42 2.02.96 2.56 2.98 2.98-2.02.42-2.56.96-2.98 2.98-.42-2.02-.96-2.56-2.98-2.98 2.02-.42 2.56-.96 2.98-2.98Z"
-            fill="oklch(0.82 0.16 78)"
-            stroke="var(--background)"
-            stroke-width="0.7"
+            d="M 17.681 15.474 Q 15.716 15.959 15.231 17.924 Q 14.745 15.959 12.781 15.474 Q 14.745 14.989 15.231 13.024 Q 15.716 14.989 17.681 15.474 Z"
+            fill="#FFF6DC"
+            stroke="#1B1408"
+            stroke-width="1.1"
             stroke-linejoin="round"
         />
     </svg>

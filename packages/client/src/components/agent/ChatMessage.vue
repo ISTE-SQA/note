@@ -166,7 +166,7 @@ const embed: EmbedRenderer = async (containerId, element) => {
                     <Tooltip>
                         <TooltipTrigger as-child>
                             <Button variant="ghost" size="icon-xs" aria-label="Copy" @click="copy">
-                                <Check v-if="copied" class="text-brand" />
+                                <Check v-if="copied" class="text-brand-ink" />
                                 <Copy v-else />
                             </Button>
                         </TooltipTrigger>
@@ -285,7 +285,7 @@ const embed: EmbedRenderer = async (containerId, element) => {
             <Tooltip>
                 <TooltipTrigger as-child>
                     <Button variant="ghost" size="icon-xs" aria-label="Copy" @click="copy">
-                        <Check v-if="copied" class="text-brand" />
+                        <Check v-if="copied" class="text-brand-ink" />
                         <Copy v-else />
                     </Button>
                 </TooltipTrigger>

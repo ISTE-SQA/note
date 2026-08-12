@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="url(#pfs-a)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="pf-icon pf-icon--selected">
+  <defs>
+    <linearGradient id="pfs-a" x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFD24D"/>
+      <stop offset=".55" stop-color="#F7B01E"/>
+      <stop offset="1" stop-color="#E07C0A"/>
+    </linearGradient>
+    <linearGradient id="pfs-b" x1="12.8" y1="13" x2="17.7" y2="18" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFE694"/>
+      <stop offset="1" stop-color="#FBBF24"/>
+    </linearGradient>
+  </defs>
+  <path d="M 10.3 2.781 A 3.4 3.4 0 0 1 13.7 2.781 L 19.133 5.919 A 3.4 3.4 0 0 1 20.833 8.863 L 20.833 15.137 A 3.4 3.4 0 0 1 19.133 18.081 L 13.7 21.219 A 3.4 3.4 0 0 1 10.3 21.219 L 4.867 18.081 A 3.4 3.4 0 0 1 3.167 15.137 L 3.167 8.863 A 3.4 3.4 0 0 1 4.867 5.919 L 10.3 2.781 Z"/>
+  <path d="M 6.797 8.463 H 16.4"/>
+  <path d="M 6.797 11.968 H 13.204"/>
+  <path d="M 6.797 15.474 H 10.502"/>
+  <path d="M 17.681 15.474 Q 15.716 15.959 15.231 17.924 Q 14.745 15.959 12.781 15.474 Q 14.745 14.989 15.231 13.024 Q 15.716 14.989 17.681 15.474 Z" fill="url(#pfs-b)" stroke="none"/>
+</svg>

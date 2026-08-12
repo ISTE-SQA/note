@@ -1,0 +1,63 @@
+import type { Container } from "@note/protocol";
+
+/**
+ * What a file container keeps in its `config` (§7.2). The bytes are in object storage; this is the
+ * pointer to them plus the three facts a viewer needs before it has fetched anything — enough to
+ * decide between an `<img>`, a PDF canvas and a typed card, and to draw the card without a round trip.
+ *
+ * The container's `title` is the file name and is authoritative for display; `filename` is kept here
+ * as well so a download keeps its extension after somebody has renamed the container to "Contract".
+ */
+export interface FileConfig {
+    blobId: string;
+    filename: string;
+    contentType: string;
+    size: number;
+}
+
+/**
+ * Reads the config back off a container row, which is `Record<string, unknown>` on the wire and could
+ * be anything at all — a hand-written API call, or a container created before this shape existed. A
+ * container whose config does not parse is treated as one that has no blob yet, which is exactly the
+ * empty state the view already knows how to render.
+ */
+export function readFileConfig(container: Container): FileConfig | undefined {
+    const config = container.config as Partial<FileConfig> | null | undefined;
+    if (!config || typeof config.blobId !== "string" || config.blobId.length === 0) {
+        return undefined;
+    }
+    return {
+        blobId: config.blobId,
+        filename: typeof config.filename === "string" && config.filename ? config.filename : container.title,
+        contentType:
+            typeof config.contentType === "string" && config.contentType
+                ? config.contentType
+                : "application/octet-stream",
+        size: typeof config.size === "number" && Number.isFinite(config.size) ? config.size : 0
+    };
+}
+
+export function isImage(contentType: string): boolean {
+    return contentType.startsWith("image/");
+}
+
+/**
+ * PDFs are matched by type rather than by extension: the platform sets the content type from what the
+ * uploader's browser reported, and that is also what it signs into the download URL, so it is the
+ * value the rest of the pipeline agrees on.
+ */
+export function isPdf(contentType: string): boolean {
+    return contentType === "application/pdf" || contentType === "application/x-pdf";
+}
+
+const units = ["B", "kB", "MB", "GB", "TB"];
+
+/** Decimal units, because that is what every file manager and every storage bill uses. */
+export function formatSize(bytes: number): string {
+    if (!Number.isFinite(bytes) || bytes <= 0) {
+        return "0 B";
+    }
+    const exponent = Math.min(units.length - 1, Math.floor(Math.log10(bytes) / 3));
+    const value = bytes / 1000 ** exponent;
+    return `${exponent === 0 ? value : value.toFixed(value < 10 ? 1 : 0)} ${units[exponent]}`;
+}

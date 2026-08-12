@@ -1,0 +1,339 @@
+/*
+ * The file plugin's own stylesheet.
+ *
+ * A plugin is mounted into a shadow root with only this sheet adopted, so none of the shell's classes
+ * are reachable here and every rule has to be written out. What *does* cross the boundary is the
+ * design tokens: `--foreground`, `--border` and friends are custom properties set on `:root` by the
+ * shell, and custom properties inherit through a shadow boundary. Each one is given a fallback so the
+ * plugin still looks deliberate if it is ever mounted somewhere those are not defined.
+ */
+
+.note-file {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    height: 100%;
+    gap: 0.75rem;
+    padding: 1rem 1.5rem;
+    color: var(--foreground, inherit);
+    font-size: 0.9rem;
+}
+
+/* Embedded and sidebar renderings are sized by their host and must not claim a viewport's height. */
+.note-file[data-mode="embed"],
+.note-file[data-mode="sidebar"] {
+    height: auto;
+    gap: 0.5rem;
+    padding: 0;
+}
+
+.note-file-message {
+    margin: 0;
+    color: var(--muted-foreground, inherit);
+    font-size: 0.875rem;
+}
+
+.note-file-error {
+    margin: 0;
+    color: var(--destructive, #b91c1c);
+    font-size: 0.875rem;
+}
+
+.note-file-name {
+    margin: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.note-file-meta {
+    margin: 0;
+    color: var(--muted-foreground, inherit);
+    font-size: 0.8125rem;
+}
+
+/* --- the header of the full view ---------------------------------------------------------------- */
+
+.note-file-header {
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--border, rgb(0 0 0 / 0.1));
+}
+
+.note-file-header .note-file-action {
+    margin-inline-start: auto;
+}
+
+.note-file-action {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.75rem;
+    border: 1px solid var(--border, rgb(0 0 0 / 0.15));
+    border-radius: var(--radius, 0.5rem);
+    color: inherit;
+    font-size: 0.8125rem;
+    text-decoration: none;
+}
+
+.note-file-action:hover {
+    background: var(--accent, rgb(0 0 0 / 0.05));
+}
+
+/* --- the empty state ----------------------------------------------------------------------------- */
+
+.note-file-drop {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 2.5rem 1.5rem;
+    border: 1px dashed var(--border, rgb(0 0 0 / 0.2));
+    border-radius: var(--radius, 0.5rem);
+    text-align: center;
+}
+
+.note-file-drop[data-hovering="true"] {
+    border-color: var(--primary, #2563eb);
+    background: var(--accent, rgb(0 0 0 / 0.04));
+}
+
+.note-file-drop[data-busy="true"] {
+    opacity: 0.7;
+}
+
+.note-file-drop-title {
+    margin: 0;
+    font-weight: 600;
+}
+
+/*
+ * Visually hidden rather than `display: none`. A `display: none` input cannot be focused, and some
+ * browsers refuse to open a file picker from `click()` on one.
+ */
+.note-file-hidden-input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+/* --- the safe/unsafe gate ------------------------------------------------------------------------ */
+
+.note-file-unsafe {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--destructive, #b91c1c);
+    border-radius: var(--radius, 0.5rem);
+}
+
+.note-file-unsafe-title {
+    margin: 0;
+    font-weight: 600;
+    color: var(--destructive, #b91c1c);
+}
+
+.note-file-unsafe-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+/* --- the viewers --------------------------------------------------------------------------------- */
+
+.note-file-viewer {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1;
+    overflow: auto;
+}
+
+.note-file-image {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    margin: 0 auto;
+    border-radius: var(--radius, 0.5rem);
+}
+
+.note-file-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding: 1.25rem;
+    border: 1px solid var(--border, rgb(0 0 0 / 0.12));
+    border-radius: var(--radius, 0.5rem);
+}
+
+.note-file-row {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.note-file-row-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.note-file-row-meta {
+    color: var(--muted-foreground, inherit);
+    font-size: 0.75rem;
+}
+
+/* --- the PDF viewer ------------------------------------------------------------------------------ */
+
+.note-file-pdf {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1;
+    gap: 0.5rem;
+}
+
+.note-file-pdf-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.note-file-pdf-spacer {
+    flex: 1;
+}
+
+.note-file-pdf-count {
+    color: var(--muted-foreground, inherit);
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.note-file-pdf button,
+.note-file-drop button,
+.note-file-unsafe button {
+    padding: 0.25rem 0.75rem;
+    border: 1px solid var(--border, rgb(0 0 0 / 0.15));
+    border-radius: var(--radius, 0.5rem);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.8125rem;
+    cursor: pointer;
+}
+
+.note-file-pdf button:hover:not(:disabled),
+.note-file-drop button:hover:not(:disabled),
+.note-file-unsafe button:hover {
+    background: var(--accent, rgb(0 0 0 / 0.05));
+}
+
+.note-file-pdf button:disabled,
+.note-file-drop button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.note-file-pdf-frame {
+    min-height: 0;
+    flex: 1;
+    overflow: auto;
+}
+
+.note-file-pdf-page {
+    position: relative;
+    width: max-content;
+    margin: 0 auto;
+}
+
+.note-file-pdf-page[data-busy="true"] {
+    opacity: 0.6;
+}
+
+.note-file-pdf-page canvas {
+    display: block;
+    border: 1px solid var(--border, rgb(0 0 0 / 0.12));
+    /* A PDF page is white; forcing a light colour scheme stops a dark theme from inverting the box. */
+    background: #fff;
+}
+
+/* A preview has no toolbar and is exactly as wide as the host gave the renderer. */
+.note-file-pdf[data-preview="true"] .note-file-pdf-frame {
+    overflow: hidden;
+}
+
+/*
+ * The text layer, so a rendered page can be selected and found with the browser's own search.
+ *
+ * These rules are the subset of pdf.js's `web/pdf_viewer.css` that `TextLayer` requires (Apache-2.0,
+ * © Mozilla Foundation). They are copied rather than imported because that file is the whole viewer
+ * chrome and references image assets this bundle does not ship. `--total-scale-factor` is set on the
+ * container by `pdf.ts`; everything else is positioning that pdf.js writes as inline styles.
+ */
+.textLayer {
+    position: absolute;
+    inset: 0;
+    text-align: initial;
+    overflow: clip;
+    line-height: 1;
+    letter-spacing: normal;
+    word-spacing: normal;
+    text-size-adjust: none;
+    forced-color-adjust: none;
+    transform-origin: 0 0;
+    caret-color: CanvasText;
+    z-index: 0;
+    --min-font-size: 1;
+    --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+    --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.textLayer :is(span, br) {
+    color: transparent;
+    position: absolute;
+    white-space: pre;
+    cursor: text;
+    transform-origin: 0% 0%;
+    user-select: text;
+}
+
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+    z-index: 1;
+    --font-height: 0;
+    font-size: calc(var(--text-scale-factor) * var(--font-height));
+    --scale-x: 1;
+    --rotate: 0deg;
+    transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.textLayer .markedContent {
+    display: contents;
+}
+
+.textLayer ::selection {
+    background: color-mix(in srgb, AccentColor, transparent 50%);
+    color: transparent;
+}
+
+/* --- the export projection ----------------------------------------------------------------------- */
+
+/* The render service paints this on a page, not in a pane: no viewport-height games, no scrolling. */
+.note-file-export {
+    padding: 1.5rem;
+}
+
+.note-file-export .note-file-image {
+    max-height: none;
+}

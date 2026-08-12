@@ -1,0 +1,96 @@
+import type { PluginManifest } from "@note/protocol";
+
+/**
+ * The file container type (`Note.md` §7.2) — one uploaded file per container, viewed in the browser.
+ *
+ * There is no `crdt` section: a file's state is its blob, which lives in object storage and is
+ * referenced from the container's `config`. Nothing about it is collaboratively edited, so giving it a
+ * Loro document would be a synchronisation channel with nothing to synchronise.
+ */
+export const manifest = {
+    id: "dev.note.file",
+    version: "0.1.0",
+    name: "File",
+    description: "Uploaded files with PDF and image viewers, served through presigned URLs.",
+    icon: "paperclip",
+    triggers: [],
+    containerTypes: [
+        {
+            type: "file",
+            name: "File",
+            icon: "paperclip",
+            // The same two parents as a document. A directory is the obvious home for a file; a
+            // document is the other one, because dropping a PDF into a page and getting an embed of
+            // it is the gesture §6.2 asks for, and an embed needs a container to point at. Nothing is
+            // gained by allowing `file` inside `file` — a file has no children.
+            creatableIn: ["directory", "document"],
+            requiresConfiguration: false,
+            capabilities: [
+                {
+                    name: "file.create",
+                    description:
+                        "Creates a file container from raw bytes and uploads them. Used by the shell " +
+                        "when external files are dropped onto the tree, so that nothing outside this " +
+                        "plugin needs to know how a file container is put together.",
+                    argsSchema: {
+                        type: "object",
+                        properties: {
+                            // Named `containerId` and not `parentId` because the platform routes a
+                            // capability call by `args.containerId` (see `lib/capabilities.ts`); for
+                            // this capability the container the call is *about* is the new file's
+                            // parent. `parentId` is accepted as an alias for callers that read better
+                            // that way.
+                            containerId: {
+                                type: "string",
+                                description: "The container the file is created in."
+                            },
+                            parentId: {
+                                type: "string",
+                                description: "Alias for containerId."
+                            },
+                            name: { type: "string", description: "File name, used as the container's title." },
+                            type: { type: "string", description: "MIME type of the bytes." },
+                            bytes: {
+                                description: "The file's bytes: a File, a Blob, an ArrayBuffer or a Uint8Array."
+                            }
+                        },
+                        required: ["bytes"],
+                        additionalProperties: false
+                    }
+                }
+            ],
+            agentSchema: {
+                // The agent can make a file container and name it, but it cannot fill one: tool
+                // arguments are JSON and there is deliberately no base64 ingest path — bytes reach the
+                // platform through the presigned upload of ADR 0005 or not at all. An empty file
+                // container renders as a drop zone, which is a useful thing for the agent to leave
+                // behind ("put the signed contract here").
+                create: {
+                    type: "object",
+                    properties: {
+                        name: {
+                            type: "string",
+                            description: "File name. Becomes the container's title; the extension is kept."
+                        }
+                    },
+                    required: ["name"],
+                    additionalProperties: false
+                },
+                edit: {
+                    type: "object",
+                    properties: {
+                        name: { type: "string", description: "New file name." },
+                        safety: {
+                            type: "string",
+                            enum: ["safe", "unsafe"],
+                            description:
+                                "Whether the file may be previewed without asking. Ingested content is " +
+                                "unsafe until a human says otherwise (§3.4)."
+                        }
+                    },
+                    additionalProperties: false
+                }
+            }
+        }
+    ]
+} satisfies Omit<PluginManifest, "frontend">;

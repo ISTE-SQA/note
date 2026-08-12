@@ -146,7 +146,7 @@ const menuColumn = computed(() =>
 <template>
     <div v-if="!grid" class="note-table-loading">Opening…</div>
 
-    <div v-else class="note-table" :class="{ 'note-table-readonly': !editable }">
+    <div v-else class="note-table" :class="{ 'note-table-readonly': !editable, 'note-table-open': !!menu }">
         <div class="note-table-scroll">
             <table>
                 <thead v-if="editable">
@@ -236,12 +236,11 @@ const menuColumn = computed(() =>
         </div>
 
         <div v-if="editable" class="note-table-footer">
-            <button type="button" @click="addRow(doc())">+ Row</button>
+            <button type="button" title="Add a row" @click="addRow(doc())">+</button>
             <label>
                 <input type="checkbox" :checked="headerRow" @change="setHeaderRow(doc(), !headerRow)" />
                 Header row
             </label>
-            <span class="note-table-size">{{ rows.length }} × {{ columns.length }}</span>
         </div>
 
         <!-- One menu for both axes; the labels are the only difference. -->

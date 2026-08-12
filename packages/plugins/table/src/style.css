@@ -171,9 +171,23 @@
     text-align: center;
 }
 
+/*
+ * Every control is the same square.
+ *
+ * Explicit width *and* height, and a flex centre for the glyph: `padding` alone gives each button
+ * whatever size its own character happens to have, so `⋮`, `⋯` and `+` came out three different
+ * shapes in the same strip. The square is the grip width, which is also the gutter width, so a
+ * control never changes the geometry of the grid it sits beside.
+ */
 .note-table-grip,
 .note-table-add button,
 .note-table-footer button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--note-table-grip);
+    height: var(--note-table-grip);
+    padding: 0;
     border: none;
     background: none;
     color: var(--muted-foreground, inherit);
@@ -181,18 +195,34 @@
     font: inherit;
     font-size: 0.8rem;
     line-height: 1;
-    padding: 0.15rem 0.25rem;
     border-radius: 3px;
 }
 
-.note-table-grip {
+/*
+ * Chrome appears when the pointer is on the table, and not before.
+ *
+ * A table being read should look like a table: no grips down the side, no `+` hanging off the
+ * corner. Opacity rather than `display`, so nothing moves when it fades in — the space was always
+ * reserved, which is what stops the grid jumping sideways under the pointer.
+ */
+.note-table-grip,
+.note-table-add button,
+.note-table-footer {
     opacity: 0;
     transition: opacity 120ms ease;
-    width: 100%;
 }
 
+.note-table:hover .note-table-add button,
+.note-table:hover .note-table-footer,
+.note-table-open .note-table-add button,
+.note-table-open .note-table-footer {
+    opacity: 1;
+}
+
+/* A grip needs its own row or column hovered, not just the table — otherwise all of them light up. */
 .note-table-grip.note-table-active,
-.note-table-grip:focus-visible {
+.note-table-grip:focus-visible,
+.note-table-footer:focus-within {
     opacity: 1;
 }
 
@@ -259,7 +289,7 @@
 .note-table-footer {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: 0.5rem;
     font-size: 0.8rem;
     color: var(--muted-foreground, inherit);
 }
@@ -269,10 +299,6 @@
     align-items: center;
     gap: 0.3rem;
     cursor: pointer;
-}
-
-.note-table-size {
-    margin-left: auto;
 }
 
 /* --- export ------------------------------------------------------------------------------------- */

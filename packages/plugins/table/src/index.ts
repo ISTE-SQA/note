@@ -11,7 +11,7 @@ import type { Component } from "vue";
  *
  * A table is a container rather than a block of markdown because everything a person expects of a
  * table needs structure that markdown does not have: a column you can delete without rewriting every
- * row, a cell that can hold a diagram, and content that never has to be escaped. See `model.ts`.
+ * row, a cell that can hold a newline, and content that never has to be escaped. See `model.ts`.
  */
 const table: ContainerTypeImpl = {
     type: "table",
@@ -36,9 +36,7 @@ const table: ContainerTypeImpl = {
      * The text projection (§5), tab-separated by row.
      *
      * Tabs rather than pipes: this is what search indexes and what the agent reads, and a pipe would
-     * suggest a markdown table that could be round-tripped, which this deliberately is not. Embedded
-     * containers contribute nothing — the platform indexes each of them under its own id, and
-     * repeating their words here would return the same document twice for one query.
+     * suggest a markdown table that could be round-tripped, which this deliberately is not.
      */
     async toText(ctx) {
         const handle = await ctx.document(ctx.containerId);

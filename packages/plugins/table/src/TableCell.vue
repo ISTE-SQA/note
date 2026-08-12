@@ -4,9 +4,7 @@ export type Step = "up" | "down" | "left" | "right" | "next" | "previous";
 </script>
 
 <script setup lang="ts">
-import CellEmbed from "./CellEmbed.vue";
-import { removeBlock, setCellText, type CellAlign, type CellBlock } from "./model";
-import type { ContainerContext } from "@note/plugin-api";
+import { setCellText, type CellAlign, type CellBlock } from "./model";
 import type { LoroDoc } from "loro-crdt";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 
@@ -23,7 +21,6 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
  * cannot offer, because there both cells are spans of one line.
  */
 const props = defineProps<{
-    ctx: ContainerContext;
     doc: LoroDoc;
     rowId: string;
     columnId: string;
@@ -34,10 +31,7 @@ const props = defineProps<{
 }>();
 
 const textBlock = computed(() => props.blocks.find((block) => block.kind === "text"));
-const text = computed(() => (textBlock.value?.kind === "text" ? textBlock.value.text : ""));
-const embeds = computed(() =>
-    props.blocks.filter((block): block is Extract<CellBlock, { kind: "embed" }> => block.kind === "embed")
-);
+const text = computed(() => textBlock.value?.text ?? "");
 
 const draft = ref(text.value);
 const field = ref<HTMLTextAreaElement>();
@@ -143,18 +137,5 @@ function onKeydown(event: KeyboardEvent): void {
                 commit();
             "
         ></textarea>
-
-        <div v-for="block in embeds" :key="block.id" class="note-table-embed">
-            <CellEmbed :ctx="ctx" :container-id="block.containerId" />
-            <button
-                v-if="editable"
-                class="note-table-embed-remove"
-                type="button"
-                title="Remove this embed"
-                @click="removeBlock(doc, rowId, columnId, block.id)"
-            >
-                ×
-            </button>
-        </div>
     </div>
 </template>

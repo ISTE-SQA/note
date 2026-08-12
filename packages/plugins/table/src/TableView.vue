@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import TableCell, { type Step } from "./TableCell.vue";
 import {
-    addCellEmbed,
     addColumn,
     addRow,
     cellKey,
@@ -17,7 +16,7 @@ import {
 } from "./model";
 import { bindGrid } from "./useGrid";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watchEffect } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watchEffect, type Directive, type Ref } from "vue";
 
 /**
  * The table container (`Note.md` §7.1), edited as a grid.
@@ -37,8 +36,17 @@ const handle = shallowRef<DocumentHandle>();
 const grid = shallowRef<Grid>();
 let release: (() => void) | undefined;
 
+/** Which row and column the pointer is inside at all, which is what makes that axis' grip appear. */
 const hoverRow = ref<string | null>(null);
 const hoverColumn = ref<string | null>(null);
+/**
+ * Which axis the pointer is on the *grip* of. Separate from {@link hoverRow} because the two answer
+ * different questions: a grip shows itself when its row or column is under the pointer at all, but the
+ * band of colour that says "this is what the menu will act on" belongs to the grip alone — a table
+ * where every row lit up as the pointer crossed it would be a table that flashes while you read it.
+ */
+const gripRow = ref<string | null>(null);
+const gripColumn = ref<string | null>(null);
 
 /**
  * The open menu, with the screen coordinates to draw it at.
@@ -48,6 +56,14 @@ const hoverColumn = ref<string | null>(null);
  * Anchoring to the grip's rect in viewport space escapes the clip.
  */
 const menu = ref<{ kind: "row" | "column"; id: string; index: number; x: number; y: number } | null>(null);
+
+/**
+ * The row and column drawn as the subject of the controls: the one whose grip is hovered, and the one
+ * whose menu is open — the menu is a step away from the grip, and the highlight has to survive the
+ * pointer travelling to it, or the answer to "which row am I deleting" disappears on the way there.
+ */
+const hotRow = computed(() => (menu.value?.kind === "row" ? menu.value.id : gripRow.value));
+const hotColumn = computed(() => (menu.value?.kind === "column" ? menu.value.id : gripColumn.value));
 
 const editable = computed(() => props.ctx.permission.value === "edit" || props.ctx.permission.value === "admin");
 const columns = computed(() => grid.value?.columns ?? []);
@@ -125,12 +141,35 @@ async function confirmRemove(kind: "row" | "column", id: string, index: number):
     }
 }
 
-async function embedInto(rowId: string, columnId: string): Promise<void> {
-    const containerId = await props.ctx.ui.pickContainer({ title: "Embed in this cell" });
-    if (containerId) {
-        addCellEmbed(doc(), rowId, columnId, containerId);
+/**
+ * `v-tip="'Add a row'"` — the shell's tooltip on one of our buttons (`ui.tooltip`).
+ *
+ * A directive rather than a wrapper component because these are four bare `<button>`s in a table, and
+ * wrapping each of them in something would put an element between the `<td>` and the control. The
+ * label goes in through a ref so that "Column 3" can become "Column 2" when a column is moved without
+ * the tooltip being detached and reattached.
+ *
+ * The plain `title` attribute is what used to be here, and a native browser tooltip in the middle of
+ * an application with a designed one looks exactly like the oversight it is.
+ */
+const tips = new WeakMap<HTMLElement, { label: Ref<string>; dispose: () => void }>();
+
+const vTip: Directive<HTMLElement, string> = {
+    mounted(element, binding) {
+        const label = ref(binding.value);
+        tips.set(element, { label, dispose: props.ctx.ui.tooltip(element, label) });
+    },
+    updated(element, binding) {
+        const entry = tips.get(element);
+        if (entry) {
+            entry.label.value = binding.value;
+        }
+    },
+    unmounted(element) {
+        tips.get(element)?.dispose();
+        tips.delete(element);
     }
-}
+};
 
 const ALIGNMENTS: { value: CellAlign; label: string }[] = [
     { value: "left", label: "Left" },
@@ -246,7 +285,19 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
 <template>
     <div v-if="!grid" class="note-table-loading">Opening…</div>
 
-    <div v-else ref="root" class="note-table" :class="{ 'note-table-readonly': !editable, 'note-table-open': !!menu }">
+    <div
+        v-else
+        ref="root"
+        class="note-table"
+        :class="{
+            'note-table-readonly': !editable,
+            'note-table-open': !!menu,
+            // A table in a tab of its own is the whole page, and a page's content does not begin at
+            // the window's edge. Embedded it takes the host's margins instead — the document around it
+            // has already decided where the text starts, and a second inset would step it in twice.
+            'note-table-page': ctx.mode === 'full'
+        }"
+    >
         <div class="note-table-scroll">
             <table>
                 <thead v-if="editable">
@@ -259,20 +310,29 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
                             @mouseleave="hoverColumn = null"
                         >
                             <button
+                                v-tip="`Column ${index + 1}`"
                                 type="button"
                                 class="note-table-grip"
                                 :class="{
-                                    'note-table-active':
-                                        hoverColumn === column.id || (menu?.kind === 'column' && menu.id === column.id)
+                                    'note-table-active': hoverColumn === column.id || hotColumn === column.id
                                 }"
-                                :title="`Column ${index + 1}`"
+                                :aria-label="`Column ${index + 1}`"
+                                @mouseenter="gripColumn = column.id"
+                                @mouseleave="gripColumn = null"
                                 @click="openMenu('column', column.id, index, $event)"
                             >
                                 ⋯
                             </button>
                         </th>
                         <th class="note-table-add">
-                            <button type="button" title="Add a column" @click="addColumn(doc())">+</button>
+                            <button
+                                v-tip="'Add a column'"
+                                type="button"
+                                aria-label="Add a column"
+                                @click="addColumn(doc())"
+                            >
+                                +
+                            </button>
                         </th>
                     </tr>
                 </thead>
@@ -290,11 +350,10 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
                             :data-cell="`${rowIndex}-${columnIndex}`"
                             :class="{
                                 'note-table-head': headerRow && rowIndex === 0,
-                                'note-table-hot': hoverColumn === column.id
+                                'note-table-hot': hotColumn === column.id || hotRow === row.id
                             }"
                         >
                             <TableCell
-                                :ctx="ctx"
                                 :doc="doc()"
                                 :row-id="row.id"
                                 :column-id="column.id"
@@ -304,27 +363,17 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
                                 :editable="editable"
                                 @move="(step, column0, event) => move(rowIndex, columnIndex, step, column0, event)"
                             />
-                            <button
-                                v-if="editable"
-                                class="note-table-embed-add"
-                                type="button"
-                                tabindex="-1"
-                                title="Embed a container in this cell"
-                                @click="embedInto(row.id, column.id)"
-                            >
-                                ⊞
-                            </button>
                         </td>
 
                         <td v-if="editable" class="note-table-rowgrip">
                             <button
+                                v-tip="`Row ${rowIndex + 1}`"
                                 type="button"
                                 class="note-table-grip"
-                                :class="{
-                                    'note-table-active':
-                                        hoverRow === row.id || (menu?.kind === 'row' && menu.id === row.id)
-                                }"
-                                :title="`Row ${rowIndex + 1}`"
+                                :class="{ 'note-table-active': hoverRow === row.id || hotRow === row.id }"
+                                :aria-label="`Row ${rowIndex + 1}`"
+                                @mouseenter="gripRow = row.id"
+                                @mouseleave="gripRow = null"
                                 @click="openMenu('row', row.id, rowIndex, $event)"
                             >
                                 ⋮
@@ -336,7 +385,7 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
         </div>
 
         <div v-if="editable" class="note-table-footer">
-            <button type="button" title="Add a row" @click="addRow(doc())">+</button>
+            <button v-tip="'Add a row'" type="button" aria-label="Add a row" @click="addRow(doc())">+</button>
             <label>
                 <input type="checkbox" :checked="headerRow" @change="setHeaderRow(doc(), !headerRow)" />
                 Header row

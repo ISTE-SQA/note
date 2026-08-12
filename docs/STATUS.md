@@ -434,6 +434,70 @@ was a real bug or a real limit.
   got it. It only bites when the create round trip is slow enough for the box to appear before the
   menu has finished animating away, which is why it read as an occasional flake rather than a bug.
 
+### View groups belong to the browser until they are pinned
+
+Four changes to what a view group _is_, all from the same complaint: the shell was treating "which
+tabs this window has open" as though it were a document.
+
+- **A new group has no tabs.** It is the start page and nothing else — no strip, because a bar
+  carrying one "New tab" pill above a page that is itself the offer to open something is furniture
+  describing its own emptiness. Opening anything, or the agent, makes the first tab (§6.3). The strip
+  is `v-if`'d on the pane having tabs, which is only ever the root pane: `normalize()` prunes an empty
+  pane out of a split.
+- **The last group does not close under you.** §6.1 still closes a group when its last tab does, but
+  not when it is the only one open: the successor would be a new empty group in the same place showing
+  the same page, so the whole event was a flicker that threw away the group's name and icon on the way
+  past. An empty group is a fine thing to be now that it is the start page.
+- **Only pinned groups are on the server** (`lib/local-view-groups.ts`). A saved layout belongs to the
+  account and should be the same on every machine; an unpinned one is where _this window_ is pointing,
+  and syncing that means the tabs opened on a laptop reorganise the desktop left running at home. The
+  store treats this as a question about transport and nothing else — one `groupsById`, one debounce,
+  one `save()`, two destinations — and local ids are `local-<uuid>` so that "which side of the wire is
+  this" is a total function of the id rather than a flag to keep in step. Pinning is the one crossing:
+  a POST, then the local row is dropped and the id it had is swapped for the server's.
+- Everything read back out of storage is treated as hostile — it is JSON a user can edit, written by
+  a version that may be older than this one. `reviveGroup` drops what it cannot make sense of, checks
+  the layout with the same `validateLayout` the server uses, and refuses a row claiming to be pinned.
+
+### One tooltip in the product
+
+The table plugin's buttons used `title`, and a native browser tooltip in an application that has a
+designed one is immediately recognisable as a control nobody finished. Plugins cannot reach the
+shell's reka tooltip — their buttons are inside a shadow root, so there is no trigger element out
+there to wrap — so the platform offers one: `ui.tooltip(element, label)`, drawn by the shell in its
+own DOM (`components/PluginTooltip.vue`), returning a detacher, taking a ref so that "Column 3" can
+become "Column 2" without being reattached.
+
+`v-tooltip` is the same thing as a directive, for the shell's own three cases where a wrapper
+component is the wrong shape: an element that is already somebody else's `as-child` trigger, an
+element mounted inside a plugin's shadow root, and a long list of small controls. **That first case
+was a live bug.** The rail's view group tile was a `ContextMenuTrigger` wrapping a `TooltipTrigger`
+wrapping the button, and with two `as-child` primitives on one element the context menu lost the
+pointer position it anchors to: right-clicking a tile opened its menu at `y = -358`, off the top of
+the window, so "Save as pinned layout" could not be reached at all. One trigger, and it opens at the
+pointer.
+
+`title` is gone from the shell as well — tabs, sidebar rows, embedded container headers, the icon
+picker, and `RelativeTime`'s absolute-date hover. Everything in `App.vue` now renders inside the
+`TooltipProvider`, which the dialogs were outside of: reka's trigger _injects_ that context rather
+than defaulting, so a search hit's timestamp threw while rendering and took the whole list down with
+it.
+
+### The table's cells are just content
+
+`Embed a container in this cell` is gone, along with `CellEmbed.vue`, `addCellEmbed` and the `embed`
+block kind. A cell is a text container of its own — which is what buys the pipe, the newline and the
+concurrent edit that a `|`-separated line cannot have — and that is all it is. A document written by
+the older version still opens: `cellText` checks the block kind, so a leftover embed contributes
+nothing and is not rendered.
+
+Two smaller things in the same pass. Hovering a **row** grip now lights its row, which hovering a
+column grip had always done for its column — and both highlights survive the pointer travelling from
+the grip to the menu, or the answer to "which row am I deleting" disappears on the way there. And a
+table opened in a tab of its own has the inset every other full-page container has (`note-table-page`,
+`full` only): embedded, it still takes the margins of the text around it, because the grid's left edge
+lining up with the paragraph above it is the thing a reader notices.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |

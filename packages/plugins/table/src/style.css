@@ -71,6 +71,20 @@
     font-size: 0.95rem;
 }
 
+/*
+ * A table in a tab of its own is a page, and a page's content does not start at the window's edge.
+ * The same inset the file container uses, so two containers opened side by side line up.
+ *
+ * Only in `full`. Embedded, the table is part of somebody else's text and takes the margins that text
+ * already has — the grid's left edge lining up with the paragraph above it is the thing a reader
+ * notices, and a padding of its own would step it in twice.
+ */
+.note-table-page {
+    height: 100%;
+    padding: 1rem 1.5rem;
+    overflow-y: auto;
+}
+
 .note-table-loading {
     padding: 0.75rem;
     color: var(--muted-foreground, inherit);
@@ -161,53 +175,6 @@
     outline: 2px solid var(--primary, currentColor);
     outline-offset: 2px;
     border-radius: 2px;
-}
-
-.note-table-embed {
-    position: relative;
-    border: 1px solid var(--border, currentColor);
-    border-radius: calc(var(--radius, 0.625rem) / 2);
-    overflow: hidden;
-}
-
-.note-table-embed-failed {
-    padding: 0.4rem 0.5rem;
-    color: var(--muted-foreground, inherit);
-    font-size: 0.85em;
-}
-
-.note-table-embed-remove,
-.note-table-embed-add {
-    position: absolute;
-    top: 0.15rem;
-    right: 0.15rem;
-    border: none;
-    background: none;
-    color: var(--muted-foreground, inherit);
-    cursor: pointer;
-    font-size: 0.85rem;
-    line-height: 1;
-    padding: 0.15rem 0.3rem;
-    border-radius: 3px;
-    opacity: 0;
-    transition: opacity 120ms ease;
-}
-
-.note-table-embed:hover .note-table-embed-remove,
-.note-table td:hover > .note-table-embed-add {
-    opacity: 0.7;
-}
-
-.note-table-embed-remove:hover,
-.note-table-embed-add:hover {
-    opacity: 1;
-    background: var(--muted, rgb(0 0 0 / 8%));
-}
-
-.note-table-embed-add {
-    top: auto;
-    bottom: 0.1rem;
-    right: 0.1rem;
 }
 
 /* --- row and column controls -------------------------------------------------------------------- */
@@ -368,9 +335,4 @@
     border: 1px solid var(--border, currentColor);
     padding: 0.3rem 0.6rem;
     text-align: left;
-}
-
-.note-table-export-embed {
-    color: var(--muted-foreground, inherit);
-    font-style: italic;
 }

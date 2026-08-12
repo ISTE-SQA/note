@@ -23,8 +23,7 @@ import type { LoroDoc } from "loro-crdt";
  * cells   : Map<"<rowId>/<columnId>", MovableList<Block>>
  * meta    : Map{ headerRow }
  *
- * Block   : Map{ id, kind: "text",  text: Text }
- *         | Map{ id, kind: "embed", containerId }
+ * Block   : Map{ id, kind: "text", text: Text }
  * ```
  *
  * Cells are keyed by *row and column id* rather than stored as a list of lists, and that is the load
@@ -33,9 +32,11 @@ import type { LoroDoc } from "loro-crdt";
  * shift half the grid sideways. It also means an empty cell costs nothing — a missing key *is* the
  * empty cell — and that deleting a column cannot leave rows of different lengths behind.
  *
- * A cell holds a *list of blocks* rather than a string, which is how a cell can contain a container.
- * Text blocks are `LoroText`, so two people typing in the same cell merge per character the way they
- * do in a document; an embed block is a reference, exactly as `!embed[…]` is in markdown.
+ * A cell holds a *list of blocks* rather than a string. There is one kind of block and it is text —
+ * a cell is ordinary written content, not a place to hang another container off — but the list is
+ * what makes the text a `LoroText` of its own, so two people typing in the same cell merge per
+ * character the way they do in a document. Earlier versions could put an `embed` block here; a cell
+ * that still has one shows its text and ignores the rest.
  *
  * `loro-crdt` is imported for real here rather than as a type. The classes are needed to *construct*
  * nested containers, and ADR 0004 has the build rewrite the specifier to the shell's single WASM
@@ -53,7 +54,11 @@ export interface RowMeta {
     id: string;
 }
 
-export type CellBlock = { id: string; kind: "text"; text: string } | { id: string; kind: "embed"; containerId: string };
+export interface CellBlock {
+    id: string;
+    kind: "text";
+    text: string;
+}
 
 export interface Grid {
     columns: ColumnMeta[];
@@ -226,10 +231,10 @@ function blocksOf(doc: LoroDoc, rowId: string, columnId: string): LoroMovableLis
     return cellMap(doc).getOrCreateContainer(cellKey(rowId, columnId), new LoroMovableList());
 }
 
-function appendBlock(blocks: LoroMovableList, kind: "text" | "embed"): LoroMap {
+function appendBlock(blocks: LoroMovableList): LoroMap {
     const block = blocks.pushContainer(new LoroMap());
     block.set("id", newId());
-    block.set("kind", kind);
+    block.set("kind", "text");
     return block;
 }
 
@@ -267,7 +272,7 @@ export function setCellText(doc: LoroDoc, rowId: string, columnId: string, block
     const blocks = blocksOf(doc, rowId, columnId);
     let text = textBlockAt(blocks, blockId);
     if (!text) {
-        const block = appendBlock(blocks, "text");
+        const block = appendBlock(blocks);
         text = block.setContainer("text", new LoroText());
     }
 
@@ -297,25 +302,6 @@ export function setCellText(doc: LoroDoc, rowId: string, columnId: string, block
     doc.commit();
 }
 
-/** Puts a container in a cell. The cell keeps whatever text it already had. */
-export function addCellEmbed(doc: LoroDoc, rowId: string, columnId: string, containerId: string): void {
-    const block = appendBlock(blocksOf(doc, rowId, columnId), "embed");
-    block.set("containerId", containerId);
-    doc.commit();
-}
-
-export function removeBlock(doc: LoroDoc, rowId: string, columnId: string, blockId: string): void {
-    const blocks = blocksOf(doc, rowId, columnId);
-    for (let index = 0; index < blocks.length; index++) {
-        const block = blocks.get(index);
-        if (block instanceof LoroMap && block.get("id") === blockId) {
-            blocks.delete(index, 1);
-            doc.commit();
-            return;
-        }
-    }
-}
-
 /**
  * Fills a blank table from a rectangle of plain strings — the import path.
  *
@@ -331,7 +317,7 @@ export function fillFromCells(doc: LoroDoc, cells: string[][], options: { header
         row.forEach((value, columnIndex) => {
             const columnId = columnIds[columnIndex];
             if (columnId && value !== "") {
-                const block = appendBlock(blocksOf(doc, rowId, columnId), "text");
+                const block = appendBlock(blocksOf(doc, rowId, columnId));
                 block.setContainer("text", new LoroText()).insert(0, value);
             }
         });
@@ -342,10 +328,15 @@ export function fillFromCells(doc: LoroDoc, cells: string[][], options: { header
 
 // --- projections -------------------------------------------------------------------------------
 
-/** A cell's text blocks joined — what search, the agent and `toText` see. */
+/**
+ * A cell's text blocks joined — what search, the agent and `toText` see.
+ *
+ * The `kind` is checked even though there is only one kind: a document written by an older version can
+ * hold an `embed` block, and reading `text` off one would put an `undefined` in the middle of a row.
+ */
 export function cellText(blocks: CellBlock[] | undefined): string {
     return (blocks ?? [])
-        .filter((block): block is Extract<CellBlock, { kind: "text" }> => block.kind === "text")
+        .filter((block) => block.kind === "text")
         .map((block) => block.text)
         .join(" ")
         .trim();

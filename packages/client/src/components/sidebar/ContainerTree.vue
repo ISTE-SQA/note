@@ -209,7 +209,8 @@ async function onDrop(event: DragEvent): Promise<void> {
 
                 <ContextMenuContent class="w-56" data-testid="tree-menu" @close-auto-focus="onCloseAutoFocus">
                     <ContextMenuSub>
-                        <ContextMenuSubTrigger :disabled="!canEdit">
+                        <!-- `gap-2` because the sub-trigger, unlike the item, does not space its icon itself. -->
+                        <ContextMenuSubTrigger class="gap-2" :disabled="!canEdit">
                             <Plus class="size-4 text-muted-foreground" />
                             New…
                         </ContextMenuSubTrigger>

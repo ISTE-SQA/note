@@ -350,7 +350,7 @@ test.describe("the shell", () => {
         await expect.poll(async () => (await sidebar.boundingBox())!.width).toBeGreaterThan(before.width);
     });
 
-    test("closing the last tab closes the view group, unless it is the last one", async ({ page }) => {
+    test("closing the last tab closes the workspace, and the plus is where the window lands", async ({ page }) => {
         await resetLayout(admin);
         const title = `Only tab ${Date.now()}`;
         await seed("document", title);
@@ -363,22 +363,17 @@ test.describe("the shell", () => {
 
         await tab(page, title).getByTestId("layout-tab-close").click();
 
-        // §6.1 closes a view group when its last tab does — but not this one. Closing it would create
-        // a successor in the same place showing the same start page, so the whole event would be a
-        // flicker that threw away the group's name and icon on the way past. An empty group is a fine
-        // thing to be now that it is the start page rather than a strip with nothing in it (§6.3).
-        await expect(page.getByTestId("start-page")).toBeVisible();
+        // §6.1: a workspace is the things you have open, so one with nothing in it is nothing. The
+        // last tab closing closes it — including the last workspace — and what is left is the
+        // new-workspace page, which the rail's `+` stands for and is drawn as current.
+        await expect(page.getByTestId("rail-view-group")).toHaveCount(0);
+        await expect(page.locator("[data-new-workspace]")).toBeVisible();
+        await expect(page.getByTestId("rail-new-view-group")).toHaveAttribute("data-current", "true");
         await expect(page.getByTestId("layout-tab")).toHaveCount(0);
-        await expect(page.getByTestId("rail-view-group")).toHaveCount(1);
 
-        // With somewhere else to go, the rule still applies: this group empties and is gone, and the
-        // shell falls back to the other one.
-        await page.getByTestId("rail-new-view-group").click();
-        await expect(page.getByTestId("rail-view-group")).toHaveCount(2);
+        // And opening something from there is what brings a workspace back into existence.
         await row(page, title).click();
         await expect(tab(page, title)).toBeVisible();
-
-        await tab(page, title).getByTestId("layout-tab-close").click();
         await expect(page.getByTestId("rail-view-group")).toHaveCount(1);
     });
 

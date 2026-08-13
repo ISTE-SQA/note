@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import LayoutNode from "@/components/layout/LayoutNode.vue";
+import StartPage from "@/components/start/StartPage.vue";
 import { Skeleton } from "@/components/ui/skeleton";
 import { rootOf } from "@/lib/layout-tree";
 import { activeGroupId, activeLayout, ensureViewGroupsLoaded, layoutReady } from "@/state/layout";
@@ -45,5 +46,15 @@ const root = computed(() => (activeLayout.value ? rootOf(activeLayout.value) : u
             <Skeleton class="h-4 w-full max-w-prose" />
             <Skeleton class="h-4 w-full max-w-sm" />
         </div>
+
+        <!--
+            No workspace at all: the rail's `+`, which is a place (§6.1). There are no empty
+            workspaces, so this is the one state that used to need one — and it is the same start page
+            a pane shows when it has nothing open, without a pane or a tab strip around it. Opening
+            anything from here is what creates the workspace it lands in.
+        -->
+        <!-- The same `start-page` test id as any other: it is the same page. `data-new-workspace`
+             is what says there is no workspace behind this one. -->
+        <StartPage v-else class="min-h-0 flex-1" autofocus data-new-workspace />
     </div>
 </template>

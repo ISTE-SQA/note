@@ -13,7 +13,9 @@ import {
     paneShowing,
     promoteTab,
     rootColumns,
+    focusPane,
     rootOf,
+    sameArrangement,
     setSizes,
     splitPane,
     splitRoot,
@@ -687,5 +689,54 @@ describe("normalize", () => {
         const split = splitPane(layout, "pane-root", "down", tabFor(layout, tabIds[2]));
         const once = valid(normalize(split.layout));
         expect(normalize(once)).toEqual(once);
+    });
+});
+
+/**
+ * What counts as having changed a workspace (ADR 0019). The mark on a saved workspace's tile is this
+ * predicate, so everything it calls a change is something a person has to press "save" over.
+ */
+describe("sameArrangement", () => {
+    const paneOf = (layout: Layout, paneId: string) => layout.nodes.find((node) => node.id === paneId)!;
+
+    it("ignores which tab is in front", () => {
+        const first = open(startTab(emptyLayout("pane-1")).layout, 1);
+        const second = open(first.layout, 2);
+        const switched = valid(activateTab(second.layout, second.paneId, first.tabId));
+        expect(sameArrangement(second.layout, switched)).toBe(true);
+    });
+
+    it("ignores which pane has focus", () => {
+        // Two tabs, because splitting moves one of them out: a pane emptied by the split is pruned.
+        const first = open(emptyLayout("pane-1"), 1);
+        const second = open(first.layout, 2);
+        const split = splitPane(second.layout, second.paneId, "right", paneOf(second.layout, second.paneId).tabs[1]!);
+        const moved = valid(focusPane(split.layout, split.paneId));
+        expect(sameArrangement(split.layout, moved)).toBe(true);
+    });
+
+    it("ignores a preview tab becoming permanent", () => {
+        const opened = open(emptyLayout("pane-1"), 1, { preview: true });
+        const permanent = valid(promoteTab(opened.layout, opened.tabId));
+        expect(sameArrangement(opened.layout, permanent)).toBe(true);
+    });
+
+    it("sees a tab arriving, and one leaving", () => {
+        const one = open(emptyLayout("pane-1"), 1);
+        const two = open(one.layout, 2);
+        expect(sameArrangement(one.layout, two.layout)).toBe(false);
+        const back = valid(closeTab(two.layout, two.paneId, two.tabId));
+        expect(sameArrangement(one.layout, back)).toBe(true);
+    });
+
+    it("sees a pane being split, and resized", () => {
+        const first = open(emptyLayout("pane-1"), 1);
+        const second = open(first.layout, 2);
+        const split = splitPane(second.layout, second.paneId, "right", paneOf(second.layout, second.paneId).tabs[1]!);
+        expect(sameArrangement(second.layout, split.layout)).toBe(false);
+        // The node the two panes hang off, which the split created.
+        const parentId = split.layout.nodes.find((node) => node.id === split.paneId)!.parentId!;
+        const resized = valid(setSizes(split.layout, parentId, [30, 70]));
+        expect(sameArrangement(split.layout, resized)).toBe(false);
     });
 });

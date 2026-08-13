@@ -1,4 +1,11 @@
-import { isLocalGroupId, newLocalGroupId, readLocalGroups, writeLocalGroups } from "@/lib/local-view-groups";
+import {
+    isLocalGroupId,
+    newLocalGroupId,
+    readLayoutDrafts,
+    readLocalGroups,
+    writeLayoutDrafts,
+    writeLocalGroups
+} from "@/lib/local-view-groups";
 import { emptyLayout, type ViewGroup } from "@note/protocol";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -113,5 +120,44 @@ describe("local view groups", () => {
     it("tells the two kinds of id apart", () => {
         expect(isLocalGroupId(newLocalGroupId())).toBe(true);
         expect(isLocalGroupId("0192f0e0-0000-7000-8000-000000000000")).toBe(false);
+    });
+});
+
+/**
+ * The working arrangements of the *saved* workspaces (ADR 0019). Same storage, same hostility: this
+ * is JSON a user can edit, and a layout that is not a tree would send the pure tree functions round a
+ * cycle before anything noticed.
+ */
+describe("layout drafts", () => {
+    const owner = "user-drafts";
+
+    beforeEach(() => store.clear());
+
+    it("round-trips what this browser is working in", () => {
+        const layout = emptyLayout("pane-1");
+        writeLayoutDrafts(owner, new Map([["019f-abc", layout]]));
+        expect([...readLayoutDrafts(owner)]).toEqual([["019f-abc", layout]]);
+    });
+
+    it("forgets the key rather than storing nothing", () => {
+        writeLayoutDrafts(owner, new Map([["019f-abc", emptyLayout("pane-1")]]));
+        writeLayoutDrafts(owner, new Map());
+        expect(store.has(`note.workspace-drafts.${owner}`)).toBe(false);
+    });
+
+    it("drops a draft that is not a tree and keeps the ones that are", () => {
+        const good = emptyLayout("pane-1");
+        store.set(
+            `note.workspace-drafts.${owner}`,
+            JSON.stringify({ good, cycle: { nodes: [{ id: "a", parentId: "a", tabs: [] }] }, rubbish: 7 })
+        );
+        expect([...readLayoutDrafts(owner).keys()]).toEqual(["good"]);
+    });
+
+    it("survives storage holding something that is not an object at all", () => {
+        store.set(`note.workspace-drafts.${owner}`, "[1,2,3]");
+        expect(readLayoutDrafts(owner).size).toBe(0);
+        store.set(`note.workspace-drafts.${owner}`, "not json");
+        expect(readLayoutDrafts(owner).size).toBe(0);
     });
 });

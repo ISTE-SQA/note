@@ -1,5 +1,12 @@
 import { ApiRequestError } from "@/lib/api";
-import { isLocalGroupId, newLocalGroupId, readLocalGroups, writeLocalGroups } from "@/lib/local-view-groups";
+import {
+    isLocalGroupId,
+    newLocalGroupId,
+    readLayoutDrafts,
+    readLocalGroups,
+    writeLayoutDrafts,
+    writeLocalGroups
+} from "@/lib/local-view-groups";
 import { logger } from "@/lib/logger";
 import { shellEvents } from "@/lib/shell-events";
 // A namespace import, unusually for this codebase: the store's own exports are `closeTab`,
@@ -23,15 +30,19 @@ import { toast } from "vue-sonner";
  *
  * - **Which group is active**, and what happens to a group that has just lost its last tab (§6.1).
  * - **Persistence.** A mutation is applied locally and *then* written back, coalesced on a debounce.
- *   A splitter drag emits a layout per frame; none of them may become a request, and the last one
- *   must survive the tab being closed — hence {@link flushLayout} and the `keepalive` listeners.
+ *   A splitter drag emits a layout per frame; none of them may become a write, and the last one must
+ *   survive the tab being closed — hence {@link flushLayout} and the listeners on the way out.
  * - **Failure.** The same `report()` toast-and-log as the container store.
  *
- * **Where a group is written back to depends on whether it is pinned.** A pinned group is a saved
- * layout and goes to the server, so it is the same on every machine; an unpinned one is only where
- * this window is pointing and stays in this browser's local storage (`lib/local-view-groups.ts`).
- * Everything below is written so that this is a question about *transport* and nothing else — one
- * `save()`, one debounce, one `groupsById`, two destinations.
+ * **A layout is written back to this browser, and to the server only when asked.** An unpinned
+ * workspace is where this window is pointing and never leaves the browser at all; a *saved* one is a
+ * document the account owns, and its arrangement goes to the server when somebody chooses "Save
+ * workspace" and at no other time ({@link saveWorkspace}). In between, what has been opened and split
+ * is kept in local storage as a **draft** (`lib/local-view-groups.ts`), so a reload finds the window
+ * as it was left without the tabs you opened on a laptop rearranging the desktop you left running.
+ *
+ * Everything else about a workspace — its name, its icon, its folder, its order, whether it is open —
+ * is metadata rather than arrangement, and still goes to the server as it changes.
  */
 
 /** How long a burst of mutations is allowed to coalesce before it is written back. */
@@ -39,6 +50,44 @@ const saveDelay = 600;
 
 const groupsById = reactive(new Map<string, ViewGroup>());
 const activeId = ref<string | undefined>(undefined);
+
+/**
+ * The saved workspaces whose arrangement in this browser is not the one on the server, keyed by id.
+ *
+ * Reactive because the rail marks them: a workspace with something to save says so, or "Save
+ * workspace" is a menu item nobody can tell they need. Written to local storage alongside the
+ * unpinned workspaces, and cleared the moment the arrangement is saved.
+ */
+const drafts = reactive(new Map<string, Layout>());
+
+/**
+ * What each saved workspace looks like *as saved*, straight from the server and never overlaid.
+ *
+ * Kept because closing one throws the draft away and puts the saved arrangement back on screen, and
+ * the only other copy of it is a request away — the layout in `groupsById` is the working one. It is
+ * also the thing a draft is compared against to decide whether there is anything to save, which is
+ * why it is reactive: that comparison is drawn.
+ */
+const savedLayouts = reactive(new Map<string, Layout>());
+
+/**
+ * Whether this workspace is holding an arrangement the account has not been told about.
+ *
+ * A draft on its own does not mean that. Reading is a mutation of the layout document — the tab in
+ * front of a pane, which pane has focus, whether a tab is still a preview all live in it — so a draft
+ * exists after any click at all, and marking the workspace for that would mark it permanently.
+ * The question is whether the *arrangement* differs: the panes, their sizes, the tabs they hold.
+ */
+export function hasUnsavedLayout(id: string): boolean {
+    const draft = drafts.get(id);
+    const saved = savedLayouts.get(id);
+    return Boolean(draft && saved && !tree.sameArrangement(draft, saved));
+}
+
+/** A workspace with nothing open in it. It cannot be saved, and there is never more than one. */
+export function isEmptyWorkspace(group: ViewGroup): boolean {
+    return tree.tabCount(group.layout) === 0;
+}
 
 export const viewGroups: ComputedRef<ViewGroup[]> = computed(() => [...groupsById.values()].sort(compareSiblings));
 export const openGroups: ComputedRef<ViewGroup[]> = computed(() => viewGroups.value.filter((group) => group.open));
@@ -103,6 +152,12 @@ async function load(): Promise<void> {
     for (const group of readLocalGroups(localOwner())) {
         adopt(group);
     }
+    // The working arrangements of the saved workspaces, read before the listing so that `adopt` has
+    // them in hand: a saved workspace comes back from the server as it was *saved*, and what this
+    // browser was last looking at is here.
+    for (const [id, layout] of readLayoutDrafts(localOwner())) {
+        drafts.set(id, layout);
+    }
     try {
         for (const group of await api.listViewGroups()) {
             adopt(group);
@@ -118,12 +173,10 @@ async function load(): Promise<void> {
     const restored = mostRecent(openGroups.value);
     if (restored) {
         activeId.value = restored.id;
-    } else if (viewGroups.value.length === 0) {
-        await createViewGroup();
-    } else {
-        // Everything this user has is a closed saved layout; reopen the one they used last.
-        await activateViewGroup(mostRecent(viewGroups.value)!.id);
     }
+    // Nothing open is a state of its own: the new-workspace page, with the rail's `+` standing for it
+    // (§6.1). A saved workspace is *not* opened on the user's behalf — a workspace opens because
+    // somebody opened it — and nothing is created either, because an empty workspace is not a thing.
     layoutReady.value = true;
 }
 
@@ -191,6 +244,29 @@ export async function createViewGroup(
     }
 }
 
+/**
+ * Goes to the **new-workspace page**: the rail's `+`, which is a place rather than a button that makes
+ * something (§6.1).
+ *
+ * Nothing is created and nothing is closed. The window shows the start page, and the first thing opened
+ * from it is what brings a workspace into existence — so a person who presses `+` and changes their
+ * mind has not left a nameless empty tile behind, which is what pressing it used to do.
+ */
+export function newWorkspacePage(): void {
+    activeId.value = undefined;
+}
+
+/**
+ * The workspace to open something into: the active one, or a new one because there is none.
+ *
+ * This is the other half of "there are no empty workspaces". A workspace is created by opening
+ * something, never by asking for a workspace, so every path that opens anything comes through here.
+ */
+async function ensureActive(): Promise<ViewGroup | undefined> {
+    await ensureViewGroupsLoaded();
+    return activeGroup.value ?? (await createViewGroup());
+}
+
 export async function activateViewGroup(id: string): Promise<void> {
     const group = groupsById.get(id);
     if (!group) {
@@ -228,12 +304,20 @@ export async function closeViewGroup(id: string): Promise<void> {
     if (!group) {
         return;
     }
-    // A saved layout closing with a debounced write still pending has to take that write with it —
-    // it is about to stop being rendered, so nothing else will ever schedule it again.
-    const unsaved = group.pinned && dirty.has(id) && validateLayout(group.layout) === undefined;
     cancelSave(id);
     if (group.pinned) {
-        groupsById.set(id, { ...group, open: false });
+        /*
+         * **Closing a saved workspace puts it back to what was saved.**
+         *
+         * The draft is what *this window* was doing with it, and closing it is the end of that: opening
+         * it again is asking for the arrangement that was kept, not for the four tabs somebody was
+         * halfway through when they shut it. Which is also what makes closing the way out of a working
+         * copy you did not want — otherwise a workspace could only ever be got back by editing local
+         * storage. A reload is not a close, and keeps the draft.
+         */
+        drafts.delete(id);
+        persistLocal();
+        groupsById.set(id, { ...group, open: false, layout: savedLayouts.get(id) ?? group.layout });
     } else {
         groupsById.delete(id);
         forgetClosedTabs();
@@ -248,7 +332,7 @@ export async function closeViewGroup(id: string): Promise<void> {
     }
     try {
         if (group.pinned) {
-            adopt(await api.updateViewGroup(id, { open: false, ...(unsaved && { layout: group.layout }) }));
+            adopt(await api.updateViewGroup(id, { open: false }));
         } else {
             await api.deleteViewGroup(id);
         }
@@ -262,6 +346,7 @@ export async function deleteViewGroup(id: string): Promise<void> {
         return;
     }
     cancelSave(id);
+    drafts.delete(id);
     groupsById.delete(id);
     forgetClosedTabs();
     if (activeId.value === id) {
@@ -282,13 +367,18 @@ export async function deleteViewGroup(id: string): Promise<void> {
     await dissolveThinFolders();
 }
 
-/** Picks what to show once `closed` is gone: the most recently used open group, or a new one. */
+/**
+ * Picks what to show once `closed` is gone: the workspace used most recently before it, or the
+ * new-workspace page when there is none.
+ *
+ * Nothing is created here. A fresh workspace in place of the one just closed is a tile that appears
+ * because something disappeared, and there is nothing in it — the `+` says the same thing without
+ * pretending to be a place.
+ */
 async function succeed(closed: string): Promise<void> {
     const next = mostRecent(openGroups.value.filter((group) => group.id !== closed));
     if (next) {
         await activateViewGroup(next.id);
-    } else {
-        await createViewGroup();
     }
 }
 
@@ -306,12 +396,19 @@ export async function saveViewGroupAsPinned(id: string): Promise<void> {
     if (!group) {
         return;
     }
+    if (isEmptyWorkspace(group)) {
+        // Every route to "this one is worth keeping" comes through here — the menu item, and dragging
+        // a tile into the saved half of the rail — so this is where the refusal belongs. It is said out
+        // loud because the drag has no disabled state to show instead.
+        toast.info("There is nothing open in this workspace to save");
+        return;
+    }
     if (!isLocalGroupId(id)) {
         await patchGroup(
             id,
             { pinned: true },
             (current) => ({ ...current, pinned: true }),
-            "Could not save that layout"
+            "Could not save that workspace"
         );
         return;
     }
@@ -552,9 +649,11 @@ export function openInLayout(
     options: { preview?: boolean; paneId?: string; index?: number } = {}
 ): void {
     if (!activeGroup.value) {
-        // Something asked to open a container before the shell finished loading — a deep link, or a
-        // sidebar click on a fast connection. Wait for the groups rather than dropping it.
-        void ensureViewGroupsLoaded().then(() => {
+        // Either the shell has not finished loading — a deep link, or a sidebar click on a fast
+        // connection — or there is no workspace at all, which is the new-workspace page. Both are
+        // answered by the same wait, and the second one by creating the workspace this is about to
+        // land in.
+        void ensureActive().then(() => {
             if (activeGroup.value) {
                 openInLayout(containerId, options);
             }
@@ -579,7 +678,7 @@ export async function openBlankTab(
     options: { paneId?: string } = {}
 ): Promise<string | undefined> {
     if (!activeGroup.value) {
-        await ensureViewGroupsLoaded();
+        await ensureActive();
     }
     if (!activeGroup.value) {
         return undefined;
@@ -603,7 +702,7 @@ export async function openBlankTabAside(
     options: { share?: number } = {}
 ): Promise<string | undefined> {
     if (!activeGroup.value) {
-        await ensureViewGroupsLoaded();
+        await ensureActive();
     }
     if (!activeGroup.value) {
         return undefined;
@@ -707,11 +806,10 @@ export function closeActiveTab(): void {
  * that empties a group — closing the last tab, dragging it into another group's pane later, or a
  * container being deleted underneath it.
  *
- * **Unless it is the only one left.** A group closing produces a successor, and when there is no other
- * open group the successor is a brand new group in the same place, showing the same start page: the
- * whole event is a flicker, a rail tile replaced by an identical rail tile, and whatever the user had
- * pinned to that window — its name, its icon — is thrown away for nothing. An empty group is a
- * perfectly good state now that it is the start page rather than a bar with no tabs in it.
+ * **Always**, including the last one open. There are no empty workspaces: a workspace is a set of
+ * things you have open, so one with nothing in it is not a workspace with no tabs, it is nothing. What
+ * used to stand in that state's place — a tile that had to exist so the shell had somewhere to be — is
+ * now the rail's `+`, which is selectable and shows the start page (§6.1).
  */
 function mutate(groupId: string | undefined, apply: (layout: Layout) => Layout): void {
     const group = groupId ? groupsById.get(groupId) : undefined;
@@ -725,10 +823,10 @@ function mutate(groupId: string | undefined, apply: (layout: Layout) => Layout):
     const emptied = tree.tabCount(group.layout) > 0 && tree.tabCount(next) === 0;
     groupsById.set(group.id, { ...group, layout: next });
     forgetClosedTabs();
-    const elsewhere = openGroups.value.some((candidate) => candidate.id !== group.id);
-    if (emptied && !group.pinned && elsewhere) {
-        // A view group closes when its last tab does. Saving the empty layout first would be a
-        // request for a row that is about to be deleted.
+    if (emptied) {
+        // A workspace closes when its last tab does. Saving the empty arrangement first would be a
+        // write for a workspace that is about to stop existing — and for a saved one it would replace
+        // the layout somebody kept with the empty one they have just walked out of.
         void closeViewGroup(group.id);
         return;
     }
@@ -779,8 +877,6 @@ shellEvents.on("container.deleted", ({ containerId }) => {
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const dirty = new Set<string>();
-/** Per group, so that two write-backs of the same layout can never land out of order. */
-const inFlight = new Map<string, Promise<void>>();
 
 function schedule(id: string): void {
     dirty.add(id);
@@ -792,7 +888,7 @@ function schedule(id: string): void {
         id,
         setTimeout(() => {
             timers.delete(id);
-            void save(id);
+            save(id);
         }, saveDelay)
     );
 }
@@ -806,13 +902,21 @@ function cancelSave(id: string): void {
     dirty.delete(id);
 }
 
-function save(id: string, options: { keepalive?: boolean } = {}): Promise<void> {
+/**
+ * Writes an arrangement back — to this browser, and only to this browser.
+ *
+ * Nothing here goes to the server: a saved workspace's panes cross the wire when somebody asks
+ * (`saveWorkspace`) and at no other time (ADR 0019). It is synchronous for the same reason, which is
+ * what makes the flush on the way out of the page a plain call rather than a request racing the
+ * document that started it.
+ */
+function save(id: string): void {
     if (!dirty.delete(id)) {
-        return inFlight.get(id) ?? Promise.resolve();
+        return;
     }
     const group = groupsById.get(id);
     if (!group) {
-        return Promise.resolve();
+        return;
     }
     const layout = group.layout;
     const problem = validateLayout(layout);
@@ -820,51 +924,84 @@ function save(id: string, options: { keepalive?: boolean } = {}): Promise<void> 
         // A bug in the layout engine. Reporting it here — where the tree that caused it is still in
         // memory — is worth much more than the 400 the server would answer with in half a second.
         logger.error("refusing to save a layout that is not a tree", problem, layout);
-        return Promise.resolve();
+        return;
     }
-    if (isLocalGroupId(id)) {
-        // Synchronous, so `keepalive` means nothing here: there is no request to outlive the page.
-        persistLocal();
-        return Promise.resolve();
+    if (!isLocalGroupId(id)) {
+        drafts.set(id, layout);
     }
-
-    const run = async (): Promise<void> => {
-        try {
-            adopt(await api.updateViewGroup(id, { layout }, options));
-        } catch (error) {
-            // Deliberately not requeued: the next mutation schedules its own save with a newer
-            // document, and retrying a stale one forever is how a broken layout becomes permanent.
-            report("Could not save your layout", error);
-        }
-    };
-    const queued = (inFlight.get(id) ?? Promise.resolve()).then(run, run);
-    inFlight.set(id, queued);
-    return queued;
+    persistLocal();
 }
 
 /**
- * Writes every pending change now. Called on the way out of the page with `keepalive`, which is what
- * lets a fetch outlive the document that started it — an ordinary request is cancelled on unload,
- * and the last thing the user did would be the one thing that did not survive the reload.
+ * Saves the workspace's arrangement to the account — the context menu's "Save workspace", and the only
+ * thing that writes a layout to the server.
+ *
+ * It is also what *makes* a workspace saved: an unpinned one lives in this browser alone, so saving it
+ * is a POST that creates the row and changes its id. Either way the draft is done with afterwards.
+ *
+ * **An empty workspace cannot be saved.** A saved workspace is an arrangement worth coming back to, and
+ * one with nothing open in it is the start page with a name — indistinguishable from the fresh one the
+ * `+` button hands out, and cluttering the rail with copies of nothing.
  */
-export async function flushLayout(options: { keepalive?: boolean } = {}): Promise<void> {
+export async function saveWorkspace(id: string): Promise<void> {
+    const group = groupsById.get(id);
+    if (!group) {
+        return;
+    }
+    if (isLocalGroupId(id) || !group.pinned) {
+        await saveViewGroupAsPinned(id);
+        return;
+    }
+    if (isEmptyWorkspace(group)) {
+        toast.info("There is nothing open in this workspace to save");
+        return;
+    }
+    const layout = group.layout;
+    if (validateLayout(layout)) {
+        return;
+    }
+    cancelSave(id);
+    try {
+        adopt(await api.updateViewGroup(id, { layout, pinned: true }));
+        forgetDraft(id);
+    } catch (error) {
+        report("Could not save that workspace", error);
+    }
+}
+
+function forgetDraft(id: string): void {
+    if (drafts.delete(id)) {
+        persistLocal();
+    }
+}
+
+/**
+ * Writes every pending arrangement now, rather than at the end of the debounce.
+ *
+ * Called on the way out of the page. It used to need `keepalive` — the flag that lets a fetch outlive
+ * the document that started it — because this went to the server; local storage is written there and
+ * then, so leaving is no longer a race.
+ */
+export function flushLayout(): void {
     for (const [id, pending] of timers) {
         clearTimeout(pending);
         timers.delete(id);
     }
-    await Promise.all([...dirty].map((id) => save(id, options)));
+    for (const id of [...dirty]) {
+        save(id);
+    }
 }
 
 document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
-        void flushLayout({ keepalive: true });
+        flushLayout();
     }
 });
 
 // `pagehide` rather than `beforeunload`: it is the one that fires on mobile Safari, and the one that
 // fires when the page goes into the back/forward cache instead of being torn down.
 window.addEventListener("pagehide", () => {
-    void flushLayout({ keepalive: true });
+    flushLayout();
 });
 
 // --- internals --------------------------------------------------------------------------------------
@@ -886,20 +1023,27 @@ function localOwner(): string {
  * the API call is.
  */
 function persistLocal(): void {
+    const owner = localOwner();
     writeLocalGroups(
-        localOwner(),
+        owner,
         viewGroups.value.filter((group) => isLocalGroupId(group.id))
     );
+    writeLayoutDrafts(owner, drafts);
 }
 
 /**
- * Writes a group from the server into the cache. A group with an unsaved layout keeps the local one:
- * the response we are adopting was serialised before our debounce fired, and letting it win would
- * undo the change the user is looking at.
+ * Writes a group from the server into the cache, **keeping this browser's arrangement**.
+ *
+ * Two reasons a response must not bring a layout with it. A saved workspace on the server is the
+ * arrangement as it was last saved, and what is on screen is the draft this browser is working in; and
+ * even without a draft, a response was serialised before whatever the user did half a second ago. So
+ * the server is authoritative about everything *except* the panes, which are the one thing it is
+ * always slightly behind on.
  */
 function adopt(group: ViewGroup): void {
-    const local = dirty.has(group.id) ? groupsById.get(group.id)?.layout : undefined;
-    groupsById.set(group.id, local ? { ...group, layout: local } : group);
+    savedLayouts.set(group.id, group.layout);
+    const working = drafts.get(group.id) ?? (dirty.has(group.id) ? groupsById.get(group.id)?.layout : undefined);
+    groupsById.set(group.id, working ? { ...group, layout: working } : group);
 }
 
 function report(message: string, error: unknown): void {

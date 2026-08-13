@@ -478,10 +478,12 @@ export class ApiClient {
     }
 
     /**
-     * Patches name, icon, pinned/open state or the whole layout. The layout engine calls this on a
-     * debounce — every splitter drag would otherwise be a request — so `keepalive` matters here more
-     * than anywhere else on this client: see {@link ApiClient.request}'s `keepalive` option, which the
-     * layout store sets when the page is going away with a save still pending.
+     * Patches name, icon, pinned/open state or the whole layout.
+     *
+     * The layout goes through here only when somebody asks for the workspace to be saved (ADR 0019);
+     * the arrangement as it changes is kept in this browser. `keepalive` is still offered — it is what
+     * lets a request outlive the page that started it — but nothing sets it any more, because the
+     * write on the way out is now a synchronous one to local storage.
      */
     async updateViewGroup(id: string, patch: ViewGroupUpdateRequest, options: { keepalive?: boolean } = {}) {
         return this.request<ViewGroup>(`/api/view-groups/${encodeURIComponent(id)}`, {

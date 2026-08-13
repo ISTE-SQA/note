@@ -41,8 +41,13 @@ import {
  * the corner of every pane and a shortcut on the keyboard.
  */
 const props = defineProps<{
-    /** The pane this page is in. Kept for the tab strip's sake; a hit opens in the focused pane. */
-    paneId: string;
+    /**
+     * The pane this page is in. Kept for the tab strip's sake; a hit opens in the focused pane.
+     *
+     * Absent on the **new-workspace page**, which is this same page with no workspace behind it at all
+     * (§6.1) — there is no pane there yet, and opening something is what makes one.
+     */
+    paneId?: string;
     /** The start tab, when there is one. An empty pane shows this page without a tab of its own. */
     tabId?: string;
     /** Whether to take the caret on arrival. False in a pane that is not the focused one. */
@@ -60,7 +65,8 @@ const { term, filters, hits, status, error, hasMore, loadingMore } = controller;
  * nothing to do with searching. Seeded on the way in and mirrored on the way out; the search itself
  * re-runs from the term, which is cheap and is the only part that has to be current.
  */
-const kept = viewScope(props.tabId ? tabViewKey(props.tabId) : paneViewKey(props.paneId)).ref("term", "");
+const scope = props.tabId ? tabViewKey(props.tabId) : props.paneId ? paneViewKey(props.paneId) : "new-workspace";
+const kept = viewScope(scope).ref("term", "");
 if (kept.value) {
     term.value = kept.value;
 }

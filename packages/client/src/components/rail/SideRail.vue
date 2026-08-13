@@ -9,10 +9,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { theme, toggleTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import {
-    createViewGroup,
+    activeGroupId,
     ensureViewGroupsLoaded,
     foldTogether,
     moveViewGroup,
+    newWorkspacePage,
     openGroups,
     savedGroups,
     saveViewGroupAsPinned,
@@ -216,13 +217,18 @@ function swallowDrop(event: DragEvent): void {
 }
 
 /**
- * Creates a group and switches to it. Nothing closes the previous one — that is the spec's "keeps the
- * current one open", and it is a property of *not* calling `closeViewGroup`, which is why there is no
- * code for it here.
+ * The `+` is a **place**, not a button that makes something: it shows the start page with no workspace
+ * behind it, and a workspace comes into existence when something is opened from there (§6.1).
+ *
+ * Nothing closes the workspace that was current — that is the spec's "keeps the current one open", and
+ * it is a property of not calling `closeViewGroup`, which is why there is no code for it here.
  */
 function newGroup(): void {
-    void createViewGroup({ activate: true });
+    newWorkspacePage();
 }
+
+/** With no workspace open, the `+` is where the window is, and is drawn as such. */
+const onNewPage = computed(() => activeGroupId.value === undefined);
 
 /** Capped visually: past nine the exact number stops being information a badge can carry. */
 const badgeLabel = computed(() => (unreadCount.value > 9 ? "9+" : String(unreadCount.value)));
@@ -344,9 +350,11 @@ function toggleNotifications(): void {
                     <TooltipTrigger as-child>
                         <button
                             type="button"
-                            :class="railButton"
+                            :class="cn(railButton, onNewPage && 'bg-brand/20 text-brand dark:bg-brand/30')"
                             aria-label="New workspace"
+                            :aria-current="onNewPage ? 'true' : undefined"
                             data-testid="rail-new-view-group"
+                            :data-current="onNewPage || undefined"
                             @click="newGroup"
                         >
                             <Plus class="size-5" />

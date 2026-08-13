@@ -129,6 +129,36 @@ export function tabCount(layout: Layout): number {
     return layout.nodes.reduce((total, node) => total + node.tabs.length, 0);
 }
 
+/**
+ * Whether two layouts are the **same arrangement** — the same panes, the same size, holding the same
+ * tabs in the same order.
+ *
+ * Where you are *inside* that arrangement is not part of it: which tab is in front of each pane, which
+ * pane has focus, and whether a tab is still a preview all change as a person reads, and none of them
+ * is a thing anybody means by "I have changed this workspace". A saved workspace that called itself
+ * modified because somebody clicked a second tab would be asking to be saved all day, and a mark that
+ * is always on says nothing (ADR 0019).
+ *
+ * Node ids are compared, not just the shape: they survive a round trip through storage, and two
+ * arrangements that differ only by identity are not something the shell can produce.
+ */
+export function sameArrangement(left: Layout, right: Layout): boolean {
+    return shape(left) === shape(right);
+}
+
+function shape(layout: Layout): string {
+    const nodes = [...layout.nodes]
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map((node) => ({
+            id: node.id,
+            parentId: node.parentId,
+            direction: node.direction,
+            size: node.size,
+            tabs: node.tabs.map((tab) => `${tab.containerId ?? ""}:${tab.kind}`)
+        }));
+    return JSON.stringify(nodes);
+}
+
 // --- mutation ---------------------------------------------------------------------------------------
 
 /**

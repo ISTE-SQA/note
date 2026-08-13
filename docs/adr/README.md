@@ -58,3 +58,4 @@ What this makes easy, what it makes hard, and what would have to change to rever
 | [0016](0016-a-container-reserves-the-space-it-uses.md)   | A container reserves the space it uses; the shell's floating chrome moves           | accepted |
 | [0017](0017-a-reservation-is-the-visible-box.md)         | A reservation is the box you drew, and the shell keeps one distance from it         | accepted |
 | [0018](0018-one-tooltip-for-the-whole-product.md)        | One tooltip for the whole product, `data-tip`                                       | accepted |
+| [0019](0019-a-saved-workspace-is-saved-on-purpose.md)    | A saved workspace is saved on purpose, not as you work                              | accepted |

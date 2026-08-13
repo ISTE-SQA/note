@@ -21,8 +21,10 @@ import {
     activeGroupId,
     closeViewGroup,
     deleteViewGroup,
+    hasUnsavedLayout,
+    isEmptyWorkspace,
     renameViewGroup,
-    saveViewGroupAsPinned,
+    saveWorkspace,
     setViewGroupFolder,
     setViewGroupIcon
 } from "@/state/layout";
@@ -157,8 +159,18 @@ function leaveFolder(): void {
 
 // --- context menu -------------------------------------------------------------------------------
 
-function savePinned(): void {
-    void saveViewGroupAsPinned(props.group.id);
+/**
+ * "Save workspace" — the only thing that writes this arrangement to the account.
+ *
+ * Always offered for a workspace with something in it, pinned or not: a saved workspace no longer
+ * saves itself as you work, so this is how the panes you have arranged become the ones you come back
+ * to. An empty one has nothing to save.
+ */
+const empty = computed(() => isEmptyWorkspace(props.group));
+const unsaved = computed(() => hasUnsavedLayout(props.group.id));
+
+function save(): void {
+    void saveWorkspace(props.group.id);
 }
 
 function close(): void {
@@ -257,13 +269,21 @@ function chooseIcon(name: string | null): void {
                 />
                 <component :is="icon" v-if="icon" class="size-5" />
                 <span v-else aria-hidden="true">{{ initial }}</span>
+                <!-- Something arranged here that the account has not been told about. A dot rather
+                     than a word, in the corner, for the same reason an editor puts one on a tab. -->
+                <span
+                    v-if="unsaved"
+                    class="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-muted-foreground"
+                    aria-hidden="true"
+                    data-testid="rail-unsaved-dot"
+                />
             </button>
         </ContextMenuTrigger>
 
         <ContextMenuContent class="w-56">
             <!-- "Save workspace", not "Pin": pinning is what the code calls it, and what the person
                  doing it means is that this arrangement should be kept. -->
-            <ContextMenuItem :disabled="group.pinned" @select="savePinned">
+            <ContextMenuItem :disabled="empty" @select="save">
                 <Bookmark class="size-4 text-muted-foreground" />
                 Save workspace
             </ContextMenuItem>
@@ -280,7 +300,10 @@ function chooseIcon(name: string | null): void {
                 Take out of “{{ group.folder }}”
             </ContextMenuItem>
             <ContextMenuSeparator />
-            <ContextMenuItem variant="destructive" @select="remove">
+            <!-- Only a saved workspace can be deleted: an unpinned one exists nowhere but this
+                 browser, and closing it *is* deleting it. Two words for one action, one of which
+                 sounds worse than the other, is a menu asking to be misread. -->
+            <ContextMenuItem v-if="group.pinned" variant="destructive" @select="remove">
                 <Trash2 class="size-4" />
                 Delete
             </ContextMenuItem>

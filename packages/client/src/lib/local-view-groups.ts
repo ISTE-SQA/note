@@ -21,10 +21,15 @@ import { validateLayout, type Layout, type ViewGroup } from "@note/protocol";
  */
 
 const storagePrefix = "note.view-groups";
+const draftPrefix = "note.workspace-drafts";
 
 /** Keyed by user: two accounts in one browser are two sets of open tabs, not one shared set. */
 function keyFor(userId: string): string {
     return `${storagePrefix}.${userId}`;
+}
+
+function draftKeyFor(userId: string): string {
+    return `${draftPrefix}.${userId}`;
 }
 
 /**
@@ -70,6 +75,58 @@ export function writeLocalGroups(userId: string, groups: readonly ViewGroup[]): 
     } catch {
         // Out of quota, or storage denied. Nothing to do and nothing to say: the groups are still in
         // memory and this session is unaffected.
+    }
+}
+
+/**
+ * The **working layout** of a saved workspace: what its panes look like in this browser right now,
+ * which is not the same thing as the layout the account has saved.
+ *
+ * A saved workspace is a document you keep, and it stopped being written back on every tab you open —
+ * a saved layout that saves itself is not saved, it is just wherever you last were, on every machine
+ * you sign in from. So the arrangement is kept here until somebody asks for it to be saved, and a
+ * reload finds the window as it was left. Keyed by the workspace's server id.
+ */
+export function readLayoutDrafts(userId: string): Map<string, Layout> {
+    let raw: string | null;
+    try {
+        raw = window.localStorage.getItem(draftKeyFor(userId));
+    } catch {
+        return new Map();
+    }
+    if (!raw) {
+        return new Map();
+    }
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        if (typeof parsed !== "object" || parsed === null) {
+            return new Map();
+        }
+        const drafts = new Map<string, Layout>();
+        for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+            const layout = value as Layout | undefined;
+            // The same check `reviveGroup` makes, and for the same reason: this is JSON a user can edit,
+            // and a layout that is not a tree sends the pure tree functions round a cycle.
+            if (layout && typeof layout === "object" && Array.isArray(layout.nodes) && !validateLayout(layout)) {
+                drafts.set(id, layout);
+            }
+        }
+        return drafts;
+    } catch {
+        return new Map();
+    }
+}
+
+export function writeLayoutDrafts(userId: string, drafts: ReadonlyMap<string, Layout>): void {
+    try {
+        if (drafts.size === 0) {
+            window.localStorage.removeItem(draftKeyFor(userId));
+        } else {
+            window.localStorage.setItem(draftKeyFor(userId), JSON.stringify(Object.fromEntries(drafts)));
+        }
+    } catch {
+        // Out of quota, or storage denied — as above. The layout is still in memory and this session
+        // is unaffected; only a reload would forget it.
     }
 }
 

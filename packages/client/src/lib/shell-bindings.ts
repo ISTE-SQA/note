@@ -1,7 +1,7 @@
 import { bindPluginCommands, installKeybindings, registerBinding, shellOwnerId } from "@/lib/keybindings";
 import { authStatus } from "@/state/auth";
 import { createCommandRegistry } from "@/state/commands";
-import { closeActiveTab, createViewGroup } from "@/state/layout";
+import { closeActiveTab, newWorkspacePage } from "@/state/layout";
 import { centreOpen } from "@/state/notifications";
 import { paletteOpen } from "@/state/search";
 import { openSettings } from "@/state/settings";
@@ -106,7 +106,7 @@ const actions: ShellAction[] = [
         id: "newViewGroup",
         label: "New workspace",
         keys: ["Alt+N"],
-        run: () => void createViewGroup({ activate: true })
+        run: () => newWorkspacePage()
     },
     {
         id: "closeTab",

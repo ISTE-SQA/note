@@ -976,9 +976,11 @@ now live in the site config beside `redirects`, and the handler compares a finge
 settings a pass depends on (URL, username, namespace, page bound) instead of reacting to any update
 — so a password change waits for the next scheduled pass rather than reopening the loop. Verified
 after the fix: 0 wiki requests and 0 WebSocket frames over a minute idle, `lastCheckedAt` frozen at
-one pass. **The lesson generalises to any mirror that writes bookkeeping to the container it watches**
-— mail and chat write their own `lastCheckedAt`, and only differ in not having an event handler
-pointed back at it.
+one pass. **Mail and chat were checked for the same shape and are safe, but only by luck**: both have
+the identical `onContainerChanged` handler pointed at their own account/server type, and what saves
+them is that neither ever writes to that container — mail's bookkeeping goes on the folder
+(`lastUid`, and only when it moved), chat's on the channel. The rule for the next mirror is that a
+service must not write to a container it re-syncs on, or must be able to tell its own writes apart.
 
 Worth knowing about "Check now": it is a whole-site pass, not a page refresh, and it costs ~110ms
 (measured, cold and warm). It never was the slow part.

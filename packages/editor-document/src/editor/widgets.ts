@@ -1,4 +1,5 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
+import { findEntry } from "./embed-nav.js";
 import { showIcon } from "./icons.js";
 import type { EmbedRef } from "@note/editor-model";
 
@@ -287,8 +288,52 @@ export class ImageWidget extends WidgetType {
  * stored as a promise and `destroy` chains onto it. Dropping that would leak a container instance —
  * and with it a CRDT subscription — every time an embed scrolled out of the viewport.
  */
+/**
+ * Puts the grip beside the embedded container's **first row** rather than the top of its card.
+ *
+ * A card has no first line of its own, so the block grip's usual rule — one line tall, from where the
+ * block's first line starts — has nothing to measure. What it does have is the element the container
+ * already marks as its first caret stop (`data-note-embed-entry="start"`, `@note/plugin-api`): for a
+ * table that is cell (0,0), which is exactly the first row. Aiming at it means the grip lines up with
+ * the row a person would say they were dragging, and any container that declares an entry gets this
+ * for free — nothing here knows what a table is.
+ *
+ * Measured rather than assumed, because the row's height belongs to the plugin and is inside two
+ * shadow roots. `getBoundingClientRect` reads through both; a stylesheet could not. Re-measured on
+ * resize, since typing in a cell changes the row's height under the grip.
+ *
+ * Containers that mark no entry keep the card-top fallback in `style.css`.
+ */
+function alignGripToFirstRow(wrapper: HTMLElement, host: HTMLElement): () => void {
+    let frame = 0;
+    const measure = (): void => {
+        const entry = findEntry(host.shadowRoot ?? host, "start");
+        if (!entry) {
+            return;
+        }
+        const row = entry.getBoundingClientRect();
+        const box = wrapper.getBoundingClientRect();
+        if (row.height === 0) {
+            return;
+        }
+        wrapper.style.setProperty("--cm-note-grip-top", `${row.top - box.top}px`);
+        wrapper.style.setProperty("--cm-note-grip-height", `${row.height}px`);
+    };
+    // After the frame the mount painted in: the promise resolves when the container is created, which
+    // is before its rows have been laid out and therefore before any of them has a height.
+    frame = requestAnimationFrame(measure);
+
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(host);
+    return () => {
+        cancelAnimationFrame(frame);
+        observer.disconnect();
+    };
+}
+
 export class EmbedWidget extends WidgetType {
     private dispose: Promise<() => void> | undefined;
+    private unalign: (() => void) | undefined;
 
     constructor(
         private readonly ref: EmbedRef,
@@ -344,6 +389,12 @@ export class EmbedWidget extends WidgetType {
             mode: this.ref.mode === "link" ? "reference" : "embed",
             readonly: view.state.readOnly
         });
+        if (this.block) {
+            const wrapper = root;
+            void this.dispose.then(() => {
+                this.unalign = alignGripToFirstRow(wrapper, host);
+            });
+        }
         this.dispose.catch(() => {
             host.textContent = "This container could not be loaded.";
             host.classList.add("cm-note-embed-failed");
@@ -352,6 +403,8 @@ export class EmbedWidget extends WidgetType {
     }
 
     override destroy(): void {
+        this.unalign?.();
+        this.unalign = undefined;
         const pending = this.dispose;
         this.dispose = undefined;
         void pending?.then((dispose) => dispose()).catch(() => undefined);

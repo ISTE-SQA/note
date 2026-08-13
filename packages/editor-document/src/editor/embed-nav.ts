@@ -57,8 +57,12 @@ function embedHostAt(view: EditorView, text: string): HTMLElement | null {
  * shell mounts it in one of its own, and the plugin inside mounts in another. `querySelector` sees
  * neither, and the alternative — asking the shell to reach in — would put the editor's navigation
  * inside the shell's plugin loader.
+ *
+ * Exported because the drag grip aims at the same element: "where this container's content begins"
+ * is the answer to both "where does ↓ put the caret" and "which row is the grip beside", and a
+ * container that has already declared it for one should not have to declare it twice.
  */
-function findEntry(root: ParentNode, edge: EmbedEdge): HTMLElement | null {
+export function findEntry(root: ParentNode, edge: EmbedEdge): HTMLElement | null {
     const direct = root.querySelector<HTMLElement>(`[${EMBED_ENTRY_ATTRIBUTE}="${edge}"]`);
     if (direct) {
         return direct;

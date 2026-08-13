@@ -1009,9 +1009,12 @@
 }
 
 /*
- * A block embed has no first line to speak of — it is a card. The top of the card is the reasonable
- * answer, offset by the wrapper's own padding so the grip lines up with the card's top edge rather
- * than floating above it.
+ * A block embed has no first line to speak of — it is a card — so these are the *fallback*: the top
+ * of the card, offset by the wrapper's own padding.
+ *
+ * A container that marks its first caret stop gets something better. `alignGripToFirstRow` in
+ * `widgets.ts` measures that element and overwrites both properties inline, which for a table puts
+ * the grip level with the first row. The values here are what a container that marks nothing keeps.
  */
 .cm-note-embed-block {
     position: relative;

@@ -28,13 +28,90 @@ export const renderModes = ["full", "embed", "sidebar", "reference"] as const;
 export type RenderMode = (typeof renderModes)[number];
 
 /**
- * The drag-and-drop flavour carrying a container id, used by the sidebar when a row is dragged and by
- * any plugin that accepts a drop — a document turning one into an embed, for instance.
+ * The one drag-and-drop flavour in the product (ADR 0012).
+ *
+ * Everything that can be picked up — a row in the sidebar, a tab, a block inside a document — carries
+ * this, and every drop target reads this. What a drop *does* is decided by where it lands and never by
+ * where it started, which is what lets a heading be dropped into another document, a tab onto the file
+ * tree, and a row into a new pane without any of those six halves knowing about each other.
  *
  * It lives in the protocol rather than in the shell because both ends of a drag can be plugin code,
  * and a shared constant is the only thing that makes them agree.
  */
 export const CONTAINER_DRAG_TYPE = "application/x-note-container";
+
+/**
+ * Where a drag was picked up from.
+ *
+ * Carried so that a source can recognise its own drag coming back — a block dropped in the document
+ * it came from is a reorder, and in any other document it is an embed — and **never** so that a
+ * target can refuse a source.
+ */
+export const dragOrigins = ["tree", "tab", "block"] as const;
+export type DragOrigin = (typeof dragOrigins)[number];
+
+export const containerDragSchema = z.object({
+    origin: z.enum(dragOrigins),
+    /**
+     * Null only for a `tab` with nothing behind it — the start page, or the agent before its first
+     * message. Such a drag can be moved between panes and is not a container anybody can embed.
+     */
+    containerId: idSchema.nullable(),
+    /** Set when `origin` is `tab`: which tab, so a drop on a strip can reorder rather than reopen. */
+    tabId: idSchema.optional(),
+    /**
+     * Set when `origin` is `block`: the document the block was taken from, and its range within that
+     * document's source.
+     *
+     * Both are for the *source* document's own use. Dragging a block **never moves text between
+     * documents** — a drop in another page embeds the block's container, or references it with shift,
+     * and the original stays exactly where it was. Cutting and pasting is how text moves. So the range
+     * is only ever read by the editor the block came from, to reorder within one page, and the
+     * document id is what tells the two cases apart.
+     */
+    block: z
+        .object({
+            documentId: idSchema,
+            from: z.number().int().min(0),
+            to: z.number().int().min(0)
+        })
+        .optional()
+});
+
+export type ContainerDrag = z.infer<typeof containerDragSchema>;
+
+/**
+ * The payload as it rides on `dataTransfer`.
+ *
+ * JSON rather than a bare id, because a drag now says more than "this container". Note that
+ * `getData` reads as **empty during `dragover`** — only the flavour is legible there — so a target
+ * that must draw an indicator before the drop reads the shell's own ref instead and uses this on the
+ * drop itself. That is a browser rule, not a design choice.
+ */
+export function encodeContainerDrag(drag: ContainerDrag): string {
+    return JSON.stringify(drag);
+}
+
+/**
+ * Reads the payload back. A bare container id is still accepted and read as a drag from the tree:
+ * that was the format before ADR 0012, and being lenient here costs one branch and means a drag that
+ * started in a plugin built against the old shape still lands somewhere sensible.
+ */
+export function decodeContainerDrag(text: string): ContainerDrag | undefined {
+    const trimmed = text.trim();
+    if (trimmed === "") {
+        return undefined;
+    }
+    if (idSchema.safeParse(trimmed).success) {
+        return { origin: "tree", containerId: trimmed };
+    }
+    try {
+        const parsed = containerDragSchema.safeParse(JSON.parse(trimmed));
+        return parsed.success ? parsed.data : undefined;
+    } catch {
+        return undefined;
+    }
+}
 
 export const containerSchema = z.object({
     id: idSchema,

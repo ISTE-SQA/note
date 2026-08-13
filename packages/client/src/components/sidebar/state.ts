@@ -1,25 +1,19 @@
 import { ref } from "vue";
 
 /**
- * The sidebar's own ephemeral state: what is being dragged, and which row should open its rename
- * editor next. Neither belongs in the container store — nothing outside the tree cares, and both are
- * gone on reload — but both are shared between sibling rows, so a module singleton it is.
+ * The sidebar's own ephemeral state: which row should open its rename editor next, and when a pointer
+ * last went down. Neither belongs in the container store — nothing outside the tree cares, and both
+ * are gone on reload — but both are shared between sibling rows, so a module singleton it is.
  */
 
 /** Where a drop would put the dragged container relative to the row under the pointer. */
 export type DropPosition = "before" | "after" | "inside";
 
 /**
- * The drag payload rides in a custom MIME type so that dragging a file in from the desktop (which
- * Milestone 4 turns into an upload) is never mistaken for a container move.
- *
- * It lives in the protocol because the other end of a drag can be plugin code: dropping a row into a
- * document makes an embed, and the document plugin has to recognise the flavour without importing
- * anything of the shell's.
+ * Dragging itself has moved to `@/state/drag` (ADR 0012). It stopped being the sidebar's: a row, a
+ * tab and a block in a document are one gesture with one payload now, and two of those three are
+ * nowhere near this file.
  */
-export { CONTAINER_DRAG_TYPE as containerDragType } from "@note/protocol";
-
-export const draggingId = ref<string | undefined>(undefined);
 
 /**
  * Set to a container id to make that row open its inline rename editor as soon as it exists. Used

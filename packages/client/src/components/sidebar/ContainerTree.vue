@@ -29,7 +29,7 @@ import { computed, onMounted, ref } from "vue";
 import ContainerRow from "./ContainerRow.vue";
 import { creatableTypes, createInto } from "./create";
 import { ensureIcons, resolveIcon } from "./icons";
-import { containerDragType, draggingId } from "./state";
+import { activeDrag, dragPayload, endDrag, isContainerDrag } from "@/state/drag";
 import { carriesExternalFiles, uploadFilesInto } from "./uploads";
 
 /**
@@ -147,22 +147,26 @@ function onDragOver(event: DragEvent): void {
         return;
     }
     const external = carriesExternalFiles(event.dataTransfer);
-    const container =
-        draggingId.value !== undefined || (event.dataTransfer?.types.includes(containerDragType) ?? false);
-    if (!external && !container) {
+    if (!external && !isContainerDrag(event)) {
         return;
     }
+    const drag = activeDrag.value;
+    // `null` is a tab with no container behind it; nothing here has anything to do with one.
+    const dragged = drag?.containerId ?? undefined;
+    // Only a *tree* drag moves anything into the top level. Everything else files a link (ADR 0012).
+    const linkOnly = drag !== undefined && drag.origin !== "tree";
     // A row already inside the top level would be moved to where it already is. Refusing the drop
-    // outright is kinder than accepting one that does nothing.
-    if (container && draggingId.value && topLevel.value.some((item) => item.id === draggingId.value)) {
+    // outright is kinder than accepting one that does nothing. A drag that is only ever going to
+    // *link* is exempt: a second name for something at the top level is a real thing to want.
+    if (!external && dragged && !linkOnly && topLevel.value.some((item) => item.id === dragged)) {
         return;
     }
-    if (container && draggingId.value && !outcomeFor(draggingId.value)) {
+    if (!external && dragged && !outcomeFor(dragged, linkOnly)) {
         return;
     }
     event.preventDefault();
     if (event.dataTransfer) {
-        const linking = !external && draggingId.value !== undefined && outcomeFor(draggingId.value)?.link === true;
+        const linking = !external && dragged !== undefined && outcomeFor(dragged, linkOnly)?.link;
         event.dataTransfer.dropEffect = external || linking ? "copy" : "move";
     }
     droppingHere.value = true;
@@ -172,8 +176,12 @@ function onDragOver(event: DragEvent): void {
  * What dropping something on the top level would do — the same two-outcome rule the rows apply
  * (§2.3): a move when this directory will hold it, a link when it will not and the type allows one.
  */
-function outcomeFor(dragged: string): { link: boolean } | undefined {
+function outcomeFor(dragged: string, linkOnly: boolean): { link: boolean } | undefined {
     const source = containersById.get(dragged);
+    if (linkOnly) {
+        // A tab or a block filed at the top level leaves a name, never the thing (ADR 0012).
+        return canContain(homeContainer.value?.type, "link") ? { link: true } : undefined;
+    }
     if (canContain(homeContainer.value?.type, source?.type)) {
         return { link: false };
     }
@@ -202,9 +210,11 @@ async function onDrop(event: DragEvent): Promise<void> {
         return;
     }
 
-    const dragged = draggingId.value ?? event.dataTransfer?.getData(containerDragType);
-    draggingId.value = undefined;
-    const outcome = dragged ? outcomeFor(dragged) : undefined;
+    const drag = dragPayload(event);
+    // `null` is a tab with no container behind it; nothing here has anything to do with one.
+    const dragged = drag?.containerId ?? undefined;
+    endDrag();
+    const outcome = drag && dragged ? outcomeFor(dragged, drag.origin !== "tree") : undefined;
     if (!dragged || !outcome) {
         return;
     }

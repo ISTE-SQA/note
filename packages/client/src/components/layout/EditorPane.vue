@@ -2,7 +2,7 @@
 import DraftChat from "@/components/agent/DraftChat.vue";
 import TabStrip from "@/components/layout/TabStrip.vue";
 import ContainerHost from "@/components/plugin/ContainerHost.vue";
-import { containerDragType, draggingId } from "@/components/sidebar/state";
+import { activeDrag, dragPayload, endDrag, isContainerDrag } from "@/state/drag";
 import { acceptsEmbeds } from "@/state/plugins";
 import { containersById } from "@/state/containers";
 import StartPage from "@/components/start/StartPage.vue";
@@ -10,7 +10,6 @@ import {
     activePaneId,
     draggingTabId,
     focusPane,
-    layoutTabDragType,
     moveTab,
     openInLayout,
     openInSplit,
@@ -103,19 +102,47 @@ const embedding = computed(() => {
  */
 const splitBand = computed(() => (embedding.value ? 0.08 : 0.25));
 
-/** What a drag is carrying, if it is something this pane knows how to accept. */
+/**
+ * What a drag is carrying, if it is something this pane knows how to accept.
+ *
+ * The payload comes from the shell-wide ref rather than from `dataTransfer`, because `getData`
+ * returns nothing during `dragover` — only the flavour is readable there, and the pane has to have
+ * decided its zone long before it can read a payload.
+ */
 function payloadOf(event: DragEvent): { kind: "tab" | "container"; id: string } | undefined {
-    const types = event.dataTransfer?.types ?? [];
-    // The ids come from the two shell-wide refs rather than from `dataTransfer`, because `getData`
-    // returns nothing during `dragover` — only the flavour is readable there, and the drop needs to
-    // have decided its zone long before it can read a payload.
-    if (draggingTabId.value !== undefined || types.includes(layoutTabDragType)) {
-        return draggingTabId.value ? { kind: "tab", id: draggingTabId.value } : undefined;
+    if (!isContainerDrag(event)) {
+        return undefined;
     }
-    if (draggingId.value !== undefined || types.includes(containerDragType)) {
-        return draggingId.value ? { kind: "container", id: draggingId.value } : undefined;
+    const drag = activeDrag.value;
+    if (drag?.origin === "tab" && drag.tabId) {
+        return { kind: "tab", id: drag.tabId };
     }
-    return undefined;
+    return drag?.containerId ? { kind: "container", id: drag.containerId } : undefined;
+}
+
+/** The container this pane is showing, following a link to what it points at. */
+const shownContainerId = computed(() => {
+    const active = props.pane.tabs.find((tab) => tab.id === props.pane.activeTabId);
+    const id = active?.containerId;
+    return id ? (containersById.get(id)?.linkTo ?? id) : undefined;
+});
+
+/**
+ * Whether a split on this side would put the dragged thing back beside where it came from.
+ *
+ * Only the **left** edge, and only when this pane is already showing what is being dragged. Dropping
+ * a section of the open document on the left border means "open it beside this, on the side I just
+ * dragged it away from", which reads as a misfire rather than an instruction (ADR 0012). The edge is
+ * not refused — it falls through to what the middle of the pane would have done — because a gesture
+ * that lands nowhere is worse than one that lands somewhere reasonable.
+ */
+function wouldSplitBackwards(zone: DropZone): boolean {
+    if (zone !== "left") {
+        return false;
+    }
+    const drag = activeDrag.value;
+    const from = drag?.block?.documentId ?? drag?.containerId;
+    return from !== undefined && from === shownContainerId.value;
 }
 
 /**
@@ -150,7 +177,8 @@ function onDragOver(event: DragEvent): void {
     if (!payload) {
         return;
     }
-    const target = zoneFor(event);
+    const zoned = zoneFor(event);
+    const target = wouldSplitBackwards(zoned) ? "center" : zoned;
     if (target === "center" && embedding.value && payload.kind === "container") {
         // The document's own drop handling takes it from here.
         zone.value = undefined;
@@ -171,11 +199,20 @@ function onDragLeave(): void {
     zone.value = undefined;
 }
 
+/** The same reading as {@link payloadOf}, for a payload read off `dataTransfer` at drop time. */
+function paneDrop(drag: ReturnType<typeof dragPayload>): { kind: "tab" | "container"; id: string } | undefined {
+    if (drag?.origin === "tab" && drag.tabId) {
+        return { kind: "tab", id: drag.tabId };
+    }
+    return drag?.containerId ? { kind: "container", id: drag.containerId } : undefined;
+}
+
 function onDrop(event: DragEvent): void {
-    const payload = payloadOf(event);
+    const payload = payloadOf(event) ?? paneDrop(dragPayload(event));
     const target = zone.value;
     zone.value = undefined;
     draggingTabId.value = undefined;
+    endDrag();
     if (!payload || !target) {
         return;
     }

@@ -16,6 +16,7 @@ export { highlightsSettled } from "./render/CodeBlock.vue";
 export { editorSetup, type EditorSetupOptions } from "./editor/setup.js";
 export { livePreview, type LivePreviewOptions } from "./editor/live-preview.js";
 export { clipboard } from "./editor/clipboard.js";
+export { blockDrag, draggableBlocks, type BlockDragOptions, type DraggableBlock } from "./editor/block-drag.js";
 export {
     slashCommands,
     defaultSlashCommands,

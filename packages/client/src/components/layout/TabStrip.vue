@@ -1,20 +1,11 @@
 <script setup lang="ts">
 import DropLine from "@/components/DropLine.vue";
-import { containerDragType, draggingId } from "@/components/sidebar/state";
+import { activeDrag, beginDrag, endDrag, isContainerDrag } from "@/state/drag";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { logger } from "@/lib/logger";
 import { containersById, ensureContainer } from "@/state/containers";
-import {
-    activateTab,
-    closeTab,
-    draggingTabId,
-    layoutTabDragType,
-    moveTab,
-    openBlankTab,
-    openInLayout,
-    promoteTab
-} from "@/state/layout";
+import { activateTab, closeTab, draggingTabId, moveTab, openBlankTab, openInLayout, promoteTab } from "@/state/layout";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
 import { Compass, Plus, Sparkles, X } from "@lucide/vue";
@@ -108,18 +99,16 @@ function onMiddleClick(event: MouseEvent, tab: LayoutTab): void {
 // --- drag and drop ----------------------------------------------------------------------------
 
 function onDragStart(event: DragEvent, tab: LayoutTab): void {
+    // A tab drags as the container it is showing (ADR 0012), which is what lets it be dropped into a
+    // document as an embed or onto the file tree as a link — not only carried between panes. The tab
+    // id rides along so that a drop on a strip can move *this* tab rather than opening a second one.
     draggingTabId.value = tab.id;
-    event.dataTransfer?.setData(layoutTabDragType, tab.id);
-    event.dataTransfer?.setData("text/plain", titleOf(tab));
-    if (event.dataTransfer) {
-        // `move`, not `copyMove`: a tab is one place a container is open, and dropping it somewhere
-        // else moves that place. Copying would open the same container twice by accident.
-        event.dataTransfer.effectAllowed = "move";
-    }
+    beginDrag(event, { origin: "tab", containerId: tab.containerId, tabId: tab.id }, titleOf(tab));
 }
 
 function onDragEnd(): void {
     draggingTabId.value = undefined;
+    endDrag();
     clearIndicator();
 }
 
@@ -129,20 +118,24 @@ function clearIndicator(): void {
 }
 
 /**
- * What the drag is carrying, if the strip takes it: a **tab** from any strip, or a **row** from the
- * sidebar, which opens here as a tab of its own. The ids come from the shell-wide refs rather than
- * from `dataTransfer`, whose `getData` reads as empty during `dragover` — the flavour is all that is
- * legible there, and the indicator has to be drawn long before the drop.
+ * What the drag is carrying, if the strip takes it: a tab from any strip, which *moves*, or anything
+ * else naming a container, which opens here as a tab of its own.
+ *
+ * The payload comes from the shell-wide ref rather than from `dataTransfer`, whose `getData` reads as
+ * empty during `dragover` — the flavour is all that is legible there, and the indicator has to be
+ * drawn long before the drop.
  */
 function payloadOf(event: DragEvent): { kind: "tab" | "container"; id: string } | undefined {
-    const types = event.dataTransfer?.types ?? [];
-    if (draggingTabId.value !== undefined || types.includes(layoutTabDragType)) {
-        return draggingTabId.value ? { kind: "tab", id: draggingTabId.value } : undefined;
+    if (!isContainerDrag(event)) {
+        return undefined;
     }
-    if (draggingId.value !== undefined || types.includes(containerDragType)) {
-        return draggingId.value ? { kind: "container", id: draggingId.value } : undefined;
+    const drag = activeDrag.value;
+    if (drag?.origin === "tab" && drag.tabId) {
+        return { kind: "tab", id: drag.tabId };
     }
-    return undefined;
+    // Everything else needs a container to open. A tab with nothing behind it — the start page, the
+    // agent before its first message — has already been answered above.
+    return drag?.containerId ? { kind: "container", id: drag.containerId } : undefined;
 }
 
 function onDragOverTab(event: DragEvent, tab: LayoutTab): void {
@@ -225,8 +218,8 @@ function onDrop(event: DragEvent): void {
     event.stopPropagation();
     const index = indexForDrop();
     clearIndicator();
+    endDrag();
     if (payload.kind === "container") {
-        draggingId.value = undefined;
         // Permanent, not a preview: dropping something on a strip is asking for it to stay, and the
         // place it was dropped is the place it goes.
         openInLayout(payload.id, { paneId: props.pane.id, preview: false, index });

@@ -57,14 +57,8 @@ import {
 import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vue";
 import { configureExisting, creatableTypes, createInto } from "./create";
 import { resolveIcon } from "./icons";
-import {
-    clearRenameRequest,
-    containerDragType,
-    draggingId,
-    pointerLeftRecently,
-    renameRequestId,
-    type DropPosition
-} from "./state";
+import { clearRenameRequest, pointerLeftRecently, renameRequestId, type DropPosition } from "./state";
+import { activeDrag, beginDrag, dragPayload, endDrag } from "@/state/drag";
 import { carriesExternalFiles, uploadFilesInto } from "./uploads";
 
 /**
@@ -106,7 +100,7 @@ const isSelected = computed(() => selectedContainerId.value === props.container.
 const canEdit = computed(() => permissionAtLeast(props.container.permission, "edit"));
 const icon = computed(() => resolveIcon(subject.value.icon));
 const title = computed(() => (linkTo.value ? (target.value?.title ?? "") : props.container.title));
-const isDragging = computed(() => draggingId.value === props.container.id);
+const isDragging = computed(() => activeDrag.value?.containerId === props.container.id);
 
 /**
  * A container that is pure structure — a directory, and anything else a plugin declares that way. It
@@ -318,21 +312,11 @@ function onDragStart(event: DragEvent): void {
     // opens the container in a pane and embeds it in a document, and both of those need only the right
     // to read it. The one destination that mutates the tree is another row, and `isValidDrop` refuses
     // a source the dragger may not edit — so the permission is checked where it actually applies.
-    draggingId.value = props.container.id;
-    event.dataTransfer?.setData(containerDragType, props.container.id);
-    event.dataTransfer?.setData("text/plain", props.container.title);
-    if (event.dataTransfer) {
-        // `all`, not `move`: dropping a row into the tree moves it, dropping it into a document makes
-        // an embed and copies nothing, and dropping it there with shift held makes a reference — three
-        // effects, `move`, `copy` and `link`. A drop target whose `dropEffect` is not in
-        // `effectAllowed` is silently refused by the browser, with no event and no error, so a fourth
-        // meaning for this drag has to be named here before the target can offer it.
-        event.dataTransfer.effectAllowed = "all";
-    }
+    beginDrag(event, { origin: "tree", containerId: props.container.id }, props.container.title);
 }
 
 function onDragEnd(): void {
-    draggingId.value = undefined;
+    endDrag();
     dropPosition.value = undefined;
 }
 
@@ -341,8 +325,8 @@ function onDragEnd(): void {
  * reorder within its parent, the middle moves into it, and anything that would make a container its
  * own descendant is not a target at all.
  */
-function isValidDrop(position: DropPosition, dragged: string): boolean {
-    return dropInto(position, dragged) !== undefined;
+function isValidDrop(position: DropPosition, dragged: string, linkOnly: boolean): boolean {
+    return dropInto(position, dragged, linkOnly) !== undefined;
 }
 
 /**
@@ -354,7 +338,11 @@ function isValidDrop(position: DropPosition, dragged: string): boolean {
  * Deciding it here rather than at the drop means the row can say which of the two it is offering
  * before the mouse comes up.
  */
-function dropInto(position: DropPosition, dragged: string): { parentId: string; link: boolean } | undefined {
+function dropInto(
+    position: DropPosition,
+    dragged: string,
+    linkOnly: boolean
+): { parentId: string; link: boolean } | undefined {
     if (dragged === props.container.id || dragged === treeId.value) {
         return undefined;
     }
@@ -367,11 +355,19 @@ function dropInto(position: DropPosition, dragged: string): { parentId: string; 
         return undefined;
     }
     const source = containersById.get(dragged);
-    if (source && !permissionAtLeast(source.permission, "edit")) {
-        return undefined;
-    }
     const parent = containersById.get(parentId);
     if (parent && !permissionAtLeast(parent.permission, "edit")) {
+        return undefined;
+    }
+    if (linkOnly) {
+        // A tab or a block dropped on the tree files a **name** for the container, never the
+        // container itself (ADR 0012). The hierarchy is where things are filed; moving a section out
+        // of the document that gives it its text, because it was dragged onto a folder, would be a
+        // different and much larger thing than the gesture said. Reading the source is enough for
+        // this — it is `parent` that is being written to — so the edit check above is the only one.
+        return canContain(parent?.type, "link") ? { parentId, link: true } : undefined;
+    }
+    if (source && !permissionAtLeast(source.permission, "edit")) {
         return undefined;
     }
     if (wouldCreateCycle(dragged, parentId, containersById)) {
@@ -404,30 +400,33 @@ function dropInto(position: DropPosition, dragged: string): { parentId: string; 
  * touched — if this row's own level will not have it, the answer is no.
  */
 function positionFor(event: DragEvent): DropPosition | undefined {
-    const dragged = draggingId.value;
-    if (!dragged) {
+    const drag = activeDrag.value;
+    // `null` is a tab with no container behind it; nothing here has anything to do with one.
+    const dragged = drag?.containerId ?? undefined;
+    if (!drag || !dragged) {
         return undefined;
     }
+    const linkOnly = drag.origin !== "tree";
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     const ratio = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
     const candidate: DropPosition = ratio < 0.25 ? "before" : ratio > 0.75 ? "after" : "inside";
-    if (isValidDrop(candidate, dragged)) {
+    if (isValidDrop(candidate, dragged, linkOnly)) {
         return candidate;
     }
     if (candidate !== "inside") {
         // An edge with nothing to order against — a shared root has no siblings of its own — still
         // offers the container itself.
-        return isValidDrop("inside", dragged) ? "inside" : undefined;
+        return isValidDrop("inside", dragged, linkOnly) ? "inside" : undefined;
     }
     // "before" and "after" stand or fall together (both reorder within this row's parent), so the
     // half the pointer is in picks which line to draw, and one check answers for both.
     const beside: DropPosition = ratio < 0.5 ? "before" : "after";
-    return isValidDrop(beside, dragged) ? beside : undefined;
+    return isValidDrop(beside, dragged, linkOnly) ? beside : undefined;
 }
 
 /**
  * A drag from outside the browser — files from the desktop (§6.2). It is recognised by the `Files`
- * flavour rather than by the absence of {@link draggingId}, because a drag that started in another tab
+ * flavour rather than by the absence of a payload, because a drag that started in another tab
  * of the same app looks like an external drag from here too, and only one of the two carries bytes.
  *
  * Files always go *into* the row, never between two rows: "before" and "after" are about sort order
@@ -462,7 +461,8 @@ function onDragOver(event: DragEvent): void {
     if (event.dataTransfer) {
         // A drop that leaves a link behind is a `copy` — the container itself does not go anywhere,
         // and the pointer says so before the mouse comes up.
-        const outcome = draggingId.value ? dropInto(position, draggingId.value) : undefined;
+        const over = activeDrag.value;
+        const outcome = over?.containerId ? dropInto(position, over.containerId, over.origin !== "tree") : undefined;
         event.dataTransfer.dropEffect = outcome?.link ? "copy" : "move";
     }
 }
@@ -485,14 +485,16 @@ async function onDrop(event: DragEvent): Promise<void> {
         return;
     }
 
-    const dragged = draggingId.value ?? event.dataTransfer?.getData(containerDragType);
+    const drag = dragPayload(event);
+    // `null` is a tab with no container behind it; nothing here has anything to do with one.
+    const dragged = drag?.containerId ?? undefined;
     const position = dropPosition.value;
     dropPosition.value = undefined;
-    draggingId.value = undefined;
-    if (!dragged || !position) {
+    endDrag();
+    if (!drag || !dragged || !position) {
         return;
     }
-    const outcome = dropInto(position, dragged);
+    const outcome = dropInto(position, dragged, drag.origin !== "tree");
     if (!outcome) {
         return;
     }
@@ -560,7 +562,8 @@ function onChildrenDragOver(event: DragEvent): void {
         }
         return;
     }
-    const outcome = draggingId.value ? dropInto("inside", draggingId.value) : undefined;
+    const over = activeDrag.value;
+    const outcome = over?.containerId ? dropInto("inside", over.containerId, over.origin !== "tree") : undefined;
     if (!outcome) {
         droppingInChildren.value = false;
         return;
@@ -591,9 +594,11 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
         return;
     }
 
-    const dragged = draggingId.value ?? event.dataTransfer?.getData(containerDragType);
-    draggingId.value = undefined;
-    const outcome = dragged ? dropInto("inside", dragged) : undefined;
+    const drag = dragPayload(event);
+    // `null` is a tab with no container behind it; nothing here has anything to do with one.
+    const dragged = drag?.containerId ?? undefined;
+    endDrag();
+    const outcome = drag && dragged ? dropInto("inside", dragged, drag.origin !== "tree") : undefined;
     if (!dragged || !outcome) {
         return;
     }

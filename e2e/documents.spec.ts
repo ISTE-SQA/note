@@ -92,6 +92,30 @@ async function type(page: Page, text: string): Promise<void> {
 }
 
 /**
+ * Drags the grip of the block whose first line contains `text`, to a point.
+ *
+ * The grip only appears on hover, so the pointer visits the line before it aims at the margin beside
+ * it — which is also how a person finds it.
+ */
+async function dragBlockTo(page: Page, text: string, to: { x: number; y: number }): Promise<void> {
+    const line = shown(page).locator(".cm-line").filter({ hasText: text }).first();
+    await line.hover();
+    const grip = line.locator(".cm-note-block-handle").first();
+    const box = (await grip.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 10 });
+    await page.mouse.move(to.x, to.y, { steps: 2 });
+    await page.mouse.up();
+}
+
+/** The middle of a locator, for aiming a drop. */
+async function centreOf(target: ReturnType<Page["locator"]>): Promise<{ x: number; y: number }> {
+    const box = (await target.boundingBox())!;
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/**
  * Drags a sidebar row into the open document, optionally with shift held.
  *
  * The **middle** of the view, deliberately: a container dropped near a pane's edge splits the layout
@@ -299,6 +323,61 @@ test.describe("the document editor", () => {
         await expect(section).toContainText("fine print");
         await expect(section).not.toContainText("intro");
         await expect(section).not.toContainText("what");
+    });
+
+    /**
+     * A heading has a grip, and dragging it inside its own page reorders the whole section — heading,
+     * body and everything nested under it — rather than the one line the grip sits on.
+     */
+    test("moves a whole section when its heading is dragged within the page", async ({ page }) => {
+        await signIn(page);
+        await createDocument(page, `Reorder ${Date.now()}`);
+        await type(page, "# Alpha\nfirst body\n# Beta\nsecond body\n");
+
+        const before = await content(page).innerText();
+        expect(before.indexOf("Alpha")).toBeLessThan(before.indexOf("Beta"));
+
+        // Onto the top of the first line, which is where "above Alpha" is.
+        const first = shown(page).locator(".cm-line").first();
+        const box = (await first.boundingBox())!;
+        await dragBlockTo(page, "Beta", { x: box.x + box.width / 2, y: box.y + 2 });
+
+        await expect
+            .poll(async () => {
+                const text = await content(page).innerText();
+                return text.indexOf("Beta") < text.indexOf("Alpha");
+            })
+            .toBe(true);
+        // The body came with the heading, rather than the heading arriving on its own.
+        const after = await content(page).innerText();
+        expect(after.indexOf("second body")).toBeLessThan(after.indexOf("Alpha"));
+    });
+
+    /**
+     * A block dropped on the file tree leaves a **link** (ADR 0012). The hierarchy is where things
+     * are filed; a section moved out of the document that gives it its text would be a much larger
+     * thing than the gesture said.
+     */
+    test("files a link when a heading is dragged onto the tree", async ({ page }) => {
+        const title = `Filed ${Date.now()}`;
+        await signIn(page);
+        await createDocument(page, title);
+        await type(page, "# Alpha\nfirst body\n# Beta\nsecond body\n");
+
+        // A heading is only a container once the projection has made the row, and the grip can only
+        // carry an id the editor already knows about. The document growing a chevron is that moment.
+        await expect(row(page, title).getByRole("button").first()).toBeVisible({ timeout: 20_000 });
+        await page.waitForTimeout(700);
+
+        await dragBlockTo(page, "Beta", await centreOf(row(page, testsRoot)));
+
+        // A second row named after the section, inside the fixture directory, carrying a link mark.
+        const filed = page.getByRole("treeitem", { name: "Beta", exact: true });
+        await expect(filed.first()).toBeVisible({ timeout: 20_000 });
+        // The document still has its section: filing a link took nothing away.
+        const text = await content(page).innerText();
+        expect(text).toContain("Beta");
+        expect(text).toContain("second body");
     });
 
     /**

@@ -110,11 +110,20 @@ onMounted(async () => {
         <!--
             A button, not a heading with a link in it: the whole strip is the target, and its one
             action is the shell's one door — open this container in a tab (§6.3).
+
+            It is also the embed's **grip**. An embed inside a document is a block like a heading or a
+            table and moves like one, and the caption is the part of it that is unambiguously chrome —
+            everything below belongs to the container inside, whose own drags are its business. The
+            `dragstart` is not handled here: it crosses the shadow boundary composed, is retargeted
+            onto the embed's host element on the way out, and the editor reads it there along with the
+            grips it draws itself (`block-drag.ts`). Which means this needs no idea of which document
+            it is in, and there is none to be had from inside a shadow root anyway.
         -->
         <button
             v-if="captioned"
             v-tooltip="`Open ${container!.title}`"
             type="button"
+            draggable="true"
             class="note-embedded-head"
             @click="openContainer(containerId)"
         >

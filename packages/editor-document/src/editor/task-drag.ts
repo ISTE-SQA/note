@@ -1,14 +1,8 @@
 import { syntaxTree } from "@codemirror/language";
-import {
-    StateEffect,
-    StateField,
-    type ChangeSpec,
-    type EditorState,
-    type Extension,
-    type Range
-} from "@codemirror/state";
+import { StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import { moveLines } from "./move-lines.js";
 
 /**
  * Reordering a task list by dragging its items (`Note.md` §7.1).
@@ -121,38 +115,6 @@ function itemLines(state: EditorState, item: SyntaxNode): { first: number; last:
     return { first: state.doc.lineAt(item.from).number, last: state.doc.lineAt(item.to).number };
 }
 
-/**
- * Moves the line block `[first, last]` so that it sits above line `insertBefore`.
- *
- * The awkward case is a block at the very end of the document, which has no trailing newline to take
- * with it; the newline *before* it is removed instead, so the document does not grow a blank line
- * every time the last task is dragged away from the bottom.
- */
-function moveLines(view: EditorView, first: number, last: number, insertBefore: number): void {
-    const doc = view.state.doc;
-    if (insertBefore >= first && insertBefore <= last + 1) {
-        return;
-    }
-
-    const text = doc.sliceString(doc.line(first).from, doc.line(last).to);
-    const followed = last < doc.lines;
-    const changes: ChangeSpec[] = [
-        followed
-            ? { from: doc.line(first).from, to: doc.line(last + 1).from, insert: "" }
-            : { from: first > 1 ? doc.line(first - 1).to : doc.line(first).from, to: doc.line(last).to, insert: "" }
-    ];
-
-    if (insertBefore > doc.lines) {
-        changes.push({ from: doc.length, to: doc.length, insert: `\n${text}` });
-    } else {
-        const at = doc.line(insertBefore).from;
-        changes.push({ from: at, to: at, insert: `${text}\n` });
-    }
-
-    changes.sort((a, b) => (a as { from: number }).from - (b as { from: number }).from);
-    view.dispatch({ changes, userEvent: "move.task" });
-}
-
 export function taskDrag(): Extension {
     return [
         dragField,
@@ -245,7 +207,7 @@ export function taskDrag(): Extension {
                 const insertBefore = targetFor(event, active) ?? active.insertBefore;
                 clear();
                 if (insertBefore != null) {
-                    moveLines(view, active.first, active.last, insertBefore);
+                    moveLines(view, active.first, active.last, insertBefore, "move.task");
                 }
             };
 

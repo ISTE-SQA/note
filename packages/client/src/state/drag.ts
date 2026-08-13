@@ -1,0 +1,105 @@
+import { CONTAINER_DRAG_TYPE, decodeContainerDrag, encodeContainerDrag, type ContainerDrag } from "@note/protocol";
+import { ref } from "vue";
+
+/**
+ * The one drag in the shell (ADR 0012).
+ *
+ * A row in the sidebar, a tab, and a block inside a document are all picked up the same way and land
+ * on the same targets. This module is where the two halves meet: {@link beginDrag} for whatever was
+ * picked up, {@link dragPayload} for whatever is under the pointer.
+ *
+ * ## Why there is a module-level ref at all
+ *
+ * `dataTransfer.getData()` returns the empty string during `dragover` — the browser exposes only the
+ * *flavour* until the drop, so that a page cannot read what is being dragged over it. Every target
+ * here has to decide what it will do (and draw a line, or a zone, or a ring) long before that. So the
+ * payload rides twice: in `dataTransfer` for the drop, and in {@link activeDrag} for the drag.
+ *
+ * The consequence worth knowing is that `activeDrag` is only set for a drag that started in *this*
+ * window. That is correct — a drag from another window carries no shell state and, when it arrives,
+ * `dataTransfer` is readable — but it means a target must treat "the flavour is present and the ref is
+ * empty" as "something is coming, I cannot see what yet" rather than as "nothing".
+ */
+
+export const containerDragType = CONTAINER_DRAG_TYPE;
+
+/** What is being dragged right now, if the drag started in this window. */
+export const activeDrag = ref<ContainerDrag | undefined>(undefined);
+
+/**
+ * Starts a drag: fills `dataTransfer` and publishes the payload for the targets to read.
+ *
+ * `effectAllowed` is deliberately `all`. The effect a *target* chooses is what tells the pointer what
+ * will happen — `move` for a move in the tree, `copy` for an embed, `link` for a reference — and a
+ * `dropEffect` outside the source's `effectAllowed` is refused **silently**, with no event and no
+ * error. Narrowing this here would mean the source deciding what targets are allowed to offer, which
+ * is the coupling this whole design removes.
+ */
+export function beginDrag(event: DragEvent, drag: ContainerDrag, label?: string): void {
+    activeDrag.value = drag;
+    if (!event.dataTransfer) {
+        return;
+    }
+    event.dataTransfer.effectAllowed = "all";
+    event.dataTransfer.setData(CONTAINER_DRAG_TYPE, encodeContainerDrag(drag));
+    // Dropping outside the app — into a text field, another program — should still produce something
+    // sensible, the way dragging any other selection does.
+    if (label) {
+        event.dataTransfer.setData("text/plain", label);
+    }
+}
+
+export function endDrag(): void {
+    activeDrag.value = undefined;
+}
+
+/**
+ * Picks up drags that the shell did not start.
+ *
+ * A block dragged out of a document begins inside a **plugin** — the document plugin's editor — which
+ * cannot import this module and has no business knowing the shell has a ref at all. It fills
+ * `dataTransfer` and nothing else. But every target in the shell decides what it will do during
+ * `dragover`, where `dataTransfer` reads as empty, so without this a drag from a document was
+ * invisible to the sidebar and to the panes: the grip worked, the payload was correct, and nothing
+ * outside the editor would accept it.
+ *
+ * On the **bubble** phase deliberately. Capture would run before the element that starts the drag has
+ * written its payload, and read nothing. `dragstart` is also the one moment `getData` is allowed —
+ * the data store is in read/write mode there and goes protected immediately afterwards — so this is
+ * the only chance to see what a foreign drag is carrying.
+ *
+ * `dragend` fires on the source, which for a drag out of a shadow root still reaches the window, so
+ * one pair of listeners covers both directions.
+ */
+if (typeof window !== "undefined") {
+    window.addEventListener("dragstart", (event) => {
+        const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
+        if (data) {
+            activeDrag.value = decodeContainerDrag(data);
+        }
+    });
+    window.addEventListener("dragend", () => endDrag());
+    // A drop anywhere ends the drag too. Some sources never see `dragend` — a drag that leaves a
+    // shadow root and is cancelled outside it, most of the time — and a stale payload here would make
+    // the *next* hover over a row offer a drop for something nobody is holding.
+    window.addEventListener("drop", () => endDrag());
+}
+
+/**
+ * What the drag under the pointer is carrying, or undefined if this is not one of ours.
+ *
+ * During `dragover` this answers from {@link activeDrag}; on `drop` it prefers `dataTransfer`, which
+ * is readable by then and is the only source a drag from another window has.
+ */
+export function dragPayload(event: DragEvent): ContainerDrag | undefined {
+    const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
+    if (data) {
+        return decodeContainerDrag(data);
+    }
+    return event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE) ? activeDrag.value : undefined;
+}
+
+/** Whether this drag is one of ours at all — answerable during `dragover`, unlike the payload. */
+export function isContainerDrag(event: DragEvent): boolean {
+    return event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE) === true;
+}

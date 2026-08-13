@@ -899,3 +899,57 @@
     border: none;
     border-top: 1px solid var(--border, currentColor);
 }
+
+/*
+ * The grip that picks up a block — a heading with its section, a table, an embed (ADR 0012).
+ *
+ * Absolutely positioned into the margin rather than given a slot in the line, because unlike a task
+ * item there is no list mark to stand in for: reserving a column would indent every heading in every
+ * document by a grip that is invisible most of the time.
+ */
+.cm-note-host .cm-line.cm-note-block-line {
+    position: relative;
+}
+
+.cm-note-block-handle {
+    position: absolute;
+    left: -1.1rem;
+    /*
+     * Centred on the *first line* of the block rather than on the block or on the text baseline. A
+     * heading's line box is much taller than a paragraph's, so a fixed offset from the top sat above
+     * the cap height on an h1 and below it on an h3; the line is the thing the grip is beside.
+     */
+    top: 0;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    width: 1ch;
+    cursor: grab;
+    color: var(--muted-foreground, inherit);
+    opacity: 0;
+    user-select: none;
+    transition: opacity 120ms ease;
+}
+
+.cm-note-host .cm-line.cm-note-block-line:hover .cm-note-block-handle,
+.cm-note-block-handle:focus-visible {
+    opacity: 0.55;
+}
+
+.cm-note-block-handle:hover {
+    opacity: 1;
+    cursor: grabbing;
+}
+
+.cm-note-host .cm-line.cm-note-block-dragging {
+    opacity: 0.4;
+}
+
+/* The landing line, as for a task: a box-shadow adds no height for the height map to miss. */
+.cm-note-host .cm-line.cm-note-block-drop-before {
+    box-shadow: inset 0 2px 0 -1px var(--brand, currentColor);
+}
+
+.cm-note-host .cm-line.cm-note-block-drop-after {
+    box-shadow: inset 0 -2px 0 -1px var(--brand, currentColor);
+}

@@ -88,3 +88,28 @@ use appears.
 deletes from A, in two CRDT documents, with no transaction across them. A failure between the two
 leaves the block in both places rather than in neither, which is the safe direction and is why it is
 ordered that way.
+
+## Amendment, 2026-08-13: a drag never moves content between documents
+
+The decision above is unchanged in shape — one payload, targets decide — and one row of it was wrong.
+
+It had a block dragged from one document into another _move_ the text: insert there, delete here, two
+CRDT documents, no transaction across them, with the consequence written down at the bottom of this
+record. That is now withdrawn. **A block dropped into another document is an embed, or a link with
+shift held, exactly like a row or a tab.** The original stays where it was, and moving text between
+documents is what cut and paste is for.
+
+Three things follow, and all three are why the amendment is an improvement rather than a retreat:
+
+- **The two-edit problem disappears.** There is no cross-document write any more, so there is no
+  half-completed move to reason about and nothing that can leave a block in both places or neither.
+- **`origin` loses its only dangerous reader.** It was carried so a drop could undo what the drag
+  implied; now it is only ever read by the _source_ — a block dropped in the document it came from is
+  a reorder, anywhere else it is an embed — which is a source recognising its own drag, not a target
+  discriminating by where a drag began.
+- **It agrees with the block model.** Every draggable block is a container already (ADR 0011): a
+  heading is a section, a table is a table, an embed is what it embeds. "Drag it somewhere and it is
+  embedded there" is the same sentence for all three, and for a sidebar row, and for a tab.
+
+The consequence at the bottom of this record — "a drop that crosses documents is two edits, not one" —
+no longer applies to anything.

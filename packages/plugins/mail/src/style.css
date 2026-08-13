@@ -391,6 +391,15 @@
     cursor: pointer;
 }
 
+/*
+ * The avatar carries `grid-area: avatar` for the list, whose grid names its areas. This header's grid
+ * does not, so the named area resolved to nothing and the badge was auto-placed — into the last
+ * column, at the far right, beside the time. Here it flows in source order, which puts it first.
+ */
+.mail-message-head .mail-avatar {
+    grid-area: auto;
+}
+
 .mail-message-from {
     font-weight: 600;
 }

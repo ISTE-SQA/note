@@ -34,6 +34,7 @@ function group(overrides: Partial<ViewGroup> = {}): ViewGroup {
         pinned: false,
         open: true,
         sortKey: "a0",
+        folder: null,
         layout: emptyLayout("pane-1"),
         lastActiveAt: now,
         createdAt: now,

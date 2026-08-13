@@ -158,6 +158,16 @@ export const viewGroupSchema = z.object({
     open: z.boolean(),
     /** Fractional index, ordering the rail. Same scheme as container siblings. */
     sortKey: z.string(),
+    /**
+     * The folder this group is filed under in the rail, or null for one that stands on its own.
+     *
+     * The folder **is** the name: there is no folder row anywhere, and two groups are in the same
+     * folder exactly when this string matches. A folder with one group left in it is a folder with one
+     * group in it, and the last group leaving takes the folder with it — which is the behaviour people
+     * already expect from this idiom, and it costs no table, no id and no way for a folder to exist
+     * with nothing inside it.
+     */
+    folder: z.string().max(60).nullable(),
     layout: layoutSchema,
     lastActiveAt: z.iso.datetime(),
     createdAt: z.iso.datetime(),
@@ -168,6 +178,7 @@ export const viewGroupCreateRequestSchema = z.object({
     name: z.string().max(120).optional(),
     icon: z.string().max(64).nullable().optional(),
     pinned: z.boolean().optional(),
+    folder: z.string().max(60).nullable().optional(),
     layout: layoutSchema.optional(),
     /** Places the new group after this one in the rail. Appended when absent. */
     afterId: idSchema.optional()
@@ -179,6 +190,8 @@ export const viewGroupUpdateRequestSchema = z
         icon: z.string().max(64).nullable().optional(),
         pinned: z.boolean().optional(),
         open: z.boolean().optional(),
+        /** Filing it under a folder, or taking it out of one with `null`. */
+        folder: z.string().max(60).nullable().optional(),
         layout: layoutSchema.optional(),
         /** Stamps `lastActiveAt`, which is how a reload knows which group to restore. */
         active: z.literal(true).optional()

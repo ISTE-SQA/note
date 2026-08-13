@@ -1,0 +1,1 @@
+ALTER TABLE "view_group" ADD COLUMN "folder" text;

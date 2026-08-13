@@ -496,6 +496,8 @@ export const viewGroups = pgTable(
         open: boolean("open").notNull().default(true),
         /** Fractional index ordering the rail, same scheme — and same `COLLATE "C"` — as `container`. */
         sortKey: text("sort_key").notNull(),
+        /** The folder this group is filed under in the rail. The name is the identity; see the DTO. */
+        folder: text("folder"),
         layout: jsonb("layout").notNull(),
         /** Which group a fresh tab restores. Stamped when the client says it activated one. */
         lastActiveAt: timestamp("last_active_at", { withTimezone: true }).notNull().defaultNow(),

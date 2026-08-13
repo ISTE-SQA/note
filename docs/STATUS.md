@@ -1292,6 +1292,27 @@ Seven things, all found by somebody looking at the product rather than by a test
   today), with a line saying so and a button that marks it safe. Everywhere it was not asked for —
   embedded, quoted, listed — the flag still holds, and a PDF still waits.
 
+### Workspaces get folders, and drags stop being a dead end (2026-08-13)
+
+**Spring-loaded targets** (`state/drag.ts`). Resting a drag over something closed opens it: a sidebar
+row expands, a tab comes forward, a rail folder opens. Everything in this product nests, and without
+this the only way to reach a target that is not on screen is to drop what you are carrying, open the
+place, and pick it up again. One timer for the window — only one thing is hovered at a time — and it is
+cancelled by leaving, by the drop and by `dragend`.
+
+**Folders in the rail** (§6.1, and the model is in `protocol/layout.ts`). A folder is nothing but a
+**name on each view group**: `ViewGroup.folder`, one nullable column, no folder table, no folder id.
+Two groups are in one folder exactly when the string matches, and the last one leaving takes the folder
+with it — which is the behaviour this idiom already has everywhere else, and it costs no way for an
+empty folder to exist. Closed, the box is a 2×2 grid of up to four members; open, they are drawn in a
+tinted column under it, so nothing else in the column moves. Which folders are open is per browser
+(`state/rail.ts`), like the sidebar's expanded rows.
+
+Dragging a tile: onto another tile makes a folder of the two, onto a folder joins it, into a gap
+reorders, and crossing the separator pins or unpins — where **pinning a local group creates its server
+row** (`saveViewGroupAsPinned`) while unpinning only clears the flag, so a saved layout cannot be lost
+by dragging. Migration `0010_view_group_folders`.
+
 ## Not started, in the order PLAN.md wants them
 
 M8's Hylimo half · M9 calendar and literature (the wiki item is done, above) · M10 workflows and the

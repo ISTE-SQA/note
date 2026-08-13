@@ -99,6 +99,7 @@ function reviveGroup(value: unknown): ViewGroup | undefined {
         pinned: false,
         open: candidate.open !== false,
         sortKey: typeof candidate.sortKey === "string" ? candidate.sortKey : "a0",
+        folder: typeof candidate.folder === "string" && candidate.folder.length > 0 ? candidate.folder : null,
         layout,
         lastActiveAt: text(candidate.lastActiveAt) ?? timestamp,
         createdAt: text(candidate.createdAt) ?? timestamp,

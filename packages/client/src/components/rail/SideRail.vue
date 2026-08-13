@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import BrandMark from "@/components/BrandMark.vue";
+import RailDropGap from "@/components/rail/RailDropGap.vue";
+import RailFolder from "@/components/rail/RailFolder.vue";
 import ViewGroupButton from "@/components/rail/ViewGroupButton.vue";
 import { ensureIcons } from "@/components/sidebar/icons";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -7,7 +9,19 @@ import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { theme, toggleTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
-import { createViewGroup, ensureViewGroupsLoaded, openGroups, savedGroups } from "@/state/layout";
+import {
+    createViewGroup,
+    ensureViewGroupsLoaded,
+    freshFolderName,
+    moveViewGroup,
+    openGroups,
+    savedGroups,
+    saveViewGroupAsPinned,
+    setViewGroupFolder,
+    setViewGroupPinned,
+    viewGroups
+} from "@/state/layout";
+import { groupDragPayload, isGroupDrag, railItems, endGroupDrag, type RailItem } from "@/state/rail";
 import { centreOpen, ensureNotificationsLoaded, unreadCount } from "@/state/notifications";
 import { openSettings } from "@/state/settings";
 import { sidebarVisible, toggleSidebar } from "@/state/shell";
@@ -57,6 +71,103 @@ onMounted(() => {
 const unpinnedOpenGroups = computed(() => openGroups.value.filter((group) => !group.pinned));
 const showSeparator = computed(() => savedGroups.value.length > 0 && unpinnedOpenGroups.value.length > 0);
 
+/** The two sections, as the boxes and tiles to draw: a folder stands where its first member stood. */
+const savedItems = computed(() => railItems(savedGroups.value));
+const openItems = computed(() => railItems(unpinnedOpenGroups.value));
+
+// --- moving tiles around --------------------------------------------------------------------------
+
+/**
+ * What a drop on the rail does, in one place, because every one of these gestures is the same two
+ * decisions: **where in the order** the tile goes, and **which folder** it comes out in.
+ *
+ * - onto a tile → the two of them become a folder, or the dragged one joins the folder that tile is
+ *   already in. This is the gesture everybody knows from a phone's home screen.
+ * - onto a folder → it joins that folder, at the end.
+ * - between two things → it lands there, in whatever folder that gap belongs to (none, at the top
+ *   level; the folder's own, inside an open one).
+ * - into the other section → saved becomes open, or open becomes saved, which is the same "Save
+ *   layout" the tile's own menu offers.
+ */
+async function dropOnItem(event: DragEvent, item: RailItem, section: "saved" | "open"): Promise<void> {
+    if (!isGroupDrag(event)) {
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const id = groupDragPayload(event);
+    endGroupDrag();
+    const dragged = id ? viewGroups.value.find((group) => group.id === id) : undefined;
+    if (!dragged) {
+        return;
+    }
+    await pinFor(dragged.id, section, dragged.pinned);
+
+    if (item.kind === "folder") {
+        await moveViewGroup(dragged.id, item.members.at(-1)?.id ?? null, item.name);
+        return;
+    }
+    if (item.group.id === dragged.id) {
+        return;
+    }
+    // Onto a tile that is not in a folder: a new box holding both, named so that nothing else is
+    // already using the name (`freshFolderName` — the name *is* the identity).
+    const folder = item.group.folder ?? freshFolderName();
+    if (!item.group.folder) {
+        await setViewGroupFolder(item.group.id, folder);
+    }
+    await moveViewGroup(dragged.id, item.group.id, folder);
+}
+
+/** A gap between two items — the insertion points the rail draws while a tile is in the air. */
+async function dropBetween(
+    event: DragEvent,
+    afterId: string | null,
+    section: "saved" | "open",
+    folder: string | null
+): Promise<void> {
+    if (!isGroupDrag(event)) {
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const id = groupDragPayload(event);
+    endGroupDrag();
+    const dragged = id ? viewGroups.value.find((group) => group.id === id) : undefined;
+    if (!dragged) {
+        return;
+    }
+    await pinFor(dragged.id, section, dragged.pinned);
+    await moveViewGroup(dragged.id, afterId, folder);
+}
+
+/**
+ * Crossing between the sections is the pin, and it is not symmetrical: an unpinned group lives only in
+ * this browser, so saving it *creates* the server row that the rest of its life happens on.
+ */
+async function pinFor(id: string, section: "saved" | "open", pinned: boolean): Promise<void> {
+    if (section === "saved" && !pinned) {
+        await saveViewGroupAsPinned(id);
+    } else if (section === "open" && pinned) {
+        await setViewGroupPinned(id, false);
+    }
+}
+
+/** Where a drop *after* this item lands: the item itself, or the last member of a folder. */
+function lastIdOf(item: RailItem): string | null {
+    return item.kind === "folder" ? (item.members.at(-1)?.id ?? null) : item.group.id;
+}
+
+function allowDrop(event: DragEvent): void {
+    if (!isGroupDrag(event)) {
+        return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "move";
+    }
+}
+
 /**
  * Creates a group and switches to it. Nothing closes the previous one — that is the spec's "keeps the
  * current one open", and it is a property of *not* calling `closeViewGroup`, which is why there is no
@@ -104,13 +215,63 @@ function toggleNotifications(): void {
 
         <ScrollArea class="min-h-0 w-full flex-1">
             <div class="flex flex-col items-center gap-1 py-0.5">
-                <ViewGroupButton v-for="group in savedGroups" :key="group.id" :group="group" />
+                <!--
+                    The saved layouts, then the open ones, each its own drop area: which section a tile
+                    lands in is what decides whether it is saved or only open here, so the sections are
+                    the drop targets and the gaps inside them are the insertion points.
+                -->
+                <div
+                    class="flex w-full flex-col items-center gap-1"
+                    data-testid="rail-section-saved"
+                    @dragover="allowDrop"
+                    @drop="dropBetween($event, savedGroups.at(-1)?.id ?? null, 'saved', null)"
+                >
+                    <RailDropGap
+                        :after-id="null"
+                        @drop-here="dropBetween($event, null, 'saved', null)"
+                        @over="allowDrop"
+                    />
+                    <template v-for="item in savedItems" :key="item.kind === 'folder' ? item.name : item.group.id">
+                        <RailFolder
+                            v-if="item.kind === 'folder'"
+                            :folder="item"
+                            @drop-on="dropOnItem($event, item, 'saved')"
+                            @drop-at="(event, afterId) => dropBetween(event, afterId, 'saved', item.name)"
+                        />
+                        <ViewGroupButton v-else :group="item.group" @drop-on="dropOnItem($event, item, 'saved')" />
+                        <RailDropGap
+                            :after-id="lastIdOf(item)"
+                            @drop-here="dropBetween($event, lastIdOf(item), 'saved', null)"
+                            @over="allowDrop"
+                        />
+                    </template>
+                </div>
 
                 <div v-if="showSeparator" class="w-7 py-1">
                     <Separator />
                 </div>
 
-                <ViewGroupButton v-for="group in unpinnedOpenGroups" :key="group.id" :group="group" />
+                <div
+                    class="flex w-full flex-col items-center gap-1"
+                    data-testid="rail-section-open"
+                    @dragover="allowDrop"
+                    @drop="dropBetween($event, unpinnedOpenGroups.at(-1)?.id ?? null, 'open', null)"
+                >
+                    <template v-for="item in openItems" :key="item.kind === 'folder' ? item.name : item.group.id">
+                        <RailFolder
+                            v-if="item.kind === 'folder'"
+                            :folder="item"
+                            @drop-on="dropOnItem($event, item, 'open')"
+                            @drop-at="(event, afterId) => dropBetween(event, afterId, 'open', item.name)"
+                        />
+                        <ViewGroupButton v-else :group="item.group" @drop-on="dropOnItem($event, item, 'open')" />
+                        <RailDropGap
+                            :after-id="lastIdOf(item)"
+                            @drop-here="dropBetween($event, lastIdOf(item), 'open', null)"
+                            @over="allowDrop"
+                        />
+                    </template>
+                </div>
 
                 <Tooltip>
                     <TooltipTrigger as-child>

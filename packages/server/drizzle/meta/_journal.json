@@ -71,6 +71,13 @@
       "when": 1786582078291,
       "tag": "0009_manifest_key_order",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1786639747841,
+      "tag": "0010_view_group_folders",
+      "breakpoints": true
     }
   ]
 }

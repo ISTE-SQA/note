@@ -12,7 +12,7 @@ import {
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { Bookmark, Pencil, Shapes, Trash2, X } from "@lucide/vue";
+import { Bookmark, FolderMinus, Pencil, Shapes, Trash2, X } from "@lucide/vue";
 import { requestConfirmation } from "@/state/confirm";
 import { vTooltip } from "@/state/tooltip";
 import {
@@ -22,8 +22,11 @@ import {
     deleteViewGroup,
     renameViewGroup,
     saveViewGroupAsPinned,
+    setViewGroupFolder,
     setViewGroupIcon
 } from "@/state/layout";
+import { beginGroupDrag, draggingGroupId, endGroupDrag, isGroupDrag } from "@/state/rail";
+import { cancelSpring, springLoaded } from "@/state/drag";
 import type { ViewGroup } from "@note/protocol";
 import { computed, ref } from "vue";
 
@@ -63,6 +66,38 @@ const stateLabel = computed(() => {
 
 function activate(): void {
     void activateViewGroup(props.group.id);
+}
+
+// --- dragging, and being dragged onto ------------------------------------------------------------
+
+const emit = defineEmits<{ dropOn: [event: DragEvent] }>();
+
+/** Set while this tile is the one being carried, so the rail can grey it out where it came from. */
+const lifted = computed(() => draggingGroupId.value === props.group.id);
+
+function onDragStart(event: DragEvent): void {
+    beginGroupDrag(event, props.group);
+}
+
+/**
+ * Resting a *container* on a workspace switches to it, so something can be carried from one workspace
+ * into another: pick up a row in the sidebar, hover the tile, the layout underneath changes, drop it in
+ * a pane. Resting a *workspace* here does not — that gesture means "put these two in a folder", and
+ * switching would take the tile out from under the pointer.
+ */
+function onDragOver(event: DragEvent): void {
+    emit("dropOn", event);
+    if (!isGroupDrag(event) && !isCurrent.value) {
+        springLoaded(`group:${props.group.id}`, activate);
+    }
+}
+
+function onDragLeave(): void {
+    cancelSpring(`group:${props.group.id}`);
+}
+
+function leaveFolder(): void {
+    void setViewGroupFolder(props.group.id, null);
 }
 
 // --- context menu -------------------------------------------------------------------------------
@@ -136,7 +171,8 @@ function chooseIcon(name: string | null): void {
                             ? 'bg-brand/20 text-brand dark:bg-brand/30'
                             : group.open
                               ? 'bg-accent text-accent-foreground'
-                              : 'text-foreground/70 hover:bg-accent hover:text-accent-foreground'
+                              : 'text-foreground/70 hover:bg-accent hover:text-accent-foreground',
+                        lifted && 'opacity-40'
                     )
                 "
                 :aria-label="`${displayName} view group (${stateLabel})`"
@@ -145,7 +181,14 @@ function chooseIcon(name: string | null): void {
                 :data-group-id="group.id"
                 :data-group-state="stateLabel"
                 :data-pinned="group.pinned || undefined"
+                :data-lifted="lifted || undefined"
+                draggable="true"
                 @click="activate"
+                @dragstart="onDragStart"
+                @dragend="endGroupDrag"
+                @dragover="onDragOver"
+                @dragleave="onDragLeave"
+                @drop="emit('dropOn', $event)"
             >
                 <component :is="icon" v-if="icon" class="size-5" />
                 <span v-else aria-hidden="true">{{ initial }}</span>
@@ -166,6 +209,10 @@ function chooseIcon(name: string | null): void {
             <ContextMenuItem @select="pickingIcon = true">
                 <Shapes class="size-4 text-muted-foreground" />
                 Change icon…
+            </ContextMenuItem>
+            <ContextMenuItem v-if="group.folder" @select="leaveFolder">
+                <FolderMinus class="size-4 text-muted-foreground" />
+                Take out of “{{ group.folder }}”
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem variant="destructive" @select="remove">

@@ -8,7 +8,7 @@ import { shellEvents } from "@/lib/shell-events";
 import * as tree from "@/lib/layout-tree";
 import { api, currentUser } from "@/state/auth";
 import { retainViews, paneViewKey, tabViewKey } from "@/state/view-state";
-import { appendAfter, compareSiblings } from "@note/container-model";
+import { appendAfter, between, compareSiblings } from "@note/container-model";
 import { emptyLayout, validateLayout, type Layout, type ViewGroup, type ViewGroupUpdateRequest } from "@note/protocol";
 import { computed, reactive, ref, type ComputedRef } from "vue";
 import { toast } from "vue-sonner";
@@ -156,6 +156,7 @@ export async function createViewGroup(
             pinned: false,
             open: true,
             sortKey: appendAfter(viewGroups.value.at(-1)?.sortKey ?? null),
+            folder: null,
             layout,
             lastActiveAt: now,
             createdAt: now,
@@ -330,12 +331,100 @@ export async function saveViewGroupAsPinned(id: string): Promise<void> {
     }
 }
 
+/**
+ * Un-saving a layout: it stays on the server as an ordinary open group rather than being deleted, so
+ * dragging a tile out of the saved section is not a way to lose a layout by accident. Pinning goes the
+ * other way through {@link saveViewGroupAsPinned}, which has to *create* the row for a local group.
+ */
+export async function setViewGroupPinned(id: string, pinned: boolean): Promise<void> {
+    if (pinned) {
+        await saveViewGroupAsPinned(id);
+        return;
+    }
+    await patchGroup(id, { pinned: false }, (group) => ({ ...group, pinned: false }), "Could not unpin that layout");
+}
+
 export async function renameViewGroup(id: string, name: string): Promise<void> {
     await patchGroup(id, { name }, (group) => ({ ...group, name }), "Could not rename that layout");
 }
 
 export async function setViewGroupIcon(id: string, icon: string | null): Promise<void> {
     await patchGroup(id, { icon }, (group) => ({ ...group, icon }), "Could not change that icon");
+}
+
+// --- folders ----------------------------------------------------------------------------------------
+
+/**
+ * Files a group under a folder, or takes it out of one.
+ *
+ * A folder is its name and nothing else (see the DTO): these two calls are the whole of the model, and
+ * a folder that loses its last member stops existing because nothing is left carrying the name.
+ */
+export async function setViewGroupFolder(id: string, folder: string | null): Promise<void> {
+    await patchGroup(id, { folder }, (group) => ({ ...group, folder }), "Could not move that layout");
+}
+
+/** Renames a folder, which means renaming it on every group filed under it. */
+export async function renameViewGroupFolder(from: string, to: string): Promise<void> {
+    const name = to.trim();
+    const members = viewGroups.value.filter((group) => group.folder === from);
+    await Promise.all(members.map((group) => setViewGroupFolder(group.id, name || null)));
+}
+
+/**
+ * A name nothing else is using, for a folder that is being made right now.
+ *
+ * "Folder", then "Folder 2", and so on: the names are what identifies a folder, so two folders called
+ * the same thing would silently be one folder — which is the single way this model can go wrong, and
+ * the only place that has to care about it.
+ */
+export function freshFolderName(base = "Folder"): string {
+    const taken = new Set(viewGroups.value.map((group) => group.folder).filter(Boolean));
+    if (!taken.has(base)) {
+        return base;
+    }
+    for (let index = 2; index < 500; index += 1) {
+        const candidate = `${base} ${index}`;
+        if (!taken.has(candidate)) {
+            return candidate;
+        }
+    }
+    return `${base} ${crypto.randomUUID().slice(0, 4)}`;
+}
+
+/**
+ * Moves a group in the rail: after `afterId`, or to the front when that is null.
+ *
+ * The rail's order is a fractional index like every other order in this product, so a move is one new
+ * key rather than a renumbering — and the same call works for a group that lives on the server and one
+ * that lives in this browser, because only the transport differs.
+ */
+export async function moveViewGroup(id: string, afterId: string | null, folder?: string | null): Promise<void> {
+    const group = groupsById.get(id);
+    if (!group) {
+        return;
+    }
+    const ordered = viewGroups.value.filter((other) => other.id !== id);
+    const index = afterId ? ordered.findIndex((other) => other.id === afterId) : -1;
+    const before = index >= 0 ? (ordered[index]?.sortKey ?? null) : null;
+    const after = ordered[index + 1]?.sortKey ?? null;
+    const sortKey = between(before, after);
+    const moved: ViewGroup = { ...group, sortKey, ...(folder !== undefined ? { folder } : {}) };
+    groupsById.set(id, moved);
+
+    if (isLocalGroupId(id)) {
+        persistLocal();
+        return;
+    }
+    try {
+        await api.reorderViewGroup(id, afterId);
+        if (folder !== undefined) {
+            adopt(await api.updateViewGroup(id, { folder }));
+        }
+    } catch (error) {
+        groupsById.set(id, group);
+        report("Could not move that layout", error);
+    }
 }
 
 /** Optimistic, with a rollback: none of these can fail structurally, and the rail must not lag. */

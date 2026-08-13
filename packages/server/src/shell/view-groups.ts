@@ -54,6 +54,7 @@ export class ViewGroupService {
                 name: request.name?.trim() || "Workspace",
                 icon: request.icon ?? null,
                 pinned: request.pinned ?? false,
+                folder: request.folder ?? null,
                 open: true,
                 sortKey: await this.keyAfter(userId, request.afterId),
                 layout,
@@ -85,6 +86,11 @@ export class ViewGroupService {
         }
         if (patch.open !== undefined) {
             values.open = patch.open;
+        }
+        if (patch.folder !== undefined) {
+            // Empty is not a folder name: a rename that clears the box files the group under nothing
+            // rather than under "".
+            values.folder = patch.folder?.trim() || null;
         }
         if (patch.layout !== undefined) {
             values.layout = patch.layout;
@@ -216,6 +222,7 @@ function toDto(row: ViewGroupRow): ViewGroup {
         pinned: row.pinned,
         open: row.open,
         sortKey: row.sortKey,
+        folder: row.folder,
         layout: row.layout as Layout,
         lastActiveAt: row.lastActiveAt.toISOString(),
         createdAt: row.createdAt.toISOString(),

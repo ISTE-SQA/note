@@ -45,7 +45,7 @@ import { RedisBus } from "../ws/bus.js";
  */
 
 /** The first-party plugins, and where `scripts/serve-plugins.mjs` puts them. */
-const firstParty = ["directory", "document", "file", "mail", "probe", "table"];
+const firstParty = ["directory", "document", "file", "mail", "probe", "rocketchat", "table"];
 
 async function main(): Promise<void> {
     const config = loadConfig();

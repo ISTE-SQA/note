@@ -249,7 +249,16 @@ function prepare(
         });
         // Registered before `render` runs, so a throw from `render` still releases the context.
         disposeContext = context.dispose;
-        return { ctx: context.ctx, view: active.impl.render(props.mode) };
+        const view = active.impl.render?.(props.mode);
+        if (!view) {
+            // A structural type with nothing to show in this mode (§2.3) — a mail account, a chat
+            // server. Not an error: the shell expands those in the tree, and anything that asked for
+            // one here gets the same empty state as a type that is not installed.
+            context.dispose();
+            disposeContext = undefined;
+            return undefined;
+        }
+        return { ctx: context.ctx, view };
     } catch (error) {
         fail(pluginId, mine, error);
         return undefined;

@@ -59,8 +59,14 @@ export interface ContainerTypeImpl {
     /**
      * The component mounted into the shadow root the platform creates for each instance. It receives
      * a single `ctx` prop of type {@link ContainerContext}; nothing else is injected.
+     *
+     * Optional, for the one case §2.3 describes: a **structural** type is a place rather than a thing,
+     * the shell expands it instead of opening it, and one with nothing to say when embedded says
+     * nothing by omitting this. A mail account and a chat server are both that shape — their whole
+     * content is what is under them, and a pane titled after a folder with the folder's own contents
+     * listed in it twice helps nobody.
      */
-    render(mode: RenderMode): Component;
+    render?(mode: RenderMode): Component;
     /**
      * How a host frames this type when it is embedded. Defaults to `card`.
      *

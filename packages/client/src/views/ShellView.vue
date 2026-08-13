@@ -137,7 +137,15 @@ watch(() => route.params.id, openDeepLink);
                 and the split panel it used to open is gone along with the header and the resize
                 handle it needed to be a room of its own.
             -->
-            <div class="relative flex min-h-0 min-w-0 flex-1">
+            <!--
+                `--note-inset-bottom-end` is what that button costs everyone else. It floats over the
+                panes, so whatever is drawn in the bottom right corner *inside* a pane is underneath
+                it — which for a plugin means a button that cannot be clicked, and the first one was
+                the chat composer's Send. The variable is inherited through every shadow root, so a
+                plugin reserves the corner by padding with it instead of by knowing where the button
+                is or how big it happens to be today.
+            -->
+            <div class="relative flex min-h-0 min-w-0 flex-1" style="--note-inset-bottom-end: 4.5rem">
                 <LayoutRoot class="min-h-0 min-w-0 flex-1" />
 
                 <Tooltip>

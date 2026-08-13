@@ -611,6 +611,53 @@ gone; tables have rounded corners (which needed `border-collapse: separate`, sin
 belongs to neither cell and ignores a radius); and the code block's copy button is bigger and no longer
 clipped by the block's top edge.
 
+### Milestone 7 — accounts: mail and RocketChat
+
+**Accounts are containers people add.** A mail account or a chat server is created from the sidebar's
+"New…" like anything else, and then asked a few questions: the shell generates that dialog from the
+type's `configSchema`, so `requiresConfiguration` — declared in manifests since M2 and read by nobody
+— finally has a consumer. The answers land in `container.config`, the column that has carried the
+comment "mail account, wiki URL, chat login" since M1.
+
+**A password is not settings.** A manifest names which properties are `secrets`; the platform strips
+those out before storing anything and keeps them in `container_secret`, encrypted (AES-256-GCM, key
+from `SECRETS_KEY` or derived from `AUTH_SECRET`), with the container id and property name bound in as
+additional data. **No route returns a secret to a browser.** A user writes one and is afterwards told
+only that it is set — the dialog says "Unchanged" and means it. The plugin's own service reads it.
+
+**Both directions of D9 exist now.** A service could already call the platform; it could not write
+_content_ (it holds no CRDT documents, and the gateway refuses binary frames from one on purpose), and
+nothing could call _it_. So: `PUT /api/containers/:id/content` writes markdown through the same
+`crdt.mutate` full-peer path the agent uses — the same code, lifted into `containers/content.ts` — and
+`POST /api/plugins/:id/rpc` forwards an action to the plugin's backend after checking the caller's
+permission on the container. All of it is ADR 0010.
+
+**The rule for what a service may touch grew one clause.** It reaches its own types, and — this is
+new — a container inside one of its own when _both_ manifests name each other explicitly: `file`
+declares `creatableIn: [… "mail-message"]` and `mail-message` declares `contains: ["file"]`. A
+wildcard does not count. Without it a mail service could mirror a message and not its attachment; with
+only half of it (create but not list) it created the same attachment on every pass.
+
+**Mail** (§7.6, D11): `MailProvider` behind IMAP/SMTP, mirroring account → folder → thread → message
+as real containers. The service keeps no state — which folders exist and how far each has been read
+live in the tree — so it is disposable. Nothing bulk-loads: a folder is first read as a window of its
+most recent mail and then only for what arrives. Threading is by `References`, never by subject.
+A body is markdown declared `document@1`, so a mirrored mail is searchable, agent-readable and
+embeddable the moment it lands. Attachments are File containers flagged `unsafe`. Replies are written
+in the real document editor and rendered to mail-safe HTML by the platform's own projection.
+
+**RocketChat** (§7.7): server → channel → message, the same shape, over the REST API the official
+clients use. Uploaded files are kept locally because RocketChat's retention deletes them, which is the
+half §7.7 calls out as _especially_ important.
+
+**Three bugs the browser found that the tests did not.** Two mirror passes could run at once — the
+poll timer, a reconnect, "Check now" — and each stored the same attachment, so one mail arrived with
+three copies of one file. `jsonb` reorders keys shortest-first, so a generated form asked for the host
+and the port before the address and the password (the manifest column is `json` now, migration 0009).
+And the shell's floating agent button sits over the bottom-right corner of every pane, so the chat
+composer's Send button could not be clicked at all — the shell exposes `--note-inset-bottom-end` for
+that corner now, inherited through every shadow root.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |
@@ -628,12 +675,19 @@ clipped by the block's top edge.
 
 ## Not started, in the order PLAN.md wants them
 
-M7 accounts — mail and RocketChat · M8 diagrams · M9 calendar/wiki/literature · M10 workflows and the
-agent's server side · M11 deployment/desktop.
+M8 diagrams · M9 calendar/wiki/literature · M10 workflows and the agent's server side · M11
+deployment/desktop.
 
-The numbering changed on 2026-08-13: mail and RocketChat were pulled forward into a new M7, and the
-agent's remaining server-side work (workflows, memory, turn durability) went the other way into M10.
-Milestones 0–6 are done and kept their numbers; only the unstarted ones moved.
+The numbering changed on 2026-08-13: mail and RocketChat were pulled forward into a new M7 (now done),
+and the agent's remaining server-side work — workflows, memory between chats, turn durability — went
+the other way into M10. Milestones 0–6 kept their numbers; only the unstarted ones moved.
+
+Owed from M7: **RocketChat polls rather than holding a realtime DDP socket**; neither mirror **pages
+backwards**, so history older than the first pass stays on the server; mail **does not convert embeds
+to attachments** when sending (D13); the `mail.received` and `rocketchat.message` triggers fire into
+nothing until M10's runner exists; and there is **no e2e test** for either, because both need
+`docker-compose.test.yaml` up — the coverage is 11 unit tests over the two mirrors against fake
+servers, plus browser passes recorded above.
 
 ## Things the next session should know
 
@@ -687,6 +741,25 @@ Milestones 0–6 are done and kept their numbers; only the unstarted ones moved.
 - Integration suites point `REDIS_URL` at a closed port so jobs run in-process and `jobs.idle()` is
   exact. A suite that uses the real Redis leaves jobs in the dev instance's queues for a real worker to
   pick up later — which is how a stale export job was found being retried against a stopped API.
+- **A plugin service needs a token, and the CLI issues it**: `npm run plugin:token dev.note.mail`
+  prints one `NOTE_SERVICE_TOKEN=…` line, shown once, and re-issuing invalidates the previous one.
+  `npm run dev` starts the mail and RocketChat services with whatever `.env` gives them and **keeps
+  going without them** — an unconfigured service exits with a message rather than taking the stack
+  down.
+- **`npm run plugins:sync` now publishes a plugin change on the bus.** It writes to the database from
+  a process of its own, so before that a _running_ server kept its container-type cache and answered
+  "Unknown container type" for a freshly installed plugin until somebody restarted it. With no Redis
+  the publish goes nowhere and a restart is still the answer.
+- **Test targets live in `infra/docker-compose.test.yaml`**: GreenMail (IMAP 3143, SMTP 3025, accounts
+  `alice`/`bob` at `note.test`) and RocketChat on 3000 with `admin`/`adminpass`. GreenMail rather than
+  dovecot+postfix, because it starts in a second with its accounts declared inline. Neither image can
+  run its own healthcheck — there is no HTTP client inside either — so readiness is probed from the
+  host. Point a mail account at it with `MAIL_TLS_INSECURE=true`, since a test server's certificate is
+  self-signed.
+- **Leftover mirror data breaks the search tests.** They assert exact result sets against the shared
+  development database, so a mail account left mirrored into `Home` makes three of them fail with
+  extra hits. Delete scratch accounts when a probe is done — the same rule as every other e2e leftover,
+  with a louder failure.
 - **The end-to-end suite shares the development database.** It invites one `@example.test` account per
   run and leaves its containers behind, both of which pile up in the sidebar and the admin list.
   `npm run db:reset -- --yes` clears content and test accounts and keeps everything that makes the

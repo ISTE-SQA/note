@@ -26,7 +26,27 @@ const processes = [
     { name: "document", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-document", "dev"] },
     { name: "file", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-file", "dev"] },
     { name: "probe", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-probe", "dev"] },
-    { name: "table", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-table", "dev"] }
+    { name: "table", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-table", "dev"] },
+    { name: "mail", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-mail", "dev"] },
+    { name: "chat", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-rocketchat", "dev"] },
+    // The two plugin *services* (D9). Each needs a service token, which an admin issues once
+    // (`npm run plugin:token dev.note.mail`) and `.env` carries from then on. Optional because a
+    // token nobody has issued yet is the normal state of a fresh checkout, and mail being
+    // unconfigured is no reason for the editor to stop working.
+    {
+        name: "mail-svc",
+        color: "[34m",
+        command: "npm",
+        args: ["run", "-w", "@note/plugin-mail", "service"],
+        optional: true
+    },
+    {
+        name: "chat-svc",
+        color: "[34m",
+        command: "npm",
+        args: ["run", "-w", "@note/plugin-rocketchat", "service"],
+        optional: true
+    }
 ];
 
 const reset = "[0m";
@@ -49,7 +69,7 @@ for (const { name, color, command, args, optional } of processes) {
     child.on("exit", (code) => {
         if (optional && !shuttingDown) {
             // A service that is not configured yet must not stop everything else: the rest of the
-            // stack is perfectly usable without mail, and the message it printed says what to do.
+            // stack is perfectly usable without it, and the message it printed says what to do.
             process.stdout.write(`${color}[${name}]${reset} exited with code ${code}; continuing without it\n`);
             return;
         }

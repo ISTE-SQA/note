@@ -5,6 +5,7 @@ import {
     adminPassword,
     createContainer,
     resetLayout,
+    testsRoot,
     testsRootId,
     type Admin
 } from "./fixtures.js";
@@ -55,11 +56,24 @@ async function openAgent(page: Page): Promise<void> {
  * `echo …` is the mock provider's no-tools path: it answers with the rest of the line. Everything
  * else makes it search first, which is how the tool round is exercised.
  */
+/**
+ * The composer is the document editor (§8.1), not a text field, so it is typed into rather than
+ * filled: CodeMirror's editable is a contenteditable inside the host that carries the test id.
+ */
+function row(page: Page, title: string) {
+    return page.getByRole("treeitem", { name: title, exact: true }).locator("[data-slot=container-row]").first();
+}
+
+function composer(page: Page) {
+    return panel(page).getByTestId("agent-composer").locator(".cm-content");
+}
+
 async function ask(page: Page, text: string): Promise<void> {
     const messages = panel(page).getByTestId("chat-message");
     const before = await messages.count();
-    await panel(page).getByTestId("agent-composer").fill(text);
-    await panel(page).getByTestId("agent-composer").press("Enter");
+    await composer(page).click();
+    await page.keyboard.type(text);
+    await page.keyboard.press("Enter");
     // Both halves matter: the prompt and its answer are two messages, and the answer is only settled
     // once the stop button is gone. Waiting on the send button alone would return before the turn had
     // even started, and the next prompt would be typed into a composer that is about to be disabled.
@@ -162,9 +176,100 @@ test.describe("the agent", () => {
     });
 
     /**
+     * Where a new conversation lands: **a column of its own on the right**, beside what is already
+     * open rather than on top of it, and a tab in the pane that is there when the window is too narrow
+     * for two. The tab is the fallback, not the default — a question about the thing you are reading
+     * is worth very little if asking it hides what you were reading.
+     */
+    test("opens a column of its own beside what is open, and a tab when there is no room", async ({ page }) => {
+        await resetLayout(admin);
+        const document = await createContainer(admin, fixtureParent, "document", `Beside the agent ${Date.now()}`);
+
+        await signIn(page);
+        await page.goto(`/c/${document}`);
+        await expect(page.getByTestId("layout-pane")).toHaveCount(1);
+
+        await page.getByTestId("shell-agent-button").click();
+
+        // Two panes now, the agent in the right-hand one, and the document still in the left.
+        const panes = page.getByTestId("layout-pane");
+        await expect(panes).toHaveCount(2);
+        await expect(panes.nth(1).locator("[data-testid=layout-instance][data-kind=chat]")).toBeVisible();
+        await expect(panes.nth(0).getByTestId("layout-tab")).toHaveCount(1);
+        await expect(panes.nth(1).getByTestId("agent-composer").locator(".cm-content")).toBeFocused();
+
+        // The button is a door, and it floats over exactly the corner the composer's send button is
+        // in. With the agent on screen it gets out of the way — which is a thing a click can prove:
+        // the send button has to be reachable.
+        await expect(page.getByTestId("shell-agent-button")).toHaveCount(0);
+        await panes.nth(1).getByTestId("agent-composer").locator(".cm-content").click();
+        await page.keyboard.type("echo beside");
+        await expect(panes.nth(1).getByTestId("agent-send")).toBeEnabled();
+        await panes.nth(1).getByTestId("agent-send").click();
+
+        // Closing the column leaves the layout exactly as it was: one pane, one document.
+        await panes.nth(1).getByTestId("layout-tab").getByTestId("layout-tab-close").click();
+        await expect(page.getByTestId("layout-pane")).toHaveCount(1);
+
+        // Narrow enough that a second column would leave two unreadable ones, and it is a tab again.
+        await page.setViewportSize({ width: 860, height: 720 });
+        await page.getByTestId("shell-agent-button").click();
+        await expect(page.getByTestId("layout-pane")).toHaveCount(1);
+        await expect(page.getByTestId("layout-tab")).toHaveCount(2);
+        await expect(panel(page)).toBeVisible();
+    });
+
+    /**
      * The agent is a tab and nothing else (§8.1): it opens like one, is named like one, is closed like
      * one, and pressing the button again brings it back rather than making a second of it.
      */
+    /**
+     * A container dropped into a prompt is a **reference**, always (ADR 0012) — never an embed, and
+     * never a move. A message is a record of what was said; an embed in one would say something
+     * different the next time it was read.
+     */
+    test("references a container dropped into a prompt, and never embeds it", async ({ page }) => {
+        const target = `Dropped ${Date.now()}`;
+        await createContainer(admin, fixtureParent, "document", target);
+
+        await signIn(page);
+        await openAgent(page);
+
+        // The fixture directory has to be open for its rows to be draggable.
+        await row(page, testsRoot).getByRole("button").first().click();
+        await expect(row(page, target)).toBeVisible();
+
+        await row(page, target).dragTo(composer(page));
+
+        // A badge naming it — not a rendered copy of the document. Scoped to the panel rather than to
+        // the composer: the badge is mounted in a shadow root of its own, and a locator chained from
+        // the composer's host does not reach through it.
+        const badge = panel(page).getByTestId("note-reference").first();
+        await expect(badge).toBeVisible({ timeout: 15_000 });
+        await expect(badge).toContainText(target);
+        await expect(panel(page).locator(".cm-note-embed-block")).toHaveCount(0);
+        await page.screenshot({
+            path: "/home/devbox/.vmdev/tmp/claude-1000/-home-devbox-workspace/32d746d4-ead8-4f82-a8cb-2a7cb9f47161/scratchpad/shots/20-composer.png"
+        });
+
+        // And it survives being sent: a prompt is rendered by the same renderer as an answer (§8.1),
+        // so the reference comes out of the transcript as the badge rather than as `!embed[019ff…]`
+        // in the middle of the sentence.
+        await composer(page).click();
+        await page.keyboard.type(" echo what is this");
+        await page.keyboard.press("Enter");
+        await expect(panel(page).getByTestId("chat-message").first()).toBeVisible({ timeout: 30_000 });
+        // The transcript renders a reference as the agent's own chip — the same one an answer uses
+        // when the agent refers to a container, which is the point of both halves sharing a renderer.
+        const sent = panel(page).getByTestId("agent-embed").first();
+        await expect(sent).toBeVisible({ timeout: 30_000 });
+        await expect(sent).toContainText(target);
+        await expect(panel(page).getByTestId("chat-message").first()).not.toContainText("!embed[");
+        await page.screenshot({
+            path: "/home/devbox/.vmdev/tmp/claude-1000/-home-devbox-workspace/32d746d4-ead8-4f82-a8cb-2a7cb9f47161/scratchpad/shots/21-sent.png"
+        });
+    });
+
     test("opens as a tab from its floating button, and closes like any other tab", async ({ page }) => {
         await resetLayout(admin);
         await signIn(page);
@@ -177,7 +282,7 @@ test.describe("the agent", () => {
         await page.getByTestId("shell-agent-button").click();
         const tab = page.getByTestId("layout-tab").filter({ hasText: "New chat" });
         await expect(tab).toHaveCount(1);
-        await expect(panel(page).getByTestId("agent-composer")).toBeFocused();
+        await expect(composer(page)).toBeFocused();
 
         // Asking again is "put the cursor in the box", not "give me a second agent". Somewhere else
         // first, so that the button has to find the tab rather than already being on it.
@@ -185,7 +290,7 @@ test.describe("the agent", () => {
         await expect(page.getByTestId("layout-tab")).toHaveCount(2);
         await page.getByTestId("shell-agent-button").click();
         await expect(tab).toHaveCount(1);
-        await expect(panel(page).getByTestId("agent-composer")).toBeFocused();
+        await expect(composer(page)).toBeFocused();
 
         await tab.getByTestId("layout-tab-close").click();
         await expect(tab).toHaveCount(0);

@@ -328,7 +328,9 @@ test.describe("the shell", () => {
         // The shell captures the tap globally (§6.1) and a tab is what answers it (§8.1). Focus is
         // the other half: somebody who reaches for a shortcut wants to type, not to click into a box.
         await expect(page.getByTestId("chat-draft")).toBeVisible({ timeout: 5_000 });
-        await expect(page.getByTestId("agent-composer")).toBeFocused();
+        // The composer is the document editor now (§8.1), so what takes focus is CodeMirror's
+        // contenteditable inside the host that carries the test id, not the host itself.
+        await expect(page.getByTestId("agent-composer").locator(".cm-content")).toBeFocused();
     });
 
     test("delivers a plugin service's notification to the badge in under a second", async ({ page }) => {

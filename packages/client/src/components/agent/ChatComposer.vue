@@ -1,13 +1,23 @@
 <script setup lang="ts">
 import ModelSelect from "@/components/agent/ModelSelect.vue";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { chatDrop } from "@/components/agent/chat-drop";
+import { encodeEmbed } from "@note/editor-model";
+import { embedRenderer } from "@/state/plugins";
+import { NoteEditor } from "@note/editor-document";
 import { ArrowUp, Loader2, Square } from "@lucide/vue";
+import { keymap } from "@codemirror/view";
+import { Prec } from "@codemirror/state";
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 
 /**
- * What you type to the agent.
+ * What you type to the agent — **the document editor**, not a text field (§8.1).
+ *
+ * A prompt is markdown like everything else in the product, so it is written with the same editor the
+ * answer is rendered by: the live preview, the slash commands, the clipboard fidelity and — the part
+ * that matters here — the ability to drop a container into a question. Asking "what does this say?"
+ * about something you dragged in is the whole reason §8.1 wanted this.
  *
  * Enter sends and Shift+Enter breaks the line, which is the convention every chat has trained people
  * into; the box grows with the text up to a point and then scrolls, so a long prompt does not eat the
@@ -43,10 +53,12 @@ const model = defineModel<string | null>("model", { required: true });
 const emit = defineEmits<{ send: [text: string]; stop: [] }>();
 
 const text = ref("");
-const box = useTemplateRef<InstanceType<typeof Textarea>>("box");
+const box = useTemplateRef<InstanceType<typeof NoteEditor>>("box");
 
-/** The rows the text needs, up to the point where scrolling is kinder than growing. */
-const rows = computed(() => Math.min(8, text.value.split("\n").length));
+const empty = computed(() => text.value.trim() === "");
+
+/** The shell mounts what a reference in a half-written prompt names. */
+const embed = embedRenderer();
 
 function submit(): void {
     const body = text.value.trim();
@@ -57,20 +69,49 @@ function submit(): void {
     emit("send", body);
 }
 
-function onKeydown(event: KeyboardEvent): void {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-        event.preventDefault();
-        submit();
-    }
-}
+/**
+ * Enter sends, Shift+Enter breaks the line.
+ *
+ * `Prec.highest` because the editor's own keymap binds Enter to "insert a newline and keep the list
+ * going", and the default precedence would let that win — the composer would grow a line instead of
+ * asking the question. The slash menu is bound higher still and takes Enter while it is open, which
+ * is correct: picking a command is what Enter means at that moment.
+ */
+const sendOnEnter = Prec.highest(
+    keymap.of([
+        {
+            key: "Enter",
+            run: () => {
+                submit();
+                return true;
+            }
+        },
+        { key: "Shift-Enter", run: () => false }
+    ])
+);
+
+/** A container dropped into a prompt is a **reference**, always (ADR 0012). */
+const extensions = [sendOnEnter, chatDrop()];
 
 /** Focused by the panel when the agent is asked for again (double-tap Shift, or the rail button). */
 function focus(): void {
-    const element = box.value?.$el as HTMLTextAreaElement | undefined;
-    element?.focus();
+    box.value?.focus();
 }
 
-defineExpose({ focus });
+/**
+ * Puts a reference to a container at the end of the prompt.
+ *
+ * Called by the view when something is dropped anywhere in the conversation rather than on the box
+ * itself — see `ChatView`. A drop on the transcript is still "I want to ask about this", and the only
+ * place a question can go is the composer.
+ */
+function insertReference(containerId: string): void {
+    const encoded = `${encodeEmbed({ containerId, mode: "link" })} `;
+    text.value = text.value === "" ? encoded : `${text.value.replace(/\s*$/, "")} ${encoded}`;
+    void nextTick(focus);
+}
+
+defineExpose({ focus, insertReference });
 
 // The moment a turn ends, the cursor belongs back in the box: the overwhelmingly likely next action
 // is a follow-up, and having to click into the composer after every answer is a papercut per turn.
@@ -100,14 +141,14 @@ watch(
                 one colour above the fold and another under it, with the seam running across the
                 middle of the composer.
             -->
-            <Textarea
+            <NoteEditor
                 ref="box"
                 v-model="text"
-                :rows="rows"
                 :placeholder="placeholder ?? 'Ask about your containers…'"
-                class="max-h-48 min-h-9 resize-none border-0 bg-transparent px-3 py-2.5 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
+                :embed="embed"
+                :extensions="extensions"
+                class="note-composer text-sm"
                 data-testid="agent-composer"
-                @keydown="onKeydown"
             />
 
             <!--
@@ -149,7 +190,7 @@ watch(
                     v-else
                     size="icon-sm"
                     aria-label="Send"
-                    :disabled="!text.trim() || pending"
+                    :disabled="empty || pending"
                     data-testid="agent-send"
                     @click="submit"
                 >

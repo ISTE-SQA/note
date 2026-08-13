@@ -9,6 +9,7 @@ import {
     type CreateChatRequest,
     type UpdateChatRequest
 } from "@note/protocol";
+import { toPlainText } from "@note/editor-model";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerService } from "../containers/service.js";
@@ -387,7 +388,11 @@ export class ChatService {
         if (!container || (container.title !== untitledChat && container.title !== "")) {
             return;
         }
-        const line = prompt.trim().split("\n")[0] ?? "";
+        // The prompt is markdown now (§8.1): it is written in the document editor, so it can carry a
+        // reference to a container, and `!embed[019ff8e2-…]{mode=link}` is a uuid nobody wants as the
+        // name of their conversation. `toPlainText` is the projection that already answers "what does
+        // this say" — it drops an embed entirely, because the container it names is titled elsewhere.
+        const line = toPlainText(prompt).trim().split("\n")[0] ?? "";
         const title = line.length > titleChars ? `${line.slice(0, titleChars).trimEnd()}…` : line;
         if (!title) {
             return;

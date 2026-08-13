@@ -84,12 +84,21 @@ const zone = ref<DropZone | undefined>(undefined);
  */
 const embedding = computed(() => {
     const active = props.pane.tabs.find((tab) => tab.id === props.pane.activeTabId);
+    // The agent before its first message has no container at all, and still wants the middle: a
+    // container dropped into a draft is the same reference it would be in a saved conversation.
+    if (active?.kind === "chat") {
+        return true;
+    }
     const id = active?.containerId;
     if (!id) {
         return false;
     }
     const container = containersById.get(id);
-    return acceptsEmbeds(container?.linkTo ? containersById.get(container.linkTo)?.type : container?.type);
+    const type = container?.linkTo ? containersById.get(container.linkTo)?.type : container?.type;
+    // A chat takes one too, and takes it as a *reference* in its composer (ADR 0012). It is not a
+    // plugin, so `acceptsEmbeds` — which reads the plugin registry — cannot know that; what the pane
+    // needs to decide is only "does what is open here want the middle", and both answers are yes.
+    return acceptsEmbeds(type) || type === "chat";
 });
 
 /**

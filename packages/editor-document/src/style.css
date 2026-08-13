@@ -953,3 +953,32 @@
 .cm-note-host .cm-line.cm-note-block-drop-after {
     box-shadow: inset 0 -2px 0 -1px var(--brand, currentColor);
 }
+
+/*
+ * The editor used as a **composer** — the agent's prompt box (§8.1), and later a mail reply and a
+ * chat message, which is why this lives with the editor rather than in the shell.
+ *
+ * Two things have to be undone. The editor normally fills its pane and reserves `40vh` under the last
+ * line so that the end of a long document can be scrolled to the middle of the screen; in a box three
+ * lines tall that padding *is* the box, and the composer opened as a slab of empty card with one line
+ * of text at the top. And it grows to its content instead of to its container, up to a point, because
+ * a composer is as tall as what you have written.
+ */
+.cm-note-host.note-composer {
+    flex: 0 1 auto;
+    display: block;
+}
+
+.cm-note-host.note-composer .cm-editor {
+    height: auto;
+}
+
+.cm-note-host.note-composer .cm-scroller {
+    /* Past this it scrolls, so a long prompt cannot push the conversation off the screen. */
+    max-block-size: 12rem;
+}
+
+.cm-note-host.note-composer .cm-content {
+    padding: 0.4rem 0.5rem;
+    min-block-size: 1.5rem;
+}

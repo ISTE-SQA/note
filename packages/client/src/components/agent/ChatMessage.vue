@@ -50,7 +50,7 @@ const emit = defineEmits<{
 const node = computed(() => props.turn.node);
 const isUser = computed(() => node.value.role === "user");
 
-/** Answers are markdown; a prompt is shown as the plain text it was typed as. */
+/** Both halves of a turn are markdown now: a prompt is written in the same editor (§8.1). */
 const answer = computed(() => node.value.content);
 
 const thinkingSteps = computed(() => node.value.steps);
@@ -153,10 +153,16 @@ const embed: EmbedRenderer = async (containerId, element) => {
         </div>
 
         <template v-else>
+            <!--
+                Rendered, not printed. A prompt is written in the document editor (§8.1), so it is
+                markdown like everything else — and a container dropped into a question arrives as a
+                reference, which has to come out the other end as the chip naming it rather than as
+                `!embed[019ff…]{mode=link}` in the middle of somebody's sentence.
+            -->
             <div
-                class="max-w-[85%] rounded-2xl rounded-br-sm bg-secondary px-3 py-2 text-sm whitespace-pre-wrap text-secondary-foreground"
+                class="note-prompt max-w-[85%] rounded-2xl rounded-br-sm bg-secondary px-3 py-2 text-sm text-secondary-foreground"
             >
-                {{ node.content }}
+                <MarkdownView :source="node.content" :embed="embed" />
             </div>
 
             <div class="flex h-6 items-center gap-0.5 text-muted-foreground">

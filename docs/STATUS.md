@@ -868,3 +868,27 @@ servers, plus browser passes recorded above.
   in is the same rule from the other side: it is not a row, so `ContainerTree` read its gutter as the
   tree's empty space and offered the top level. Anything drawn in the tree that is not a
   `[data-slot=container-row]` needs to say which level it belongs to, or the top level will claim it.
+- **A container that has no index row is permanently stale, and the sweep spends every run on it.**
+  `SearchService.sweep` takes the twenty most recently changed containers with a missing or outdated
+  `search_document` row — and `index()` refuses some types outright, so those types have no row, never
+  get one, and come back at the front of the next sweep forever. It was invisible while `link` was the
+  only refused type, because links are rare and the twenty slots were mostly real work. Sections are
+  not rare: one document with an outline was enough to fill the batch and stop the sweep repairing
+  anything at all. Anything added to `index()`'s refusal list has to be added to the sweep's `not in`
+  as well; they are two halves of one decision sitting forty lines apart.
+- **Fixing that made the search suite flaky, and it is worth knowing why before "fixing" it back.**
+  The sweep is global, the tests share one Postgres, and `fileParallelism` is on — so a working sweep
+  indexes rows another suite is asserting on, and one full run in three now fails somewhere in
+  `search.integration.test.ts`. The suite was only deterministic because the sweep was doing nothing.
+  One fixture (`Project folder`) is indexed explicitly now for that reason; the rest of the suite
+  still races. Do not make the sweep lazier to quiet it.
+- **A parent does not learn it has children unless the level is open.** `reconcile` refetched a level
+  on `created` only when that level had already been listed, which is right for a listing and wrong
+  for the chevron: a document gaining its first section is a row that has to start being expandable
+  while nobody is looking at its children. Sections made this obvious — the server creates them as you
+  type — but it was always true of anything created by something other than this browser.
+- **A section is a container whose content is not addressed by its own id** (ADR 0011), and that is a
+  new shape in the data model. `document.section` rows have no CRDT: they carry a `config.path` naming
+  their position in the document's outline, and the range is recomputed from the source every time.
+  Anything that assumes "container ⇒ its own document" needs a branch for them — the export path and
+  the agent's `read_container` both still assume it and have not been taught yet.

@@ -55,3 +55,4 @@ What this makes easy, what it makes hard, and what would have to change to rever
 | [0013](0013-view-state-belongs-to-the-view.md)           | What a view is doing is kept outside the components drawing it                      | accepted |
 | [0014](0014-a-mirrored-wiki-page-is-a-document.md)       | A mirrored wiki page is a document, translated at mirror time                       | accepted |
 | [0015](0015-a-drawing-is-an-id-keyed-map-of-elements.md) | A drawing is an id-keyed map of elements, and the editor arbitrates                 | accepted |
+| [0016](0016-a-container-reserves-the-space-it-uses.md)   | A container reserves the space it uses; the shell's floating chrome moves           | accepted |

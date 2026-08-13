@@ -670,10 +670,6 @@
 
 .chat-composer {
     padding: 0.6rem 1rem 0.75rem;
-    /* The shell's floating agent button sits over this corner; `--note-inset-bottom-end` is what it
-       costs. Without this the Send button is underneath it and cannot be clicked at all — which is
-       how this was found, by a browser refusing to press it. */
-    padding-right: calc(1rem + var(--note-inset-bottom-end, 0px));
     border-top: 1px solid var(--border);
 }
 

@@ -21,6 +21,7 @@ import { requestConfirmation } from "@/state/confirm";
 import { openContainer } from "@/components/search/navigate";
 import { containersById, ensureContainer } from "@/state/containers";
 import { requestContainer } from "@/state/picker";
+import { reserveSpace } from "@/state/reserved";
 import { attachTooltip } from "@/state/tooltip";
 import { detachedViewScope, nestedViewKey, viewScope } from "@/state/view-state";
 import type {
@@ -873,7 +874,8 @@ const ui: UiApi = {
         };
     },
     pickContainer: (options) => requestContainer(options),
-    tooltip: (element, label, options) => attachTooltip(element, label, options)
+    tooltip: (element, label, options) => attachTooltip(element, label, options),
+    reserve: (element) => reserveSpace(element)
 };
 
 /**

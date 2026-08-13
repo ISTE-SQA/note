@@ -4,7 +4,7 @@ import { toRocketChat, type ContainerLabel } from "./outbound";
 import { findEmbeds } from "@note/editor-model";
 import { NoteEditor } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 
 /**
  * Writing a message (§7.7).
@@ -50,6 +50,15 @@ const draft = props.ctx.view.ref(`draft:${props.roomId}:${props.threadId ?? ""}`
 const sending = ref(false);
 const progress = ref("");
 const failure = ref("");
+
+const box = useTemplateRef<HTMLElement>("box");
+let release: (() => void) | undefined;
+onMounted(() => {
+    if (box.value) {
+        release = props.ctx.ui.reserve(box.value);
+    }
+});
+onBeforeUnmount(() => release?.());
 
 const extensions = [containerDrop()];
 const canSend = computed(() => draft.value.trim().length > 0 && !sending.value);
@@ -140,7 +149,9 @@ async function send(): Promise<void> {
 </script>
 
 <template>
-    <section class="chat-composer" data-slot="chat-composer">
+    <!-- The shell keeps its floating chrome off this box (ADR 0016): the Send button is in the corner
+         the agent's button wants, and used to be underneath it. -->
+    <section ref="box" class="chat-composer" data-slot="chat-composer">
         <p v-if="failure" class="chat-note chat-note-bad">{{ failure }}</p>
         <div class="chat-composer-row">
             <div class="chat-editor">

@@ -4,7 +4,7 @@ import { text, type MessageInfo } from "./config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { CONTENT, NoteEditor } from "@note/editor-document";
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 
 /**
  * Answering a mail: reply, reply all, forward (§7.6).
@@ -37,6 +37,20 @@ const props = defineProps<{
 const sending = ref(false);
 const sent = ref(false);
 const failure = ref("");
+
+/**
+ * The shell floats the agent's button over the bottom right corner of the pane, which is where Send
+ * is. Reserving this box moves the button above it (ADR 0016) — and only as far as this box actually
+ * reaches, so in a wide pane the corner beside a narrow composer stays the shell's.
+ */
+const box = useTemplateRef<HTMLElement>("box");
+let release: (() => void) | undefined;
+onMounted(() => {
+    if (box.value) {
+        release = props.ctx.ui.reserve(box.value);
+    }
+});
+onBeforeUnmount(() => release?.());
 
 /**
  * A half-written reply belongs to the **view**, not to this component (`ctx.view`).
@@ -195,7 +209,7 @@ onMounted(() => void readMyAddress());
 </script>
 
 <template>
-    <section class="mail-compose">
+    <section ref="box" class="mail-compose">
         <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
 
         <div v-if="!composing" class="mail-compose-actions">

@@ -55,6 +55,10 @@ let stopSelection: (() => void) | undefined;
 let stopCamera: (() => void) | undefined;
 let disposeBadge: (() => void) | undefined;
 let badgeFor: string | undefined;
+/** Excalidraw's own bottom furniture, and the release for each — see {@link reserveChrome}. */
+const reserved = new Map<HTMLElement, () => void>();
+let watchingChrome: (() => void) | undefined;
+let scanQueued = false;
 
 onMounted(() => void open());
 
@@ -115,6 +119,67 @@ async function open(): Promise<void> {
 }
 
 /**
+ * The editor's own furniture along the bottom of the canvas, declared to the shell (ADR 0016).
+ *
+ * Excalidraw draws two things down there and neither of them is ours to move: the zoom and undo island
+ * on the left, and the help button in the *right* corner — which is the corner the shell floats the
+ * agent's button in, so one of the two was always on top of the other. They are found by class rather
+ * than declared, because they are the library's DOM; a class that disappears in a future version costs
+ * a reservation that is no longer made, which is what the situation was before this existed.
+ */
+const CHROME = [".App-bottom-bar", ".help-icon", "footer .Island"];
+
+function reserveChrome(): void {
+    const root = host.value;
+    if (!root || watchingChrome) {
+        return;
+    }
+    const scan = (): void => {
+        const found = new Set<HTMLElement>();
+        for (const selector of CHROME) {
+            for (const element of root.querySelectorAll<HTMLElement>(selector)) {
+                found.add(element);
+            }
+        }
+        for (const [element, release] of reserved) {
+            if (!found.has(element)) {
+                release();
+                reserved.delete(element);
+            }
+        }
+        for (const element of found) {
+            if (!reserved.has(element)) {
+                reserved.set(element, props.ctx.ui.reserve(element));
+            }
+        }
+    };
+
+    // Watched rather than read once. Excalidraw mounts its interface in stages — the API arrives before
+    // the footer does — and it redraws that interface when the pane becomes narrow enough to count as
+    // mobile. A scan on every batch of mutations is the only version of this that is right in all three
+    // states, and the canvas itself is pixels, so the DOM under here barely moves.
+    const observer = new MutationObserver(() => {
+        if (scanQueued) {
+            return;
+        }
+        scanQueued = true;
+        requestAnimationFrame(() => {
+            scanQueued = false;
+            scan();
+        });
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    watchingChrome = () => {
+        observer.disconnect();
+        for (const release of reserved.values()) {
+            release();
+        }
+        reserved.clear();
+    };
+    scan();
+}
+
+/**
  * Called when the editor hands over its imperative API — once per mounted editor, and this makes
  * sure of it.
  *
@@ -130,6 +195,9 @@ function start(ready: ExcalidrawImperativeAPI, handle: Awaited<ReturnType<Contai
     }
     release();
     api = ready;
+    // The editor is mounted by the time it hands its API over, which is when its own furniture exists
+    // to be pointed at. Called from `open()` it found nothing: React had not rendered yet.
+    reserveChrome();
     const files = new SceneFiles(ctx, handle.doc, ready);
     scene = bindScene({ handle, api: ready, files, log: ctx.log, editable: () => editable.value });
     presence = bindPresence(handle, ready);
@@ -225,6 +293,8 @@ function release(): void {
 
 onBeforeUnmount(() => {
     release();
+    watchingChrome?.();
+    watchingChrome = undefined;
     editor?.destroy();
 });
 

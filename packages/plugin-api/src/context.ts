@@ -324,6 +324,24 @@ export interface UiApi {
         label: string | Ref<string>,
         options?: { side?: "top" | "bottom" | "left" | "right" }
     ): () => void;
+    /**
+     * "Do not float anything over this." Returns the release.
+     *
+     * The shell draws chrome on top of the panes — today the agent's button in the bottom right
+     * corner, tomorrow whatever else earns a corner — and a plugin has no way of knowing where it is
+     * or how big it is. It does know which of *its own* elements must stay clickable: a composer's
+     * Send button, a canvas's help button, a viewer's page controls.
+     *
+     * So the plugin points at the element and the shell measures it, on every layout change, and moves
+     * its own chrome out of the way. Which means the reservation is exact rather than a guess: a
+     * composer with a `max-inline-size` reserves the box it actually occupies, and the corner beside it
+     * stays the shell's to use.
+     *
+     * The previous arrangement was the reverse — `--note-inset-bottom-end`, a variable the shell set
+     * and every plugin padded itself by — and it made each plugin pay for a button it cannot see, in
+     * a corner it might not have been using.
+     */
+    reserve(element: HTMLElement): () => void;
 }
 
 /**

@@ -8,6 +8,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { connection } from "@/lib/connection";
 import { activeGroup, agentVisible, ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
 import { ensurePluginsLoaded } from "@/state/plugins";
+import { clearanceAbove, observeLayout, remeasureReserved, reservedBoxes } from "@/state/reserved";
 import { openAgent } from "@/state/agent";
 import {
     paneAreaWidth,
@@ -96,8 +97,53 @@ watch(() => route.params.id, openDeepLink);
  * Measured rather than derived from the window: the rail is a fixed strip but the sidebar is dragged.
  */
 const paneArea = useTemplateRef<HTMLElement>("paneArea");
-const { width } = useElementSize(paneArea);
+const { width, height } = useElementSize(paneArea);
 watchEffect(() => (paneAreaWidth.value = Math.round(width.value)));
+
+/**
+ * Where the agent's button sits, given what the panes have reserved (ADR 0016).
+ *
+ * It wants the bottom right corner. A container that has drawn something there — a composer, a canvas's
+ * help button — says so with `ctx.ui.reserve`, and the button climbs above it rather than sitting on
+ * top of a control nobody can then click. Recomputed from the boxes, which are measured; the transition
+ * on `bottom` is what turns "it is somewhere else now" into a movement the eye can follow.
+ */
+const AGENT_BUTTON = { width: 44, height: 44, inset: 16, gap: 12 };
+
+const agentBottom = computed(() => {
+    const element = paneArea.value;
+    // `width`/`height` are read so this recomputes when the pane area changes shape, not only when a
+    // reservation does.
+    void width.value;
+    void height.value;
+    if (!element) {
+        return AGENT_BUTTON.inset;
+    }
+    const box = element.getBoundingClientRect();
+    return clearanceAbove(
+        { top: box.top, right: box.right, bottom: box.bottom, left: box.left },
+        reservedBoxes.value,
+        AGENT_BUTTON
+    );
+});
+
+let stopLayoutWatch: (() => void) | undefined;
+onMounted(() => {
+    if (paneArea.value) {
+        stopLayoutWatch = observeLayout(paneArea.value);
+    }
+});
+onBeforeUnmount(() => stopLayoutWatch?.());
+
+/**
+ * Switching tabs moves nothing and resizes nothing — a hidden tab keeps its layout box (see
+ * `EditorPane`) — so no observer fires, and the button would still be avoiding the composer of a chat
+ * that is no longer on screen. The layout itself is the signal.
+ */
+watch(
+    () => [activeGroup.value?.id, JSON.stringify(activeGroup.value?.layout ?? null)],
+    () => remeasureReserved()
+);
 </script>
 
 <template>
@@ -155,26 +201,22 @@ watchEffect(() => (paneAreaWidth.value = Math.round(width.value)));
                 top of the room it opens is in the way. Double-tap Shift still reaches it.
             -->
             <!--
-                `--note-inset-bottom-end` is what that button costs everyone else. It floats over the
-                panes, so whatever is drawn in the bottom right corner *inside* a pane is underneath
-                it — which for a plugin means a button that cannot be clicked, and the first one was
-                the chat composer's Send. The variable is inherited through every shadow root, so a
-                plugin reserves the corner by padding with it instead of by knowing where the button
-                is or how big it happens to be today; it goes to zero when the button is not there,
-                and the corner is a plugin's again.
+                The button floats over the panes, so whatever a plugin has drawn in the bottom right
+                corner is underneath it — a control nobody can click, and the first one was the chat
+                composer's Send. A plugin says which of its elements must stay clear (`ctx.ui.reserve`,
+                ADR 0016) and the button climbs above them. Plugins used to pad themselves by a
+                variable the shell set instead, which made every one of them pay for a button they
+                cannot see, in a corner they might not have been using.
             -->
-            <div
-                ref="paneArea"
-                class="relative flex min-h-0 min-w-0 flex-1"
-                :style="{ '--note-inset-bottom-end': agentVisible ? '0px' : '4.5rem' }"
-            >
+            <div ref="paneArea" class="relative flex min-h-0 min-w-0 flex-1">
                 <LayoutRoot class="min-h-0 min-w-0 flex-1" />
 
                 <Tooltip v-if="!agentVisible">
                     <TooltipTrigger as-child>
                         <button
                             type="button"
-                            class="absolute right-4 bottom-4 flex size-11 items-center justify-center rounded-xl bg-brand text-brand-foreground shadow-[0_10px_28px_-6px_rgb(0_0_0/0.45),0_4px_10px_-3px_rgb(0_0_0/0.35)] transition-transform duration-200 hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none active:scale-95 motion-reduce:transition-none"
+                            class="absolute right-4 flex size-11 items-center justify-center rounded-xl bg-brand text-brand-foreground shadow-[0_10px_28px_-6px_rgb(0_0_0/0.45),0_4px_10px_-3px_rgb(0_0_0/0.35)] transition-[bottom,transform] duration-200 ease-out hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none active:scale-95 motion-reduce:transition-none"
+                            :style="{ bottom: `${agentBottom}px` }"
                             aria-label="Agent"
                             data-testid="shell-agent-button"
                             @click="openAgent"

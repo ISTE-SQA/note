@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { permissionLevels } from "./containers.js";
+import { idSchema } from "./ids.js";
 
 /**
  * The plugin manifest (Note.md §2.3) and the registry DTOs around it.
@@ -83,8 +85,36 @@ export const containerTypeManifestSchema = z.object({
      * a chat is a record of what was said, and a second copy of it is a record of nothing.
      */
     copyable: z.boolean().default(true),
+    /**
+     * Whether a "New…" menu offers this type. Defaults to "yes if it may be created anywhere at all".
+     *
+     * The two questions are not the same, and mail is where they come apart: a `mail-message` lives in
+     * a thread and a `mail-folder` in an account — real containment, checked on every placement — and
+     * neither is something a person asks for, because both arrive by mirroring. Deriving the answer
+     * from an empty `creatableIn` would mean declaring that they belong nowhere, which is a lie the
+     * containment rule would then enforce.
+     */
+    offered: z.boolean().optional(),
     /** Types that need a configuration step before the container exists (mail account, wiki URL). */
     requiresConfiguration: z.boolean().default(false),
+    /**
+     * JSON Schema for `container.config` — the questions a `requiresConfiguration` type is asked
+     * before it exists, rendered as the create dialog and re-rendered to edit an account later.
+     *
+     * The platform stores the answers and never interprets them: what a host name means is the
+     * plugin's business. What it *does* interpret is {@link secrets}.
+     */
+    configSchema: jsonSchemaSchema.optional(),
+    /**
+     * Which properties of {@link configSchema} are credentials (ADR 0010). Named here rather than
+     * marked inside the schema so the rule is legible to the platform without walking a JSON Schema:
+     * these are stripped out of `config` on the way in, encrypted, and stored where **no client can
+     * read them back** — only the plugin's own service token can, and only for its own containers.
+     *
+     * A password in `config` would be returned with the container to every browser that can see it,
+     * which is why this is a platform rule and not a plugin convention.
+     */
+    secrets: z.array(z.string().min(1).max(120)).default([]),
     /**
      * A type that is **pure structure**: it holds other containers and has nothing of its own to
      * show. A directory is the obvious one, and a mail account or a wiki mirror is the same shape —
@@ -155,6 +185,19 @@ export const pluginManifestSchema = z.object({
 });
 
 export type PluginManifest = z.infer<typeof pluginManifestSchema>;
+
+/**
+ * The manifest **as an author writes it**: every field with a default is optional.
+ *
+ * `PluginManifest` is the parsed shape, where a default has already been applied and is therefore
+ * required — right for anything reading a manifest, wrong for the hand-written `manifest.ts` in each
+ * plugin, which would otherwise have to restate every default and would break the moment a new one is
+ * added. Plugins declare against this.
+ */
+export type PluginManifestInput = z.input<typeof pluginManifestSchema>;
+
+/** The same distinction for one container type, for a plugin that builds its list programmatically. */
+export type ContainerTypeManifestInput = z.input<typeof containerTypeManifestSchema>;
 
 // --- registry DTOs -------------------------------------------------------------------------------
 
@@ -274,3 +317,57 @@ export const pluginIdentitySchema = z.object({
 });
 
 export type PluginIdentity = z.infer<typeof pluginIdentitySchema>;
+
+// --- calling a plugin service (ADR 0010) ----------------------------------------------------------
+
+/**
+ * An action a plugin's **frontend** asks its **service** to perform: send this mail, refresh this
+ * folder, post this message.
+ *
+ * It goes through the platform (`POST /api/plugins/:pluginId/rpc`) rather than over the wire directly,
+ * for two reasons that are both non-negotiable. The browser is held to `connect-src 'self'` (D4), so
+ * it could not reach the service's origin if it wanted to; and the permission question — may *this
+ * user* act on *that container* — is answered by `requirePermission` like every other one, in the
+ * guard, before anything is forwarded.
+ */
+export const pluginRpcRequestSchema = z.object({
+    /** The container the action is about. Always present: it is what the ACL check is *on*. */
+    containerId: idSchema,
+    /** Plugin-defined. The platform routes it and does not know what it means. */
+    action: z
+        .string()
+        .min(1)
+        .max(120)
+        .regex(/^[a-z][a-zA-Z0-9.]*$/, "Actions look like `send` or `folder.refresh`"),
+    payload: z.unknown().optional(),
+    /**
+     * The permission the action needs on that container. Declared by the caller and **checked by the
+     * platform**, which sounds backwards until you notice the caller is the plugin's own frontend
+     * asking for a stricter check than the default — a plugin cannot lower it below `view`.
+     */
+    permission: z.enum(permissionLevels).default("edit")
+});
+
+export type PluginRpcRequest = z.infer<typeof pluginRpcRequestSchema>;
+
+/**
+ * What the platform forwards to `<backend.baseUrl>/rpc`, and what the service answers.
+ *
+ * The envelope names the user because the service frequently needs to know *whose* account it is
+ * acting on, and the platform has just established it; a service must never take that from the
+ * payload, which is why it is not in one.
+ */
+export const pluginRpcEnvelopeSchema = pluginRpcRequestSchema.extend({
+    userId: idSchema,
+    /** Resolved by the platform, so the service does not have to ask for what it was just told. */
+    containerType: z.string()
+});
+
+export type PluginRpcEnvelope = z.infer<typeof pluginRpcEnvelopeSchema>;
+
+export const pluginRpcResponseSchema = z.object({
+    /** Whatever the action produced. Opaque to the platform. */
+    result: z.unknown().optional()
+});
+
+export type PluginRpcResponse = z.infer<typeof pluginRpcResponseSchema>;

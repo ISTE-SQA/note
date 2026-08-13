@@ -17,6 +17,7 @@ import { badRequest, conflict, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { AclService } from "./acl.js";
 import type { ContainerTypeRegistry } from "./registry.js";
+import { splitSecrets, type SecretStore } from "./secrets.js";
 
 /**
  * Container CRUD and the containment tree (Note.md §3.1).
@@ -56,7 +57,14 @@ export class ContainerService {
         private readonly db: Database,
         private readonly acl: AclService,
         private readonly types: ContainerTypeRegistry,
-        private readonly log: Logger
+        private readonly log: Logger,
+        /**
+         * Where the credential half of a configured container's `config` goes (ADR 0010). Optional
+         * because most of this class has nothing to do with secrets and every test that constructs a
+         * container service would otherwise have to know about them; absent, a type that declares
+         * secrets simply cannot be configured, which is the safe failure.
+         */
+        private readonly secrets?: SecretStore
     ) {}
 
     /**
@@ -210,6 +218,10 @@ export class ContainerService {
         // grade a service ever has.
         const permission: PermissionLevel = typeof actor === "string" ? "admin" : "edit";
 
+        // The credentials are taken out of the configuration before it is stored, so `container.config`
+        // — which is returned with the container to anyone who may see it — has never held one.
+        const { config, secrets } = splitSecrets(request.config, descriptor.secrets);
+
         const id = uuidv7();
         const [created] = await this.db
             .insert(containers)
@@ -223,23 +235,54 @@ export class ContainerService {
                 title: request.title,
                 icon: request.icon ?? descriptor.icon,
                 ownerId,
-                config: request.config,
+                config,
                 linkTargetId
             })
             .returning();
 
+        await this.writeSecrets(id, descriptor.pluginId, secrets);
         this.emit({ containerId: id, parentId: parent.id, change: "created" });
         return toDto(created!, permission);
     }
 
+    /**
+     * Stores the credential half of a configuration, if there is one and there is somewhere to put it.
+     *
+     * Refusing loudly when there is not is the point: a deployment with no secret store that silently
+     * dropped the password would produce an account that exists, looks configured, and cannot log in.
+     */
+    private async writeSecrets(
+        containerId: string,
+        pluginId: string,
+        secrets: Record<string, string | null>
+    ): Promise<void> {
+        if (Object.keys(secrets).length === 0) {
+            return;
+        }
+        if (!this.secrets) {
+            throw badRequest("This server cannot store credentials for containers");
+        }
+        await this.secrets.set(containerId, pluginId, secrets);
+    }
+
     async update(actor: Actor, containerId: string, patch: UpdateContainerRequest): Promise<Container> {
         const permission = await this.acl.requireActor(actor, containerId, "edit");
+        // Reconfiguring an account goes through the same split as creating one, so a password cannot
+        // reach `config` by the back door of an edit.
+        let config = patch.config;
+        if (patch.config !== undefined) {
+            const existing = await this.row(containerId);
+            const descriptor = await this.types.describeType(existing.type);
+            const split = splitSecrets(patch.config, descriptor.secrets);
+            config = split.config;
+            await this.writeSecrets(containerId, descriptor.pluginId, split.secrets);
+        }
         const [updated] = await this.db
             .update(containers)
             .set({
                 ...(patch.title !== undefined && { title: patch.title }),
                 ...(patch.icon !== undefined && { icon: patch.icon }),
-                ...(patch.config !== undefined && { config: patch.config }),
+                ...(patch.config !== undefined && { config }),
                 updatedAt: new Date()
             })
             .where(eq(containers.id, containerId))

@@ -200,3 +200,64 @@ export const containerReferenceSchema = z.object({
 });
 
 export type ContainerReference = z.infer<typeof containerReferenceSchema>;
+
+// --- content, written server-side (ADR 0010) ---------------------------------------------------------
+
+/**
+ * A write into a container's `content` CRDT document, performed by the **server** as a full peer (D2).
+ *
+ * This exists because a plugin service has no other way to put anything in a container: it holds no
+ * CRDT documents, and the WebSocket gateway refuses binary frames from a service on purpose. It is
+ * markdown and only markdown, so it applies to types whose CRDT layout is `document@1` — a mail
+ * message body, a mirrored wiki page — and is refused for anything else rather than corrupting it.
+ *
+ * The same route serves a user with `edit`, because "replace this document's text" is a perfectly
+ * ordinary thing to want and there is no reason for two implementations of it.
+ */
+export const writeContentRequestSchema = z.object({
+    text: z.string().max(4_000_000),
+    /** `replace` discards what is there; `append` adds after a blank line. */
+    mode: z.enum(["replace", "append"]).default("replace")
+});
+
+export type WriteContentRequest = z.infer<typeof writeContentRequestSchema>;
+
+export const writeContentResponseSchema = z.object({
+    /** Characters written. Zero means the document already said exactly this. */
+    written: z.number().int().nonnegative()
+});
+
+export type WriteContentResponse = z.infer<typeof writeContentResponseSchema>;
+
+// --- secrets (ADR 0010) ------------------------------------------------------------------------------
+
+/**
+ * Credentials belonging to a configured container — a mailbox password, a chat server's personal
+ * access token.
+ *
+ * A value written here is encrypted and **never returned to a browser**. The only reader is the
+ * service of the plugin that owns the container's type; a user with `edit` may write one, replace one
+ * and ask which names are set, which is everything an account dialog needs and nothing more.
+ *
+ * `null` deletes. Omitting a name leaves it alone — that is what makes "save the account without
+ * retyping the password" work.
+ */
+export const setSecretsRequestSchema = z.object({
+    secrets: z.record(z.string().min(1).max(120), z.string().max(8192).nullable())
+});
+
+export type SetSecretsRequest = z.infer<typeof setSecretsRequestSchema>;
+
+/** What a *user* may learn about a container's secrets: their names, never their values. */
+export const secretStatusSchema = z.object({
+    names: z.array(z.string())
+});
+
+export type SecretStatus = z.infer<typeof secretStatusSchema>;
+
+/** What a *service* reads. Values in the clear, over the same channel its token already travels on. */
+export const secretValuesSchema = z.object({
+    secrets: z.record(z.string(), z.string())
+});
+
+export type SecretValues = z.infer<typeof secretValuesSchema>;

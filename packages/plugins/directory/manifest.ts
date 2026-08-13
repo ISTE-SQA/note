@@ -1,4 +1,4 @@
-import type { PluginManifest } from "@note/protocol";
+import type { PluginManifestInput } from "@note/protocol";
 
 /**
  * The manifest as the author writes it: everything except `frontend`, whose entry and CSS names are
@@ -56,4 +56,4 @@ export const manifest = {
             }
         }
     ]
-} satisfies Omit<PluginManifest, "frontend">;
+} satisfies Omit<PluginManifestInput, "frontend">;

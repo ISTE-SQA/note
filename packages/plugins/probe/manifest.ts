@@ -1,4 +1,4 @@
-import type { PluginManifest } from "@note/protocol";
+import type { PluginManifestInput } from "@note/protocol";
 
 /**
  * **This plugin is a test fixture.** It exists so the end-to-end suite can prove the isolation claims
@@ -88,4 +88,4 @@ export const manifest = {
             // No `agentSchema`: the agent has no business creating fixtures.
         }
     ]
-} satisfies Omit<PluginManifest, "frontend">;
+} satisfies Omit<PluginManifestInput, "frontend">;

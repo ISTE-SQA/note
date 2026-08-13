@@ -7,7 +7,11 @@ import type {
     Notification,
     NotificationEmitRequest,
     PluginIdentity,
-    UpdateContainerRequest
+    SecretValues,
+    SetSecretsRequest,
+    UpdateContainerRequest,
+    WriteContentRequest,
+    WriteContentResponse
 } from "@note/protocol";
 import { backoffDelay, defaultBackoff, parseRetryAfter, sleep, type BackoffOptions } from "./backoff.js";
 import { PluginApiError, isRetryableStatus } from "./errors.js";
@@ -173,6 +177,61 @@ export class PluginServiceClient {
     /** Soft delete: the container and its subtree go to the trash. */
     async deleteContainer(id: string, signal?: AbortSignal): Promise<void> {
         await this.request<void>(`/api/containers/${encodeURIComponent(id)}`, { method: "DELETE", signal });
+    }
+
+    // --- content and credentials (ADR 0010) --------------------------------------------------------
+
+    /**
+     * Writes markdown into a container's content document.
+     *
+     * A service holds no CRDT documents — it is not a peer, and the gateway refuses binary frames from
+     * it on purpose — so this is how anything a service mirrors actually gets *into* the container it
+     * created for it. The platform performs the write as a full peer, which means everyone with the
+     * container open sees it arrive rather than on the next reload.
+     *
+     * Only types whose CRDT layout is `document@1` can be written this way; anything else belongs to
+     * its plugin's own format and the platform refuses rather than guessing.
+     */
+    async writeContent(
+        id: string,
+        text: string,
+        mode: "replace" | "append" = "replace",
+        signal?: AbortSignal
+    ): Promise<number> {
+        const response = await this.request<WriteContentResponse>(`/api/containers/${encodeURIComponent(id)}/content`, {
+            method: "PUT",
+            body: { text, mode } satisfies WriteContentRequest,
+            // Replacing twice leaves the same text; appending twice does not, so only one is safe to
+            // retry after a timeout with no answer.
+            idempotent: mode === "replace",
+            signal
+        });
+        return response.written;
+    }
+
+    /**
+     * The credentials stored against a configured container — the mailbox password behind this
+     * account, the token for that chat server.
+     *
+     * Readable only by the plugin that owns the container's type, and by no browser at all. Fetch them
+     * when a connection is opened rather than caching them for the lifetime of the process: a user
+     * changing their password is a normal event, and the socket will say the container changed.
+     */
+    async getSecrets(id: string, signal?: AbortSignal): Promise<Record<string, string>> {
+        const response = await this.request<SecretValues>(`/api/containers/${encodeURIComponent(id)}/secrets`, {
+            signal
+        });
+        return response.secrets;
+    }
+
+    /** Stores or replaces credentials — for a token the service obtained itself, such as a refresh token. */
+    async setSecrets(id: string, secrets: Record<string, string | null>, signal?: AbortSignal): Promise<void> {
+        await this.request<unknown>(`/api/containers/${encodeURIComponent(id)}/secrets`, {
+            method: "PUT",
+            body: { secrets } satisfies SetSecretsRequest,
+            idempotent: true,
+            signal
+        });
     }
 
     // --- notifications (§9) -----------------------------------------------------------------------

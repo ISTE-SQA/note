@@ -1,4 +1,4 @@
-import type { PluginManifest } from "@note/protocol";
+import type { PluginManifestInput } from "@note/protocol";
 
 /**
  * The document container type (`Note.md` §7.1) — the platform's keystone type, and the first one
@@ -63,4 +63,4 @@ export const manifest = {
             }
         }
     ]
-} satisfies Omit<PluginManifest, "frontend">;
+} satisfies Omit<PluginManifestInput, "frontend">;

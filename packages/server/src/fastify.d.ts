@@ -9,6 +9,8 @@ import type { Config } from "./config.js";
 import type { AclService } from "./containers/acl.js";
 import type { DocumentProjection } from "./containers/projection.js";
 import type { ContainerTypeRegistry } from "./containers/registry.js";
+import type { ContentWriter } from "./containers/content.js";
+import type { SecretStore } from "./containers/secrets.js";
 import type { ContainerService } from "./containers/service.js";
 import type { CrdtService } from "./crdt/service.js";
 import type { Database } from "./db/index.js";
@@ -28,6 +30,10 @@ declare module "fastify" {
         crdtService: CrdtService;
         containerService: ContainerService;
         containerTypes: ContainerTypeRegistry;
+        /** Markdown written into a container by the server itself — the agent, a plugin service (ADR 0010). */
+        contentWriter: ContentWriter;
+        /** Credentials belonging to configured containers. No route returns one to a browser. */
+        secrets: SecretStore;
         documentProjection: DocumentProjection;
         pluginRegistry: PluginRegistry;
         jobs: Jobs;

@@ -42,6 +42,19 @@ export interface ContainerTypeDescriptor {
     /** Types that need a configuration step before they exist (mail account, wiki URL). */
     requiresConfiguration: boolean;
     /**
+     * The CRDT layout the type's content uses, e.g. `document@1`. Absent for a type with no content
+     * of its own. The platform reads and writes exactly one of these itself (ADR 0001) and treats the
+     * rest as bytes belonging to their plugin.
+     */
+    crdtSchema?: string;
+    /** JSON Schema for `container.config` — what the shell asks before creating one. */
+    configSchema?: Record<string, unknown>;
+    /**
+     * Which of those properties are credentials (ADR 0010). The platform strips them out of `config`
+     * on the way in and keeps them encrypted where no client can read them back.
+     */
+    secrets: string[];
+    /**
      * Pure structure: a container of containers with no view of its own. The shell expands these
      * instead of opening them. Declared per type in the manifest — see `containerTypeManifestSchema`.
      */
@@ -73,6 +86,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         // `ContainerService.copy`). An empty directory named after a full one helps nobody.
         copyable: false,
         requiresConfiguration: false,
+        secrets: [],
         structural: true
     },
     {
@@ -88,6 +102,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         referencable: true,
         copyable: false,
         requiresConfiguration: false,
+        secrets: [],
         structural: true
     },
     {
@@ -104,6 +119,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         // A transcript is a record of what was said. A duplicate of it is a record of nothing.
         copyable: false,
         requiresConfiguration: false,
+        secrets: [],
         structural: false
     },
     {
@@ -120,6 +136,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         referencable: false,
         copyable: false,
         requiresConfiguration: false,
+        secrets: [],
         structural: false
     }
 ];
@@ -178,13 +195,18 @@ export class ContainerTypeRegistry {
                     icon: declared.icon,
                     creatableIn: declared.creatableIn,
                     contains: declared.contains,
-                    // An empty `creatableIn` is a manifest saying "only my own code creates these",
-                    // which is the same sentence as "do not offer it".
-                    offered: declared.creatableIn.length > 0,
+                    // Declared when the two answers differ — a mail message may be placed in a thread
+                    // and is never asked for — and otherwise derived: an empty `creatableIn` is a
+                    // manifest saying "only my own code creates these", which is the same sentence as
+                    // "do not offer it".
+                    offered: declared.offered ?? declared.creatableIn.length > 0,
                     referencable: declared.referencable,
                     copyable: declared.copyable,
                     requiresConfiguration: declared.requiresConfiguration,
-                    structural: declared.structural
+                    structural: declared.structural,
+                    crdtSchema: declared.crdt?.schema,
+                    configSchema: declared.configSchema,
+                    secrets: declared.secrets
                 });
             }
         }

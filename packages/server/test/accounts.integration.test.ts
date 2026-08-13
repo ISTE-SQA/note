@@ -1,0 +1,383 @@
+import { sql } from "drizzle-orm";
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { uuidv7 } from "uuidv7";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { hashPassword } from "../src/auth/passwords.js";
+import { loadConfig, type Config } from "../src/config.js";
+import { createDatabase, type Database } from "../src/db/index.js";
+import { identities, users } from "../src/db/schema.js";
+import { buildApp, type App } from "../src/http/app.js";
+
+/**
+ * The Milestone 7 spine (ADR 0010): a container type that has to be configured, the credentials that
+ * come with it, content written by a service, and the platform forwarding an action to a plugin's own
+ * backend.
+ *
+ * Both fixtures are real `node:http` servers — one serving the plugin manifest, one standing in for
+ * the plugin's service — because the two things most worth proving here are that a password never
+ * comes back out through any route a browser can call, and that the platform authenticates itself to
+ * a service that is entitled to refuse it.
+ */
+const prefix = `acct-${Date.now()}`;
+const password = "test-password-not-secret";
+const pluginId = "dev.note.acct";
+
+let config: Config;
+let app: App;
+let db: Database;
+let close: () => Promise<void>;
+let origin: Server;
+let originUrl: string;
+let backend: Server;
+let backendUrl: string;
+
+/** What the fake plugin service saw: the envelope, and the credential it was presented with. */
+let lastCall: { body: unknown; authorization: string | undefined } | undefined;
+/** Flipped by a test to make the service refuse, so the platform's error path is exercised. */
+let backendFails = false;
+
+const owner = { id: uuidv7(), email: `${prefix}-owner@example.test`, token: "" };
+const stranger = { id: uuidv7(), email: `${prefix}-stranger@example.test`, token: "" };
+
+const auth = (token: string) => ({ authorization: `Bearer ${token}` });
+
+async function createUser(user: { id: string; email: string }, role: "admin" | "member"): Promise<void> {
+    await db.insert(users).values({
+        id: user.id,
+        email: user.email,
+        displayName: user.email,
+        role,
+        passwordHash: await hashPassword(password)
+    });
+    await db.insert(identities).values({ id: uuidv7(), userId: user.id, provider: "local", subject: user.id });
+}
+
+async function login(user: { email: string }): Promise<string> {
+    const response = await app.server.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { email: user.email, password }
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json().accessToken as string;
+}
+
+async function readBody(request: IncomingMessage): Promise<string> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) {
+        chunks.push(chunk as Buffer);
+    }
+    return Buffer.concat(chunks).toString("utf8");
+}
+
+/** The user's private root, and an account container inside it. */
+async function makeAccount(): Promise<{ rootId: string; accountId: string }> {
+    const roots = await app.server.inject({ method: "GET", url: "/api/containers/roots", headers: auth(owner.token) });
+    const rootId = roots.json()[0].id as string;
+    const created = await app.server.inject({
+        method: "POST",
+        url: "/api/containers",
+        headers: auth(owner.token),
+        payload: {
+            type: "acct-account",
+            parentId: rootId,
+            title: "Work mail",
+            config: { host: "imap.example.test", username: "alice", password: "hunter2" }
+        }
+    });
+    expect(created.statusCode).toBe(201);
+    return { rootId, accountId: created.json().id as string };
+}
+
+beforeAll(async () => {
+    backend = createServer((request, response) => {
+        void (async () => {
+            lastCall = {
+                body: JSON.parse((await readBody(request)) || "{}"),
+                authorization: request.headers.authorization
+            };
+            if (backendFails) {
+                response.writeHead(500, { "content-type": "application/json" });
+                response.end(JSON.stringify({ error: "nope" }));
+                return;
+            }
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(JSON.stringify({ result: { sent: true } }));
+        })();
+    });
+    await new Promise<void>((resolve) => backend.listen(0, "127.0.0.1", resolve));
+    backendUrl = `http://127.0.0.1:${(backend.address() as AddressInfo).port}`;
+
+    origin = createServer((request, response) => {
+        if ((request.url ?? "").startsWith("/plugin.json")) {
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(
+                JSON.stringify({
+                    id: pluginId,
+                    version: "1.0.0",
+                    name: "Account fixture",
+                    icon: "mail",
+                    backend: { baseUrl: backendUrl, events: ["container.changed"] },
+                    containerTypes: [
+                        {
+                            type: "acct-account",
+                            name: "Account",
+                            icon: "mail",
+                            creatableIn: ["directory"],
+                            contains: ["acct-message"],
+                            structural: true,
+                            requiresConfiguration: true,
+                            configSchema: {
+                                type: "object",
+                                properties: {
+                                    host: { type: "string" },
+                                    username: { type: "string" },
+                                    password: { type: "string" }
+                                }
+                            },
+                            secrets: ["password"]
+                        },
+                        {
+                            type: "acct-message",
+                            name: "Message",
+                            icon: "mail",
+                            creatableIn: ["acct-account"],
+                            offered: false,
+                            contains: [],
+                            crdt: { schema: "document@1" }
+                        }
+                    ]
+                })
+            );
+            return;
+        }
+        response.writeHead(404, { "content-type": "text/plain" });
+        response.end("not found");
+    });
+    await new Promise<void>((resolve) => origin.listen(0, "127.0.0.1", resolve));
+    originUrl = `http://127.0.0.1:${(origin.address() as AddressInfo).port}`;
+
+    config = loadConfig({
+        ...process.env,
+        NODE_ENV: "test",
+        LOG_LEVEL: "silent",
+        AUTH_SECRET: "test-secret-that-is-long-enough-for-the-checks",
+        DATABASE_URL: process.env.DATABASE_URL ?? "postgres://note:note@127.0.0.1:5432/note",
+        PLUGIN_BOOTSTRAP_URLS: ""
+    } as NodeJS.ProcessEnv);
+
+    const owned = createDatabase(config);
+    db = owned.db;
+    close = owned.close;
+    app = await buildApp(config, { db });
+
+    await createUser(owner, "admin");
+    await createUser(stranger, "member");
+    owner.token = await login(owner);
+    stranger.token = await login(stranger);
+
+    const installed = await app.server.inject({
+        method: "POST",
+        url: "/api/plugins",
+        headers: auth(owner.token),
+        payload: { url: originUrl }
+    });
+    expect(installed.statusCode).toBe(201);
+});
+
+afterAll(async () => {
+    if (db) {
+        const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
+        await db.execute(
+            sql`delete from container_secret where container_id in (select id from container where owner_id in ${ids})`
+        );
+        await db.execute(sql`delete from container where owner_id in ${ids}`);
+        await db.execute(sql`delete from session where user_id in ${ids}`);
+        await db.execute(sql`delete from identity where user_id in ${ids}`);
+        await db.execute(sql`delete from "user" where email like ${`${prefix}%`}`);
+        await db.execute(sql`delete from plugin where id = ${pluginId}`);
+    }
+    await app?.close();
+    await close?.();
+    await new Promise<void>((resolve) => origin.close(() => resolve()));
+    await new Promise<void>((resolve) => backend.close(() => resolve()));
+});
+
+async function serviceToken(): Promise<string> {
+    const issued = await app.server.inject({
+        method: "POST",
+        url: `/api/plugins/${pluginId}/token`,
+        headers: auth(owner.token)
+    });
+    expect(issued.statusCode).toBe(201);
+    return issued.json().token as string;
+}
+
+describe("configuring an account", () => {
+    it("keeps the password out of the container and out of every reply", async () => {
+        const { accountId } = await makeAccount();
+
+        const fetched = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${accountId}`,
+            headers: auth(owner.token)
+        });
+        const container = fetched.json();
+        expect(container.config).toEqual({ host: "imap.example.test", username: "alice" });
+        // The whole point: not merely absent from this shape, absent from the row.
+        expect(JSON.stringify(container)).not.toContain("hunter2");
+
+        const status = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${accountId}/secrets/status`,
+            headers: auth(owner.token)
+        });
+        expect(status.json()).toEqual({ names: ["password"] });
+    });
+
+    it("refuses to hand a value to a browser, however it asks", async () => {
+        const { accountId } = await makeAccount();
+        const asUser = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${accountId}/secrets`,
+            headers: auth(owner.token)
+        });
+        // The route takes a service token only, so a user's access token is not a credential for it.
+        expect(asUser.statusCode).toBe(401);
+    });
+
+    it("gives the values to the plugin's own service", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+        const read = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${accountId}/secrets`,
+            headers: auth(token)
+        });
+        expect(read.statusCode).toBe(200);
+        expect(read.json()).toEqual({ secrets: { password: "hunter2" } });
+    });
+
+    it("leaves a stored secret alone when the field comes back empty", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+        const patched = await app.server.inject({
+            method: "PATCH",
+            url: `/api/containers/${accountId}`,
+            headers: auth(owner.token),
+            payload: { config: { host: "imap2.example.test", username: "alice", password: "" } }
+        });
+        expect(patched.statusCode).toBe(200);
+        expect(patched.json().config.host).toBe("imap2.example.test");
+
+        const read = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${accountId}/secrets`,
+            headers: auth(token)
+        });
+        expect(read.json().secrets.password).toBe("hunter2");
+    });
+});
+
+describe("content written by a service", () => {
+    it("fills a mirrored container, and the text projection reads it back", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+
+        const message = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(token),
+            payload: { type: "acct-message", parentId: accountId, title: "Re: lunch" }
+        });
+        expect(message.statusCode).toBe(201);
+        const messageId = message.json().id as string;
+
+        const written = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${messageId}/content`,
+            headers: auth(token),
+            payload: { text: "Yes — one o'clock works.", mode: "replace" }
+        });
+        expect(written.statusCode).toBe(200);
+        expect(written.json().written).toBeGreaterThan(0);
+
+        const text = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${messageId}/text`,
+            headers: auth(owner.token)
+        });
+        expect(text.json().text).toContain("one o'clock");
+    });
+
+    it("refuses a type whose content is not markdown", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+        const refused = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${accountId}/content`,
+            headers: auth(token),
+            payload: { text: "not for you", mode: "replace" }
+        });
+        expect(refused.statusCode).toBe(400);
+    });
+});
+
+describe("calling a plugin service", () => {
+    it("checks the caller's permission, then forwards with the service's own token", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+        lastCall = undefined;
+
+        const called = await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${pluginId}/rpc`,
+            headers: auth(owner.token),
+            payload: { containerId: accountId, action: "send", payload: { to: "bob@note.test" } }
+        });
+        expect(called.statusCode).toBe(200);
+        expect(called.json()).toEqual({ result: { sent: true } });
+
+        expect(lastCall?.authorization).toBe(`Bearer ${token}`);
+        // The envelope names the user, so the service never has to take that from the payload.
+        expect(lastCall?.body).toMatchObject({
+            containerId: accountId,
+            action: "send",
+            userId: owner.id,
+            containerType: "acct-account"
+        });
+    });
+
+    it("refuses somebody who cannot see the container, without calling the service", async () => {
+        const { accountId } = await makeAccount();
+        await serviceToken();
+        lastCall = undefined;
+
+        const refused = await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${pluginId}/rpc`,
+            headers: auth(stranger.token),
+            payload: { containerId: accountId, action: "send" }
+        });
+        expect(refused.statusCode).toBe(404);
+        expect(lastCall).toBeUndefined();
+    });
+
+    it("reports a service that refuses as a failure of that service", async () => {
+        const { accountId } = await makeAccount();
+        await serviceToken();
+        backendFails = true;
+        try {
+            const failed = await app.server.inject({
+                method: "POST",
+                url: `/api/plugins/${pluginId}/rpc`,
+                headers: auth(owner.token),
+                payload: { containerId: accountId, action: "send" }
+            });
+            expect(failed.statusCode).toBe(500);
+        } finally {
+            backendFails = false;
+        }
+    });
+});

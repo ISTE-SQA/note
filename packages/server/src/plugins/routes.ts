@@ -2,6 +2,8 @@ import {
     apiErrorSchema,
     installPluginRequestSchema,
     pluginIdentitySchema,
+    pluginRpcRequestSchema,
+    pluginRpcResponseSchema,
     pluginRuntimeSchema,
     pluginSchema,
     pluginServiceTokenSchema,
@@ -10,6 +12,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { forbidden } from "../http/errors.js";
 import { registerAssetProxy } from "./assets.js";
 
 /**
@@ -151,6 +154,54 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
             pluginId: request.service!.pluginId,
             containerTypes: request.service!.containerTypes
         })
+    );
+
+    // --- calling a plugin service (ADR 0010) ----------------------------------------------------------
+
+    /**
+     * A plugin's frontend asking its own service to do something: send this mail, refresh this folder.
+     *
+     * Two things happen here and neither belongs to the plugin. The **permission check** — may this
+     * user do this to that container — goes through the same guard as every other one; and the
+     * **forwarding**, because the browser is held to `connect-src 'self'` (D4) and could not reach the
+     * service's origin even if it were trusted to.
+     *
+     * The plugin id in the path is not taken on faith: the container's own type must belong to that
+     * plugin, so a frontend cannot use one plugin's service to act on another's containers.
+     */
+    routes.post(
+        "/api/plugins/:id/rpc",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["plugins"],
+                params: paramsSchema,
+                body: pluginRpcRequestSchema,
+                response: {
+                    200: pluginRpcResponseSchema,
+                    400: apiErrorSchema,
+                    403: apiErrorSchema,
+                    404: apiErrorSchema
+                }
+            }
+        },
+        async (request) => {
+            const userId = request.principal!.userId;
+            // `view` is the floor whatever the caller asked for: an action is at minimum something you
+            // may only do to a container you can see.
+            await app.aclService.require(userId, request.body.containerId, request.body.permission);
+            const row = await app.containerService.row(request.body.containerId);
+            const descriptor = await app.containerTypes.describeType(row.type);
+            if (descriptor.pluginId !== request.params.id) {
+                throw forbidden("That container does not belong to that plugin");
+            }
+            const result = await registry.callBackend(request.params.id, {
+                ...request.body,
+                userId,
+                containerType: row.type
+            });
+            return { result };
+        }
     );
 
     await registerAssetProxy(app);

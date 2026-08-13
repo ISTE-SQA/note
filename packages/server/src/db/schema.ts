@@ -594,6 +594,18 @@ export const plugins = pgTable(
         settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
         /** SHA-256 of the service token (D9). Null until one is issued; the token is shown once. */
         serviceTokenHash: text("service_token_hash"),
+        /**
+         * The same token, **encrypted rather than hashed**, so the platform can present it when it
+         * calls the service (ADR 0010's RPC proxy). The hash above is still what inbound requests are
+         * verified against; this exists only because the call goes both ways now, and the two ends
+         * have exactly one credential in common.
+         *
+         * The tradeoff is real and deliberate: a token the platform can produce is a token an attacker
+         * with the database *and* the key can produce. It buys mutual authentication without a second
+         * credential to distribute, and the blast radius is one plugin's own API surface.
+         */
+        serviceTokenNonce: bytea("service_token_nonce"),
+        serviceTokenCipher: bytea("service_token_cipher"),
         createdAt,
         updatedAt
     },
@@ -686,3 +698,37 @@ export type ExportJobRow = typeof exportJobs.$inferSelect;
 export type ViewGroupRow = typeof viewGroups.$inferSelect;
 export type NotificationRow = typeof notifications.$inferSelect;
 export type NotificationMuteRow = typeof notificationMutes.$inferSelect;
+
+// --- credentials belonging to a configured container (ADR 0010) -------------------------------------
+
+/**
+ * A secret held on behalf of a container: the password of the mailbox this `mail-account` mirrors, the
+ * personal access token of that RocketChat server.
+ *
+ * Not `container.config`, which is returned with the container to every browser that may see it, and
+ * not the container's CRDT document, which syncs to every browser its owner is signed into. This is
+ * the one place in the schema whose values are **encrypted rather than hashed** — a password checked
+ * against a hash is a password we never need back, but one we present to IMAP is a password we do.
+ *
+ * `plugin_id` is recorded so that reading is answerable without a join through the type registry, and
+ * so that a plugin replaced by another with the same types cannot silently inherit its credentials.
+ */
+export const containerSecrets = pgTable(
+    "container_secret",
+    {
+        containerId: uuid("container_id")
+            .notNull()
+            .references(() => containers.id, { onDelete: "cascade" }),
+        /** The property name from the type's `configSchema`, e.g. `password`. */
+        name: text("name").notNull(),
+        pluginId: text("plugin_id").notNull(),
+        /** AES-256-GCM. The nonce is per write, never reused, and the tag is appended to the payload. */
+        nonce: bytea("nonce").notNull(),
+        ciphertext: bytea("ciphertext").notNull(),
+        createdAt,
+        updatedAt
+    },
+    (table) => [primaryKey({ columns: [table.containerId, table.name] })]
+);
+
+export type ContainerSecretRow = typeof containerSecrets.$inferSelect;

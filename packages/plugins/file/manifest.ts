@@ -1,4 +1,4 @@
-import type { PluginManifest } from "@note/protocol";
+import type { PluginManifestInput } from "@note/protocol";
 
 /**
  * The file container type (`Note.md` §7.2) — one uploaded file per container, viewed in the browser.
@@ -100,4 +100,4 @@ export const manifest = {
             }
         }
     ]
-} satisfies Omit<PluginManifest, "frontend">;
+} satisfies Omit<PluginManifestInput, "frontend">;

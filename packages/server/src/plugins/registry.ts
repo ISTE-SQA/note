@@ -3,6 +3,7 @@ import {
     type Plugin,
     type PluginChange,
     type PluginManifest,
+    type PluginRpcEnvelope,
     type PluginRuntime,
     type PluginServiceToken
 } from "@note/protocol";
@@ -11,7 +12,8 @@ import type { ServicePrincipal } from "../auth/principal.js";
 import { generateOpaqueToken, hashOpaqueToken } from "../auth/tokens.js";
 import type { Database } from "../db/index.js";
 import { plugins, type PluginRow } from "../db/schema.js";
-import { badRequest, conflict, notFound } from "../http/errors.js";
+import type { SecretBox } from "../crypto/secretbox.js";
+import { AppError, badRequest, conflict, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import { fetchCapped, type FetchedResource, type FetchLimits, type FetchLike } from "./http.js";
 
@@ -29,6 +31,12 @@ import { fetchCapped, type FetchedResource, type FetchLimits, type FetchLike } f
 /** Manifests are small. Anything larger than this is a misconfiguration or an attack. */
 const manifestMaxBytes = 512 * 1024;
 const manifestTimeoutMs = 10_000;
+/**
+ * How long the platform waits for a plugin service to carry out an action. Ten seconds is generous for
+ * an SMTP send and short enough that a hung service surfaces as an error rather than as a browser
+ * request that never returns.
+ */
+const rpcTimeoutMs = 10_000;
 
 /**
  * Service tokens live in their own namespace so that a bearer header can be routed to the right
@@ -50,7 +58,14 @@ export class PluginRegistry {
         private readonly db: Database,
         private readonly log: Logger,
         /** Injected so tests can point the registry at a fixture origin — or at nothing at all. */
-        private readonly fetchImpl: FetchLike = fetch
+        private readonly fetchImpl: FetchLike = fetch,
+        /**
+         * Seals the copy of the service token the platform presents when it calls a plugin back
+         * (ADR 0010). Optional: without it a plugin can still be installed, authenticated and served —
+         * only the outbound direction is unavailable, which is the failure a deployment with no key
+         * configured should have.
+         */
+        private readonly box?: SecretBox
     ) {}
 
     // --- reads ---------------------------------------------------------------------------------------
@@ -222,9 +237,15 @@ export class PluginRegistry {
     async issueServiceToken(id: string): Promise<PluginServiceToken> {
         await this.row(id);
         const token = `${serviceTokenPrefix}${generateOpaqueToken()}`;
+        const sealed = this.box?.seal(`plugin:${id}`, token);
         const [row] = await this.db
             .update(plugins)
-            .set({ serviceTokenHash: hashOpaqueToken(token), updatedAt: new Date() })
+            .set({
+                serviceTokenHash: hashOpaqueToken(token),
+                serviceTokenNonce: sealed?.nonce ?? null,
+                serviceTokenCipher: sealed?.ciphertext ?? null,
+                updatedAt: new Date()
+            })
             .where(eq(plugins.id, id))
             .returning();
 
@@ -254,6 +275,79 @@ export class PluginRegistry {
             containerTypes: manifest.containerTypes.map((type) => type.type),
             events: manifest.backend?.events ?? []
         };
+    }
+
+    // --- calling a plugin service (ADR 0010) ---------------------------------------------------------
+
+    /**
+     * Forwards an action to the plugin's own service and returns what it answered.
+     *
+     * This is the direction D9 left out. A plugin's frontend cannot reach its service — `connect-src
+     * 'self'` (D4) — and the service's socket only carries events the other way, so "send this mail"
+     * had nowhere to go. The platform makes the call, having already established who is asking and
+     * what they may do.
+     *
+     * The service authenticates it by the one credential the two ends share: its own service token,
+     * which the platform holds sealed and presents here. A service that receives a call it cannot
+     * authenticate should refuse it — the token is the whole proof.
+     */
+    async callBackend(pluginId: string, envelope: PluginRpcEnvelope): Promise<unknown> {
+        const row = await this.row(pluginId);
+        if (!row.enabled) {
+            throw badRequest("That plugin is disabled");
+        }
+        const manifest = manifestOf(row);
+        if (!manifest.backend) {
+            throw badRequest("That plugin has no service to call");
+        }
+        const token = this.serviceTokenOf(row);
+        if (!token) {
+            throw badRequest("That plugin has no service token; issue one before calling it");
+        }
+
+        let response: Response;
+        try {
+            response = await this.fetchImpl(`${manifest.backend.baseUrl.replace(/\/$/, "")}/rpc`, {
+                method: "POST",
+                redirect: "error",
+                headers: {
+                    "content-type": "application/json",
+                    accept: "application/json",
+                    authorization: `Bearer ${token}`
+                },
+                body: JSON.stringify(envelope),
+                signal: AbortSignal.timeout(rpcTimeoutMs)
+            });
+        } catch (error) {
+            // Whose fault it is matters to whoever reads this, so say it: the platform is up, the
+            // plugin's service is not.
+            throw new AppError("internal", `The ${pluginId} service did not answer`, { cause: error });
+        }
+
+        const text = await response.text();
+        if (!response.ok) {
+            this.log.warn({ pluginId, status: response.status }, "a plugin service refused an action");
+            throw new AppError("internal", `The ${pluginId} service refused that action`);
+        }
+        if (!text) {
+            return undefined;
+        }
+        try {
+            return (JSON.parse(text) as { result?: unknown }).result;
+        } catch {
+            throw new AppError("internal", `The ${pluginId} service answered with something that is not JSON`);
+        }
+    }
+
+    /** The plaintext service token, if one was issued while a key was configured. */
+    private serviceTokenOf(row: PluginRow): string | undefined {
+        if (!this.box || !row.serviceTokenNonce || !row.serviceTokenCipher) {
+            return undefined;
+        }
+        return this.box.open(`plugin:${row.id}`, {
+            nonce: row.serviceTokenNonce,
+            ciphertext: row.serviceTokenCipher
+        });
     }
 
     // --- bootstrap -----------------------------------------------------------------------------------

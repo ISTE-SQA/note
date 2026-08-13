@@ -20,10 +20,13 @@ import { BlobService } from "../blobs/service.js";
 import { BlobStorage } from "../blobs/storage.js";
 import type { Config } from "../config.js";
 import { AclService } from "../containers/acl.js";
+import { ContentWriter } from "../containers/content.js";
+import { SecretBox } from "../crypto/secretbox.js";
 import { DocumentProjection } from "../containers/projection.js";
 import { ContainerTypeRegistry } from "../containers/registry.js";
 import { registerContainerRoutes } from "../containers/routes.js";
 import { ContainerService } from "../containers/service.js";
+import { SecretStore } from "../containers/secrets.js";
 import { CrdtService } from "../crdt/service.js";
 import { createDatabase, type Database } from "../db/index.js";
 import { registerExportRoutes } from "../exports/routes.js";
@@ -82,7 +85,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const acl = new AclService(db);
     const crdt = new CrdtService(db, server.log);
     const containerTypes = new ContainerTypeRegistry(db, server.log);
-    const containerService = new ContainerService(db, acl, containerTypes, server.log);
+    const secretStore = new SecretStore(db, config);
+    const containerService = new ContainerService(db, acl, containerTypes, server.log, secretStore);
     // What a copied container's content is: the source's documents, exported whole and imported into
     // the new container's. Wired here rather than injected, so the container service keeps knowing
     // nothing about the CRDT service (and the CRDT service nothing about containment).
@@ -94,8 +98,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             }
         }
     });
-    const documentProjection = new DocumentProjection(db, crdt, acl, containerService, server.log);
-    const pluginRegistry = new PluginRegistry(db, server.log);
+    const documentProjection = new DocumentProjection(db, crdt, acl, containerService, containerTypes, server.log);
+    const pluginRegistry = new PluginRegistry(db, server.log, fetch, new SecretBox(config));
     const jobs: Jobs = await BullJobs.connect(config, server.log);
     const storage = new BlobStorage(config, server.log);
     const blobService = new BlobService(db, storage, acl, jobs, config, server.log);
@@ -124,6 +128,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("viewGroups", viewGroupService);
     server.decorate("notifications", notificationService);
     server.decorate("chats", chatService);
+    server.decorate("secrets", secretStore);
     server.decorate("llmProvider", llmProvider);
 
     await server.register(helmet, {
@@ -164,6 +169,16 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const bus: Bus = await RedisBus.connect(config, server.log, instanceId);
     const sync = new SyncHub(connections, crdt, acl, bus, server.log);
     const notify = new NotifyHub(connections, bus);
+    // Markdown written by the server rather than by a browser (ADR 0010): the agent's edits, and a
+    // plugin service filling a container it mirrored. It needs the sync hub, which is why it is built
+    // here rather than up with the other services — everything it writes is published live.
+    const contentWriter = new ContentWriter({
+        crdt,
+        acl,
+        types: containerTypes,
+        publish: (containerId, payload) => sync.publishServerUpdate(containerId, payload)
+    });
+    server.decorate("contentWriter", contentWriter);
     // The agent runs *in* the platform rather than beside it: its tools are these same services, and
     // its ACL is the caller's, which is why it takes them by injection and holds no credential itself.
     const agentRuntime = new AgentRuntime({
@@ -174,7 +189,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         projection: documentProjection,
         crdt,
         search: searchService,
-        sync,
+        content: contentWriter,
         chats: chatService,
         provider: llmProvider,
         log: server.log

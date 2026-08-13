@@ -1,0 +1,86 @@
+# Integration targets for the external integrations (Milestone 7). These are the systems Note talks
+# *to*: a mail server and a RocketChat. They are not needed for `npm run dev`, they are needed to
+# develop and test the mail and chat plugins, and they are separate from docker-compose.yaml so that
+# the everyday loop does not pay for them.
+#
+#   docker compose -f infra/docker-compose.test.yaml up -d
+#   npm run test:integration            # skips, loudly, when these are not up
+#
+# Mail is GreenMail rather than the dovecot + postfix pair PLAN.md originally named. Reason: this is a
+# test target, and GreenMail starts in a second with its accounts declared inline and no DNS, no
+# aliases and no spool to configure. Anything the plugin relies on here is plain IMAP4rev1 and SMTP —
+# if it works against GreenMail and fails against dovecot, that is a bug worth finding, and M9 points
+# the same provider at the real Exchange host anyway.
+name: note-test
+
+services:
+  # IMAP on 3143, SMTP on 3025, IMAPS/SMTPS on 3993/3465. The two accounts exist from boot, which is
+  # what makes a send-and-receive test possible without an admin API.
+  greenmail:
+    image: greenmail/standalone:2.1.5
+    restart: unless-stopped
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.all
+        -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.users=alice:alicepass@note.test,bob:bobpass@note.test
+        -Dgreenmail.auth.disabled=false
+        -Dgreenmail.verbose
+    ports:
+      - "127.0.0.1:3025:3025"
+      - "127.0.0.1:3143:3143"
+      - "127.0.0.1:3465:3465"
+      - "127.0.0.1:3993:3993"
+      # The management API, used by tests to purge mailboxes between runs.
+      - "127.0.0.1:8081:8080"
+    # No healthcheck: the image carries a JRE and nothing else — no curl, no wget, no shell utility
+    # that can speak HTTP — so anything written here would be a check that always fails. Readiness is
+    # probed from the host instead, by the harness that needs it (`scripts/integration-targets.mjs`).
+
+  # RocketChat insists on a replica set even standalone, because it tails the oplog for realtime.
+  mongo:
+    image: mongo:7.0
+    restart: unless-stopped
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # Initiates the set on the first successful check and is a no-op on every later one, so there is
+      # no separate init container and no manual step after a `down -v`.
+      test:
+        [
+          "CMD-SHELL",
+          'mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({_id:''rs0'',members:[{_id:0,host:''mongo:27017''}]}).ok }" | grep -q 1'
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 20s
+
+  rocketchat:
+    image: registry.rocket.chat/rocketchat/rocket.chat:7.4.0
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      MONGO_URL: mongodb://mongo:27017/rocketchat?replicaSet=rs0
+      MONGO_OPLOG_URL: mongodb://mongo:27017/local?replicaSet=rs0
+      ROOT_URL: http://localhost:3000
+      PORT: "3000"
+      # A first run otherwise stops at a setup wizard, which no test can get past.
+      ADMIN_USERNAME: admin
+      ADMIN_PASS: adminpass
+      ADMIN_EMAIL: admin@note.test
+      OVERWRITE_SETTING_Show_Setup_Wizard: completed
+      # Personal access tokens are how the plugin authenticates; two-factor on them would mean a
+      # second channel a test cannot read.
+      OVERWRITE_SETTING_Accounts_TwoFactorAuthentication_Enabled: "false"
+      OVERWRITE_SETTING_Accounts_TwoFactorAuthentication_By_Email_Enabled: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    # Same as GreenMail: nothing in the image can make an HTTP request, so readiness is the harness's
+    # job. RocketChat takes a minute or so on a cold volume — `npm run test:integration` waits.
+
+volumes:
+  mongo-data:

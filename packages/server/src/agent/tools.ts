@@ -1,6 +1,7 @@
 import type { SearchHit } from "@note/protocol";
 import { and, eq, inArray } from "drizzle-orm";
 import type { AclService } from "../containers/acl.js";
+import type { ContentWriter } from "../containers/content.js";
 import type { DocumentProjection } from "../containers/projection.js";
 import type { ContainerTypeRegistry } from "../containers/registry.js";
 import type { ContainerService } from "../containers/service.js";
@@ -8,7 +9,6 @@ import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
 import { containerReferences, containers, searchDocuments } from "../db/schema.js";
 import type { SearchService } from "../search/service.js";
-import type { SyncHub } from "../ws/sync.js";
 import type { LlmToolSpec } from "./provider.js";
 
 /**
@@ -54,7 +54,7 @@ export interface ToolDeps {
     projection: DocumentProjection;
     crdt: CrdtService;
     search: SearchService;
-    sync: SyncHub;
+    content: ContentWriter;
 }
 
 /** How much of a container's text one tool call may return. Beyond this the model is reading noise. */
@@ -288,10 +288,12 @@ export async function buildTools(deps: ToolDeps): Promise<AgentTool[]> {
 /**
  * Writes markdown into a container's CRDT document, server-side (D2: the server is a full peer).
  *
- * `document@1` — one Loro text container named `content` holding markdown source, ADR 0001 — is the
- * only layout the platform itself knows, which is exactly the rule `DocumentProjection` follows for
- * reading. A type whose content is anything else is refused here rather than corrupted: its plugin
- * owns that layout, and the agent will reach it through the capability registry, not by guessing.
+ * The write itself lives in `containers/content.ts`, because ADR 0010 gave it a second caller: a
+ * plugin service filling a mail message it has just mirrored. The rule both callers share — the
+ * platform writes `document@1` and nothing else (ADR 0001) — is stated once, there.
+ *
+ * The permission check is not repeated here because the caller has already made one: the agent acts
+ * as the user, and `create_container` / `edit_container` went through the guard before reaching this.
  */
 async function writeMarkdown(
     deps: ToolDeps,
@@ -300,26 +302,10 @@ async function writeMarkdown(
     content: string,
     mode: "replace" | "append"
 ): Promise<number> {
-    if (type !== "document") {
+    if (!(await deps.content.writable(type))) {
         throw new Error(`A ${type} container's content is not markdown; the agent cannot write it directly.`);
     }
-    const applied = await deps.crdt.mutate(containerId, "content", (doc) => {
-        const text = doc.getText("content");
-        if (mode === "replace") {
-            text.delete(0, text.length);
-            text.insert(0, content);
-        } else {
-            const existing = text.toString();
-            const separator = existing.length > 0 && !existing.endsWith("\n") ? "\n\n" : "";
-            text.insert(text.length, `${separator}${content}`);
-        }
-    });
-    if (applied) {
-        // Everyone with the document open sees the agent type into it, the same way they would see
-        // another person do it. Without this the change is only visible after a reload.
-        deps.sync.publishServerUpdate(containerId, applied.payload);
-    }
-    return content.length;
+    return deps.content.apply(containerId, content, mode);
 }
 
 async function readText(deps: ToolDeps, ctx: ToolContext, containerId: string, type: string): Promise<string> {

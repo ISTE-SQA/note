@@ -7,21 +7,27 @@ import type { Database } from "../db/index.js";
 import { containerReferences, containers } from "../db/schema.js";
 import type { Logger } from "../logger.js";
 import type { AclService } from "./acl.js";
+import type { ContainerTypeRegistry } from "./registry.js";
 import type { ContainerService } from "./service.js";
 
 /**
  * What the server derives from a container's CRDT document without a browser in the loop (Note.md D2):
  * the denormalised title, the `container_reference` mirror (§3.3) and the §5 text projection.
  *
- * It runs for `document` containers and no others, because deriving anything requires knowing the
- * CRDT's layout, and `document@1` — one Loro text container named `content` holding markdown source
- * (ADR 0001) — is the only layout the platform itself knows. Every other type's projection is its
+ * It runs for containers whose CRDT layout is `document@1` and no others, because deriving anything
+ * requires knowing that layout — one Loro text container named `content` holding markdown source
+ * (ADR 0001) — and it is the only one the platform itself knows. Every other type's projection is its
  * plugin's `toText()`, which is browser code; the server does not call into plugin frontends, so for
  * those types it answers with what it can honestly say, which is nothing.
+ *
+ * The test used to be `type === "document"`. It is the *schema* now, which is what makes a mirrored
+ * mail message searchable and readable by the agent the moment the mail service writes it (ADR 0010):
+ * a `mail-message` declares `document@1`, so everything derived from a document is derived from it
+ * too, with no code here knowing that mail exists.
  */
 
-/** The container type whose CRDT layout is `document@1`. */
-const documentType = "document";
+/** The CRDT layout this projection understands. */
+const markdownSchema = "document@1";
 /** The Loro text container holding a document's markdown source. */
 const contentContainer = "content";
 /**
@@ -36,8 +42,19 @@ export class DocumentProjection {
         private readonly crdt: CrdtService,
         private readonly acl: AclService,
         private readonly containers: ContainerService,
+        private readonly types: ContainerTypeRegistry,
         private readonly log: Logger
     ) {}
+
+    /**
+     * Whether this type's content is markdown the platform can read. An unknown type — a plugin
+     * uninstalled since the container was made — answers no rather than throwing: the projection is
+     * best-effort by construction, and its callers are background jobs.
+     */
+    private async isMarkdown(type: string): Promise<boolean> {
+        const descriptor = (await this.types.ready()).get(type);
+        return descriptor?.crdtSchema === markdownSchema;
+    }
 
     /**
      * Subscribes to the CRDT service's settle hook and returns the unsubscribe. Derived state follows
@@ -61,7 +78,7 @@ export class DocumentProjection {
     async text(actor: Actor, containerId: string): Promise<string> {
         await this.acl.requireActor(actor, containerId, "view");
         const row = await this.containers.row(containerId);
-        return row.type === documentType ? toPlainText(await this.source(containerId)) : "";
+        return (await this.isMarkdown(row.type)) ? toPlainText(await this.source(containerId)) : "";
     }
 
     /** Recomputes everything derived from one document. Safe to run again at any time. */
@@ -77,7 +94,7 @@ export class DocumentProjection {
             .where(eq(containers.id, containerId))
             .limit(1);
 
-        if (!row || row.type !== documentType) {
+        if (!row || !(await this.isMarkdown(row.type))) {
             return;
         }
 

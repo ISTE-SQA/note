@@ -87,6 +87,16 @@ const configSchema = z
 
         AUTH_SECRET: z.string().min(8),
         /**
+         * The key container secrets are encrypted with (D3, ADR 0010) — base64, 32 bytes. Empty means
+         * "derive one from `AUTH_SECRET`", which keeps a development instance to one secret to manage
+         * and is why this is not required.
+         *
+         * The cost of that default is worth stating plainly: rotating `AUTH_SECRET` then makes every
+         * stored mailbox password undecryptable, and the accounts have to be reconfigured. Setting
+         * this separates the two lifetimes, which is what a real deployment wants.
+         */
+        SECRETS_KEY: z.string().default(""),
+        /**
          * Login attempts per minute, counted per address **and** account. Thirty stops credential
          * stuffing (which needs thousands) without getting in the way of anything a human does — and
          * it is a number rather than a constant because one thing in this repository is neither:

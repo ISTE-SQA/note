@@ -1,4 +1,4 @@
-import type { PluginManifest } from "@note/protocol";
+import type { PluginManifestInput } from "@note/protocol";
 
 /**
  * The table container type (`Note.md` §7.1).
@@ -49,4 +49,4 @@ export const manifest = {
             }
         }
     ]
-} satisfies PluginManifest;
+} satisfies PluginManifestInput;

@@ -34,17 +34,19 @@ What this makes easy, what it makes hard, and what would have to change to rever
 
 ## Wanted
 
-| #    | Subject                                                                                                               | Blocks      |
-| ---- | --------------------------------------------------------------------------------------------------------------------- | ----------- |
-| 0002 | Desktop shell — Tauri vs. Electron, given the CSP/webview model and the Website plugin's need for a real browser view | Milestone 9 |
+| #    | Subject                                                                                                               | Blocks       |
+| ---- | --------------------------------------------------------------------------------------------------------------------- | ------------ |
+| 0002 | Desktop shell — Tauri vs. Electron, given the CSP/webview model and the Website plugin's need for a real browser view | Milestone 11 |
 
 ## Written
 
-| #                                                      | Subject                                                                        | Status   |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------ | -------- |
-| [0001](0001-document-editor-core.md)                   | Document editor core — CodeMirror 6 over markdown source                       | accepted |
-| [0003](0003-sql-authoritative-containment-tree.md)     | SQL-authoritative containment tree, for now                                    | accepted |
-| [0004](0004-plugin-runtime-and-mounting.md)            | Plugins share the shell's Vue runtime instead of bundling it                   | accepted |
-| [0005](0005-blob-storage-and-uploads.md)               | Presigned uploads, verified server-side; blobs are reached through a container | accepted |
-| [0006](0006-background-jobs-and-the-render-service.md) | BullMQ for background work; a container-scoped token for the render service    | accepted |
-| [0008](0008-the-shell-layout-document.md)              | The shell's layout is one flat document per view group, stored per user        | accepted |
+| #                                                      | Subject                                                                             | Status   |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------- | -------- |
+| [0001](0001-document-editor-core.md)                   | Document editor core — CodeMirror 6 over markdown source                            | accepted |
+| [0003](0003-sql-authoritative-containment-tree.md)     | SQL-authoritative containment tree, for now                                         | accepted |
+| [0004](0004-plugin-runtime-and-mounting.md)            | Plugins share the shell's Vue runtime instead of bundling it                        | accepted |
+| [0005](0005-blob-storage-and-uploads.md)               | Presigned uploads, verified server-side; blobs are reached through a container      | accepted |
+| [0006](0006-background-jobs-and-the-render-service.md) | BullMQ for background work; a container-scoped token for the render service         | accepted |
+| [0008](0008-the-shell-layout-document.md)              | The shell's layout is one flat document per view group, stored per user             | accepted |
+| [0009](0009-the-agent-chat-is-a-container.md)          | The agent's chat is a container with a server-owned message tree                    | accepted |
+| [0010](0010-accounts-secrets-and-plugin-services.md)   | Accounts are containers, secrets are not, and a service writes through the platform | accepted |

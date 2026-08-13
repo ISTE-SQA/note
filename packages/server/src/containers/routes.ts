@@ -8,8 +8,13 @@ import {
     createContainerRequestSchema,
     idSchema,
     moveContainerRequestSchema,
+    secretStatusSchema,
+    secretValuesSchema,
     setAclRequestSchema,
-    updateContainerRequestSchema
+    setSecretsRequestSchema,
+    updateContainerRequestSchema,
+    writeContentRequestSchema,
+    writeContentResponseSchema
 } from "@note/protocol";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
@@ -179,6 +184,112 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             }
         },
         async (request) => containers.restore(actorOf(request), request.params.id)
+    );
+
+    // --- content, written by the server (ADR 0010) --------------------------------------------------
+
+    /**
+     * Replaces or appends to a container's markdown.
+     *
+     * The caller that needs this is a plugin service: it holds no CRDT document, the gateway refuses
+     * binary frames from it on purpose, and it has just created a container for a mail it mirrored
+     * with nothing in it. A user with `edit` may call it too — "set this document's text" is an
+     * ordinary request and two implementations of it would be one too many.
+     */
+    routes.put(
+        "/api/containers/:id/content",
+        {
+            preHandler: app.requireUserOrService,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                body: writeContentRequestSchema,
+                response: {
+                    200: writeContentResponseSchema,
+                    400: apiErrorSchema,
+                    403: apiErrorSchema,
+                    404: apiErrorSchema
+                }
+            }
+        },
+        async (request) => {
+            const row = await containers.row(request.params.id);
+            const written = await app.contentWriter.write(
+                actorOf(request),
+                request.params.id,
+                row.type,
+                request.body.text,
+                request.body.mode
+            );
+            return { written };
+        }
+    );
+
+    // --- secrets (ADR 0010) -------------------------------------------------------------------------
+
+    /**
+     * The values, for the plugin service that owns them — and for nobody else, which is why this route
+     * takes `requirePluginService` rather than `requireUserOrService`. There is deliberately no shape
+     * of this request that a browser can make.
+     */
+    routes.get(
+        "/api/containers/:id/secrets",
+        {
+            preHandler: app.requirePluginService,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                response: { 200: secretValuesSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            const service = request.service!;
+            await acl.requireService(service, request.params.id);
+            return { secrets: await app.secrets.values(request.params.id, service.pluginId) };
+        }
+    );
+
+    /** What a user may know: which names are set. Never a value, not even the one they just typed. */
+    routes.get(
+        "/api/containers/:id/secrets/status",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                response: { 200: secretStatusSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            await acl.require(request.principal!.userId, request.params.id, "edit");
+            return { names: await app.secrets.names(request.params.id) };
+        }
+    );
+
+    /**
+     * Writing one directly, without going through the container's configuration. The account dialog
+     * uses `PATCH /api/containers/:id` and never this; it exists for the case where a credential is
+     * replaced on its own — a rotated token — and for a service storing something it obtained itself,
+     * such as a refresh token it was handed at the end of an OAuth exchange.
+     */
+    routes.put(
+        "/api/containers/:id/secrets",
+        {
+            preHandler: app.requireUserOrService,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                body: setSecretsRequestSchema,
+                response: { 200: secretStatusSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            await acl.requireActor(actorOf(request), request.params.id, "edit");
+            const row = await containers.row(request.params.id);
+            const descriptor = await app.containerTypes.describeType(row.type);
+            await app.secrets.set(request.params.id, descriptor.pluginId, request.body.secrets);
+            return { names: await app.secrets.names(request.params.id) };
+        }
     );
 
     // --- sharing ------------------------------------------------------------------------------------

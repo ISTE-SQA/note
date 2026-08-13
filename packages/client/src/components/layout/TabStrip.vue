@@ -15,7 +15,6 @@ import {
     openInLayout,
     promoteTab
 } from "@/state/layout";
-import { vTooltip } from "@/state/tooltip";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
 import { Compass, Plus, Sparkles, X } from "@lucide/vue";
@@ -257,7 +256,6 @@ function onDrop(event: DragEvent): void {
                 <div
                     v-for="tab in tabs"
                     :key="tab.id"
-                    v-tooltip="titleOf(tab)"
                     class="group relative flex h-7 max-w-52 min-w-0 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-transparent py-1 pr-1 pl-2 text-sm select-none"
                     :class="[
                         tab.id === pane.activeTabId

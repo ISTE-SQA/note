@@ -125,7 +125,10 @@ export class AgentRuntime {
             // reaches are all the same thing: no tools, and a nudge to finish.
             const finishing = round === maxRounds || control.finalizing();
             if (finishing) {
-                messages.push({ role: "system", content: finishingInstruction });
+                // As the user, not as the system: a chat template that only allows a system message at
+                // index zero rejects the whole request when one arrives at the end, and this nudge has
+                // to land in the position where the model is about to speak anyway.
+                messages.push({ role: "user", content: finishingInstruction });
             }
 
             const round0 = Date.now();

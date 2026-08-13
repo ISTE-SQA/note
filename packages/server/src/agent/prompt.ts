@@ -109,12 +109,13 @@ export async function contextBlock(
  * survives is what was said, which is what a conversation is.
  */
 export function buildMessages(path: readonly ChatNode[], context: readonly string[]): LlmMessage[] {
-    const messages: LlmMessage[] = [{ role: "system", content: instructions }];
-    for (const block of context) {
-        if (block) {
-            messages.push({ role: "system", content: block });
-        }
-    }
+    // **One** system message, not one per block. The blocks are separate concerns to build and were
+    // separate messages until a vLLM deployment answered `System message must be at the beginning` and
+    // meant it literally: its chat template accepts exactly one, at index zero. That is a stricter
+    // reading than OpenAI's or Anthropic's, and it is the strictest that anything we send has to
+    // survive, so the wire format matches it rather than the other way round.
+    const preamble = [instructions, ...context.filter((block) => block)].join("\n\n");
+    const messages: LlmMessage[] = [{ role: "system", content: preamble }];
     for (const node of path) {
         if (node.role === "user") {
             messages.push({ role: "user", content: node.content });

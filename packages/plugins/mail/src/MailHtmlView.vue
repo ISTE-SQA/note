@@ -285,7 +285,7 @@ watch(dark, draw);
                 class="mail-button"
                 type="button"
                 :disabled="loadingImages"
-                title="Loading them tells the sender you opened this."
+                data-tip="Loading them tells the sender you opened this."
                 @click="loadImages"
             >
                 {{ loadingImages ? "Loading…" : "Load images" }}
@@ -293,6 +293,8 @@ watch(dark, draw);
         </div>
         <p v-if="imageFailure" class="mail-note mail-note-bad">{{ imageFailure }}</p>
 
+        <!-- `title` on a frame is its name, not a tooltip: no browser draws one over a frame, and a
+             screen reader has nothing else to announce this by. -->
         <iframe
             ref="frame"
             class="mail-html-frame"

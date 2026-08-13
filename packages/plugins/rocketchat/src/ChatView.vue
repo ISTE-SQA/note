@@ -207,7 +207,7 @@ onMounted(() => {
                     :disabled="refreshing"
                     :data-busy="refreshing || undefined"
                     aria-label="Check for new messages now"
-                    title="Check now — the server checks on its own every half minute"
+                    data-tip="Check now — the server checks on its own every half minute"
                     @click="refresh"
                 >
                     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -256,7 +256,7 @@ onMounted(() => {
                         class="chat-icon-button chat-section-open"
                         type="button"
                         :aria-label="`Open ${section.title} in a tab`"
-                        :title="`Open ${section.title} in a tab`"
+                        :data-tip="`Open ${section.title} in a tab`"
                         @click="ctx.ui.open(sectionContainer(section.group)!.id)"
                     >
                         <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">

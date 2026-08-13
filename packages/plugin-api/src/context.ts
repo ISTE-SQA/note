@@ -316,11 +316,15 @@ export interface UiApi {
     /**
      * Labels one of the plugin's own elements with the shell's tooltip, and returns the detacher.
      *
-     * It is here rather than left to each plugin because the alternative is `title`, and a native
-     * browser tooltip in an application that has a designed one is immediately recognisable as a
-     * control somebody forgot about. The shell draws it in its own DOM, where it cannot be clipped by
-     * the plugin's scroll containers — a table's column menu button lives inside a horizontal
-     * scroller, and a label drawn beside it would be cut off at the edge of the grid.
+     * **In a template, write `data-tip="Close"` instead** (ADR 0018) — the shell watches for it through
+     * shadow roots and needs no wiring at all, and `data-tip-side` moves the label. This one is for
+     * elements a plugin builds by hand, and for a label that changes.
+     *
+     * Either way it is the shell's, because the alternative is `title`, and a native browser tooltip in
+     * an application that has a designed one is immediately recognisable as a control somebody forgot
+     * about. The shell draws it in its own DOM, where it cannot be clipped by the plugin's scroll
+     * containers — a table's column menu button lives inside a horizontal scroller, and a label drawn
+     * beside it would be cut off at the edge of the grid.
      *
      * `label` may be a ref so that a control whose meaning changes — "Column 3" after a move — does
      * not have to be re-attached.

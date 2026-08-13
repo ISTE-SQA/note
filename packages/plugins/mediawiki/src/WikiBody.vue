@@ -116,7 +116,9 @@ function decorate(): void {
         }
         const here = props.index.get(normaliseTitle(title));
         anchor.classList.add(here ? "wiki-link-here" : "wiki-link-missing");
-        anchor.setAttribute("title", here ? title : `${title} — on the wiki, not mirrored here`);
+        // `data-tip`, not `title`: the shell draws every label in this product, mirrored markup
+        // included (ADR 0018).
+        anchor.setAttribute("data-tip", here ? title : `${title} — on the wiki, not mirrored here`);
     }
 }
 

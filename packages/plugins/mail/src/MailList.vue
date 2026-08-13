@@ -421,7 +421,7 @@ onMounted(() => {
                     :disabled="refreshing"
                     :data-busy="refreshing || undefined"
                     aria-label="Check for new mail now"
-                    title="Check for new mail now — the server checks on its own every minute"
+                    data-tip="Check for new mail now — the server checks on its own every minute"
                     @click="refresh"
                 >
                     <!-- Inline rather than an icon font: a plugin's asset budget is its own bundle. -->
@@ -476,7 +476,7 @@ onMounted(() => {
                         <!-- Always rendered, empty or not: a badge that appears only sometimes is a badge
                          that shoves the time sideways from row to row. -->
                         <span class="mail-row-count">{{ row.count > 1 ? row.count : "" }}</span>
-                        <span class="mail-row-when" :title="row.fullWhen">{{ row.when }}</span>
+                        <span class="mail-row-when" :data-tip="row.fullWhen">{{ row.when }}</span>
                     </button>
                 </li>
             </ul>
@@ -508,7 +508,7 @@ onMounted(() => {
                 mounted with `chrome: "none"` precisely so that this is the only caption on screen.
             -->
             <header class="mail-reader-head">
-                <span class="mail-reader-subject" :title="readingRow?.subject">{{ readingRow?.subject }}</span>
+                <span class="mail-reader-subject" :data-tip="readingRow?.subject">{{ readingRow?.subject }}</span>
                 <span v-if="(readingRow?.count ?? 0) > 1" class="mail-reader-count">
                     {{ readingRow?.count }} messages
                 </span>
@@ -516,7 +516,7 @@ onMounted(() => {
                     class="mail-icon-button"
                     type="button"
                     aria-label="Open this conversation in a tab"
-                    title="Open in a tab"
+                    data-tip="Open in a tab"
                     @click="openInTab"
                 >
                     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -534,7 +534,7 @@ onMounted(() => {
                     class="mail-icon-button"
                     type="button"
                     aria-label="Close this conversation"
-                    title="Close"
+                    data-tip="Close"
                     @click="closeReader"
                 >
                     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">

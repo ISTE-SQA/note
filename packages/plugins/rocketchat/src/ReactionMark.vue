@@ -48,7 +48,7 @@ const name = computed(() => props.emoji.replace(/^:|:$/g, "").replace(/_/g, " ")
 </script>
 
 <template>
-    <span class="chat-reaction-mark" :title="name">
+    <span class="chat-reaction-mark" :data-tip="name">
         <svg v-if="mark" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none">
             <g stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <template v-if="mark === 'up' || mark === 'down'">

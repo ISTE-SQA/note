@@ -41,7 +41,7 @@ export function createBlockGrip(): HTMLElement {
     grip.className = "cm-note-block-handle";
     grip.draggable = true;
     grip.setAttribute("aria-hidden", "true");
-    grip.setAttribute("title", "Drag to move");
+    grip.setAttribute("data-tip", "Drag to move");
     // The glyph is a child rather than this element's own text so the two can be sized independently:
     // the box keeps the *line's* font, which is what lets the stylesheet express "one line tall" and
     // "as far down as this heading's leading" in `em` and `lh` and have them scale, while the glyph
@@ -133,7 +133,7 @@ export class TaskHandleWidget extends WidgetType {
         span.className = "cm-note-task-handle";
         span.draggable = true;
         span.setAttribute("aria-hidden", "true");
-        span.setAttribute("title", "Drag to reorder");
+        span.setAttribute("data-tip", "Drag to reorder");
         span.textContent = "⠿";
         return span;
     }

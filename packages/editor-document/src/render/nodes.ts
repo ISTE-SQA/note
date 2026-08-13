@@ -96,13 +96,23 @@ function renderInline(inline: Inline, options: RenderOptions, key: number): VNod
         case "link":
             // `rel` is not optional: a document can contain anyone's link, including one pasted from
             // a mail we mirrored, and `noopener` is what stops the target reaching back into the tab.
+            //
+            // A markdown title — `[text](url "the title")` — is drawn by the shell like every other
+            // label in the product rather than by the browser (ADR 0018). It stays a `title` in the
+            // *markup* `astToHtml` writes, which is the interchange format and is read back as one.
             return h(
                 "a",
-                { key, href: inline.href, title: inline.title, target: "_blank", rel: "noopener noreferrer" },
+                {
+                    key,
+                    href: inline.href,
+                    "data-tip": inline.title,
+                    target: "_blank",
+                    rel: "noopener noreferrer"
+                },
                 renderInlines(inline.children, options)
             );
         case "image":
-            return h("img", { key, src: inline.src, alt: inline.alt, title: inline.title });
+            return h("img", { key, src: inline.src, alt: inline.alt, "data-tip": inline.title });
         case "embed":
             return h(EmbedHost, {
                 key,

@@ -1,16 +1,24 @@
 import { ref, type Directive, type Ref } from "vue";
 
 /**
- * The tooltip a **plugin** asks for (`UiApi.tooltip`), and the shell state that draws it.
+ * The tooltip a **plugin** asks for (`UiApi.tooltip`, `data-tip`), and the shell state that draws it.
  *
  * Everything in the shell itself uses reka-ui's tooltip through `components/ui/tooltip`, which needs a
  * trigger element it can render around. A plugin's buttons are inside a shadow root that the shell
- * never sees, so there is nothing there to wrap — hence this: the plugin hands over an element it
+ * never sees, so there is nothing there to wrap — hence this: the plugin points at an element it
  * already has, the shell watches it and draws the same little black label above it, in the shell's own
  * DOM where it cannot be clipped by the plugin's scroll containers.
  *
- * The alternative was `title`, which is what the table plugin used to do, and a native tooltip in the
- * middle of an application that has a designed one looks exactly like what it is.
+ * The alternative was `title`, and a native tooltip in the middle of an application that has a designed
+ * one looks exactly like what it is (ADR 0018).
+ *
+ * There are three ways in, all of them ending in the same label:
+ *
+ * - **`data-tip="…"` on any element anywhere** — {@link installTips}, one listener on the document that
+ *   sees through shadow roots. This is the one to reach for; it is what `title` used to be;
+ * - {@link vTooltip}, for a shell element a wrapper component would be awkward around;
+ * - {@link attachTooltip}, the imperative one a plugin gets as `ctx.ui.tooltip` for elements it builds
+ *   itself, and the one the other two are written in terms of.
  *
  * One at a time, module-scope, in the style of `state/picker.ts`: a second tooltip on screen is always
  * a bug, and a singleton cannot have one.
@@ -50,32 +58,8 @@ export function attachTooltip(
     const read = (): string => (typeof label === "string" ? label : label.value);
     const side = options.side ?? "top";
 
-    const open = (immediate: boolean): void => {
-        cancel();
-        owner = element;
-        const show = (): void => {
-            if (owner !== element || !element.isConnected) {
-                return;
-            }
-            const text = read();
-            if (text) {
-                activeTooltip.value = { label: text, anchor: element.getBoundingClientRect(), side };
-            }
-        };
-        if (immediate) {
-            show();
-        } else {
-            timer = setTimeout(show, openDelay);
-        }
-    };
-
-    const close = (): void => {
-        if (owner === element) {
-            cancel();
-            owner = undefined;
-            activeTooltip.value = undefined;
-        }
-    };
+    const open = (immediate: boolean): void => openTip(element, read, side, immediate);
+    const close = (): void => closeTip(element);
 
     const onEnter = (): void => open(false);
     const onFocus = (event: FocusEvent): void => {
@@ -109,6 +93,167 @@ function cancel(): void {
         clearTimeout(timer);
         timer = undefined;
     }
+}
+
+/** Opens `element`'s label, after the usual pause unless the caller asks for it now. */
+function openTip(element: HTMLElement, read: () => string, side: TooltipSide, immediate: boolean): void {
+    cancel();
+    owner = element;
+    const show = (): void => {
+        if (owner !== element || !element.isConnected) {
+            return;
+        }
+        const text = read();
+        if (text) {
+            activeTooltip.value = { label: text, anchor: element.getBoundingClientRect(), side };
+        }
+    };
+    if (immediate) {
+        show();
+    } else {
+        timer = setTimeout(show, openDelay);
+    }
+}
+
+/** Closes it, but only if it is still this element's — a stale leave must not shut somebody else's. */
+function closeTip(element: HTMLElement): void {
+    if (owner === element) {
+        dismissTooltip();
+    }
+}
+
+/**
+ * `data-tip="Close"` on any element, anywhere in the product, shell or plugin (ADR 0018).
+ *
+ * One listener on the document, installed once by `App.vue`. It reads `event.composedPath()` rather
+ * than `event.target`, which is the whole point: a pointer event that starts inside a plugin's shadow
+ * root arrives here retargeted to the host element, and the path is the only thing that still knows
+ * which button it was. Plugins therefore need no wiring at all — a `data-tip` attribute is a tooltip,
+ * the same one the shell draws for itself, wherever it is written.
+ *
+ * `data-tip-side="right"` moves it, for the cases where above is the wrong place.
+ *
+ * A control labelled *only* by its tip still needs an `aria-label`: this draws a label for eyes, in the
+ * shell's DOM, where the element it describes may be behind a shadow boundary that `aria-describedby`
+ * cannot cross.
+ */
+export function installTips(): () => void {
+    /** The element whose tip is open or pending *through delegation*, so a move away can close it. */
+    let hovered: HTMLElement | undefined;
+
+    /** Whose `title` is currently being held, and what it said. Restored the moment the pointer moves. */
+    let borrowed: { element: HTMLElement; title: string } | undefined;
+
+    const tipped = (event: Event): HTMLElement | undefined => {
+        for (const node of event.composedPath()) {
+            if (node instanceof HTMLElement && (node.dataset.tip || node.title)) {
+                return node;
+            }
+        }
+        return undefined;
+    };
+
+    /**
+     * Takes an element's `title` for as long as the pointer is on it, so the browser draws nothing.
+     *
+     * Not everything on screen is ours to write. A mirrored wiki page arrives as markup with `title`
+     * attributes in it, and a bundled editor's toolbar has its own; both would otherwise put the
+     * operating system's little yellow label in the middle of an application that has a designed one.
+     * Holding the attribute rather than deleting it keeps the document as its author wrote it — a
+     * screen reader is not hovering, and by the time the pointer leaves it is back.
+     *
+     * A frame is exempt: `title` there is the frame's *name*, not a tooltip, and no browser draws one.
+     */
+    const borrow = (element: HTMLElement): void => {
+        if (!element.title || element instanceof HTMLIFrameElement) {
+            return;
+        }
+        borrowed = { element, title: element.title };
+        if (!element.dataset.tip) {
+            element.dataset.tip = element.title;
+            element.dataset.tipBorrowed = "";
+        }
+        element.removeAttribute("title");
+    };
+
+    const giveBack = (): void => {
+        if (!borrowed) {
+            return;
+        }
+        const { element, title } = borrowed;
+        borrowed = undefined;
+        element.setAttribute("title", title);
+        if (element.dataset.tipBorrowed !== undefined) {
+            delete element.dataset.tip;
+            delete element.dataset.tipBorrowed;
+        }
+    };
+
+    const label = (element: HTMLElement): string => element.dataset.tip ?? "";
+    const sideOf = (element: HTMLElement): TooltipSide => (element.dataset.tipSide as TooltipSide) ?? "top";
+
+    const onOver = (event: PointerEvent): void => {
+        const element = tipped(event);
+        if (element === hovered) {
+            return;
+        }
+        if (hovered) {
+            closeTip(hovered);
+        }
+        giveBack();
+        hovered = element;
+        if (element) {
+            borrow(element);
+            openTip(element, () => label(element), sideOf(element), false);
+        }
+    };
+
+    const onFocus = (event: FocusEvent): void => {
+        const element = tipped(event);
+        // Keyboard focus only. A tooltip popping up on the button you just *clicked* is noise: you know
+        // what it does, you did it.
+        if (element && element.matches(":focus-visible")) {
+            openTip(element, () => label(element), sideOf(element), true);
+        }
+    };
+
+    const onBlur = (event: FocusEvent): void => {
+        const element = tipped(event);
+        if (element) {
+            closeTip(element);
+        }
+    };
+
+    // A press is an answer to the tooltip's question, so the label goes away rather than sitting over
+    // whatever the press opened.
+    const onDown = (): void => dismissTooltip();
+
+    // Moving off the tipped element is a `pointerover` on whatever is under the pointer next — but
+    // leaving the window is not, so the label would otherwise still be there on the way back.
+    const onLeave = (): void => {
+        if (hovered) {
+            closeTip(hovered);
+            hovered = undefined;
+        }
+        giveBack();
+    };
+
+    document.addEventListener("pointerover", onOver);
+    document.addEventListener("pointerdown", onDown, { capture: true });
+    document.addEventListener("focusin", onFocus);
+    document.addEventListener("focusout", onBlur);
+    document.documentElement.addEventListener("pointerleave", onLeave);
+
+    return () => {
+        document.removeEventListener("pointerover", onOver);
+        document.removeEventListener("pointerdown", onDown, { capture: true });
+        document.removeEventListener("focusin", onFocus);
+        document.removeEventListener("focusout", onBlur);
+        document.documentElement.removeEventListener("pointerleave", onLeave);
+        giveBack();
+        hovered = undefined;
+        dismissTooltip();
+    };
 }
 
 /**

@@ -88,7 +88,7 @@ function onHeaderClick(): void {
                 <p v-else-if="!open" class="mail-entry-line mail-entry-preview">{{ info.preview }}</p>
             </div>
 
-            <span class="mail-entry-when" :title="info.date">{{ whenLabel(info.date) }}</span>
+            <span class="mail-entry-when" :data-tip="info.date">{{ whenLabel(info.date) }}</span>
         </div>
 
         <MailBody v-if="open" :ctx="ctx" :container="container" :info="info" />

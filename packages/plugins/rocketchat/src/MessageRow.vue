@@ -109,15 +109,15 @@ async function react(emoji: string, on: boolean): Promise<void> {
             </span>
             <!-- The run's own timestamp, in the space the avatar would take. Shown on hover, because
                  a column of times beside every line is noise until the moment somebody wants one. -->
-            <span v-else class="chat-run-time" :title="fullLabel(info.at)">{{ timeLabel(info.at) }}</span>
+            <span v-else class="chat-run-time" :data-tip="fullLabel(info.at)">{{ timeLabel(info.at) }}</span>
         </div>
 
         <div class="chat-message-main">
             <p v-if="!run" class="chat-meta">
                 <span class="chat-author">{{ name }}</span>
                 <span v-if="info.username" class="chat-handle">&#64;{{ info.username }}</span>
-                <span class="chat-when" :title="fullLabel(info.at)">{{ timeLabel(info.at) }}</span>
-                <span v-if="info.editedAt" class="chat-edited" title="Edited on the server">edited</span>
+                <span class="chat-when" :data-tip="fullLabel(info.at)">{{ timeLabel(info.at) }}</span>
+                <span v-if="info.editedAt" class="chat-edited" data-tip="Edited on the server">edited</span>
             </p>
 
             <MessageBody
@@ -135,7 +135,7 @@ async function react(emoji: string, on: boolean): Promise<void> {
                         type="button"
                         :data-mine="mine(reaction.usernames) || undefined"
                         :disabled="busy === reaction.emoji"
-                        :title="reaction.usernames.join(', ')"
+                        :data-tip="reaction.usernames.join(', ')"
                         @click="react(reaction.emoji, !mine(reaction.usernames))"
                     >
                         <ReactionMark :emoji="reaction.emoji" />

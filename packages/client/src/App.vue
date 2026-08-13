@@ -8,6 +8,7 @@ import SearchPalette from "@/components/search/SearchPalette.vue";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { installShellBindings } from "@/lib/shell-bindings";
+import { installTips } from "@/state/tooltip";
 import { theme } from "@/lib/theme";
 import { onBeforeUnmount, onMounted } from "vue";
 
@@ -17,11 +18,19 @@ import { onBeforeUnmount, onMounted } from "vue";
  * view too, and every binding already guards itself on there being a session (§2.4.4).
  */
 let disposeBindings: (() => void) | undefined;
+/**
+ * `data-tip` anywhere in the product, including inside a plugin's shadow root, drawn by the same label
+ * as everything else (ADR 0018). One listener, here, for the same reason the keybindings are here:
+ * nothing on screen owns it, and it has to outlive whichever view is.
+ */
+let disposeTips: (() => void) | undefined;
 onMounted(() => {
     disposeBindings = installShellBindings();
+    disposeTips = installTips();
 });
 onBeforeUnmount(() => {
     disposeBindings?.();
+    disposeTips?.();
 });
 </script>
 

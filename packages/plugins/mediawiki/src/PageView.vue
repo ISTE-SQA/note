@@ -146,7 +146,7 @@ onMounted(() => {
                 :disabled="refreshing"
                 :data-busy="refreshing || undefined"
                 aria-label="Check the wiki for changes now"
-                title="Check the wiki for changes now — the server checks on its own every five minutes"
+                data-tip="Check the wiki for changes now — the server checks on its own every five minutes"
                 @click="refresh"
             >
                 <!-- Inline rather than an icon font: a plugin's asset budget is its own bundle. -->

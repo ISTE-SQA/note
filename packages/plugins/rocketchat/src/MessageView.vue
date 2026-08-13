@@ -65,7 +65,7 @@ onMounted(async () => {
                     v-if="room"
                     class="chat-room-link"
                     type="button"
-                    :title="`Open ${room.title}`"
+                    :data-tip="`Open ${room.title}`"
                     @click="ctx.ui.open(room!.id)"
                 >
                     in {{ room.title }}
@@ -74,7 +74,7 @@ onMounted(async () => {
             <MessageBody :ctx="ctx" :container="ctx.container.value" :body="body" :has-file="info.hasFile" />
             <ul v-if="info.reactions.length > 0" class="chat-reactions">
                 <li v-for="reaction in info.reactions" :key="reaction.emoji">
-                    <span class="chat-reaction" :title="reaction.usernames.join(', ')">
+                    <span class="chat-reaction" :data-tip="reaction.usernames.join(', ')">
                         <ReactionMark :emoji="reaction.emoji" />
                         <span class="chat-reaction-count">{{ reaction.usernames.length }}</span>
                     </span>

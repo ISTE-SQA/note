@@ -1,5 +1,8 @@
 import { MediaWikiSource } from "./mediawiki.js";
-import { readSettings, type WikiPageStub, type WikiSource } from "./source.js";
+import { toMarkdown } from "./markdown.js";
+import { readSettings, type WikiPageStub, type WikiSiteSettings, type WikiSource } from "./source.js";
+import { embeddedFiles, parseWikitext, type WikiPageAst } from "./wikitext.js";
+import { articleUrl } from "../src/config.js";
 import type { Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 
@@ -15,6 +18,10 @@ import type { Container } from "@note/protocol";
  * mirrored at is `config.revisionId` on the page container. A restarted service reconciles from the
  * tree.
  *
+ * **What is stored is markdown** (`markdown.ts`), translated here at mirror time. A page is then a
+ * document like any other to everything downstream — sections, search, the agent, an embed in
+ * somebody's notes — and none of that has to know what `{|` means.
+ *
  * **The update check is a revision-id comparison** (§7.8's "periodic update check"). One request
  * returns every page's current revision id; pages whose id still matches what is stored are not
  * fetched at all. On a wiki where nothing changed, a pass is one HTTP request and no writes.
@@ -26,6 +33,8 @@ export interface WikiPageConfig {
     /** The upstream title, kept because the container's own title is what the user may rename. */
     wikiTitle: string;
     editedAt: string;
+    /** `[[Category:X]]`, which is metadata about the page rather than part of what it says. */
+    categories: string[];
 }
 
 function configOf(container: Container): Record<string, unknown> {
@@ -54,9 +63,6 @@ function recordAt(config: Record<string, unknown>, key: string): Record<string, 
 function fingerprint(config: Record<string, unknown>): string {
     return JSON.stringify([config.url, config.username, config.namespace, config.pages]);
 }
-
-/** `#REDIRECT [[X]]` — matched here rather than parsed, because the service has no need of the AST. */
-const REDIRECT = /^\s*#\s*redirect\s*\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/i;
 
 export interface MirrorDeps {
     client: PluginServiceClient;
@@ -163,12 +169,12 @@ export class WikiMirror {
             let written = 0;
 
             for (const page of fetched) {
-                const redirect = REDIRECT.exec(page.wikitext);
-                if (redirect) {
+                const ast = parseWikitext(page.wikitext);
+                if (ast.redirectTo) {
                     // A redirect is a signpost, not a page. Mirroring it would put a row in the tree
                     // whose whole content is the name of another row; recording where it points lets
                     // the renderer resolve links through it instead.
-                    redirects[page.title] = redirect[1].trim();
+                    redirects[page.title] = ast.redirectTo;
                     redirectRevisions[String(page.pageId)] = page.revisionId;
                     continue;
                 }
@@ -177,7 +183,7 @@ export class WikiMirror {
                 delete redirects[page.title];
                 delete redirectRevisions[String(page.pageId)];
                 try {
-                    await this.storePage(existing.get(page.pageId), siteId, page);
+                    await this.storePage(existing.get(page.pageId), siteId, page, ast, settings, source);
                     written += 1;
                 } catch (error) {
                     this.deps.logger.warn(`could not store ${page.title}`, error);
@@ -204,16 +210,102 @@ export class WikiMirror {
         }
     }
 
+    /**
+     * The pictures a page embeds, as File containers under it (§7.2, the same shape as a mail
+     * attachment).
+     *
+     * A file is mirrored rather than linked because a plugin's page may not fetch from another origin
+     * — `connect-src 'self'` (D9) — so an `<img>` pointed at the wiki would be a broken picture in
+     * every reader's browser. Stored here it is a container like any other: it has an ACL, it can be
+     * dragged into a document, and the file plugin decides how to draw a PNG.
+     *
+     * Marked **safe**, unlike a mail attachment. Nobody chose to receive a mail; somebody deliberately
+     * pointed Note at this wiki, and the whole site is content they asked for.
+     *
+     * The hash is the skip: a page that was edited re-fetches its text, and its pictures only if
+     * MediaWiki says they moved.
+     */
+    private async mirrorFiles(page: Container, names: string[], source: WikiSource): Promise<Map<string, string>> {
+        const stored = new Map<string, string>();
+        if (names.length === 0) {
+            return stored;
+        }
+
+        const existing = new Map<string, Container>();
+        for await (const child of this.deps.client.iterateChildren(page.id)) {
+            const name = configOf(child).wikiFile;
+            if (typeof name === "string") {
+                existing.set(name, child);
+            }
+        }
+
+        let files;
+        try {
+            files = await source.listFiles(names);
+        } catch (error) {
+            // A page whose pictures could not be looked up is still a page. The embeds fall back to
+            // links to the wiki, which is what a reader gets today anyway.
+            this.deps.logger.warn(`could not look up the files of ${page.title}`, error);
+            return stored;
+        }
+
+        for (const file of files) {
+            const child = existing.get(file.name);
+            if (child && configOf(child).sha1 === file.sha1) {
+                stored.set(file.name, child.id);
+                continue;
+            }
+            try {
+                const container =
+                    child ??
+                    (await this.deps.client.createContainer({
+                        type: "file",
+                        parentId: page.id,
+                        title: file.name,
+                        icon: "image"
+                    }));
+                const bytes = await source.downloadFile(file);
+                const blob = await this.deps.client.uploadBlob(container.id, bytes, {
+                    contentType: file.contentType,
+                    safety: "safe"
+                });
+                await this.deps.client.updateContainer(container.id, {
+                    title: file.name,
+                    config: {
+                        ...configOf(container),
+                        blobId: blob.id,
+                        filename: file.name,
+                        contentType: file.contentType,
+                        size: bytes.byteLength,
+                        /** What this container mirrors, and at which version. Both are ours, not the file plugin's. */
+                        wikiFile: file.name,
+                        sha1: file.sha1
+                    }
+                });
+                stored.set(file.name, container.id);
+            } catch (error) {
+                this.deps.logger.warn(`could not mirror ${file.name}`, error);
+            }
+        }
+        return stored;
+    }
+
     private async storePage(
         existing: Container | undefined,
         siteId: string,
-        page: { pageId: number; title: string; revisionId: number; editedAt: string; wikitext: string }
+        page: { pageId: number; title: string; revisionId: number; editedAt: string; wikitext: string },
+        ast: WikiPageAst,
+        settings: WikiSiteSettings,
+        source: WikiSource
     ): Promise<void> {
         const config: WikiPageConfig = {
             pageId: page.pageId,
             revisionId: page.revisionId,
             wikiTitle: page.title,
-            editedAt: page.editedAt
+            editedAt: page.editedAt,
+            // Metadata, not prose: a category is what the wiki files a page under, and putting it in
+            // the text would put it in the search index as a sentence and in the outline as content.
+            categories: ast.categories
         };
 
         const container =
@@ -234,11 +326,29 @@ export class WikiMirror {
             });
         }
 
-        // The wikitext itself is the content, not a rendering of it. It is what the wiki actually
-        // says, it is what §7.8's renderer needs, and a rendering stored here would be a second
-        // format to keep in step with the first. `toText()` is what turns it into prose for the
-        // agent and the index.
-        await this.deps.client.writeContent(container.id, page.wikitext, "replace");
+        // Markdown, not the wikitext it came from. A `mediawiki-page` declares `document@1`, and that
+        // is a promise about the *content*: it is what lets the platform derive this page's sections,
+        // index it, hand it to the agent and let a document embed it, none of which involve this
+        // plugin running. Wikitext in that slot kept the promise's shape and broke its meaning — the
+        // page's numbered list came back as its outline, because `# Collect` is a heading here.
+        //
+        // The wikitext is not kept beside it. It is one HTTP request away on the wiki, which is where
+        // it is written and where the "Open on the wiki" link goes, and a second copy of the same page
+        // in a second format is a second thing to keep in step (§3: the mirror is one-way).
+        // The files first: an embed names a container, so the container has to exist before the text
+        // that points at it does.
+        const files = await this.mirrorFiles(container, embeddedFiles(ast), source);
+
+        await this.deps.client.writeContent(
+            container.id,
+            toMarkdown(ast, {
+                pageUrl: (title) => articleUrl(settings.url, title),
+                selfUrl: articleUrl(settings.url, page.title),
+                fileEmbed: (name) => files.get(name),
+                fileUrl: (name) => articleUrl(settings.url, `File:${name}`)
+            }),
+            "replace"
+        );
     }
 }
 

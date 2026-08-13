@@ -1,4 +1,4 @@
-import { linkedPages, parseWikitext, toPlainText, type Block, type ListBlock } from "../src/wikitext.js";
+import { linkedPages, parseWikitext, type Block, type ListBlock } from "../service/wikitext.js";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -300,32 +300,6 @@ describe("page-level constructs", () => {
             { kind: "paragraph", content: [{ kind: "text", text: "one two" }] },
             { kind: "paragraph", content: [{ kind: "text", text: "three" }] }
         ]);
-    });
-});
-
-describe("toPlainText", () => {
-    it("keeps the words and the structure, and drops the markup", () => {
-        const ast = parseWikitext(
-            "== Window ==\n\nIf step 3 runs past 14:00, '''stop and roll back'''.\n\n" +
-                "* Drain the [[replica]].\n* Snapshot.\n\n[[Category:Internal]]"
-        );
-        expect(toPlainText(ast)).toBe(
-            "Window\n\nIf step 3 runs past 14:00, stop and roll back.\n- Drain the replica.\n- Snapshot.\n\nCategories: Internal"
-        );
-    });
-
-    it("renders a table as rows the agent can read", () => {
-        const ast = parseWikitext("{|\n! Step !! Owner\n|-\n| Drain || ops\n|}");
-        expect(toPlainText(ast)).toBe("Step | Owner\nDrain | ops");
-    });
-
-    it("numbers an ordered list and indents a nested one", () => {
-        const ast = parseWikitext("# one\n# two\n## two a");
-        expect(toPlainText(ast)).toBe("1. one\n2. two\n  1. two a");
-    });
-
-    it("says where a redirect goes", () => {
-        expect(toPlainText(parseWikitext("#REDIRECT [[Elsewhere]]"))).toBe("Redirect to Elsewhere");
     });
 });
 

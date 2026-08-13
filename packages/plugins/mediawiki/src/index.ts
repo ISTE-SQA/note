@@ -1,8 +1,8 @@
 import PageView from "./PageView.vue";
 import { readPage } from "./config";
-import { parseWikitext, toPlainText } from "./wikitext";
 import { manifest } from "../manifest.js";
 import { CONTENT } from "@note/editor-document";
+import { toPlainText } from "@note/editor-model";
 import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 import "./style.css";
@@ -16,7 +16,7 @@ import "./style.css";
  * of thing people paste into notes. What it does not have is an editor, anywhere.
  */
 
-async function wikitextOf(ctx: ContainerContext, containerId: string): Promise<string> {
+async function markdownOf(ctx: ContainerContext, containerId: string): Promise<string> {
     const handle = await ctx.document(containerId);
     await handle.ready;
     return handle.doc.getText(CONTENT).toString();
@@ -41,15 +41,17 @@ const page: ContainerTypeImpl = {
     /**
      * The page as prose (§5's `toText`), which is what the agent is given and what search indexes.
      *
-     * Parsed and flattened rather than handed over as wikitext: §7.8 mirrors "for agent access", and
-     * an agent asked about the deployment runbook should not have to know what `{|` means. Search
-     * gets the same benefit — nobody wants `'''` in front of a result.
+     * The platform's own flattener, over the platform's own markdown — the wikitext was translated
+     * once, by the mirror, and this is downstream of that like every other reader. It stays here
+     * rather than being left to the server's projection because the title is on the container and not
+     * in the text: a page called "Deployment runbook" whose body never repeats the phrase is exactly
+     * the search everybody types.
      */
     async toText(ctx): Promise<string> {
         const info = readPage(ctx.container.value);
-        const source = await wikitextOf(ctx, ctx.containerId).catch(() => "");
-        const body = toPlainText(parseWikitext(source));
-        return `${info.wikiTitle}\n\n${body}`.trim();
+        const source = await markdownOf(ctx, ctx.containerId).catch(() => "");
+        const categories = info.categories.length > 0 ? `\n\nCategories: ${info.categories.join(", ")}` : "";
+        return `${info.wikiTitle}\n\n${toPlainText(source)}${categories}`.trim();
     }
 };
 

@@ -6,6 +6,8 @@ export interface PageInfo {
     revisionId: number;
     wikiTitle: string;
     editedAt: string;
+    /** `[[Category:X]]`, which the mirror keeps out of the text: it is filing, not prose. */
+    categories: string[];
 }
 
 function configOf(container: Container): Record<string, unknown> {
@@ -18,7 +20,8 @@ export function readPage(container: Container): PageInfo {
         pageId: typeof config.pageId === "number" ? config.pageId : 0,
         revisionId: typeof config.revisionId === "number" ? config.revisionId : 0,
         wikiTitle: typeof config.wikiTitle === "string" ? config.wikiTitle : container.title,
-        editedAt: typeof config.editedAt === "string" ? config.editedAt : ""
+        editedAt: typeof config.editedAt === "string" ? config.editedAt : "",
+        categories: Array.isArray(config.categories) ? config.categories.filter((name) => typeof name === "string") : []
     };
 }
 
@@ -31,13 +34,38 @@ export function readRedirects(site: Container | undefined): Record<string, strin
     return value && typeof value === "object" ? (value as Record<string, string>) : {};
 }
 
-/** The wiki's own URL for a page, for the one link that deliberately leaves Note. */
+/**
+ * The wiki's own URL for a page — and the way back from one.
+ *
+ * Both halves are here, together, because they are one decision. The mirror writes internal links
+ * into the markdown as URLs on the wiki (`markdown.ts`): it cannot write container ids, since the
+ * page it links to may not be mirrored yet and would need every page rewritten when it was. So a link
+ * is truthful and portable — copied into a document it still goes to the wiki — and this view turns it
+ * back into a title on the way to a click, which is what makes `[[Export pipeline]]` open the
+ * container beside it instead of a browser tab. A second implementation of either half is a link that
+ * silently stops resolving.
+ */
+export function articleUrl(base: string, title: string): string {
+    return `${base.replace(/\/+$/, "")}/index.php/${encodeURIComponent(title.replace(/ /g, "_"))}`;
+}
+
 export function wikiUrl(site: Container | undefined, title: string): string | undefined {
     const url = site ? configOf(site).url : undefined;
-    if (typeof url !== "string" || !url) {
+    return typeof url === "string" && url ? articleUrl(url, title) : undefined;
+}
+
+/** The page title an article URL names, or undefined when the URL is not this wiki's. */
+export function titleFromUrl(base: string, href: string): string | undefined {
+    const prefix = `${base.replace(/\/+$/, "")}/index.php/`;
+    if (!href.startsWith(prefix)) {
         return undefined;
     }
-    return `${url.replace(/\/+$/, "")}/index.php/${encodeURIComponent(title.replace(/ /g, "_"))}`;
+    try {
+        return decodeURIComponent(href.slice(prefix.length)).replace(/_/g, " ");
+    } catch {
+        // A malformed escape is not this wiki's link as far as anybody here is concerned.
+        return undefined;
+    }
 }
 
 /**

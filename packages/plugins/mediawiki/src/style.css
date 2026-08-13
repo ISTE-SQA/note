@@ -3,9 +3,11 @@
  * Every colour is a platform token inherited through the boundary, so a page follows the theme
  * without knowing what the theme is.
  *
- * §7.8: "rendered like a document (slightly different layout)". The reading column, the type scale
- * and the spacing are a document's; what differs is that a wiki page is denser, its headings carry a
- * rule to mark the sections a wiki actually uses, and none of it has a caret in it.
+ * §7.8: "rendered like a document (slightly different layout)". The type scale, the spacing and the
+ * code blocks are not merely *like* a document's — they are a document's, `@note/editor-document`'s
+ * own stylesheet, adopted into this shadow root alongside this one. What is left here is the page
+ * around the prose: its header, its reading column, its links, its tables, and none of it with a
+ * caret in it.
  */
 
 .wiki {
@@ -57,172 +59,136 @@
     text-underline-offset: 2px;
 }
 
-.wiki-button {
-    flex: none;
+/*
+ * The manual "check now" — the same control the mail toolbar has, drawn the same way, because it is
+ * the same promise: the mirror runs on its own timer and this only brings the next pass forward.
+ */
+.wiki-icon-button {
+    display: grid;
+    place-items: center;
+    width: 2rem;
     height: 2rem;
-    padding: 0 0.75rem;
-    border: 1px solid var(--border);
+    flex: none;
+    border: 0;
     border-radius: calc(var(--radius) - 2px);
-    background: var(--secondary);
-    color: var(--secondary-foreground);
-    font: inherit;
-    font-size: 0.875rem;
+    background: transparent;
+    color: var(--muted-foreground);
     cursor: pointer;
 }
 
-.wiki-button:hover:not(:disabled) {
+.wiki-icon-button:hover:not(:disabled) {
     background: var(--accent);
     color: var(--accent-foreground);
 }
 
-.wiki-button:disabled {
+.wiki-icon-button:disabled {
     opacity: 0.6;
     cursor: default;
 }
 
+.wiki-icon-button[data-busy] svg {
+    animation: wiki-spin 0.9s linear infinite;
+}
+
+@keyframes wiki-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* Motion is decoration here; the disabled state already says the button is working. */
+@media (prefers-reduced-motion: reduce) {
+    .wiki-icon-button[data-busy] svg {
+        animation: none;
+    }
+}
+
 /* The reading column, as a document has one. Prose set full-width is the thing that makes a mirrored
    page feel like a data dump rather than like something written. */
-.wiki-body {
+.wiki-scroll {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    padding-bottom: 3rem;
+}
+
+.wiki-body {
     width: 100%;
     max-width: 46rem;
     margin: 0 auto;
-    padding: 1.25rem 1.5rem 3rem;
+    padding: 1.25rem 1.5rem 0;
 }
 
-.wiki-heading {
-    margin: 1.6em 0 0.5em;
-    font-weight: 600;
-    line-height: 1.3;
-}
-
-.wiki-heading:first-child {
-    margin-top: 0;
-}
-
-/* A wiki's top-level sections are ruled off; deeper ones are not. This is the "slightly different
-   layout" of §7.8 — it is how a long reference page stays navigable by eye.
-
-   The levels are shifted by one against the wikitext, because the page's own title is the `<h1>`
-   (see `WikiPage.vue`): `=` is an `<h2>` and `==` — which is what a page actually opens its sections
-   with, since MediaWiki reserves `=` for the title — is an `<h3>`. Styling the rule on `<h2>` looked
-   right and drew nothing on any real page. */
-h2.wiki-heading,
-h3.wiki-heading {
+/*
+ * Everything a page is made of — headings, lists, code, quotes, rules — is styled by
+ * `@note/editor-document`, which `WikiBody.vue` imports along with the renderer that draws them.
+ * There is nothing here for any of it, on purpose: a second opinion about what a heading looks like
+ * is how the tables ended up looking like somebody else's product.
+ *
+ * The one difference §7.8 asks for ("slightly different layout") is the rule under a section
+ * heading. A wiki page is a reference document read by eye and by search, not written top to bottom,
+ * and the ruled sections are how a long one stays navigable.
+ */
+.wiki-markdown h2 {
     padding-bottom: 0.2em;
     border-bottom: 1px solid var(--border);
 }
 
-h2.wiki-heading {
-    font-size: 1.35rem;
-}
-
-h3.wiki-heading {
-    font-size: 1.2rem;
-}
-
-h4.wiki-heading {
-    font-size: 1.05rem;
-}
-
-h5.wiki-heading,
-h6.wiki-heading {
-    font-size: 0.95rem;
-}
-
-.wiki-paragraph {
-    margin: 0 0 0.9em;
-}
-
-.wiki-list {
-    margin: 0 0 0.9em;
-    padding-left: 1.5rem;
-}
-
-.wiki-list .wiki-list {
-    margin: 0.2em 0 0;
-}
-
-.wiki-list li {
-    margin: 0.15em 0;
-}
-
-.wiki-definitions {
-    margin: 0 0 0.9em;
-}
-
-.wiki-definitions dt {
-    margin-top: 0.6em;
-    font-weight: 600;
-}
-
-.wiki-definitions dd {
-    margin: 0.1em 0 0 1.5rem;
-}
-
-.wiki-quote {
-    margin: 0 0 0.9em;
-    padding-left: 1rem;
-    border-left: 2px solid var(--border);
-    color: var(--muted-foreground);
-}
-
-.wiki-pre {
-    margin: 0 0 0.9em;
-    padding: 0.75rem 0.9rem;
-    overflow-x: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--muted);
-    font-size: 0.8125rem;
-    line-height: 1.5;
-}
-
-.wiki-pre code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-.wiki-code {
-    padding: 0.1em 0.35em;
-    border-radius: calc(var(--radius) - 3px);
-    background: var(--muted);
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.85em;
-}
-
-.wiki-rule {
-    margin: 1.5em 0;
-    border: 0;
-    border-top: 1px solid var(--border);
-}
-
 /* A wide table scrolls inside its own box rather than widening the reading column. */
 .wiki-table-scroll {
-    margin: 0 0 1.1em;
     overflow-x: auto;
 }
 
+/*
+ * A table drawn the way the table *container* is drawn (`plugins/table/src/style.css`), because in a
+ * document that is what a table is — the same grid, the same header tint, the same corners. A
+ * mirrored page cannot have one (it is read-only, and a container may not be created inside it on a
+ * reader's behalf), so this is the same paint on rows the mirror wrote as pipes. Copy it into a
+ * document and it becomes the real thing on arrival.
+ *
+ * `separate`, not `collapse`, for the same reason it is separate there: a collapsed border cannot be
+ * rounded at the corners, and each cell owning its right and bottom edge draws the same single grid.
+ */
 .wiki-table {
-    border-collapse: collapse;
-    width: 100%;
-    font-size: 0.875rem;
-}
-
-.wiki-table caption {
-    margin-bottom: 0.4em;
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
-    text-align: left;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 0.95em;
 }
 
 .wiki-table th,
 .wiki-table td {
-    padding: 0.4rem 0.65rem;
-    border: 1px solid var(--border);
+    padding: 0.3rem 0.45rem;
+    border: 0 solid var(--border);
+    border-right-width: 1px;
+    border-bottom-width: 1px;
     text-align: left;
     vertical-align: top;
+}
+
+.wiki-table tr:first-child th,
+.wiki-table tr:first-child td {
+    border-top-width: 1px;
+}
+
+.wiki-table th:first-child,
+.wiki-table td:first-child {
+    border-left-width: 1px;
+}
+
+.wiki-table tr:first-child > *:first-child {
+    border-top-left-radius: var(--radius);
+}
+
+.wiki-table tr:first-child > *:last-child {
+    border-top-right-radius: var(--radius);
+}
+
+.wiki-table tr:last-child > *:first-child {
+    border-bottom-left-radius: var(--radius);
+}
+
+.wiki-table tr:last-child > *:last-child {
+    border-bottom-right-radius: var(--radius);
 }
 
 .wiki-table th {
@@ -230,24 +196,16 @@ h6.wiki-heading {
     font-weight: 600;
 }
 
-/* A link into the mirror is a button, because it opens a container rather than navigating a URL.
-   It has to be talked out of looking like one. */
-.wiki-link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--primary);
-    font: inherit;
-    text-align: left;
-    text-decoration: none;
-    cursor: pointer;
+/* A cell's content goes through the markdown renderer, so it arrives as a paragraph. */
+.wiki-table td > p,
+.wiki-table th > p {
+    margin: 0;
 }
 
-.wiki-link:hover {
-    text-decoration: underline;
-    text-underline-offset: 2px;
-}
-
+/*
+ * The three states a wiki link has. The renderer draws every one of them as an `<a>` — these are put
+ * on afterwards by `WikiBody.vue`, which is the only thing here that knows what a wiki is.
+ */
 .wiki-link-external::after {
     content: "↗";
     margin-left: 0.15em;
@@ -255,16 +213,10 @@ h6.wiki-heading {
     vertical-align: super;
 }
 
-/* A page the mirror does not have. On a wiki this is a red link inviting you to write the page;
-   here there is nothing to write and nothing to open, so it is muted rather than inviting. */
-.wiki-link-missing {
+/* On the wiki, not mirrored here. It still goes somewhere — the wiki — so it stays a link, but it is
+   muted rather than inviting: what is on the other end is a tab, not a container. */
+.wiki-markdown .wiki-link-missing {
     color: var(--muted-foreground);
-    cursor: default;
-    text-decoration: underline dotted;
-    text-underline-offset: 2px;
-}
-
-.wiki-link-missing:hover {
     text-decoration: underline dotted;
 }
 
@@ -272,8 +224,10 @@ h6.wiki-heading {
     display: flex;
     flex-wrap: wrap;
     gap: 0.35rem;
-    margin: 2rem 0 0;
-    padding-top: 0.75rem;
+    width: 100%;
+    max-width: 46rem;
+    margin: 2rem auto 0;
+    padding: 0.75rem 1.5rem 0;
     border-top: 1px solid var(--border);
 }
 

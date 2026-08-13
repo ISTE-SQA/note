@@ -1,5 +1,5 @@
 import { WikiMirror } from "../service/mirror.js";
-import type { WikiPageContent, WikiPageStub, WikiSource } from "../service/source.js";
+import type { WikiFileInfo, WikiPageContent, WikiPageStub, WikiSource } from "../service/source.js";
 import type { PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
@@ -16,6 +16,7 @@ let nextId = 0;
 function fakePlatform() {
     const containers = new Map<string, Container>();
     const content = new Map<string, string>();
+    const blobs = new Map<string, { containerId: string; bytes: Uint8Array }>();
 
     const make = (input: Record<string, unknown>): Container => {
         const id = `c${++nextId}`;
@@ -77,19 +78,43 @@ function fakePlatform() {
         async writeContent(id: string, text: string) {
             content.set(id, text);
             return text.length;
+        },
+        async uploadBlob(containerId: string, bytes: Uint8Array) {
+            const id = `b${++nextId}`;
+            blobs.set(id, { containerId, bytes });
+            return { id };
         }
     } as unknown as PluginServiceClient;
 
-    return { client, containers, content, make };
+    return { client, containers, content, blobs, make };
 }
 
 const logger = { debug() {}, info() {}, warn() {}, error() {} };
 
 /** A wiki that records what was asked of it, so the tests can assert on what was *not* fetched. */
-function fakeWiki(pages: { title: string; pageId: number; revisionId: number; wikitext: string }[]) {
+function fakeWiki(
+    pages: { title: string; pageId: number; revisionId: number; wikitext: string }[],
+    files: { name: string; sha1: string }[] = []
+) {
     const fetched: string[][] = [];
+    const downloaded: string[] = [];
     let listCalls = 0;
     const source: WikiSource = {
+        async listFiles(names: string[]): Promise<WikiFileInfo[]> {
+            return files
+                .filter((file) => names.includes(file.name))
+                .map((file) => ({
+                    name: file.name,
+                    url: `http://wiki.test/images/${file.name}`,
+                    contentType: "image/png",
+                    sha1: file.sha1,
+                    size: 3
+                }));
+        },
+        async downloadFile(file: WikiFileInfo): Promise<Uint8Array> {
+            downloaded.push(file.name);
+            return new Uint8Array([1, 2, 3]);
+        },
         async listPages(_namespace: number, limit: number): Promise<WikiPageStub[]> {
             listCalls += 1;
             return pages.slice(0, limit).map(({ title, pageId, revisionId }) => ({
@@ -110,6 +135,7 @@ function fakeWiki(pages: { title: string; pageId: number; revisionId: number; wi
     return {
         source,
         fetched,
+        downloaded,
         get listCalls() {
             return listCalls;
         }
@@ -121,7 +147,7 @@ function siteWith(platform: ReturnType<typeof fakePlatform>) {
 }
 
 describe("the wiki mirror", () => {
-    it("creates a page container per page and stores the wikitext as its content", async () => {
+    it("creates a page container per page and stores it as markdown", async () => {
         const platform = fakePlatform();
         const site = siteWith(platform);
         const wiki = fakeWiki([
@@ -134,7 +160,7 @@ describe("the wiki mirror", () => {
         const pages = [...platform.containers.values()].filter((c) => c.type === "mediawiki-page");
         expect(pages.map((p) => p.title).sort()).toEqual(["Glossary", "Note (software)"]);
         const note = pages.find((p) => p.title === "Note (software)")!;
-        expect(platform.content.get(note.id)).toBe("'''Note''' is a platform.");
+        expect(platform.content.get(note.id)).toBe("**Note** is a platform.\n");
         expect(note.config).toMatchObject({ pageId: 2, revisionId: 2, wikiTitle: "Note (software)" });
     });
 
@@ -168,7 +194,7 @@ describe("the wiki mirror", () => {
 
         expect(wiki.fetched[1]).toEqual(["Runbook"]);
         const runbook = [...platform.containers.values()].find((c) => c.title === "Runbook")!;
-        expect(platform.content.get(runbook.id)).toBe("== Before ==\n\nDrain the replica.");
+        expect(platform.content.get(runbook.id)).toBe("## Before\n\nDrain the replica.\n");
         expect(runbook.config).toMatchObject({ revisionId: 9 });
     });
 
@@ -309,6 +335,49 @@ describe("the wiki mirror", () => {
 
         expect(wiki.listCalls).toBe(1);
         expect([...platform.containers.values()].filter((c) => c.type === "mediawiki-page")).toHaveLength(1);
+    });
+
+    it("mirrors a picture as a file container under the page and embeds it in the text", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki(
+            [
+                {
+                    title: "Export pipeline",
+                    pageId: 2,
+                    revisionId: 2,
+                    wikitext: "[[File:Diagram.png|thumb|How it fits]]"
+                }
+            ],
+            [{ name: "Diagram.png", sha1: "aaa" }]
+        );
+
+        await new WikiMirror({ client: platform.client, logger, connect: () => wiki.source }).syncSite(site.id);
+
+        const page = [...platform.containers.values()].find((c) => c.type === "mediawiki-page")!;
+        const file = [...platform.containers.values()].find((c) => c.type === "file")!;
+        expect(file).toMatchObject({ parentId: page.id, title: "Diagram.png" });
+        expect(file.config).toMatchObject({ contentType: "image/png", wikiFile: "Diagram.png", sha1: "aaa" });
+        // The bytes are a container of ours, not a URL on the wiki: a plugin's page may not fetch from
+        // another origin, so a linked picture would be a broken one in every reader's browser.
+        expect([...platform.blobs.values()][0]).toMatchObject({ containerId: file.id });
+        expect(platform.content.get(page.id)).toBe(`!embed[${file.id}]{mode=embed}\n\n*How it fits*\n`);
+    });
+
+    it("does not download a picture again because the page around it was edited", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const pages = [{ title: "Export pipeline", pageId: 2, revisionId: 2, wikitext: "[[File:Diagram.png]]" }];
+        const wiki = fakeWiki(pages, [{ name: "Diagram.png", sha1: "aaa" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        pages[0].revisionId = 3;
+        pages[0].wikitext = "A word about it. [[File:Diagram.png]]";
+        await mirror.syncSite(site.id);
+
+        expect(wiki.downloaded).toEqual(["Diagram.png"]);
+        expect([...platform.containers.values()].filter((c) => c.type === "file")).toHaveLength(1);
     });
 
     it("skips a site that has no URL yet rather than failing the whole run", async () => {

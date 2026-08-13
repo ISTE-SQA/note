@@ -81,6 +81,12 @@ export const manifest = {
             // Copying a mirrored page would make a second one that no longer tracks the wiki. Reading
             // it and pasting from it is what §7.8 asks for, and that is the renderer's job, not a copy.
             copyable: false,
+            // A picture on a wiki page is mirrored as a File container under it and embedded in the
+            // text, exactly as a mail attachment is (§7.6) — a plugin's page may not fetch from
+            // another origin, so a linked image would be a broken one in every reader's browser. Both
+            // manifests have to name each other for a service to create the child (ADR 0010); the
+            // other half is in the file plugin's.
+            contains: ["file"],
             crdt: { schema: "document@1" }
         }
     ]

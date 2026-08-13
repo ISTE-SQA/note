@@ -27,6 +27,20 @@ export interface WikiPageContent extends WikiPageStub {
     wikitext: string;
 }
 
+/** A file the wiki holds, as `[[File:name]]` refers to it — everything but the bytes. */
+export interface WikiFileInfo {
+    /** The name without its namespace: `Diagram.png`. */
+    name: string;
+    url: string;
+    contentType: string;
+    /**
+     * MediaWiki's hash of the current version. It is the file's revision id in all but name, and it
+     * is what lets a pass over an edited page skip re-downloading the pictures that did not change.
+     */
+    sha1: string;
+    size: number;
+}
+
 export interface WikiSource {
     /**
      * Every page the site mirrors, with its current revision id and no text.
@@ -38,6 +52,10 @@ export interface WikiSource {
     listPages(namespace: number, limit: number): Promise<WikiPageStub[]>;
     /** The wikitext of specific pages, fetched in batches. Only ever called for pages that changed. */
     fetchPages(titles: string[]): Promise<WikiPageContent[]>;
+    /** Where the files a page embeds live and what they are, without fetching any of them. */
+    listFiles(names: string[]): Promise<WikiFileInfo[]>;
+    /** The bytes of one file. Called only for a file that is new or whose hash moved. */
+    downloadFile(file: WikiFileInfo): Promise<Uint8Array>;
     close(): Promise<void>;
 }
 

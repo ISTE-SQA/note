@@ -7,9 +7,11 @@
  * root, next to a document's own text. Asking the API for parsed HTML and scrubbing it is the same
  * job done twice and badly; asking for the wikitext and rendering it ourselves is the job done once.
  *
- * So this file turns wikitext into an AST, and `WikiPage.vue` turns that AST into Vue. Nothing here
- * touches the DOM or imports Vue, which is what lets it be tested as a function and reused by
- * `toText()` for the agent and the search index.
+ * So this file turns wikitext into an AST and `markdown.ts` turns that AST into markdown, which is
+ * what the mirror stores and what every reader of a `document@1` container already understands. It
+ * runs in the **service** and not in the browser: the translation happens once per revision, at
+ * mirror time, rather than once per reader per view, and what is stored is then a document like any
+ * other. Nothing here touches the DOM or imports Vue, which is what lets it be tested as a function.
  *
  * **Core only, on purpose.** §7.8 puts exotic extensions explicitly out of scope. Templates and
  * anything else unrecognised degrade quietly — dropped, never printed as raw braces — because a
@@ -54,7 +56,33 @@ export interface LineBreak {
     kind: "break";
 }
 
-export type Inline = TextRun | InternalLink | ExternalLink | CodeSpan | NowikiSpan | LineBreak;
+/**
+ * `[[File:Diagram.png|thumb|right|200px|A caption]]` — a picture, not a link to one.
+ *
+ * Only the caption is kept. Everything else in there is MediaWiki's layout language — `thumb`,
+ * `right`, `200px`, `border` — and Note has its own opinion about how an embedded file sits in a
+ * page, which is the file plugin's, which is the same one a document gets.
+ */
+export interface FileEmbed {
+    kind: "file";
+    /** The file name without its namespace: `Diagram.png`. */
+    name: string;
+    caption: Inline[];
+}
+
+export type Inline = TextRun | InternalLink | ExternalLink | CodeSpan | NowikiSpan | LineBreak | FileEmbed;
+
+/** The namespaces that mean "this is a file", in the two spellings core wikitext accepts. */
+const FILE_NAMESPACE = /^\s*(?:file|image)\s*:/i;
+
+/**
+ * Which of `|`-separated parameters is the caption.
+ *
+ * MediaWiki's rule is "the last one that is not a known keyword", which is what makes
+ * `[[File:x|thumb|200px|The diagram]]` show *The diagram* and `[[File:x|thumb]]` show nothing.
+ */
+const FILE_KEYWORD =
+    /^(?:thumb|thumbnail|frame|framed|frameless|border|right|left|center|centre|none|baseline|sub|super|top|middle|bottom|text-top|text-bottom|upright(?:=[\d.]+)?|\d+x?\d*px|link=.*|alt=.*|lang=.*|page=\d+|class=.*)$/i;
 
 export interface ListItem {
     content: Inline[];
@@ -219,6 +247,14 @@ function parseInline(text: string): Inline[] {
             out.push({ kind: "nowiki", text: nowiki.slice(8, -9) });
         } else if (code !== undefined) {
             out.push({ kind: "code", text: code.slice(6, -7) });
+        } else if (internal !== undefined && FILE_NAMESPACE.test(internal.slice(2, -2))) {
+            const parts = internal.slice(2, -2).split("|");
+            const name = parts[0].replace(FILE_NAMESPACE, "").trim().replace(/_/g, " ");
+            const caption = parts
+                .slice(1)
+                .reverse()
+                .find((part) => part.trim() && !FILE_KEYWORD.test(part.trim()));
+            out.push({ kind: "file", name, caption: caption ? parseInline(caption.trim()) : [] });
         } else if (internal !== undefined) {
             const body = internal.slice(2, -2);
             const pipe = body.indexOf("|");
@@ -530,97 +566,58 @@ export function parseWikitext(source: string): WikiPageAst {
     return { blocks, categories: extracted.categories, redirectTo: undefined };
 }
 
-function inlineToText(nodes: Inline[]): string {
-    return nodes
-        .map((node) => {
-            switch (node.kind) {
-                case "text":
-                    return node.text;
-                case "code":
-                case "nowiki":
-                    return node.text;
-                case "link":
-                    return inlineToText(node.label);
-                case "external":
-                    return node.label;
-                case "break":
-                    return "\n";
+/** Every file this page embeds, for the mirror to fetch and turn into file containers. */
+export function embeddedFiles(ast: WikiPageAst): string[] {
+    const names = new Set<string>();
+    const walk = (nodes: Inline[]): void => {
+        for (const node of nodes) {
+            if (node.kind === "file") {
+                names.add(node.name);
+                walk(node.caption);
+            } else if (node.kind === "link") {
+                walk(node.label);
             }
-        })
-        .join("");
-}
-
-function listToText(list: ListBlock, depth: number): string[] {
-    const lines: string[] = [];
-    list.items.forEach((item, position) => {
-        const marker = list.ordered ? `${position + 1}.` : "-";
-        lines.push(`${"  ".repeat(depth)}${marker} ${inlineToText(item.content)}`.trimEnd());
-        if (item.child) {
-            lines.push(...listToText(item.child, depth + 1));
         }
-    });
-    return lines;
-}
-
-/**
- * The page as prose, for the agent and the search index (§5's `toText`).
- *
- * Markup goes, structure stays: a heading is still a line of its own and a table is still rows, so
- * "what does the runbook say about rolling back" is answerable from this text alone. Indexing the
- * wikitext instead would put `'''` and `{|` in front of every search.
- */
-export function toPlainText(ast: WikiPageAst): string {
-    if (ast.redirectTo) {
-        return `Redirect to ${ast.redirectTo}`;
-    }
-    const lines: string[] = [];
+    };
+    const walkList = (list: ListBlock): void => {
+        for (const item of list.items) {
+            walk(item.content);
+            if (item.child) {
+                walkList(item.child);
+            }
+        }
+    };
     for (const block of ast.blocks) {
         switch (block.kind) {
             case "heading":
-                lines.push("", inlineToText(block.content), "");
-                break;
             case "paragraph":
-                lines.push(inlineToText(block.content));
+            case "quote":
+                walk(block.content);
                 break;
             case "list":
-                lines.push(...listToText(block, 0));
+                walkList(block);
                 break;
             case "definitions":
                 for (const item of block.items) {
-                    const term = item.term ? inlineToText(item.term) : "";
-                    for (const detail of item.details) {
-                        lines.push(term ? `${term}: ${inlineToText(detail)}` : inlineToText(detail));
+                    if (item.term) {
+                        walk(item.term);
                     }
-                    if (item.details.length === 0 && term) {
-                        lines.push(term);
+                    item.details.forEach(walk);
+                }
+                break;
+            case "table":
+                for (const row of block.rows) {
+                    for (const cell of row) {
+                        walk(cell.content);
                     }
                 }
                 break;
             case "pre":
-                lines.push(block.text);
-                break;
-            case "quote":
-                lines.push(inlineToText(block.content));
-                break;
             case "rule":
-                break;
-            case "table":
-                if (block.caption) {
-                    lines.push(inlineToText(block.caption));
-                }
-                for (const row of block.rows) {
-                    lines.push(row.map((cell) => inlineToText(cell.content)).join(" | "));
-                }
                 break;
         }
     }
-    if (ast.categories.length > 0) {
-        lines.push("", `Categories: ${ast.categories.join(", ")}`);
-    }
-    return lines
-        .join("\n")
-        .replace(/\n{3,}/g, "\n\n")
-        .trim();
+    return [...names];
 }
 
 /** Every page this one links to, for the mirror's "what else should I fetch" pass. */

@@ -1,19 +1,18 @@
 <script setup lang="ts">
-import WikiPage from "./WikiPage.vue";
+import WikiBody from "./WikiBody.vue";
 import { editedLabel, normaliseTitle, readPage, readRedirects, wikiUrl } from "./config";
-import { parseWikitext, type WikiPageAst } from "./wikitext";
-import { CONTENT } from "@note/editor-document";
+import { documentText } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
-import type { Container } from "@note/protocol";
+import type { Container, RenderMode } from "@note/protocol";
 import { computed, onMounted, ref, shallowRef } from "vue";
 
 /**
- * One wiki page (§7.8): the mirrored wikitext, rendered by our own renderer.
+ * One wiki page (§7.8): what the mirror translated, rendered by the platform's own renderer.
  *
- * The wikitext lives in the container's CRDT document, which is what the mirror wrote and what the
- * platform indexes; this component reads it, parses it once, and re-parses when the mirror writes
- * again. The document is never edited from here — the wiki is upstream and this is a mirror, so the
- * page is read, copied from, and linked to, and that is all.
+ * The container's document holds markdown — the mirror converts the wikitext once, at mirror time
+ * (`service/markdown.ts`) — so this component loads it, hands it to `WikiBody` and gets out of the
+ * way. The document is never edited from here: the wiki is upstream and this is a mirror, so the page
+ * is read, copied from, and linked to, and that is all.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
@@ -22,12 +21,15 @@ const loading = ref(true);
 const failure = ref("");
 const refreshing = ref(false);
 const site = shallowRef<Container | undefined>(undefined);
-/** Sibling pages, so `[[Export pipeline]]` can find the container mirroring it. */
+/** Sibling pages, so a link to `Export pipeline` can find the container mirroring it. */
 const siblings = shallowRef<Container[]>([]);
 
 const info = computed(() => readPage(props.ctx.container.value));
-const ast = computed<WikiPageAst>(() => parseWikitext(source.value));
 const externalUrl = computed(() => wikiUrl(site.value, info.value.wikiTitle));
+const base = computed(() => {
+    const url = (site.value?.config as { url?: unknown } | null)?.url;
+    return typeof url === "string" ? url : "";
+});
 
 /**
  * A wiki title to the container mirroring it.
@@ -39,10 +41,11 @@ const externalUrl = computed(() => wikiUrl(site.value, info.value.wikiTitle));
 const index = computed(() => {
     const map = new Map<string, string>();
     for (const container of siblings.value) {
-        map.set(normaliseTitle(readPage(container).wikiTitle), container.id);
+        if (container.type === "mediawiki-page") {
+            map.set(normaliseTitle(readPage(container).wikiTitle), container.id);
+        }
     }
-    const redirects = readRedirects(site.value);
-    for (const [from, to] of Object.entries(redirects)) {
+    for (const [from, to] of Object.entries(readRedirects(site.value))) {
         const target = map.get(normaliseTitle(to));
         if (target) {
             map.set(normaliseTitle(from), target);
@@ -51,13 +54,13 @@ const index = computed(() => {
     return map;
 });
 
-function resolve(target: string): string | undefined {
-    return target ? index.value.get(normaliseTitle(target)) : undefined;
-}
-
 function open(containerId: string): void {
     props.ctx.ui.open(containerId);
 }
+
+/** The shell mounts embedded containers — a picture mirrored off the wiki is one. */
+const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
+    props.ctx.ui.embed(containerId, element, options);
 
 let unsubscribe: (() => void) | undefined;
 
@@ -66,7 +69,7 @@ async function load(): Promise<void> {
     try {
         const handle = await props.ctx.document(props.ctx.containerId);
         await handle.ready;
-        const text = handle.doc.getText(CONTENT);
+        const text = documentText(handle.doc);
         source.value = text.toString();
         // The mirror rewrites this document on every change upstream; subscribing is how a page open
         // on screen updates without anybody pressing anything. "Check now" loads again, so drop the
@@ -96,7 +99,7 @@ async function loadNeighbours(): Promise<void> {
         site.value = parent;
         siblings.value = page.items;
     } catch {
-        // Link resolution is a nicety: without it the links render as unmirrored, which is honest.
+        // Link resolution is a nicety: without it the links go to the wiki, which is honest.
     }
 }
 
@@ -132,14 +135,42 @@ onMounted(() => {
                     </a>
                 </p>
             </div>
-            <button class="wiki-button" type="button" :disabled="refreshing" @click="refresh">
-                {{ refreshing ? "Checking…" : "Check now" }}
+            <!--
+                An icon, like the mail toolbar's, and for the same reason: the service checks every
+                site on its own timer with nothing open, so this is "do it now" rather than the way a
+                page arrives. A labelled button beside the title read as the way to get the content.
+            -->
+            <button
+                class="wiki-icon-button"
+                type="button"
+                :disabled="refreshing"
+                :data-busy="refreshing || undefined"
+                aria-label="Check the wiki for changes now"
+                title="Check the wiki for changes now — the server checks on its own every five minutes"
+                @click="refresh"
+            >
+                <!-- Inline rather than an icon font: a plugin's asset budget is its own bundle. -->
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                    <path
+                        d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                    />
+                </svg>
             </button>
         </header>
 
         <p v-if="failure" class="wiki-note wiki-note-bad">{{ failure }}</p>
         <p v-else-if="loading" class="wiki-note">Loading…</p>
-        <p v-else-if="ast.blocks.length === 0 && !ast.redirectTo" class="wiki-note">This page is empty on the wiki.</p>
-        <WikiPage v-else :ast="ast" :resolve="resolve" :open="open" />
+        <p v-else-if="!source.trim()" class="wiki-note">This page is empty on the wiki.</p>
+        <div v-else class="wiki-scroll">
+            <WikiBody :source="source" :base="base" :index="index" :open="open" :embed="embed" />
+            <p v-if="info.categories.length > 0" class="wiki-categories">
+                <span v-for="category in info.categories" :key="category" class="wiki-category">{{ category }}</span>
+            </p>
+        </div>
     </div>
 </template>

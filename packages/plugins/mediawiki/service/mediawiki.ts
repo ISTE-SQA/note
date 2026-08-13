@@ -1,4 +1,4 @@
-import type { WikiPageContent, WikiPageStub, WikiSiteSettings, WikiSource } from "./source.js";
+import type { WikiFileInfo, WikiPageContent, WikiPageStub, WikiSiteSettings, WikiSource } from "./source.js";
 
 /**
  * The MediaWiki action API, in the read-only slice §7.8 needs.
@@ -20,11 +20,19 @@ interface ApiRevision {
     slots?: { main?: { "*"?: string } };
 }
 
+interface ApiImageInfo {
+    url?: string;
+    mime?: string;
+    sha1?: string;
+    size?: number;
+}
+
 interface ApiPage {
     pageid?: number;
     title?: string;
     missing?: string;
     revisions?: ApiRevision[];
+    imageinfo?: ApiImageInfo[];
 }
 
 interface ApiResponse {
@@ -191,6 +199,56 @@ export class MediaWikiSource implements WikiSource {
             }
         }
         return out;
+    }
+
+    /**
+     * Where a page's pictures are, in one request for all of them.
+     *
+     * `iiprop=url|mime|sha1|size` and no `iiurlwidth`: the original is what gets mirrored, because a
+     * thumbnail is MediaWiki's answer to MediaWiki's layout, and in here the file plugin decides how a
+     * picture is shown — at whatever size the page it lands in needs it.
+     */
+    async listFiles(names: string[]): Promise<WikiFileInfo[]> {
+        await this.ensureLogin();
+        const out: WikiFileInfo[] = [];
+        for (let start = 0; start < names.length; start += 50) {
+            const batch = names.slice(start, start + 50);
+            const response = await this.call({
+                action: "query",
+                titles: batch.map((name) => `File:${name}`).join("|"),
+                prop: "imageinfo",
+                iiprop: "url|mime|sha1|size"
+            });
+            for (const page of pagesOf(response)) {
+                const info = page.imageinfo?.[0];
+                // A red-linked picture — described on the page, never uploaded — is missing here and
+                // stays a link on ours. It is not an error; wikis are full of them.
+                if (page.missing !== undefined || !page.title || !info?.url) {
+                    continue;
+                }
+                out.push({
+                    name: page.title.replace(/^[^:]*:/, ""),
+                    url: info.url,
+                    contentType: info.mime ?? "application/octet-stream",
+                    sha1: info.sha1 ?? "",
+                    size: info.size ?? 0
+                });
+            }
+        }
+        return out;
+    }
+
+    async downloadFile(file: WikiFileInfo): Promise<Uint8Array> {
+        const headers: Record<string, string> = { "user-agent": "Note/0.1 (mirror; +https://github.com/note)" };
+        if (this.cookies) {
+            headers.cookie = this.cookies;
+        }
+        // Not `this.call`: a file is bytes on the wiki's own file path, not a JSON API answer.
+        const response = await fetch(file.url, { headers });
+        if (!response.ok) {
+            throw new Error(`${file.url} answered ${response.status} ${response.statusText}`);
+        }
+        return new Uint8Array(await response.arrayBuffer());
     }
 
     async close(): Promise<void> {

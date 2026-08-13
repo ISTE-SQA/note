@@ -933,3 +933,26 @@ servers, plus browser passes recorded above.
   their position in the document's outline, and the range is recomputed from the source every time.
   Anything that assumes "container ⇒ its own document" needs a branch for them — the export path and
   the agent's `read_container` both still assume it and have not been taught yet.
+- **`dragstart` is the only moment `dataTransfer` may be written, and it is synchronous.** Everything
+  a drag will ever say has to be decided in that handler: `getData` reads as the empty string during
+  `dragover` (the browser protects the data store so a page cannot inspect what is being dragged over
+  it), and by `drop` it is too late to add anything. Two bugs came out of that in one session — a
+  section id resolved with an `await` inside `begin`, which arrived after every target had decided the
+  drag carried nothing; and the shell not seeing a drag that started inside a plugin at all, because
+  the plugin fills `dataTransfer` and the shell reads a ref. The shell listens for `dragstart` on the
+  window (bubble phase, the one place `getData` still works) and the document plugin caches its
+  outline instead of fetching it mid-drag.
+- **A payload that fails to parse must not clear the drag.** The window listener above assigned its
+  decode result unconditionally, so an unreadable payload erased the ref `beginDrag` had set one
+  handler earlier — the shell's own drag deleting itself on the way out of the element that started
+  it. It only ever _sets_ now. What made it unreadable was `tabId` being validated as an `idSchema`: a
+  tab id comes from the layout document and looks like `tab-87wn3a-3`, not a uuid.
+- **`acceptsEmbeds` reads the plugin registry, so it is blind to core types.** The pane used it to
+  decide whether the middle of its body belongs to what is open there, which meant a chat — a core
+  type, not a plugin — never got its own middle and a container dropped on a conversation opened a tab
+  instead. Ask the narrower question the pane actually has ("does what is open here want the middle")
+  rather than the plugin-shaped one.
+- **The editor reserves `40vh` under the last line.** That is right for a document — the end of one
+  should be scrollable to the middle of the screen — and it _is_ the whole box when the editor is used
+  as a composer three lines tall. `.note-composer` in `editor-document/src/style.css` undoes it, and
+  lives there rather than in the shell because mail and RocketChat compose with the same editor.

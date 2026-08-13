@@ -3,7 +3,7 @@
 // sources while its own module body runs, and a bundler is free to order this plugin's code after it.
 import "./react/fonts.js";
 import { bindScene, type SceneBinding } from "./binding.js";
-import { containerFromLink, containerOf, embedSkeleton, referenceSkeleton } from "./embeds.js";
+import { asEmbeddable, containerFromLink, containerOf, embedSkeleton, referenceSkeleton } from "./embeds.js";
 import { SceneFiles } from "./files.js";
 import { bindPresence, type PresenceBinding } from "./presence.js";
 import { isEmpty, readBackground, readElements, readFiles, TRANSPARENT } from "./scene.js";
@@ -361,7 +361,8 @@ async function place(containerId: string, event: DragEvent, requested: "embed" |
     }
 
     const skeleton = mode === "embed" ? embedSkeleton(containerId, at) : referenceSkeleton(containerId, title, at);
-    const created = convertToExcalidrawElements([skeleton as never]);
+    const built = convertToExcalidrawElements([skeleton as never]);
+    const created = mode === "embed" ? asEmbeddable(built) : built;
     editorApi.updateScene({
         elements: [...editorApi.getSceneElementsIncludingDeleted(), ...created],
         captureUpdate: CaptureUpdateAction.IMMEDIATELY

@@ -1257,6 +1257,25 @@ drawing has no upstream to mirror: sign in, subscribe, import the snapshot, writ
 update. Elements have fixed ids and `version` 1, so a second run rewrites the same scene and loses
 nothing that was moved by hand.
 
+### A container dropped on a canvas was five fields long (2026-08-13)
+
+Moving the pointer near one threw `Cannot read properties of undefined (reading 'length')` on every
+tick, and dragging it was impossible. The stack decodes to `isTransparent(element.backgroundColor)`,
+reached from `hitElementItself` — so the element had no `backgroundColor`, and hit-testing asks that
+about everything under the pointer.
+
+The cause is a hole in `convertToExcalidrawElements`: it fills in the missing half of a skeleton for
+every element type it knows how to build, and passes three through **verbatim** — `freedraw`,
+`iframe` and `embeddable` — because Excalidraw's own drop handler builds those with a factory it does
+not export. Our embed was therefore stored as the five fields the drop knew about: enough to draw, not
+enough to touch.
+
+An `ExcalidrawEmbeddableElement` is `_ExcalidrawElementBase & { type: "embeddable" }` and nothing
+else, so `embeds.ts` now makes a **rectangle** through the library's own factory and re-types it
+(`asEmbeddable`) — which stays right when a field is added to the base. And `readElements` completes
+any element that reached the document missing its base, so the drawings that already have one work
+again rather than needing a repair pass.
+
 ### Three things a background tab, a bar and a Return key were doing wrong (2026-08-13)
 
 - **A drawing went on drawing after you left it.** Inactive tabs are hidden with `visibility: hidden`,

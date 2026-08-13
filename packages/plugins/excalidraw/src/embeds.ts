@@ -48,16 +48,37 @@ export function containerFromLink(link: string): string | undefined {
     return match?.[1];
 }
 
-/** The skeleton `convertToExcalidrawElements` fills in, for a container dropped onto the canvas. */
+/**
+ * The skeleton `convertToExcalidrawElements` fills in, for a container dropped onto the canvas — a
+ * **rectangle**, which {@link asEmbeddable} then re-types.
+ *
+ * Not a detour, and not cleverness. `convertToExcalidrawElements` fills in the missing half of a
+ * skeleton for every element type it knows how to build — and `embeddable` is one of three it passes
+ * through *verbatim* instead (`freedraw`, `iframe`, `embeddable`), because its own drop handler builds
+ * those with an internal factory that is not exported. So an embed made from a skeleton arrived on the
+ * canvas with no `backgroundColor`, no `seed`, no `version` — enough to draw, and not enough to touch:
+ * hit-testing asks `isTransparent(element.backgroundColor)` about everything under the pointer, so
+ * moving the mouse near a dropped container threw on every tick, and dragging one was impossible.
+ *
+ * An `ExcalidrawEmbeddableElement` is `_ExcalidrawElementBase & { type: "embeddable" }` — a base
+ * element and nothing else — so a rectangle with the type changed is not an approximation of one, it
+ * *is* one, built by the library's own factory with the library's own defaults. That is also what
+ * keeps it right when a field is added to the base in a future version.
+ */
 export function embedSkeleton(containerId: string, at: { x: number; y: number }) {
     return {
-        type: "embeddable" as const,
+        type: "rectangle" as const,
         x: at.x - EMBED_SIZE.width / 2,
         y: at.y - EMBED_SIZE.height / 2,
         ...EMBED_SIZE,
         link: containerLink(containerId),
         customData: { [CONTAINER_KEY]: containerId }
     };
+}
+
+/** See {@link embedSkeleton}: the rectangle it made, as what it is meant to be. */
+export function asEmbeddable<T extends { type: string }>(elements: readonly T[]): T[] {
+    return elements.map((element) => ({ ...element, type: "embeddable" }) as T);
 }
 
 /**

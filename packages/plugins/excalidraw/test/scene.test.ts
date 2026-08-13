@@ -47,6 +47,23 @@ describe("the excalidraw scene", () => {
         expect(readElements(doc)).toEqual([expect.objectContaining({ id: "a", x: 12, y: -4, points: [[0, 0]] })]);
     });
 
+    /**
+     * The half-elements. Excalidraw builds an `embeddable` from a skeleton without filling anything
+     * in, so containers dropped on a canvas were stored as the five fields the drop knew about — and
+     * hit-testing asks `isTransparent(element.backgroundColor)` about everything under the pointer,
+     * which threw on every mouse move near one. Made whole where they are read, so the drawings that
+     * already have them work again.
+     */
+    it("fills in what a half-written element is missing, and leaves a whole one alone", () => {
+        const { doc, known } = peer();
+        const whole = element("whole", { backgroundColor: "#ffec99", strokeWidth: 4, locked: true });
+        writeElements(doc, [whole, element("dropped", { type: "embeddable", x: 1, y: 2 })], known);
+
+        const [dropped, kept] = readElements(doc).sort((left, right) => left.id.localeCompare(right.id));
+        expect(dropped).toMatchObject({ id: "dropped", type: "embeddable", backgroundColor: "transparent", angle: 0 });
+        expect(kept).toEqual(whole);
+    });
+
     it("writes only the elements whose version changed", () => {
         const { doc, known } = peer();
         const first = element("a");

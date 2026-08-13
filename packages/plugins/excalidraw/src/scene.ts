@@ -93,11 +93,49 @@ export function stamp(element: Pick<StoredElement, "version" | "versionNonce">):
 export function readElements(doc: LoroDoc): StoredElement[] {
     const stored = doc.getMap(ELEMENTS).toJSON() as Record<string, StoredElement>;
     const last = "￿";
-    return Object.values(stored).sort((a, b) => {
-        const left = a.index ?? last;
-        const right = b.index ?? last;
-        return left < right ? -1 : left > right ? 1 : 0;
-    });
+    return Object.values(stored)
+        .map(complete)
+        .sort((a, b) => {
+            const left = a.index ?? last;
+            const right = b.index ?? last;
+            return left < right ? -1 : left > right ? 1 : 0;
+        });
+}
+
+/**
+ * What every element has, whatever kind it is, and whatever wrote it.
+ *
+ * A repair on the way in rather than a schema: a drawing is a record of what people drew, and an
+ * element that reached the document missing half of itself has to be made whole where it is read, not
+ * argued with. The case that made this necessary is in `embeds.ts` — Excalidraw builds an `embeddable`
+ * from a skeleton without filling anything in, so containers dropped on a canvas were stored as five
+ * fields, and hit-testing (`isTransparent(element.backgroundColor)`) threw on every pointer move near
+ * one. That is fixed where they are made; this is what un-breaks the drawings that already have them.
+ *
+ * The values are Excalidraw's own defaults for a new element.
+ */
+const ELEMENT_DEFAULTS = {
+    angle: 0,
+    strokeColor: "#1e1e1e",
+    backgroundColor: "transparent",
+    fillStyle: "solid",
+    strokeWidth: 2,
+    strokeStyle: "solid",
+    roughness: 1,
+    opacity: 100,
+    groupIds: [],
+    frameId: null,
+    roundness: null,
+    isDeleted: false,
+    boundElements: null,
+    updated: 1,
+    link: null,
+    locked: false
+} as const;
+
+function complete(element: StoredElement): StoredElement {
+    // The common case is an element with everything, and it should cost one property read.
+    return element.backgroundColor === undefined ? { ...ELEMENT_DEFAULTS, ...element } : element;
 }
 
 /** The stored version of every element, without materialising the elements themselves. */

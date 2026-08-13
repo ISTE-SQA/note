@@ -433,13 +433,55 @@ const blobApi: BlobApi = {
 };
 
 /**
+ * The shell's own compiled CSS, as something a shadow root can adopt.
+ *
+ * Taken from the document rather than imported, so it is whatever is actually on screen — Tailwind's
+ * output is generated from the whole app at build time and there is no module to import that is
+ * guaranteed to be the same bytes. Snapshotted once: adopting is by reference, so every embed on the
+ * page shares this one object. A stylesheet edit during development therefore reaches an already
+ * mounted embed on the next reload rather than on the next hot update, which is the price of not
+ * shipping the shell's CSS twice.
+ *
+ * `:root` rules inside this snapshot match nothing here — a shadow root is not the document element —
+ * and that is exactly right: the design tokens live on `:root` in the document and cross the boundary
+ * by inheritance, so the utilities that read them resolve to the values the shell is using.
+ */
+let shellSheet: CSSStyleSheet | undefined;
+
+function shellStylesheet(): CSSStyleSheet {
+    if (shellSheet) {
+        return shellSheet;
+    }
+    const rules: string[] = [];
+    for (const source of document.styleSheets) {
+        try {
+            for (const rule of source.cssRules) {
+                rules.push(rule.cssText);
+            }
+        } catch {
+            // A cross-origin sheet refuses to open its rules. Nothing of ours is one, and a third
+            // party's stylesheet is not something to copy into a container's root anyway.
+        }
+    }
+    shellSheet = new CSSStyleSheet();
+    shellSheet.replaceSync(rules.join("\n"));
+    return shellSheet;
+}
+
+/**
  * The chrome around an embedded container, as a constructed stylesheet.
  *
  * An embed is mounted inside the *embedding* plugin's shadow root, where the shell's Tailwind output
- * does not reach — it is in the document, and a shadow root is not. Adopting the shell's own sheet
- * instead would hand the plugin every class we have, which is exactly what `ContainerHost` refuses to
- * do. So the placeholder gets its own few rules, written against the design tokens, which *do* cross
- * the boundary by inheritance.
+ * does not reach — it is in the document, and a shadow root is not. So the chrome gets its own few
+ * rules, written against the design tokens, which *do* cross the boundary by inheritance.
+ *
+ * The shell's sheet is adopted alongside it, *after* this one so that these rules win — but only into
+ * this root, which holds nothing but the platform's own components: the caption, the placeholders,
+ * and a core view like the agent's chat. A plugin is mounted one boundary further down by
+ * `ContainerHost`, with its own sheets, and adopted styles do not cross into a nested root — so the
+ * embedder still cannot style what it embeds, and a plugin still never sees a class of ours. Without
+ * it a chat quoted in a document rendered as unstyled text: it is the shell's own component, and it
+ * was the one thing here that had been left without the shell's stylesheet.
  */
 const embedSheet = new CSSStyleSheet();
 embedSheet.replaceSync(`
@@ -653,7 +695,7 @@ const ui: UiApi = {
         // Its own shadow root, one level inside the embedding plugin's: the embedded plugin gets the
         // isolation every container instance gets, and the embedder cannot style what it embeds.
         const root = element.shadowRoot ?? element.attachShadow({ mode: "open" });
-        root.adoptedStyleSheets = [embedSheet];
+        root.adoptedStyleSheets = [shellStylesheet(), embedSheet];
         // A shadow host is `display: block` by default here; a reference is a word in a sentence.
         element.classList.toggle("note-reference-host", options?.mode === "reference");
 
@@ -678,6 +720,12 @@ const ui: UiApi = {
         // takes an `Element`, and `ContainerHost` does the same one level down.
         const point = document.createElement("div");
         point.className = "note-embedded-root";
+        // Token values inherit across the boundary, but Tailwind's `dark:` variant compiles to a
+        // `.dark` ancestor selector and a descendant combinator does not — the same reason
+        // `ContainerHost` mirrors the class onto its own mount point.
+        const applyTheme = () => point.classList.toggle("dark", theme.value === "dark");
+        applyTheme();
+        const stopTheme = watch(theme, applyTheme);
         root.replaceChildren(point);
 
         const app = createApp(EmbeddedContainer, { containerId, mode: options?.mode ?? "embed", chrome, readonly });
@@ -685,7 +733,10 @@ const ui: UiApi = {
             logger.error(`embedded container ${containerId} failed`, info, error);
         };
         app.mount(point);
-        return () => app.unmount();
+        return () => {
+            stopTheme();
+            app.unmount();
+        };
     },
     pickContainer: (options) => requestContainer(options),
     tooltip: (element, label, options) => attachTooltip(element, label, options)

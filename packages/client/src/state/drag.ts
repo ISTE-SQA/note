@@ -1,3 +1,4 @@
+import { applyDragImage } from "@/lib/drag-image";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, encodeContainerDrag, type ContainerDrag } from "@note/protocol";
 import { ref } from "vue";
 
@@ -81,6 +82,10 @@ if (typeof window !== "undefined") {
         // erased itself on the way out of the element that started it.
         if (decoded) {
             activeDrag.value = decoded;
+            // Here rather than in `beginDrag`, so that a drag started *inside a plugin* — a chat
+            // message, a wiki link — is carried the same way as one started in the shell. This is the
+            // one listener that sees both.
+            applyDragImage(event, decoded, event.dataTransfer?.getData("text/plain") ?? "");
         }
     });
     window.addEventListener("dragend", () => endDrag());

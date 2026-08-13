@@ -204,14 +204,22 @@ function adoptChildren(parentId: string, items: Container[]): void {
 
 // --- interaction ------------------------------------------------------------------------------------
 
-export function toggleExpanded(id: string): void {
+/**
+ * Opens or shuts one **row**, and loads the children of whatever that row is showing.
+ *
+ * The two are the same id everywhere except a link (§2.3), where they are deliberately not: a link
+ * is a second row naming a container that lives somewhere else, so it is open or shut on its own —
+ * expanding a link to Projects used to expand Projects itself, which is one row answering for two —
+ * while the children under it are still the target's, loaded once and shared.
+ */
+export function toggleExpanded(id: string, childrenOfId: string = id): void {
     if (expanded.has(id)) {
         expanded.delete(id);
         return;
     }
     expanded.add(id);
-    if (!loadedChildren.has(id)) {
-        void loadChildren(id);
+    if (!loadedChildren.has(childrenOfId)) {
+        void loadChildren(childrenOfId);
     }
 }
 

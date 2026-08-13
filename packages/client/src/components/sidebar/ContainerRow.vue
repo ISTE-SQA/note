@@ -78,7 +78,14 @@ const props = defineProps<{ container: Container; depth: number }>();
 const linkTo = computed(() => props.container.linkTo);
 const target = computed(() => (linkTo.value ? containersById.get(linkTo.value) : undefined));
 const subject = computed(() => target.value ?? props.container);
-/** The id the *tree* is about: children, expansion and opening all follow the target through a link. */
+/**
+ * The id the *tree* is about: the children under this row, and what clicking it opens, both follow
+ * the target through a link.
+ *
+ * Being open is **not** one of them. That belongs to the row — two rows naming one directory are two
+ * rows, and expanding a link to Projects opening Projects itself as well is one row answering for
+ * another somewhere else on screen.
+ */
 const treeId = computed(() => linkTo.value ?? props.container.id);
 
 // A link arrives with nothing but an id to point at; the row is drawn from what it points at.
@@ -92,7 +99,7 @@ watch(
     { immediate: true }
 );
 
-const isOpen = computed(() => expanded.has(treeId.value));
+const isOpen = computed(() => expanded.has(props.container.id));
 const children = computed(() => childrenOf(treeId.value));
 const childrenPending = computed(() => loadingChildren.has(treeId.value));
 const expandable = computed(() => isExpandable(subject.value));
@@ -120,7 +127,7 @@ function open(): void {
         // the tree repeating itself in a worse place; the contents are already one chevron away, and
         // making the whole row that chevron is what "the top level is a directory" means further down.
         select(props.container.id);
-        toggleExpanded(treeId.value);
+        toggleExpanded(props.container.id, treeId.value);
         return;
     }
     // A **preview** tab (§6.3): clicking down the tree is how a person looks for something, and it
@@ -143,7 +150,7 @@ function openPermanently(): void {
 }
 
 function toggle(): void {
-    toggleExpanded(treeId.value);
+    toggleExpanded(props.container.id, treeId.value);
 }
 
 // --- inline rename ----------------------------------------------------------------------------

@@ -1,3 +1,4 @@
+import { imageSize } from "./image";
 import type { FileConfig } from "./config";
 import type { BlobApi, ContainerApi, ContainerContext, PluginLogger } from "@note/plugin-api";
 
@@ -27,12 +28,18 @@ export async function attachFile(
     file: File,
     onProgress?: (progress: { loaded: number; total: number }) => void
 ): Promise<FileConfig> {
-    const blob = await target.blobs.upload(target.containerId, file, { role: "content", onProgress });
+    // Measured before the upload, while the file is in hand: a viewer that knows a picture's shape
+    // holds the space open instead of jumping when the bytes land (see `imageSize`).
+    const [blob, size] = await Promise.all([
+        target.blobs.upload(target.containerId, file, { role: "content", onProgress }),
+        imageSize(file)
+    ]);
     const config: FileConfig = {
         blobId: blob.id,
         filename: file.name,
         contentType: blob.contentType,
-        size: blob.size
+        size: blob.size,
+        ...(size ?? {})
     };
     // The title is the file name (§7.2). Renaming the container afterwards is allowed and does not
     // change `filename`, so a download keeps its extension.

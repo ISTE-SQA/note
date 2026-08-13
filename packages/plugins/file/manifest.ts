@@ -31,9 +31,10 @@ export const manifest = {
             // (ADR 0010), so a message type listing `file` on its own gets a refusal at mirror time
             // and nothing but a log line to say why.
             //
-            // A wiki page is the fifth, for the same reason and with the same shape: `[[File:x.png]]`
-            // is mirrored as a file under the page and embedded in its text (§7.8).
-            creatableIn: ["directory", "document", "mail-message", "rocketchat-message", "mediawiki-page"],
+            // A wiki's `Media` is the fifth, and it is a *directory* of files rather than a message
+            // with attachments: a file on a wiki belongs to the wiki, not to whichever page embeds it
+            // (§7.8).
+            creatableIn: ["directory", "document", "mail-message", "rocketchat-message", "mediawiki-media"],
             contains: [],
             referencable: true,
             // A copy of a file would be a second row pointing at the same bytes in object storage,

@@ -49,9 +49,36 @@ const kind = computed<"image" | "pdf" | "other">(() => {
     return isImage(type) ? "image" : isPdf(type) ? "pdf" : "other";
 });
 
-/** Unknown until the blob row has been fetched. Treated as unsafe meanwhile: the flag fails closed. */
-const unsafe = computed(() => blob.value === undefined || blob.value.safety === "unsafe");
-const previewable = computed(() => !unsafe.value || revealed.value);
+/**
+ * Three answers, not two, and that is the whole of what this component got wrong.
+ *
+ * The safety flag lives on the blob row, which is a fetch away, so for the first moment of every file
+ * on screen the answer is **unknown**. Folding that into `unsafe` did fail closed, which was the
+ * point — and it also put "This file has not been marked safe" in front of every safe picture in the
+ * product for a few hundred milliseconds, then took it away again. A reader saw a warning about their
+ * own wiki's diagram, and the diagram, and a broken-image icon in between.
+ *
+ * Unknown now shows *nothing* — a box the size the picture will be. It is still closed: `previewable`
+ * needs the row to have arrived and to say safe.
+ */
+const pending = computed(() => blob.value === undefined && failure.value === undefined);
+const unsafe = computed(() => blob.value?.safety === "unsafe");
+const previewable = computed(() => (blob.value !== undefined && !unsafe.value) || revealed.value);
+
+/**
+ * The shape of the space a picture is going to take, so the page does not jump when it arrives.
+ *
+ * `aspect-ratio` with the picture's own width and height when the config has them — an upload
+ * measures itself and the wiki mirror carries MediaWiki's numbers over — and a modest box when it
+ * does not, which is the honest answer to "something is coming and I do not know how tall".
+ */
+const frame = computed(() => {
+    const current = config.value;
+    if (current?.width && current.height) {
+        return { aspectRatio: `${current.width} / ${current.height}`, maxWidth: `${current.width}px` };
+    }
+    return { minHeight: "6rem" };
+});
 
 /**
  * Downloading is an ordinary link again (ADR 0007): the bytes come from the platform's own origin, and
@@ -204,9 +231,20 @@ async function upload(file: File): Promise<void> {
             <p v-if="failure" class="note-file-error" data-testid="file-error">{{ failure }}</p>
 
             <!--
-                The unsafe gate. `blob` being unread also lands here, which is intentional: the flag is
-                the reason this component exists, and defaulting to "show it" while the answer is still
-                in flight would defeat it on exactly the slow connection where it matters.
+                Nothing is known yet. Not the unsafe panel — that is an answer, and there isn't one —
+                and not a preview either, because the gate below is what decides that.
+            -->
+            <div
+                v-else-if="pending"
+                class="note-file-pending"
+                :style="frame"
+                aria-busy="true"
+                data-testid="file-pending"
+            ></div>
+
+            <!--
+                The unsafe gate. Reached once the blob row has actually said so: a file nobody has
+                vouched for is described rather than rendered, which is the reason this view exists.
             -->
             <div v-else-if="!previewable" class="note-file-unsafe" data-testid="file-unsafe-warning">
                 <p class="note-file-unsafe-title">This file has not been marked safe</p>
@@ -222,12 +260,26 @@ async function upload(file: File): Promise<void> {
 
             <div v-else class="note-file-viewer" data-testid="file-viewer">
                 <img
-                    v-if="kind === 'image'"
+                    v-if="kind === 'image' && imageUrl"
                     class="note-file-image"
                     :src="imageUrl"
                     :alt="config.filename"
+                    :width="config.width"
+                    :height="config.height"
                     data-testid="file-image"
                 />
+                <!--
+                    An `<img>` with no `src` is not an empty box, it is a broken-image icon and the
+                    alt text beside it — which for a file container is its own filename, so it read
+                    as a picture that had failed rather than one on its way.
+                -->
+                <div
+                    v-else-if="kind === 'image'"
+                    class="note-file-pending"
+                    :style="frame"
+                    aria-busy="true"
+                    data-testid="file-pending"
+                ></div>
                 <PdfViewer
                     v-else-if="kind === 'pdf' && bytes"
                     :bytes="bytes"

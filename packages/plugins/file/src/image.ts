@@ -18,3 +18,28 @@ export async function objectUrlForBlob(ctx: ContainerContext, blobId: string, co
     const bytes = await ctx.blobs.bytes(blobId, ctx.containerId);
     return URL.createObjectURL(new Blob([bytes], { type: contentType }));
 }
+
+/**
+ * How big a picture is, measured before it is uploaded.
+ *
+ * Recorded in the container's config so that every later view of it can hold the right amount of
+ * space open while the bytes are being fetched, instead of collapsing to nothing and pushing the page
+ * down when they arrive. It is measured here because this is the one moment the file is in hand.
+ *
+ * Undefined for anything that is not a picture, or that the browser cannot decode — a failure to
+ * measure is not a failure to upload.
+ */
+export async function imageSize(file: Blob): Promise<{ width: number; height: number } | undefined> {
+    if (!file.type.startsWith("image/") || typeof createImageBitmap !== "function") {
+        return undefined;
+    }
+    try {
+        const bitmap = await createImageBitmap(file);
+        const size = { width: bitmap.width, height: bitmap.height };
+        bitmap.close();
+        return size.width > 0 && size.height > 0 ? size : undefined;
+    } catch {
+        // An SVG, or a format this browser will not decode. The viewer falls back to a plain box.
+        return undefined;
+    }
+}

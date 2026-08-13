@@ -13,6 +13,16 @@ export interface FileConfig {
     filename: string;
     contentType: string;
     size: number;
+    /**
+     * A picture's own dimensions, when whatever created the container knew them.
+     *
+     * They are here for one reason: the bytes arrive a fetch after the container does, and a viewer
+     * that knows the shape can hold the space open instead of collapsing and then jumping when the
+     * image lands. Absent is fine and common — a file uploaded before this existed, or one that is
+     * not an image at all.
+     */
+    width?: number;
+    height?: number;
 }
 
 /**
@@ -21,6 +31,10 @@ export interface FileConfig {
  * container whose config does not parse is treated as one that has no blob yet, which is exactly the
  * empty state the view already knows how to render.
  */
+function positive(value: unknown): value is number {
+    return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
 export function readFileConfig(container: Container): FileConfig | undefined {
     const config = container.config as Partial<FileConfig> | null | undefined;
     if (!config || typeof config.blobId !== "string" || config.blobId.length === 0) {
@@ -33,7 +47,8 @@ export function readFileConfig(container: Container): FileConfig | undefined {
             typeof config.contentType === "string" && config.contentType
                 ? config.contentType
                 : "application/octet-stream",
-        size: typeof config.size === "number" && Number.isFinite(config.size) ? config.size : 0
+        size: typeof config.size === "number" && Number.isFinite(config.size) ? config.size : 0,
+        ...(positive(config.width) && positive(config.height) ? { width: config.width, height: config.height } : {})
     };
 }
 

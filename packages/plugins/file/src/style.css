@@ -156,6 +156,19 @@
     overflow: auto;
 }
 
+/*
+ * What stands where a preview is about to be: the file's own shape in the page's own muted grey, no
+ * text, no spinner, no border. It is deliberately quiet — the thing it replaced was a warning, a
+ * broken-image icon and a filename in the two hundred milliseconds before a picture appeared, and
+ * three states that flash past are worse than one that does not move.
+ */
+.note-file-pending {
+    width: 100%;
+    margin: 0 auto;
+    border-radius: var(--radius, 0.5rem);
+    background: var(--muted, rgb(0 0 0 / 4%));
+}
+
 .note-file-image {
     display: block;
     max-width: 100%;

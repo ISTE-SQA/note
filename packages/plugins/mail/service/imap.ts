@@ -209,7 +209,12 @@ export class ImapMailProvider implements MailProvider {
                 text: message.markdown,
                 html: htmlOf(message.markdown),
                 inReplyTo: message.inReplyTo,
-                references: message.references
+                references: message.references,
+                attachments: message.attachments?.map((attachment) => ({
+                    filename: attachment.filename,
+                    contentType: attachment.contentType,
+                    content: Buffer.from(attachment.content)
+                }))
             });
         } finally {
             transport.close();

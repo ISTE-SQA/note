@@ -2,7 +2,7 @@ import { definePluginService, serveRpc, type Logger } from "@note/plugin-sdk-ser
 import type { PluginRpcEnvelope } from "@note/protocol";
 import { ImapMailProvider } from "./imap.js";
 import { MailMirror } from "./mirror.js";
-import { readSettings } from "./provider.js";
+import { readSettings, type MailAttachment } from "./provider.js";
 
 /**
  * The mail plugin's backend service (D9) — the first one in this repository, and the reason
@@ -39,6 +39,8 @@ const pollMs = Number(process.env.MAIL_POLL_MS ?? 60_000);
 
 /** Bounds on fetching a message's remote images, so one click cannot become an unbounded crawl. */
 const MAX_IMAGES = 40;
+/** A forward carries what a mail carries; a crafted list of ids does not become an unbounded read. */
+const MAX_ATTACHMENTS = 25;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const IMAGE_TIMEOUT_MS = 10_000;
 
@@ -52,6 +54,47 @@ if (!token) {
 
 /** One mirror for the process: it holds the per-account lock that keeps two passes from overlapping. */
 let mirror: MailMirror | undefined;
+
+/**
+ * The bytes behind a set of file containers, for a mail that is forwarding them.
+ *
+ * Read here rather than uploaded by the browser. The bytes are already in the platform's storage, and
+ * a forward that made the reader upload them again would move a 20MB attachment twice across the
+ * network to end up where it started — on a connection that is usually the slowest of the three.
+ *
+ * The platform checks this service's token against the container on the way in, so a crafted list of
+ * ids gets the same answer any other unauthorised read would.
+ */
+async function readAttachments(ids: string[]): Promise<MailAttachment[]> {
+    const attachments: MailAttachment[] = [];
+    for (const id of ids.slice(0, MAX_ATTACHMENTS)) {
+        try {
+            const container = await service.client.getContainer(id);
+            const config = (container.config as Record<string, unknown> | null) ?? {};
+            const blobId = typeof config.blobId === "string" ? config.blobId : undefined;
+            if (!blobId) {
+                continue;
+            }
+            const url = `${baseUrl}/api/blobs/${encodeURIComponent(blobId)}/content?containerId=${encodeURIComponent(id)}`;
+            const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+            if (!response.ok) {
+                logger.warn(`could not read the attachment ${id}: ${response.status}`);
+                continue;
+            }
+            attachments.push({
+                filename: typeof config.filename === "string" ? config.filename : container.title,
+                contentType: typeof config.contentType === "string" ? config.contentType : "application/octet-stream",
+                content: new Uint8Array(await response.arrayBuffer())
+            });
+        } catch (error) {
+            // A forward whose attachment cannot be read still goes: the words are the message, and a
+            // send that fails outright because of one file is a worse outcome than one that arrives
+            // with a note missing.
+            logger.warn(`could not read the attachment ${id}`, error);
+        }
+    }
+    return attachments;
+}
 
 const service = definePluginService({
     baseUrl,
@@ -103,6 +146,8 @@ const rpc = serveRpc({
                 markdown?: string;
                 inReplyTo?: string;
                 references?: string[];
+                /** File containers to send along — what a forward carries. */
+                attachmentIds?: string[];
             };
             // The container the action is *about* is the account, and the platform has already
             // checked that this user may edit it. Resolving the settings here rather than trusting
@@ -122,7 +167,8 @@ const rpc = serveRpc({
                     subject: payload.subject ?? "",
                     markdown: payload.markdown ?? "",
                     inReplyTo: payload.inReplyTo,
-                    references: payload.references
+                    references: payload.references,
+                    attachments: await readAttachments(payload.attachmentIds ?? [])
                 });
             } finally {
                 await provider.close();

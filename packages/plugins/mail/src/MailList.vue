@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { avatarColours, initialsOf } from "./avatar";
+import { startMailDrag } from "./drag";
 import { readMessage, senderLabel, whenLabel, type MessageInfo } from "./config";
 import { previewOf } from "./preview";
 import type { ContainerContext } from "@note/plugin-api";
@@ -316,10 +317,12 @@ onMounted(() => {
                     <button
                         class="mail-row"
                         type="button"
+                        draggable="true"
                         :data-unread="row.unread || undefined"
                         :data-selected="row.thread.id === reading || undefined"
                         :aria-current="row.thread.id === reading ? 'true' : undefined"
                         @click="openThread(row)"
+                        @dragstart="startMailDrag($event, row.thread.id, row.subject)"
                     >
                         <span
                             v-if="row.info"

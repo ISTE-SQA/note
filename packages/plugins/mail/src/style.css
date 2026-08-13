@@ -524,6 +524,20 @@
     color: var(--foreground);
 }
 
+.mail-field {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    width: 100%;
+}
+
+.mail-field-label {
+    flex: none;
+    width: 3.5rem;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+}
+
 .mail-compose-editor {
     width: 100%;
     min-height: 8rem;

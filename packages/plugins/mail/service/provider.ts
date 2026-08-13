@@ -70,6 +70,12 @@ export interface OutgoingMail {
     subject: string;
     /** Markdown, rendered to mail-safe HTML by the provider (§7.6). */
     markdown: string;
+    /**
+     * Files that go out with it — what a forward carries. Read from the platform by the service, not
+     * uploaded by the browser: the bytes are already stored, and sending a mail should not mean
+     * shipping its attachments up the wire a second time from the machine that is only asking.
+     */
+    attachments?: MailAttachment[];
     /** Set when this is a reply: the `Message-ID` it answers, so threading survives at the far end. */
     inReplyTo?: string | undefined;
     references?: string[] | undefined;

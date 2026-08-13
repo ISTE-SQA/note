@@ -377,9 +377,10 @@
 
 .mail-message-head {
     display: grid;
-    grid-template-columns: minmax(6rem, 14rem) 1fr auto;
+    /* The avatar gets a column of its own so the sender, the recipients and the time keep theirs. */
+    grid-template-columns: auto minmax(6rem, 14rem) 1fr auto;
     gap: 0.75rem;
-    align-items: baseline;
+    align-items: center;
     width: 100%;
     padding: 0.55rem 0.75rem;
     border: 0;

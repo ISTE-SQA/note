@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import MailBody from "./MailBody.vue";
+import { avatarColours, initialsOf } from "./avatar";
 import { draftFor, parseAddresses, type ComposeMode } from "./compose";
 import { readMessage, senderLabel, text, whenLabel, type MessageInfo } from "./config";
 import { startMailDrag } from "./drag";
@@ -241,9 +242,18 @@ onMounted(() => {
                 @click="toggle(entry)"
                 @dragstart="startMailDrag($event, entry.container.id, entry.container.title)"
             >
+                <span
+                    class="mail-avatar"
+                    aria-hidden="true"
+                    :style="{
+                        background: avatarColours(entry.info).background,
+                        color: avatarColours(entry.info).foreground
+                    }"
+                    >{{ initialsOf(entry.info) }}</span
+                >
                 <span class="mail-message-from">{{ senderLabel(entry.info) }}</span>
                 <span class="mail-message-to">to {{ entry.info.to.join(", ") || "—" }}</span>
-                <span class="mail-message-when">{{ whenLabel(entry.info.date) }}</span>
+                <span class="mail-message-when" :title="entry.info.date">{{ whenLabel(entry.info.date) }}</span>
             </button>
             <MailBody v-if="entry.open" :ctx="ctx" :container="entry.container" :info="entry.info" />
         </article>

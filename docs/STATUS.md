@@ -688,6 +688,82 @@ so `npm run dev` printed "exited with code 1; continuing without it" for both, e
 and chat quietly did not work. They take `<PLUGIN>_SERVICE_TOKEN` first now and load the repo `.env`
 themselves. One `.env` carries a token per service, so a shared name could never have worked.
 
+### The mail reader learns what a mail actually is
+
+**A mirrored mail is stored twice now, and the second copy is the sender's own HTML.** Everything
+above `imap.ts` still works from the markdown turndown produced — it is what search indexed, what the
+agent reads and what a copy-paste yields — but that is not the mail. An invoice is its columns, a
+newsletter is its layout, a signature is its logo, and turndown flattens all three. The original goes
+into a blob on the message container (`config.htmlBlobId`, marked `unsafe` like any byte nobody chose
+to receive) and `MailBody.vue` offers "As sent" / "As text" with the first as the default.
+
+**Three layers make a stranger's document safe to look at**, and it is worth knowing why there are
+three, because each fails in a different way: a `sandbox`ed iframe with neither `allow-scripts` nor
+`allow-same-origin` (no origin, no scripts, no reach into this page); a CSP of its own inside that
+document, `default-src 'none'`, so nothing loads even if markup names a URL; and a sanitiser
+(`src/html.ts`) that strips scripts, frames, forms, event handlers and `javascript:` URLs before any
+of it gets that far. `test/html.test.ts` is the only suite in the repository that needs a DOM
+(`// @vitest-environment jsdom`), because the sanitiser parses with `DOMParser` and a security
+boundary tested against a hand-rolled matcher only agrees with itself.
+
+**Remote images are held back until somebody asks, and the fetch happens in the service.** A remote
+image in a mail is a read receipt. Plugin code is held to `img-src 'self'` (D4) so the browser
+_cannot_ make that request — which is the right shape anyway: the `loadImages` RPC fetches them
+server-side with no referrer, stores them as blobs, and the reader inlines them as `data:` URIs.
+`data:` and not the blob's own URL, because a sandboxed frame has an opaque origin: a same-origin URL
+in it is a _cross_-origin request with no cookie, and the platform correctly refuses it. The mail's
+own `cid:` parts are the opposite case — they arrived with the message, so they are resolved from the
+stored attachments and shown without asking, which is why `MailAttachment` carries a `cid` now.
+
+**The mirror went silent whenever a mailbox was rebuilt, and had done since it was written.** IMAP
+uids only mean anything under a `UIDVALIDITY`, and the mirror stored the high-water mark without it.
+When the development GreenMail restarted and its uids began again at 1, "everything after 7" matched
+nothing — for ever, looking exactly like an empty inbox rather than like a failure. `fetchRecent` now
+takes and returns the validity, a change resets the mark, and the baseline for advancing it is zero
+in that case (otherwise the mark stays above every uid the server has and the folder re-reads its
+window every minute). This is the bug to remember when a real Exchange mailbox is restored from
+backup in M9.
+
+**A message's children are not all attachments.** A `mail-message` is a `document@1` container, so the
+document projection creates a `document.section` per heading in its body (ADR 0011) — a newsletter
+with an `<h1>` listed its own heading as a file. The attachment strip filters to `type === "file"`.
+
+**The folder view is two columns when there is room.** §7.6 always asked for it; every click used to be
+a tab, so reading five mails left five tabs. The split is drawn _inside_ the folder's own view with
+`ui.embed`, not by asking the shell for a pane — a plugin arranging its own surface is its business,
+a plugin placing its successor in the shell's layout is not, and `ui.open` is still the only way out
+to a tab. Under 900px of pane, a click still opens one. With a thread open the list is fixed at 24rem,
+which is under the rows' 44rem container query, so they are in their stacked three-line form by
+construction rather than by a second decision.
+
+**Rows say what a mail is about.** The mirror writes a `preview` into each message's config as it
+stores the body, so the list can show the opening words without opening anything — the property the
+whole config-drawn list depends on. Messages mirrored before this have their bodies read once, capped
+and after first paint. Senders get an avatar: initials on a colour hashed from the address, _drawn_
+rather than fetched, because an avatar lookup keyed by an address is a tracking pixel in better
+clothes and `img-src 'self'` forbids it anyway.
+
+**Reply, reply all and forward** are three pure functions in `src/compose.ts` — reply-all removes this
+account (a reply-all that copies you sends you your own mail, and on a mirror that re-reads the
+mailbox it grows the thread every time you answer), forward quotes the original, carries the
+attachments and drops the threading headers. Forwarded attachments are read by the _service_ from the
+platform rather than re-uploaded by the browser. Subjects gain exactly one prefix; `AW:`, `SV:` and
+`FW:` all count as one already being there. A bare address in the quoted header rendered as **nothing**
+in the editor, so every forward went out with an empty `To:` line — addresses are in angle brackets
+now, which is the autolink form markdown defines.
+
+**Threads and messages are draggable** (ADR 0012), through `dataTransfer` and the shell's window-level
+listener, so a mail can be embedded in a document or dropped on the agent.
+
+**`scripts/seed-mail.mjs`** puts seven deliberately awkward mails into GreenMail — newsletter, invoice
+with a PDF, inline `cid:` images, tracking pixel, a hostile mail carrying a script tag and a
+`javascript:` link, a plain-text mail, and a three-deep quoted thread. Remember `docs/STATUS.md`'s own
+warning: mirrored mail in this database breaks three search integration tests, so delete the account
+before `npm run check`.
+
+**The plugin services had no `--watch`**, so every service edit needed the whole dev stack restarted
+before it took effect. Both use `tsx watch` now.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |
@@ -975,12 +1051,12 @@ table-to-table arrow nav, block grips and the measure`):
 The user wants a multi-line code block to be a container, as a table already is. There are two
 precedents and they disagree:
 
-- **The table model** (`plugins/document/src/table-import.ts`): the markdown is an *import format*,
+- **The table model** (`plugins/document/src/table-import.ts`): the markdown is an _import format_,
   converted into a real container with its own CRDT and replaced by an embed. Applying it to fenced
   code means removing `FencedCode` from the dialect, which is a much bigger compatibility promise
   than dropping GFM tables was — fenced code is the most common block in every document already
   stored, and export would have to re-emit it.
-- **The section model** (ADR 0011): a derived container that names a *range* of the document and
+- **The section model** (ADR 0011): a derived container that names a _range_ of the document and
   holds no bytes. No source rewrite, no CRDT split, works for a reader with no write permission, and
   it already has the reconciliation machinery (`projection.ts`'s `reconcileSectionLevel`).
 
@@ -996,12 +1072,12 @@ Most of this already works and the remaining gaps are specific:
 
 - **Moving a container in the tree** — embeds and references are by id, so a move cannot break one.
   Believed fine; not re-verified.
-- **Renaming or reordering a heading** — handled. `reconcileSectionLevel` pairs by *name* first
-  (so a moved heading keeps its id) then by *position* (so a renamed one does). A heading renamed
+- **Renaming or reordering a heading** — handled. `reconcileSectionLevel` pairs by _name_ first
+  (so a moved heading keeps its id) then by _position_ (so a renamed one does). A heading renamed
   **and** moved in the same settle is still a new section and the old one's embeds die with it —
   ADR 0011 accepts this; a third pass matching on the section's body text would close it.
 - **A link in a directory to something deleted** — `link_target_id` is `on delete cascade`, but the
-  platform *soft*-deletes (`deleted_at`), which no foreign key sees. A link to a trashed container is
+  platform _soft_-deletes (`deleted_at`), which no foreign key sees. A link to a trashed container is
   therefore still a row in the tree. Needs handling in `ContainerService.remove`.
 - **An embed or reference whose target is gone** — currently falls into `ContainerHost.vue`'s
   `problem` branch: a red destructive card with a "Try again" button. That is wrong twice, because an

@@ -50,3 +50,5 @@ What this makes easy, what it makes hard, and what would have to change to rever
 | [0008](0008-the-shell-layout-document.md)              | The shell's layout is one flat document per view group, stored per user             | accepted |
 | [0009](0009-the-agent-chat-is-a-container.md)          | The agent's chat is a container with a server-owned message tree                    | accepted |
 | [0010](0010-accounts-secrets-and-plugin-services.md)   | Accounts are containers, secrets are not, and a service writes through the platform | accepted |
+| [0011](0011-document-sections-are-containers.md)       | A document's sections are containers, derived from its headings                     | accepted |
+| [0012](0012-one-drag-many-drop-targets.md)             | One drag payload; the target decides what a drop does                               | accepted |

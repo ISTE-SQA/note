@@ -152,11 +152,19 @@
 .wiki-table {
     border-collapse: separate;
     border-spacing: 0;
-    font-size: 0.95em;
+    /* Sized to its columns, like the table container: a two-column table spanning the page with one
+       enormous last column is what `width: 100%` gives, and a table is content, not layout. */
+    width: max-content;
+    max-width: 100%;
+    font-size: 0.95rem;
 }
 
 .wiki-table th,
 .wiki-table td {
+    /* The table container's own cell metrics (`plugins/table/src/style.css`), down to the bounds: a
+       column no narrower than this, and no wider before the text starts wrapping. */
+    min-width: 7rem;
+    max-width: 26rem;
     padding: 0.3rem 0.45rem;
     border: 0 solid var(--border);
     border-right-width: 1px;
@@ -165,8 +173,7 @@
     vertical-align: top;
 }
 
-.wiki-table tr:first-child th,
-.wiki-table tr:first-child td {
+.wiki-table tr:first-child > * {
     border-top-width: 1px;
 }
 

@@ -30,6 +30,18 @@ const site: ContainerTypeImpl = {
     }
 };
 
+/**
+ * The site's files (§7.8). Structural, like the site: it holds the File containers the mirror made
+ * and has nothing of its own to draw, because a wiki's files *are* the list of them.
+ */
+const media: ContainerTypeImpl = {
+    type: "mediawiki-media",
+    async toText(ctx): Promise<string> {
+        const page = await ctx.containers.children(ctx.containerId, { limit: 500 });
+        return [ctx.container.value.title, ...page.items.map((child) => child.title)].join("\n");
+    }
+};
+
 const page: ContainerTypeImpl = {
     type: "mediawiki-page",
     render(): Component {
@@ -57,7 +69,7 @@ const page: ContainerTypeImpl = {
 
 const plugin: NotePlugin = {
     id: manifest.id,
-    containerTypes: [site, page]
+    containerTypes: [site, media, page]
 };
 
 export default plugin;

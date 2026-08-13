@@ -49,7 +49,11 @@ function tableNode(table: PipeTable, key: number): VNode {
     const cell = (tag: "th" | "td", text: string, column: number) =>
         h(
             tag,
-            { key: column, style: table.align[column] ? { textAlign: table.align[column] } : undefined },
+            {
+                key: column,
+                scope: tag === "th" ? "col" : undefined,
+                style: table.align[column] ? { textAlign: table.align[column] } : undefined
+            },
             cellNodes(text)
         );
     const row = (cells: string[], tag: "th" | "td", rowKey: number) =>
@@ -59,13 +63,17 @@ function tableNode(table: PipeTable, key: number): VNode {
             Array.from({ length: width }, (_unused, column) => cell(tag, cells[column] ?? "", column))
         );
 
+    // One `<tbody>`, header row included, because the corners are rounded by position: `tr:first-child`
+    // is relative to its parent, so a `<thead>` made the *second* row of the table the first row of
+    // the body and rounded a corner in the middle of the grid. The table container draws its header
+    // the same way, as a row of the body that is marked rather than sectioned off, and a copy out of
+    // here reads the same either way — the first row is the header row.
     return h("div", { key, class: "wiki-table-scroll" }, [
         h("table", { class: "wiki-table" }, [
-            ...(table.header.length > 0 ? [h("thead", [row(table.header, "th", -1)])] : []),
-            h(
-                "tbody",
-                table.rows.map((cells, index) => row(cells, "td", index))
-            )
+            h("tbody", [
+                ...(table.header.length > 0 ? [row(table.header, "th", -1)] : []),
+                ...table.rows.map((cells, index) => row(cells, "td", index))
+            ])
         ])
     ]);
 }

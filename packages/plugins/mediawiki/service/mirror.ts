@@ -1,6 +1,12 @@
 import { MediaWikiSource } from "./mediawiki.js";
 import { toMarkdown } from "./markdown.js";
-import { readSettings, type WikiPageStub, type WikiSiteSettings, type WikiSource } from "./source.js";
+import {
+    readSettings,
+    type WikiFileInfo,
+    type WikiPageStub,
+    type WikiSiteSettings,
+    type WikiSource
+} from "./source.js";
 import { embeddedFiles, parseWikitext, type WikiPageAst } from "./wikitext.js";
 import { articleUrl } from "../src/config.js";
 import type { Logger, PluginServiceClient } from "@note/plugin-sdk-server";
@@ -129,10 +135,14 @@ export class WikiMirror {
             const stubs = await source.listPages(settings.namespace, settings.pages);
 
             const existing = new Map<number, Container>();
+            let media: Container | undefined;
             for await (const child of this.deps.client.iterateChildren(siteId)) {
                 const pageId = numberAt(child, "pageId");
                 if (pageId !== undefined) {
                     existing.set(pageId, child);
+                }
+                if (child.type === "mediawiki-media") {
+                    media = child;
                 }
             }
 
@@ -167,6 +177,9 @@ export class WikiMirror {
                 }
             }
             let written = 0;
+            // One view of the site's files for the whole pass, so two pages embedding the same
+            // picture look it up once and share the container it lives in.
+            const files = new WikiFiles(this.deps, siteId, source, media);
 
             for (const page of fetched) {
                 const ast = parseWikitext(page.wikitext);
@@ -183,7 +196,7 @@ export class WikiMirror {
                 delete redirects[page.title];
                 delete redirectRevisions[String(page.pageId)];
                 try {
-                    await this.storePage(existing.get(page.pageId), siteId, page, ast, settings, source);
+                    await this.storePage(existing.get(page.pageId), siteId, page, ast, settings, files);
                     written += 1;
                 } catch (error) {
                     this.deps.logger.warn(`could not store ${page.title}`, error);
@@ -210,93 +223,13 @@ export class WikiMirror {
         }
     }
 
-    /**
-     * The pictures a page embeds, as File containers under it (§7.2, the same shape as a mail
-     * attachment).
-     *
-     * A file is mirrored rather than linked because a plugin's page may not fetch from another origin
-     * — `connect-src 'self'` (D9) — so an `<img>` pointed at the wiki would be a broken picture in
-     * every reader's browser. Stored here it is a container like any other: it has an ACL, it can be
-     * dragged into a document, and the file plugin decides how to draw a PNG.
-     *
-     * Marked **safe**, unlike a mail attachment. Nobody chose to receive a mail; somebody deliberately
-     * pointed Note at this wiki, and the whole site is content they asked for.
-     *
-     * The hash is the skip: a page that was edited re-fetches its text, and its pictures only if
-     * MediaWiki says they moved.
-     */
-    private async mirrorFiles(page: Container, names: string[], source: WikiSource): Promise<Map<string, string>> {
-        const stored = new Map<string, string>();
-        if (names.length === 0) {
-            return stored;
-        }
-
-        const existing = new Map<string, Container>();
-        for await (const child of this.deps.client.iterateChildren(page.id)) {
-            const name = configOf(child).wikiFile;
-            if (typeof name === "string") {
-                existing.set(name, child);
-            }
-        }
-
-        let files;
-        try {
-            files = await source.listFiles(names);
-        } catch (error) {
-            // A page whose pictures could not be looked up is still a page. The embeds fall back to
-            // links to the wiki, which is what a reader gets today anyway.
-            this.deps.logger.warn(`could not look up the files of ${page.title}`, error);
-            return stored;
-        }
-
-        for (const file of files) {
-            const child = existing.get(file.name);
-            if (child && configOf(child).sha1 === file.sha1) {
-                stored.set(file.name, child.id);
-                continue;
-            }
-            try {
-                const container =
-                    child ??
-                    (await this.deps.client.createContainer({
-                        type: "file",
-                        parentId: page.id,
-                        title: file.name,
-                        icon: "image"
-                    }));
-                const bytes = await source.downloadFile(file);
-                const blob = await this.deps.client.uploadBlob(container.id, bytes, {
-                    contentType: file.contentType,
-                    safety: "safe"
-                });
-                await this.deps.client.updateContainer(container.id, {
-                    title: file.name,
-                    config: {
-                        ...configOf(container),
-                        blobId: blob.id,
-                        filename: file.name,
-                        contentType: file.contentType,
-                        size: bytes.byteLength,
-                        /** What this container mirrors, and at which version. Both are ours, not the file plugin's. */
-                        wikiFile: file.name,
-                        sha1: file.sha1
-                    }
-                });
-                stored.set(file.name, container.id);
-            } catch (error) {
-                this.deps.logger.warn(`could not mirror ${file.name}`, error);
-            }
-        }
-        return stored;
-    }
-
     private async storePage(
         existing: Container | undefined,
         siteId: string,
         page: { pageId: number; title: string; revisionId: number; editedAt: string; wikitext: string },
         ast: WikiPageAst,
         settings: WikiSiteSettings,
-        source: WikiSource
+        files: WikiFiles
     ): Promise<void> {
         const config: WikiPageConfig = {
             pageId: page.pageId,
@@ -337,18 +270,139 @@ export class WikiMirror {
         // in a second format is a second thing to keep in step (§3: the mirror is one-way).
         // The files first: an embed names a container, so the container has to exist before the text
         // that points at it does.
-        const files = await this.mirrorFiles(container, embeddedFiles(ast), source);
+        const embedded = await files.idsFor(embeddedFiles(ast));
 
         await this.deps.client.writeContent(
             container.id,
             toMarkdown(ast, {
                 pageUrl: (title) => articleUrl(settings.url, title),
                 selfUrl: articleUrl(settings.url, page.title),
-                fileEmbed: (name) => files.get(name),
+                fileEmbed: (name) => embedded.get(name),
                 fileUrl: (name) => articleUrl(settings.url, `File:${name}`)
             }),
             "replace"
         );
+    }
+}
+
+/**
+ * The site's files, for the length of one pass.
+ *
+ * **A file on a wiki is not part of a page.** It lives in the `File:` namespace with a page of its
+ * own, and any number of articles embed the same upload — so the mirror keeps one container per file
+ * under the site's `Media`, and a page's text *embeds* it. Putting it under whichever article was
+ * fetched first would put the same bytes in the tree twice and describe the wiki wrongly.
+ *
+ * Everything here is lazy. A wiki with no pictures never grows a `Media` row, the file list is read
+ * once and only if something asks for a file, and a name resolved for one page is not looked up again
+ * for the next. The hash is the skip after that: a page edited upstream re-fetches its text, and its
+ * pictures only if MediaWiki says the bytes moved.
+ *
+ * Marked **safe**, unlike a mail attachment (§3.4). Nobody chose to receive a mail; somebody
+ * deliberately pointed Note at this wiki, and everything on it is content they asked for.
+ */
+class WikiFiles {
+    /** Name → container id, for names already dealt with this pass. */
+    private readonly resolved = new Map<string, string>();
+    /** What is in `Media` already, read on first use. */
+    private existing?: Map<string, Container>;
+
+    constructor(
+        private readonly deps: MirrorDeps,
+        private readonly siteId: string,
+        private readonly source: WikiSource,
+        private media: Container | undefined
+    ) {}
+
+    async idsFor(names: string[]): Promise<Map<string, string>> {
+        const wanted = names.filter((name) => !this.resolved.has(name));
+        if (wanted.length > 0) {
+            let files: WikiFileInfo[] = [];
+            try {
+                files = await this.source.listFiles(wanted);
+            } catch (error) {
+                // A page whose pictures could not be looked up is still a page: the embeds fall back
+                // to links to the wiki, which is what a reader got before any of this existed.
+                this.deps.logger.warn("could not look up wiki files", error);
+            }
+            for (const file of files) {
+                try {
+                    this.resolved.set(file.name, await this.store(file));
+                } catch (error) {
+                    this.deps.logger.warn(`could not mirror ${file.name}`, error);
+                }
+            }
+        }
+        return new Map(
+            names.flatMap((name) => {
+                const id = this.resolved.get(name);
+                return id ? [[name, id] as [string, string]] : [];
+            })
+        );
+    }
+
+    private async store(file: WikiFileInfo): Promise<string> {
+        const existing = await this.children();
+        const found = existing.get(file.name);
+        if (found && configOf(found).sha1 === file.sha1) {
+            return found.id;
+        }
+        const container =
+            found ??
+            (await this.deps.client.createContainer({
+                type: "file",
+                parentId: await this.mediaId(),
+                title: file.name,
+                icon: "image"
+            }));
+        const bytes = await this.source.downloadFile(file);
+        const blob = await this.deps.client.uploadBlob(container.id, bytes, {
+            contentType: file.contentType,
+            safety: "safe"
+        });
+        await this.deps.client.updateContainer(container.id, {
+            title: file.name,
+            config: {
+                ...configOf(container),
+                blobId: blob.id,
+                filename: file.name,
+                contentType: file.contentType,
+                size: bytes.byteLength,
+                // The dimensions are the file plugin's, and they are here because a viewer that knows
+                // them can hold the picture's shape open while the bytes arrive instead of jumping.
+                ...(file.width && file.height ? { width: file.width, height: file.height } : {}),
+                // What this container mirrors, and at which version. Both are ours, not the file
+                // plugin's, which is why they are named for the wiki.
+                wikiFile: file.name,
+                sha1: file.sha1
+            }
+        });
+        existing.set(file.name, container);
+        return container.id;
+    }
+
+    private async mediaId(): Promise<string> {
+        this.media ??= await this.deps.client.createContainer({
+            type: "mediawiki-media",
+            parentId: this.siteId,
+            title: "Media",
+            icon: "image"
+        });
+        return this.media.id;
+    }
+
+    private async children(): Promise<Map<string, Container>> {
+        if (this.existing) {
+            return this.existing;
+        }
+        this.existing = new Map();
+        if (this.media) {
+            for await (const child of this.deps.client.iterateChildren(this.media.id)) {
+                const name = configOf(child).wikiFile;
+                this.existing.set(typeof name === "string" ? name : child.title, child);
+            }
+        }
+        return this.existing;
     }
 }
 

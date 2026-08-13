@@ -35,7 +35,7 @@ export const manifest = {
             name: "MediaWiki site",
             icon: "book-open",
             creatableIn: ["directory"],
-            contains: ["mediawiki-page"],
+            contains: ["mediawiki-page", "mediawiki-media"],
             structural: true,
             referencable: true,
             copyable: false,
@@ -81,13 +81,26 @@ export const manifest = {
             // Copying a mirrored page would make a second one that no longer tracks the wiki. Reading
             // it and pasting from it is what §7.8 asks for, and that is the renderer's job, not a copy.
             copyable: false,
-            // A picture on a wiki page is mirrored as a File container under it and embedded in the
-            // text, exactly as a mail attachment is (§7.6) — a plugin's page may not fetch from
-            // another origin, so a linked image would be a broken one in every reader's browser. Both
-            // manifests have to name each other for a service to create the child (ADR 0010); the
-            // other half is in the file plugin's.
-            contains: ["file"],
             crdt: { schema: "document@1" }
+        },
+        {
+            // A file on a wiki is not part of a page. It lives in the `File:` namespace with a page of
+            // its own, and any number of articles embed the same upload — so mirroring one under the
+            // article that happened to be fetched first would put the same bytes in the tree twice and
+            // describe the wiki wrongly. They go here, once, and pages embed them by id.
+            //
+            // A picture is mirrored at all rather than linked because a plugin's page may not fetch
+            // from another origin (`connect-src 'self'`, D9): an `<img>` pointed at the wiki is a
+            // broken image in every reader's browser.
+            type: "mediawiki-media",
+            name: "Wiki files",
+            icon: "image",
+            creatableIn: ["mediawiki-site"],
+            offered: false,
+            contains: ["file"],
+            structural: true,
+            referencable: true,
+            copyable: false
         }
     ]
 } satisfies Omit<PluginManifestInput, "frontend">;

@@ -25,6 +25,8 @@ interface ApiImageInfo {
     mime?: string;
     sha1?: string;
     size?: number;
+    width?: number;
+    height?: number;
 }
 
 interface ApiPage {
@@ -231,7 +233,8 @@ export class MediaWikiSource implements WikiSource {
                     url: info.url,
                     contentType: info.mime ?? "application/octet-stream",
                     sha1: info.sha1 ?? "",
-                    size: info.size ?? 0
+                    size: info.size ?? 0,
+                    ...(info.width && info.height ? { width: info.width, height: info.height } : {})
                 });
             }
         }

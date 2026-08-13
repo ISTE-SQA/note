@@ -355,13 +355,38 @@ describe("the wiki mirror", () => {
         await new WikiMirror({ client: platform.client, logger, connect: () => wiki.source }).syncSite(site.id);
 
         const page = [...platform.containers.values()].find((c) => c.type === "mediawiki-page")!;
+        const media = [...platform.containers.values()].find((c) => c.type === "mediawiki-media")!;
         const file = [...platform.containers.values()].find((c) => c.type === "file")!;
-        expect(file).toMatchObject({ parentId: page.id, title: "Diagram.png" });
+        // A file on a wiki belongs to the wiki, not to whichever article happens to embed it.
+        expect(media).toMatchObject({ parentId: site.id, title: "Media" });
+        expect(file).toMatchObject({ parentId: media.id, title: "Diagram.png" });
         expect(file.config).toMatchObject({ contentType: "image/png", wikiFile: "Diagram.png", sha1: "aaa" });
         // The bytes are a container of ours, not a URL on the wiki: a plugin's page may not fetch from
         // another origin, so a linked picture would be a broken one in every reader's browser.
         expect([...platform.blobs.values()][0]).toMatchObject({ containerId: file.id });
         expect(platform.content.get(page.id)).toBe(`!embed[${file.id}]{mode=embed}\n\n*How it fits*\n`);
+    });
+
+    it("gives two pages embedding one picture the same container", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki(
+            [
+                { title: "Export pipeline", pageId: 2, revisionId: 2, wikitext: "[[File:Diagram.png]]" },
+                { title: "Deployment runbook", pageId: 3, revisionId: 3, wikitext: "See [[File:Diagram.png]]." }
+            ],
+            [{ name: "Diagram.png", sha1: "aaa" }]
+        );
+
+        await new WikiMirror({ client: platform.client, logger, connect: () => wiki.source }).syncSite(site.id);
+
+        const files = [...platform.containers.values()].filter((c) => c.type === "file");
+        expect(files).toHaveLength(1);
+        expect(wiki.downloaded).toEqual(["Diagram.png"]);
+        // Both pages point at it; neither contains it.
+        for (const page of [...platform.containers.values()].filter((c) => c.type === "mediawiki-page")) {
+            expect(platform.content.get(page.id)).toContain(`!embed[${files[0].id}]{mode=embed}`);
+        }
     });
 
     it("does not download a picture again because the page around it was edited", async () => {

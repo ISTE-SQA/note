@@ -39,6 +39,9 @@ export interface WikiFileInfo {
      */
     sha1: string;
     size: number;
+    /** The picture's own dimensions, when it has any: a viewer that knows them does not jump. */
+    width?: number;
+    height?: number;
 }
 
 export interface WikiSource {

@@ -154,21 +154,24 @@ async function readMessages(): Promise<Stored[]> {
 }
 
 /**
- * The text of every message about to be drawn, fetched before it is.
+ * The text of every message about to be drawn, fetched before it is — in **one** request.
  *
- * A handful at a time: fifty parallel requests to one origin queue in the browser anyway, and a
- * conversation that opens in two hundred milliseconds rather than one hundred is not something anybody
- * notices — a conversation whose lines appear one after another is.
+ * This used to ask for each message on its own, eight at a time. Forty messages is a page of this
+ * transcript, so a page cost forty round trips and forty permission checks, and paging up cost forty
+ * more; it is the whole of what "the chat takes seconds to load" measured, and what "countless small
+ * requests" was looking at. `contents` asks for all of them together (§5, `ContainerApi.contents`).
  */
 async function loadBodies(rows: Stored[]): Promise<void> {
-    const wanted = rows.filter((entry) => !bodies.value.has(entry.container.id));
+    const wanted = rows.filter((entry) => !bodies.value.has(entry.container.id)).map((entry) => entry.container.id);
+    if (wanted.length === 0) {
+        return;
+    }
+    const texts = await props.ctx.containers.contents(wanted).catch(() => new Map<string, string>());
     const next = new Map(bodies.value);
-    for (let index = 0; index < wanted.length; index += 8) {
-        const batch = wanted.slice(index, index + 8);
-        const texts = await Promise.all(
-            batch.map((entry) => props.ctx.containers.content(entry.container.id).catch(() => ""))
-        );
-        batch.forEach((entry, offset) => next.set(entry.container.id, texts[offset] ?? ""));
+    // Recorded either way: a message whose body did not come back is a message that has none, and a
+    // miss that is not remembered is asked for again on every reload of the room.
+    for (const id of wanted) {
+        next.set(id, texts.get(id) ?? "");
     }
     bodies.value = next;
 }

@@ -28,6 +28,7 @@ import type {
     Plugin,
     PluginRuntime,
     ReadContentResponse,
+    ReadContentsResponse,
     SearchQuery,
     SearchResponse,
     SetActiveNodeRequest,
@@ -39,6 +40,7 @@ import type {
     ViewGroupCreateRequest,
     ViewGroupUpdateRequest
 } from "@note/protocol";
+import { CONTENTS_LIMIT } from "@note/protocol";
 
 /**
  * The HTTP half of the client. The access token lives here, in memory only — never in localStorage,
@@ -313,6 +315,25 @@ export class ApiClient {
             `/api/containers/${encodeURIComponent(id)}/content`
         );
         return answer.text;
+    }
+
+    /**
+     * The bodies of many containers in one request, by id.
+     *
+     * What a transcript needs: a page of a chat room is forty messages, and forty of the call above is
+     * forty round trips to put one screen up. Asked in chunks of {@link CONTENTS_LIMIT}, and an id the
+     * server left out — one this user may not read — is simply missing from the map.
+     */
+    async getContents(ids: readonly string[]): Promise<Map<string, string>> {
+        const texts = new Map<string, string>();
+        for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {
+            const query = new URLSearchParams({ ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") });
+            const answer = await this.request<ReadContentsResponse>(`/api/containers/contents?${query.toString()}`);
+            for (const item of answer.items) {
+                texts.set(item.id, item.text);
+            }
+        }
+        return texts;
     }
 
     async createContainer(request: CreateContainerInput): Promise<Container> {

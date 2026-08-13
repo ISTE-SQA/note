@@ -348,6 +348,34 @@ export const readContentResponseSchema = z.object({
 
 export type ReadContentResponse = z.infer<typeof readContentResponseSchema>;
 
+/** How many bodies one request may ask for. A page of a transcript is forty; this is room to spare. */
+export const CONTENTS_LIMIT = 100;
+
+/**
+ * The same read, for many containers at once.
+ *
+ * A transcript is the reason. Drawing a page of a chat room means having the text of forty messages,
+ * and asking for them one at a time is forty requests, forty round trips and forty authentications to
+ * put one screen up — which is what "the chat is slow" turned out to mean. The bodies are known
+ * together, they are wanted together, and this asks for them together.
+ */
+export const contentsQuerySchema = z.object({
+    /** Comma-separated container ids, at most {@link CONTENTS_LIMIT} of them. */
+    ids: z.string().min(1)
+});
+
+/**
+ * The bodies, in no promised order — read them by id.
+ *
+ * A container the caller may not read is **absent** rather than empty, exactly as it is absent from a
+ * listing of children: the answer must not disclose that an id exists.
+ */
+export const readContentsResponseSchema = z.object({
+    items: z.array(z.object({ id: idSchema, text: z.string() }))
+});
+
+export type ReadContentsResponse = z.infer<typeof readContentsResponseSchema>;
+
 // --- secrets (ADR 0010) ------------------------------------------------------------------------------
 
 /**

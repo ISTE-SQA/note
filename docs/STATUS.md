@@ -1257,6 +1257,31 @@ drawing has no upstream to mirror: sign in, subscribe, import the snapshot, writ
 update. Elements have fixed ids and `version` 1, so a second run rewrites the same scene and loses
 nothing that was moved by hand.
 
+### One request per screen, not per line (2026-08-13)
+
+"Loading the backlog takes about five seconds, and there seem to be countless small requests."
+
+There were: **one HTTP request per message body.** A page of a transcript is forty messages, and
+`Conversation.vue` asked for each one's markdown on its own — forty round trips, forty token checks
+and forty ACL lookups to put one screen up, then forty more for every page scrolled up. Measured
+against the running instance, opening a mirrored room made 49 requests and paging up made 40; the
+same forty bodies read server-side took 158 ms one at a time and 19 ms together.
+
+`GET /api/containers/contents?ids=…` reads up to a hundred at once (`CONTENTS_LIMIT`), in batches of
+sixteen so a page of a room cannot take the database pool for the length of the read. A container the
+caller may not read is **absent** from the answer rather than empty in it — the same silence
+`children` keeps. `ContainerApi.contents(ids)` is the plugin-facing half; anything drawing a _list_ of
+mirrored text should reach for it rather than for `content` in a loop. Opening that room is now 10
+requests, and a page is 1.
+
+A websocket would not have fixed this on its own — forty reads over a socket are still forty reads;
+what was missing was asking for the page rather than for its lines. What a socket is still owed for is
+_new_ messages: the mirror polls RocketChat every thirty seconds (`ROCKETCHAT_POLL_MS`), so a message
+can be that late. The platform's own push already works — a container the service writes reaches the
+open room over the shell's socket, with no request from the client — so what remains is realtime DDP
+between the service and RocketChat, which `service/rocketchat.ts` has recorded as owed work from the
+start.
+
 ### A round of what using it actually feels like (2026-08-13, after the merge)
 
 Seven things, all found by somebody looking at the product rather than by a test:

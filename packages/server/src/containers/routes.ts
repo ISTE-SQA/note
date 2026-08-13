@@ -4,6 +4,8 @@ import {
     containerAclSchema,
     containerPageSchema,
     containerSchema,
+    contentsQuerySchema,
+    CONTENTS_LIMIT,
     copyContainerRequestSchema,
     createContainerRequestSchema,
     embedCheckQuerySchema,
@@ -11,6 +13,7 @@ import {
     idSchema,
     moveContainerRequestSchema,
     readContentResponseSchema,
+    readContentsResponseSchema,
     secretStatusSchema,
     secretValuesSchema,
     setAclRequestSchema,
@@ -305,6 +308,53 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         async (request) => {
             const row = await containers.row(request.params.id);
             return { text: await app.contentWriter.read(actorOf(request), request.params.id, row.type) };
+        }
+    );
+
+    /**
+     * The same, for a page of them.
+     *
+     * Forty messages of a chat room used to be forty of the request above — forty round trips and
+     * forty permission checks to draw one screen, which is the whole of what "opening a room is slow"
+     * measured. The work per container is identical; what this removes is the forty of everything
+     * around it. Bounded, and the bound is the protocol's, so a caller cannot ask for a room.
+     *
+     * Static path rather than a body: this is a read, and `/roots` above establishes that a fixed
+     * segment beats `:id` in the router.
+     */
+    routes.get(
+        "/api/containers/contents",
+        {
+            preHandler: app.requireUserOrService,
+            schema: {
+                tags: ["containers"],
+                querystring: contentsQuerySchema,
+                response: { 200: readContentsResponseSchema, 400: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            const ids = [...new Set(request.query.ids.split(",").filter(Boolean))].slice(0, CONTENTS_LIMIT);
+            const items: { id: string; text: string }[] = [];
+            // In batches rather than all at once: each of these opens a CRDT document, and a hundred
+            // of them starting together would take the database pool for the length of the read.
+            for (let index = 0; index < ids.length; index += 16) {
+                const batch = await Promise.all(
+                    ids.slice(index, index + 16).map(async (id) => {
+                        const row = await containers.row(id).catch(() => undefined);
+                        if (!row) {
+                            return undefined;
+                        }
+                        // A container this caller cannot read is left out, not reported — the same
+                        // rule `children` follows, and for the same reason.
+                        const text = await app.contentWriter
+                            .read(actorOf(request), id, row.type)
+                            .catch(() => undefined);
+                        return text === undefined ? undefined : { id, text };
+                    })
+                );
+                items.push(...batch.filter((entry) => entry !== undefined));
+            }
+            return { items };
         }
     );
 

@@ -349,6 +349,57 @@ describe("content written by a service", () => {
         expect(text.json().text).toBe("bold and code");
     });
 
+    /**
+     * The bulk read a transcript draws from. One request for a page of a room, rather than one per
+     * line of it — and it has to keep the same silence about what the caller may not see.
+     */
+    it("reads many bodies at once, and leaves out the ones the caller may not read", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+        const ids: string[] = [];
+        for (const [index, text] of ["first", "second", "third"].entries()) {
+            const message = await app.server.inject({
+                method: "POST",
+                url: "/api/containers",
+                headers: auth(token),
+                payload: { type: "acct-message", parentId: accountId, title: `Message ${index}` }
+            });
+            const id = message.json().id as string;
+            ids.push(id);
+            await app.server.inject({
+                method: "PUT",
+                url: `/api/containers/${id}/content`,
+                headers: auth(token),
+                payload: { text, mode: "replace" }
+            });
+        }
+
+        const together = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/contents?ids=${ids.join(",")}`,
+            headers: auth(owner.token)
+        });
+        expect(together.statusCode).toBe(200);
+        expect(
+            new Map(together.json().items.map((item: { id: string; text: string }) => [item.id, item.text]))
+        ).toEqual(
+            new Map([
+                [ids[0], "first"],
+                [ids[1], "second"],
+                [ids[2], "third"]
+            ])
+        );
+
+        // Not "" and not an error: absent, exactly as an unreadable child is absent from a listing.
+        const refused = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/contents?ids=${ids.join(",")}`,
+            headers: auth(stranger.token)
+        });
+        expect(refused.statusCode).toBe(200);
+        expect(refused.json().items).toEqual([]);
+    });
+
     it("tells a stranger nothing about a container's markdown", async () => {
         const { accountId } = await makeAccount();
         const token = await serviceToken();

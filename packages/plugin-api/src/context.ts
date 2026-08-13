@@ -59,6 +59,15 @@ export interface ContainerApi {
      * says nothing about the others rather than guessing.
      */
     content(id: string): Promise<string>;
+    /**
+     * The same, for everything about to be drawn — one request, whatever the count.
+     *
+     * A page of a transcript is forty messages, and forty calls to {@link content} is forty round
+     * trips and forty permission checks to put one screen up. That is what "opening a chat room is
+     * slow" measured, and it is why anything drawing a *list* of mirrored text should reach for this
+     * instead. Ids the caller may not read are missing from the map rather than empty in it.
+     */
+    contents(ids: readonly string[]): Promise<Map<string, string>>;
     create(
         request: Pick<CreateContainerRequest, "type" | "parentId"> & Partial<CreateContainerRequest>
     ): Promise<Container>;

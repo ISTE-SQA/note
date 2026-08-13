@@ -101,9 +101,21 @@ async function open(): Promise<void> {
     }
 }
 
-/** Called once, when the editor hands over its imperative API. */
+/**
+ * Called when the editor hands over its imperative API — once per mounted editor, and this makes
+ * sure of it.
+ *
+ * A second call would mean a second binding on the same document: two writers diffing against two
+ * sets of bookkeeping, and two file uploaders, each of which believes it is the one that has already
+ * stored a picture. So an editor that hands over a *new* API takes the old one's subscriptions down
+ * with it, and one that hands over the same API is ignored.
+ */
 function start(ready: ExcalidrawImperativeAPI, handle: Awaited<ReturnType<ContainerContext["document"]>>): void {
     const ctx = props.ctx;
+    if (api === ready) {
+        return;
+    }
+    release();
     api = ready;
     const files = new SceneFiles(ctx, handle.doc, ready);
     scene = bindScene({ handle, api: ready, files, log: ctx.log, editable: () => editable.value });
@@ -133,11 +145,20 @@ watch(
     (title) => editor?.setName(title)
 );
 
-onBeforeUnmount(() => {
+/** Everything tied to one running editor. The editor itself outlives it — see {@link start}. */
+function release(): void {
     stopSelection?.();
     stopCamera?.();
     presence?.destroy();
     scene?.destroy();
+    stopSelection = undefined;
+    stopCamera = undefined;
+    presence = undefined;
+    scene = undefined;
+}
+
+onBeforeUnmount(() => {
+    release();
     editor?.destroy();
 });
 

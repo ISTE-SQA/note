@@ -1240,11 +1240,20 @@ come from excalidraw.com and a plugin may not reach another origin. A drawing's 
 search index**: the server projects `document@1` only, and `toText` is browser code — a platform gap,
 not a plugin one, and the same is true of every table in the product.
 
-**To run it before this branch merges:** the plugin is installed in the development instance from the
-worktree's own origin (`PLUGIN_ORIGIN_PORT=4320 node scripts/serve-plugins.mjs`, then
-`PLUGIN_ORIGIN_URL=http://127.0.0.1:4320 npm run plugins:sync`). After the merge it is an ordinary
-first-party plugin: it is in `build:plugins`, `typecheck:plugins` and `sync-plugins.ts`, so a plain
-`npm run plugins:sync` installs it from 4310.
+**To run it before this branch merges**, from the worktree, against a development instance whose
+server is already up:
+
+```
+npm run -w @note/plugin-excalidraw build
+PLUGIN_ORIGIN_PORT=4320 node scripts/serve-plugins.mjs &
+PLUGIN_ORIGIN_URL=http://127.0.0.1:4320 npm run plugins:sync
+```
+
+It was installed that way for the browser passes above and **uninstalled again afterwards**, so the
+shared development instance is exactly as it was — a plugin whose origin is a dead port logs a load
+failure on every page. After the merge it is an ordinary first-party plugin: it is in
+`build:plugins`, `typecheck:plugins` and `sync-plugins.ts`, so a plain `npm run plugins:sync`
+installs it from 4310 like the others.
 
 ## Not started, in the order PLAN.md wants them
 

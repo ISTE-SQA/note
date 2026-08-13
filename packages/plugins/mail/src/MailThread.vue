@@ -28,6 +28,15 @@ const entries = shallowRef<Entry[]>([]);
 const loading = ref(true);
 const failure = ref("");
 
+/**
+ * Which messages the reader has opened, kept in the view rather than here (`ctx.view`).
+ *
+ * The instance is rebuilt whenever the layout tree changes shape around it — splitting a pane is
+ * enough — and a conversation that collapses itself back to its last message because a window was
+ * rearranged has thrown away the reading somebody was doing.
+ */
+const opened = props.ctx.view.ref<string[]>("opened", []);
+
 const last = computed(() => entries.value.at(-1));
 
 async function load(): Promise<void> {
@@ -39,11 +48,20 @@ async function load(): Promise<void> {
             .filter((container) => container.type === "mail-message")
             .map((container) => ({ container, info: readMessage(container), open: false }));
         rows.sort((left, right) => Date.parse(left.info.date) - Date.parse(right.info.date));
-        // The last message open, the rest collapsed — a thread is read from the bottom, and one that
-        // opens with fifteen expanded mails is one you have to scroll to the end of before reading.
-        const lastRow = rows.at(-1);
-        if (lastRow) {
-            lastRow.open = true;
+        if (opened.value.length > 0) {
+            // Reading already under way: put back exactly what was open.
+            for (const row of rows) {
+                row.open = opened.value.includes(row.container.id);
+            }
+        } else {
+            // The last message open, the rest collapsed — a thread is read from the bottom, and one
+            // that opens with fifteen expanded mails is one you have to scroll to the end of before
+            // reading.
+            const lastRow = rows.at(-1);
+            if (lastRow) {
+                lastRow.open = true;
+                opened.value = [lastRow.container.id];
+            }
         }
         entries.value = rows;
     } catch (error) {
@@ -55,6 +73,9 @@ async function load(): Promise<void> {
 
 function toggle(entry: Entry): void {
     entry.open = !entry.open;
+    opened.value = entry.open
+        ? [...opened.value, entry.container.id]
+        : opened.value.filter((id) => id !== entry.container.id);
     entries.value = [...entries.value];
 }
 

@@ -4,7 +4,7 @@ import { text, type MessageInfo } from "./config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { CONTENT, NoteEditor } from "@note/editor-document";
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, ref } from "vue";
 
 /**
  * Answering a mail: reply, reply all, forward (§7.6).
@@ -34,18 +34,27 @@ const props = defineProps<{
     subject: string;
 }>();
 
-const draft = ref("");
 const sending = ref(false);
-const composing = ref(false);
 const sent = ref(false);
 const failure = ref("");
 
-const mode = ref<ComposeMode>("reply");
-const toField = ref("");
-const ccField = ref("");
-const subjectField = ref("");
+/**
+ * A half-written reply belongs to the **view**, not to this component (`ctx.view`).
+ *
+ * Everything below is what somebody has typed or chosen and has not sent yet, and the instance drawing
+ * it is rebuilt by things that have nothing to do with the reply: splitting a pane changes the shape of
+ * the layout tree, so the shell reconstructs the subtree at that position. Losing a paragraph to that
+ * is exactly the kind of thing that teaches people not to trust a text box.
+ */
+const view = props.ctx.view;
+const draft = view.ref("draft", "");
+const composing = view.ref("composing", false);
+const mode = view.ref<ComposeMode>("mode", "reply");
+const toField = view.ref("to", "");
+const ccField = view.ref("cc", "");
+const subjectField = view.ref("subject", "");
 /** File containers that go with a forward. Empty for a reply, which sends only what was typed. */
-const forwarded = shallowRef<string[]>([]);
+const forwarded = view.ref<string[]>("forwarded", []);
 
 /** This account's own address, so a reply-all does not copy it back to itself. */
 const myAddress = ref("");

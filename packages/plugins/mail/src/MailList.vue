@@ -47,9 +47,23 @@ interface Row {
 const rows = shallowRef<Row[]>([]);
 const loading = ref(true);
 const failure = ref("");
-const filter = ref("");
 const refreshing = ref(false);
 const checkedAt = ref<number>();
+
+/**
+ * What this view is *doing* — what was typed into the filter, which conversation is open beside the
+ * list, how far down it was scrolled — kept in the view rather than in this component (`ctx.view`).
+ *
+ * The shell rebuilds a container's instance whenever the shape of the layout tree changes around it:
+ * splitting a pane is enough, and so is dragging the tab into another pane. None of that is a change
+ * to *this* view, and before this the mail you were reading closed itself because a window was
+ * rearranged somewhere else on the screen.
+ */
+const filter = props.ctx.view.ref("filter", "");
+const selected = props.ctx.view.ref<string | undefined>("selected", undefined);
+/** The list's scroll offset. Written as it scrolls, applied once the rows are on screen. */
+const scrollTop = props.ctx.view.ref("scrollTop", 0);
+const listEl = ref<HTMLElement>();
 
 /** How many missing previews are worth reading bodies for. Beyond this the rows stay bare. */
 const BACKFILL_LIMIT = 40;
@@ -130,11 +144,33 @@ async function load(): Promise<void> {
         // do: the sidebar orders by sort key, and a thread's position there is where it was created.
         rows.value = described.sort((left, right) => right.at - left.at);
         void backfill();
+        void restoreScroll();
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
         loading.value = false;
     }
+}
+
+/**
+ * Puts the list back where it was, once there is something to scroll.
+ *
+ * After the rows are in the DOM rather than on mount: a scroller with no content in it has no offset
+ * to take, so setting it before the first paint sets it to zero.
+ */
+async function restoreScroll(): Promise<void> {
+    const wanted = scrollTop.value;
+    if (wanted <= 0) {
+        return;
+    }
+    await nextTick();
+    if (listEl.value) {
+        listEl.value.scrollTop = wanted;
+    }
+}
+
+function onScroll(): void {
+    scrollTop.value = listEl.value?.scrollTop ?? 0;
 }
 
 /**
@@ -211,7 +247,6 @@ const SPLIT_AT = 900;
 
 const paneEl = ref<HTMLElement>();
 const paneWidth = ref(0);
-const selected = ref<string>();
 const readerEl = ref<HTMLElement>();
 
 const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
@@ -313,7 +348,7 @@ onMounted(() => {
 
 <template>
     <div ref="paneEl" class="mail-pane" :data-split="reading ? '' : undefined" data-slot="mail-list">
-        <div class="mail-list">
+        <div ref="listEl" class="mail-list" @scroll.passive="onScroll">
             <header class="mail-list-head">
                 <input
                     v-model="filter"

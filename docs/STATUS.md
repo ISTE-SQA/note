@@ -956,3 +956,54 @@ servers, plus browser passes recorded above.
   should be scrollable to the middle of the screen — and it _is_ the whole box when the editor is used
   as a composer three lines tall. `.note-composer` in `editor-document/src/style.css` undoes it, and
   lives there rather than in the shell because mail and RocketChat compose with the same editor.
+
+## Editor work in progress (2026-08-13)
+
+Four reported editor faults are **done and verified in a browser** (commit `editor: fix
+table-to-table arrow nav, block grips and the measure`):
+
+- arrow navigation chains into a second adjacent block embed (`embed-nav.ts`'s `land`),
+- fenced code is draggable and block embeds carry their own grip inside the widget,
+- every grip's glyph is one fixed size, the box is one line tall from the block's first line,
+- `--note-measure` (56rem, centred) applies to `.cm-content` and `.note-markdown` alike,
+- a paragraph reveals as a whole rather than by source line.
+
+**Two items from the same report are not started.** Both are larger than they look.
+
+### Fenced code blocks should be containers
+
+The user wants a multi-line code block to be a container, as a table already is. There are two
+precedents and they disagree:
+
+- **The table model** (`plugins/document/src/table-import.ts`): the markdown is an *import format*,
+  converted into a real container with its own CRDT and replaced by an embed. Applying it to fenced
+  code means removing `FencedCode` from the dialect, which is a much bigger compatibility promise
+  than dropping GFM tables was — fenced code is the most common block in every document already
+  stored, and export would have to re-emit it.
+- **The section model** (ADR 0011): a derived container that names a *range* of the document and
+  holds no bytes. No source rewrite, no CRDT split, works for a reader with no write permission, and
+  it already has the reconciliation machinery (`projection.ts`'s `reconcileSectionLevel`).
+
+**Recommendation: the section model**, as a new core type beside `document.section`, reconciled on
+the same settle. It gives a code block an id, a tree row, an ACL, a backlink and a drop target —
+which is what "become their own containers" is asking for — without touching ADR 0001. It needs an
+ADR, a projection pass, and a branch anywhere that assumes "container ⇒ its own CRDT" (the same list
+ADR 0011 left behind: the export path and the agent's `read_container`).
+
+### Links should survive edits
+
+Most of this already works and the remaining gaps are specific:
+
+- **Moving a container in the tree** — embeds and references are by id, so a move cannot break one.
+  Believed fine; not re-verified.
+- **Renaming or reordering a heading** — handled. `reconcileSectionLevel` pairs by *name* first
+  (so a moved heading keeps its id) then by *position* (so a renamed one does). A heading renamed
+  **and** moved in the same settle is still a new section and the old one's embeds die with it —
+  ADR 0011 accepts this; a third pass matching on the section's body text would close it.
+- **A link in a directory to something deleted** — `link_target_id` is `on delete cascade`, but the
+  platform *soft*-deletes (`deleted_at`), which no foreign key sees. A link to a trashed container is
+  therefore still a row in the tree. Needs handling in `ContainerService.remove`.
+- **An embed or reference whose target is gone** — currently falls into `ContainerHost.vue`'s
+  `problem` branch: a red destructive card with a "Try again" button. That is wrong twice, because an
+  absence is not a fault and retrying cannot fix it. It needs its own quiet tombstone, distinguished
+  from a real load failure by the API answering 404 rather than by the mount throwing.

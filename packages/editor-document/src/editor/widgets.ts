@@ -24,6 +24,34 @@ import type { EmbedRef } from "@note/editor-model";
  *   and the grip and the header are controls rather than text.
  */
 
+/**
+ * The grip that picks up a whole block, built in one place because it appears in two.
+ *
+ * On an ordinary block — a heading, a fenced code block — it is a widget decoration sitting at the
+ * start of the line (`block-drag.ts`). A **block embed** cannot have one: its line is replaced by a
+ * `block: true` decoration, which removes the `.cm-line` element itself, and a widget decorating a
+ * position inside a replaced range is never drawn. That is why an embedded table had no grip while
+ * every heading above it did. So the embed carries its own, inside the widget that replaced its line,
+ * and both are the same element with the same class — `block-drag`'s `dragstart` listener finds either
+ * by `closest('.cm-note-block-handle')` and neither knows which case it is.
+ */
+export function createBlockGrip(): HTMLElement {
+    const grip = document.createElement("span");
+    grip.className = "cm-note-block-handle";
+    grip.draggable = true;
+    grip.setAttribute("aria-hidden", "true");
+    grip.setAttribute("title", "Drag to move");
+    // The glyph is a child rather than this element's own text so the two can be sized independently:
+    // the box keeps the *line's* font, which is what lets the stylesheet express "one line tall" and
+    // "as far down as this heading's leading" in `em` and `lh` and have them scale, while the glyph
+    // is pinned to one absolute size so every grip in the document looks the same.
+    const glyph = document.createElement("span");
+    glyph.className = "cm-note-block-handle-glyph";
+    glyph.textContent = "⠿";
+    grip.appendChild(glyph);
+    return grip;
+}
+
 /** Renders another container inline. Supplied by the host — `ContainerContext.ui.embed`. */
 export type EmbedRenderer = (
     containerId: string,
@@ -290,6 +318,9 @@ export class EmbedWidget extends WidgetType {
         if (this.block) {
             root = document.createElement("div");
             root.className = "cm-note-embed-block";
+            // Before the host, so the grip is the first thing in the wrapper and CSS can put it in the
+            // margin beside the card's first line without it being inside the container's own DOM.
+            root.appendChild(createBlockGrip());
             root.appendChild(host);
         }
 

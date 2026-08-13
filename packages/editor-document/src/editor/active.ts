@@ -22,9 +22,13 @@ import type { SyntaxNode } from "@lezer/common";
  * The obvious rule — reveal the line the cursor is on — is right for prose and wrong for everything
  * that is a *container*:
  *
- * - **Prose reveals by line.** Putting the cursor in a paragraph shows that line's asterisks and
- *   brackets and only that line's. Revealing the whole paragraph would make markup three sentences
- *   away appear and the text shuffle sideways as you moved through it.
+ * - **A paragraph reveals whole**, and it used to reveal by line. A paragraph is one block of prose
+ *   however many source lines it is written across — markdown joins them — so revealing only the line
+ *   under the cursor put half a sentence in source and half rendered, with the `**` of a phrase
+ *   showing while its closing pair two lines down stayed hidden. That is most obvious in a document
+ *   that has been hard-wrapped, and it got worse once the content gained a measure and wrapped more.
+ *   The old rule's worry — markup three sentences away appearing — is real and is the smaller of the
+ *   two: it is bounded by the paragraph, and a paragraph is the unit the writer is editing.
  * - **A code block, a quote and a table reveal whole.** These are one thing to the person editing
  *   them. Clicking into a fenced block to change a line and getting the fences back two lines above,
  *   but not the language you are about to change, is the editor showing you its implementation. The
@@ -42,8 +46,14 @@ import type { SyntaxNode } from "@lezer/common";
  * lives there and not here.
  */
 
-/** Block constructs that reveal as a whole. Outermost wins: code inside a quote reveals the quote. */
-const BLOCK_UNITS = new Set(["Blockquote", "FencedCode"]);
+/**
+ * Block constructs that reveal as a whole. Outermost wins: code inside a quote reveals the quote.
+ *
+ * A list is still not a unit, which was the exclusion worth keeping: `BulletList` and `ListItem` are
+ * absent, so the outermost match inside a list is the item's own `Paragraph`. A wrapped item reveals
+ * whole; the forty-nine items around it do not.
+ */
+const BLOCK_UNITS = new Set(["Blockquote", "FencedCode", "Paragraph"]);
 
 const setFocus = StateEffect.define<boolean>();
 

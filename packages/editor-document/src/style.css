@@ -35,9 +35,35 @@
     line-height: inherit;
 }
 
+/*
+ * The measure: how wide a line of this document is allowed to get before it stops being readable.
+ *
+ * It is declared once, here, for both surfaces — the editor's `.cm-content` and the rendered
+ * `.note-markdown` — because a document has to look the same whether it is being written, read in a
+ * pane, opened as a single section, or embedded in something else. They were unconstrained before, so
+ * a maximised window drew prose the full width of the screen in one and a card's width in another,
+ * and the same paragraph reflowed differently depending on how you had arrived at it.
+ *
+ * Centring is `margin-inline: auto` on the *content*, not padding on the scroller. CodeMirror
+ * virtualises against `.cm-scroller`, so narrowing that would take the scrollbar in with it and leave
+ * a strip of dead pane outside the bar — the same reason `plugins/document/src/style.css` moves its
+ * horizontal inset onto the content rather than the pane.
+ */
+.cm-note-host,
+.note-markdown {
+    --note-measure: 56rem;
+}
+
 .cm-note-host .cm-content {
+    max-width: var(--note-measure);
+    margin-inline: auto;
     padding: 1.25rem 0 40vh;
     caret-color: var(--foreground, currentColor);
+}
+
+.note-markdown {
+    max-width: var(--note-measure);
+    margin-inline: auto;
 }
 
 .cm-note-host .cm-line {
@@ -911,24 +937,90 @@
     position: relative;
 }
 
+/*
+ * The grip, wherever it appears: beside a heading, a fenced code block, or a block embed.
+ *
+ * Two things it has to get right, and both used to be wrong.
+ *
+ * **The same size everywhere.** It used to be `width: 1ch` holding a glyph in the line's own font, so
+ * the grip beside an `#` was nearly twice the one beside an `###` and the margin looked ragged down
+ * a page with mixed headings. The box still inherits the line's font — that is what makes the `em`
+ * and `lh` below scale with the block — but the glyph inside it is pinned to one absolute size.
+ *
+ * **Beside the block's first line, not centred on the block.** `top: 0; bottom: 0` centres on the
+ * whole line box, which for a heading includes its leading and for a block embed is the entire card:
+ * the grip for a tall table sat halfway down it. Each block instead publishes where its first line
+ * starts as `--cm-note-grip-top`, and the grip is exactly one line tall from there.
+ */
 .cm-note-block-handle {
     position: absolute;
-    left: -1.1rem;
-    /*
-     * Centred on the *first line* of the block rather than on the block or on the text baseline. A
-     * heading's line box is much taller than a paragraph's, so a fixed offset from the top sat above
-     * the cap height on an h1 and below it on an h3; the line is the thing the grip is beside.
-     */
-    top: 0;
-    bottom: 0;
+    left: -1.25rem;
+    top: var(--cm-note-grip-top, 0);
+    height: var(--cm-note-grip-height, 1lh);
+    width: 1rem;
     display: flex;
     align-items: center;
-    width: 1ch;
+    justify-content: center;
     cursor: grab;
     color: var(--muted-foreground, inherit);
     opacity: 0;
     user-select: none;
     transition: opacity 120ms ease;
+}
+
+.cm-note-block-handle-glyph {
+    font-size: 0.8rem;
+    line-height: 1;
+}
+
+/*
+ * A heading's leading is set in its own `em` (see `.cm-note-h1` and friends), and the grip's box
+ * inherits that font — so one declaration per level is not needed and `0.8em` here means the same
+ * thing it means there.
+ */
+.cm-note-host .cm-line.cm-note-h1 {
+    --cm-note-grip-top: 0.8em;
+}
+.cm-note-host .cm-line.cm-note-h2 {
+    --cm-note-grip-top: 0.7em;
+}
+.cm-note-host .cm-line.cm-note-h3 {
+    --cm-note-grip-top: 0.6em;
+}
+.cm-note-host .cm-line.cm-note-h4,
+.cm-note-host .cm-line.cm-note-h5,
+.cm-note-host .cm-line.cm-note-h6 {
+    --cm-note-grip-top: 0.5em;
+}
+
+/* The revealed opening fence is an ordinary line with the block's top padding above it. */
+.cm-note-host .cm-line.cm-note-codeblock-open {
+    --cm-note-grip-top: 0.5rem;
+}
+
+/*
+ * A collapsed fence has no height at all (`.cm-note-fence-hidden`), so `1lh` would be nothing and the
+ * grip would vanish exactly when the block looks most like one object. It gets the header strip's own
+ * geometry instead, which puts it level with the language label.
+ */
+.cm-note-host .cm-line.cm-note-codeblock-open.cm-note-fence-hidden {
+    --cm-note-grip-top: 0.3rem;
+    --cm-note-grip-height: 1.4rem;
+}
+
+/*
+ * A block embed has no first line to speak of — it is a card. The top of the card is the reasonable
+ * answer, offset by the wrapper's own padding so the grip lines up with the card's top edge rather
+ * than floating above it.
+ */
+.cm-note-embed-block {
+    position: relative;
+    --cm-note-grip-top: 0.5rem;
+    --cm-note-grip-height: 1.9rem;
+}
+
+.cm-note-embed-block:hover > .cm-note-block-handle {
+    opacity: 0.55;
 }
 
 .cm-note-host .cm-line.cm-note-block-line:hover .cm-note-block-handle,

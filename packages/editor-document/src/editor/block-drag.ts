@@ -8,6 +8,7 @@ import {
     type DocumentSection
 } from "@note/editor-model";
 import { moveLines } from "./move-lines.js";
+import { createBlockGrip } from "./widgets.js";
 
 /**
  * Picking up a **block** of a document: a heading with everything under it, a table, an embed.
@@ -36,8 +37,8 @@ import { moveLines } from "./move-lines.js";
 
 /** A block that can be picked up, and enough about it for a host to name the container it is. */
 export interface DraggableBlock {
-    kind: "heading" | "embed";
-    /** Source range of the whole block: a heading plus its section, or the embed's own line. */
+    kind: "heading" | "embed" | "code";
+    /** Source range of the whole block: a heading plus its section, an embed's line, a fenced block. */
     from: number;
     to: number;
     /** For an embed: the container it names, which is readable from the source. */
@@ -74,12 +75,7 @@ class BlockHandleWidget extends WidgetType {
     }
 
     toDOM(): HTMLElement {
-        const span = document.createElement("span");
-        span.className = "cm-note-block-handle";
-        span.draggable = true;
-        span.setAttribute("aria-hidden", "true");
-        span.textContent = "⠿";
-        return span;
+        return createBlockGrip();
     }
 
     /** The drag begins on this element, so its events must reach the listeners below. */
@@ -102,13 +98,20 @@ export function draggableBlocks(state: EditorState): DraggableBlock[] {
     };
     walk(documentSections(source), []);
 
-    // Block embeds — which is also how a table appears in a document, so the two cases are one.
+    // Block embeds — which is also how a table appears in a document, so the two cases are one — and
+    // fenced code, which is a block a reader treats as one object even though it is still plain source.
     const cursor = parseMarkdown(source).cursor();
     do {
         if (cursor.name === "Embed" && isBlockLevelEmbed(cursor.node, source)) {
             const ref = decodeEmbed(source.slice(cursor.from, cursor.to));
             if (ref) {
                 blocks.push({ kind: "embed", from: cursor.from, to: cursor.to, containerId: ref.containerId });
+            }
+        } else if (cursor.name === "FencedCode") {
+            // Only at the top level. A fence inside a list item or a quote is part of that block, and
+            // a grip that pulled it out on its own would leave the item it belonged to behind.
+            if (cursor.node.parent?.name === "Document") {
+                blocks.push({ kind: "code", from: cursor.from, to: cursor.to });
             }
         }
     } while (cursor.next());

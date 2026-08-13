@@ -106,6 +106,35 @@ function enter(view: EditorView, direction: -1 | 1): boolean {
 }
 
 /**
+ * Lands the caret on a line, or *inside* it when that line is another block embed.
+ *
+ * Two embedded tables on consecutive lines are the case this exists for. Leaving the first one
+ * downwards put the caret at the start of the line below — which is the second table's line, a line
+ * replaced by a block widget and therefore not a place a caret can be. It looked like it worked, and
+ * the next ↓ then failed `nextLine`'s edge test (the caret was at `line.from`, never `line.to`), so
+ * the default keymap moved on and the second table was stepped over without ever being entered.
+ *
+ * Chaining the entry here makes the two cases one: the caret goes where the arrow key would have put
+ * it, unless something at that position is willing to take it instead.
+ */
+function land(view: EditorView, number: number, edge: EmbedEdge): boolean {
+    if (number < 1 || number > view.state.doc.lines) {
+        return false;
+    }
+    const line = view.state.doc.line(number);
+    const host = embedHostAt(view, line.text);
+    if (host && focusEntry(host, edge)) {
+        return true;
+    }
+    view.dispatch({
+        selection: EditorSelection.cursor(edge === "start" ? line.from : line.to),
+        scrollIntoView: true
+    });
+    view.focus();
+    return true;
+}
+
+/**
  * The way back: the container says the caret left one of its edges, and the caret reappears in the
  * text just past the embed it left.
  *
@@ -128,23 +157,13 @@ function exitPlugin(): Extension {
             }
             const pos = view.posAtDOM(host);
             const line = view.state.doc.lineAt(pos);
-            // Out of the top edge puts the caret at the end of the line above; out of the bottom, at
-            // the start of the line below. Both are the position the arrow key would have reached if
-            // the embed had been a paragraph.
-            const target =
-                detail.edge === "start"
-                    ? line.number > 1
-                        ? view.state.doc.line(line.number - 1).to
-                        : null
-                    : line.number < view.state.doc.lines
-                      ? view.state.doc.line(line.number + 1).from
-                      : null;
-            if (target === null) {
-                return;
+            // Out of the top edge goes to the line above, entered at its end; out of the bottom, to
+            // the line below, entered at its start. Both are where the arrow key would have reached
+            // if the embed had been a paragraph — and `land` follows through into whatever is there.
+            const up = detail.edge === "start";
+            if (land(view, line.number + (up ? -1 : 1), up ? "end" : "start")) {
+                event.preventDefault();
             }
-            event.preventDefault();
-            view.dispatch({ selection: EditorSelection.cursor(target), scrollIntoView: true });
-            view.focus();
         };
         view.dom.addEventListener(EMBED_EXIT_EVENT, onExit);
         return {

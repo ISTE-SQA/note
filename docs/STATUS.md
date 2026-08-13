@@ -922,17 +922,16 @@ where wiki pages are written.
 
 - `packages/plugins/mediawiki`: two container types. `mediawiki-site` is the account (URL, optional
   credential, namespace, page bound; `requiresConfiguration`, structural); `mediawiki-page` is a
-  mirrored page declared `document@1`, holding the **wikitext** as its content.
-- **The custom renderer is the feature** (§7.8: "the default output is unusable"). `src/wikitext.ts`
-  parses core wikitext to an AST — headings, the apostrophe emphasis rules including overlap, internal
-  and piped and section links, external links, nested `*`/`#` lists, definition lists, tables with
-  caption/alignment/spans, `<nowiki>`, `<pre>` in both forms, `<code>`, rules, categories, redirects,
-  and the inline HTML core allows (`<b>`, `<strong>`, `<i>`, `<em>`, `<br>`; every other tag is
-  dropped and its text kept). Templates are dropped quietly rather than printed. The AST is drawn by
-  `WikiPage.vue` as ordinary document markup — `<h3>`, `<ul>`, `<table>` — so §7.8's "copy-paste into
-  documents works" holds, and `toPlainText()` flattens the same AST for `toText()`, which is what the
-  agent and the search index get. Parsing is pure and has no DOM in it, which is why it can be tested
-  as a function.
+  mirrored page declared `document@1`, holding **markdown** as its content — see "The wiki page
+  becomes a document" below and ADR 0014; it held the raw wikitext until then.
+- **Reading wikitext is the feature** (§7.8: "the default output is unusable").
+  `service/wikitext.ts` parses core wikitext to an AST — headings, the apostrophe emphasis rules
+  including overlap, internal and piped and section links, external links, nested `*`/`#` lists,
+  definition lists, tables with caption/alignment/spans, `<nowiki>`, `<pre>` in both forms, `<code>`,
+  rules, categories, redirects, file embeds, and the inline HTML core allows (`<b>`, `<strong>`,
+  `<i>`, `<em>`, `<br>`; every other tag is dropped and its text kept). Templates are dropped quietly
+  rather than printed. Parsing is pure and has no DOM in it, which is why it can be tested as a
+  function.
 - **The update check is a revision-id comparison.** One `generator=allpages` request returns every
   page's current `revid` with no text; only pages whose id moved are fetched, 50 titles at a time. A
   pass over an unchanged wiki is one HTTP request and no writes. Poll is 5 minutes, not chat's 30
@@ -941,15 +940,16 @@ where wiki pages are written.
   entry in the site's `redirects` config, and link resolution follows it, so `[[Wiki]]` opens
   `Note (software)` the way it does upstream. A page renamed on the wiki renames its container rather
   than growing a second one.
-- A link to a page the mirror does not have renders muted and unclickable rather than as a wiki's
-  inviting red link — in here there is nothing to write and nothing to open.
+- A link to a page the mirror does not have renders muted rather than as a wiki's inviting red link.
+  (It still goes to the wiki now; it used to go nowhere at all.)
 - `infra/docker-compose.test.yaml` gains a **MediaWiki 1.43 on `127.0.0.1:8082`**, SQLite-backed, which
   installs itself on first boot (the image lands on the setup wizard otherwise, same trap as
   RocketChat) and allows anonymous read only. `node scripts/seed-wiki.mjs` writes five fixture pages
   through `maintenance/edit.php`, each exercising one thing the renderer has to get right.
-- Tests: 52 unit tests — 40 over the parser and `toText`, 12 over the mirror against a fake wiki
-  (including that a second pass fetches nothing, that only the page whose revision moved is
-  re-fetched, that a redirect is recorded rather than stored, and the four below).
+- Tests: 71 unit tests — 36 over the parser, 17 over the wikitext-to-markdown translation, 4 over the
+  pipe-table reader, 14 over the mirror against a fake wiki (that a second pass fetches nothing, that
+  only the page whose revision moved is re-fetched, that a redirect is recorded rather than stored,
+  that a picture is not downloaded again because the page around it was edited, and the rest below).
 
 **Run inside the shell since**, which is what the branch owed. Merged onto `main`, and the wiring it
 had never been through was exercised end to end: `npm run plugins:sync` installs `dev.note.mediawiki`,
@@ -985,10 +985,54 @@ service must not write to a container it re-syncs on, or must be able to tell it
 Worth knowing about "Check now": it is a whole-site pass, not a page refresh, and it costs ~110ms
 (measured, cold and warm). It never was the slow part.
 
+### The wiki page becomes a document
+
+Four things reported after looking at the running mirror; all four are done and verified in a browser.
+
+**The subcontainers of a page were nonsense, and that was the load-bearing one.** _Export pipeline_
+listed `Collect`, `Render`, `Paginate` — three items of its numbered list — while `Stages`,
+`Ordering` and `Comparison` were nowhere. The page container declares `document@1`, the platform
+splits `document@1` content at its **markdown** headings into `document.section` rows (ADR 0011), and
+`# Collect` is a heading in markdown and a list item in wikitext. The declaration was a contract about
+the content and the content was not markdown. **The mirror translates now** (`service/markdown.ts`),
+once per revision, in the service; ADR 0014 has the reasoning and the list of what does not survive
+the crossing (cell spans, `<dl>`, the caption). Sections are the wiki's sections, search indexes prose
+instead of `'''`, and `ContentWriter`'s refusal to write anything but markdown is no longer being
+worked around.
+
+**The rendering is the platform's**, which is what §7.8's "rendered like a document" was meant to
+mean. `WikiBody.vue` calls `renderBlocks` from `@note/editor-document` and adopts that package's
+stylesheet; the plugin's three renderer components and most of its CSS are gone. Two things stay its
+own: **tables**, because the markdown dialect has no table node (a table is a container, and a
+read-only mirror may not create one) — so the mirror writes pipe rows and `pipe-table.ts` reads them
+back, styled like the table container; and **links**, because a link is a URL on the wiki in the
+source and a container to open in the view. `config.ts` holds both halves of that mapping, deliberately
+in one file.
+
+**Copy-paste into a document works, and was checked rather than assumed.** Selecting a page and
+pasting it into a document produces the same markdown back: headings, bold, nested lists, a pipe table
+(which the document turns into a real `table@1` on arrival), the links, and the picture as an embed of
+the same file container. That last one needed a fix in `editor-model` — only inline nodes were checked
+for `data-note-embed`, so a block embed came back as the `<img>` it had rendered to, with a `blob:`
+URL that means nothing where it lands.
+
+**`[[File:…]]` is mirrored as a File container** under the page and embedded in the text, the same
+shape as a mail attachment, because `connect-src 'self'` makes a linked picture a broken picture in
+every reader's browser. The bytes are skipped when MediaWiki's `sha1` for the file has not moved.
+Marked **safe**, unlike a mail attachment: nobody chose to receive a mail, and somebody deliberately
+pointed Note at this wiki. `scripts/seed-wiki.mjs` now uploads `scripts/fixtures/export-pipeline.png`
+and _Export pipeline_ embeds it, so the case exists in the dev wiki.
+
+**"Check now" is an icon button**, the same one the mail toolbar has.
+
+**A format change needs a re-mirror.** The update check compares revision ids, so pages mirrored
+before this keep their wikitext until the wiki edits them. In development:
+`update container set config = config - 'revisionId' where type='mediawiki-page';` then hit refresh.
+
 **Still owed:** `npm run test:e2e`, and for the same reason as before — `playwright.config.ts` sets
 `reuseExistingServer` and its `globalSetup` deletes the shared `Tests` directory, so running it
 against a dev stack somebody is using takes their fixtures with it. There are no e2e specs for the
-wiki yet. Everything else in `npm run check` passes (741 unit tests, typecheck, lint).
+wiki yet. Everything else in `npm run check` passes (761 unit tests, typecheck, lint).
 
 **Unrelated flake, seen while verifying:** `packages/server/test/search.integration.test.ts` fails
 roughly one run in five as part of the whole suite ("stops at a container that breaks inheritance",

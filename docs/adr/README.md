@@ -53,3 +53,4 @@ What this makes easy, what it makes hard, and what would have to change to rever
 | [0011](0011-document-sections-are-containers.md)       | A document's sections are containers, derived from its headings                     | accepted |
 | [0012](0012-one-drag-many-drop-targets.md)             | One drag payload; the target decides what a drop does                               | accepted |
 | [0013](0013-view-state-belongs-to-the-view.md)         | What a view is doing is kept outside the components drawing it                      | accepted |
+| [0014](0014-a-mirrored-wiki-page-is-a-document.md)     | A mirrored wiki page is a document, translated at mirror time                       | accepted |

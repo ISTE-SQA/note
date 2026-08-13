@@ -1,5 +1,7 @@
 package-lock.json
 node_modules
+# Tooling state, not source: agent worktrees and caches live here.
+.claude
 packages/**/dist
 packages/**/lib
 packages/**/*.tsbuildinfo

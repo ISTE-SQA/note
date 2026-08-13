@@ -824,6 +824,36 @@ loaded fetched them from _this_ page, where the platform's CSP refused them one 
 time. `MailBody.vue` decides from `config.htmlBlobId`, which is known synchronously, instead of from
 the markup, which is not.
 
+### A view's state stopped dying every time the layout moved
+
+**Opening a pane below another one wiped what was in the one above** — a half-written prompt, the mail
+open beside a folder's list, the scroll offset of both. Nothing about those views changed. The pane
+tree is rendered recursively, so a leaf that becomes a split is a different _shape_ at that position:
+`LayoutNode` switches from an `EditorPane` to a panel group containing one, and Vue cannot carry an
+instance across that. The pane id and the tab id are the same throughout; every `ref` inside the
+components is not. Dragging a tab into another pane, closing a pane so its sibling is promoted, and a
+tab falling out of `EditorPane`'s six-instance window all do the same thing.
+
+**ADR 0013** is the fix and `state/view-state.ts` is the whole of it: a map of view key → named `Ref`s,
+outside the components, handed back identical to whatever is built next. Keys are views —
+`tab:<id>`, `pane:<id>` for what an empty pane shows, and `tab:<id>/<containerId>` for an embed,
+resolved by the same walk out through the shadow roots that stops a document embedding itself.
+Released when the layout no longer has that tab or pane; capped at 400 as a backstop; never persisted,
+because a reload is a new session.
+
+Plugins get it as **`ctx.view`**, since a plugin's instance is rebuilt for exactly the same reasons.
+What now survives a rearrangement: the agent's draft (and the model chosen for it), the start page's
+search term, and in mail the filter, the open conversation, the list's scroll offset, which messages
+of a thread are expanded, and an unsent reply with its recipients. `e2e/shell.spec.ts` pins it down
+with a liveness probe on the composer's DOM node — the probe is gone afterwards, proving the instance
+really was rebuilt, and the text is there anyway.
+
+**It does not make a rebuild free.** CodeMirror's undo history and an iframe's loaded document live in
+DOM nodes, so a document editor being split still loses its undo stack. The answer to that is the
+option ADR 0013 records and does not take: mount every live tab once and `<Teleport>` it into the pane
+that owns it. View state would still be right afterwards, because instances are torn down for reasons
+a teleport cannot prevent.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |

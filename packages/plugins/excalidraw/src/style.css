@@ -1,0 +1,71 @@
+/*
+ * This plugin's own chrome: the frame the canvas sits in, and the still picture of a drawing.
+ *
+ * Excalidraw's interface is not styled here — it is styled in `react/theme.css`, which is adopted as a
+ * constructed sheet because half of it is drawn outside this shadow root. See `react/styles.ts`.
+ */
+
+.note-drawing {
+    position: relative;
+    block-size: 100%;
+    inline-size: 100%;
+    /* The canvas is the surface. Anything showing through around it would be a seam. */
+    background: var(--background);
+}
+
+.note-drawing-canvas {
+    block-size: 100%;
+    inline-size: 100%;
+}
+
+.note-drawing-loading,
+.note-drawing-failure {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    color: var(--muted-foreground);
+    font-size: 0.9rem;
+    /* Above the canvas Excalidraw is about to mount into, and gone the moment it has. */
+    z-index: 1;
+    background: var(--background);
+}
+
+.note-drawing-detail {
+    font-size: 0.8rem;
+    max-inline-size: 32rem;
+    text-align: center;
+}
+
+/* --- the still picture: an embed, a sidebar listing, an export ------------------------------------ */
+
+.note-drawing-preview {
+    display: flex;
+    inline-size: 100%;
+    justify-content: center;
+}
+
+.note-drawing-frame {
+    inline-size: 100%;
+    display: flex;
+    justify-content: center;
+}
+
+/*
+ * The scene scales to the width it is given and never past its own size: a three-stroke sketch blown
+ * up to fill a page is a picture of a sketch, not a sketch.
+ */
+.note-drawing-frame svg {
+    max-inline-size: 100%;
+    block-size: auto;
+    max-block-size: 32rem;
+}
+
+.note-drawing-note {
+    color: var(--muted-foreground);
+    font-size: 0.9rem;
+    padding: 1rem 0;
+}

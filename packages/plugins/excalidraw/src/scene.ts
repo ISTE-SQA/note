@@ -1,0 +1,199 @@
+import type { LoroDoc } from "loro-crdt";
+
+/**
+ * The `excalidraw@1` CRDT layout, and every read and write of it.
+ *
+ * ## The shape
+ *
+ * ```
+ * elements : Map<elementId, Element>   // the serialised Excalidraw element, as a plain value
+ * files    : Map<fileId, { blobId, mimeType }>
+ * scene    : Map{ background }
+ * ```
+ *
+ * ## Why the elements are one map keyed by id
+ *
+ * D14 says it in a line — "element-level Loro map keyed by id holding serialized element +
+ * `version`/`versionNonce`" — and every part of that line is load bearing.
+ *
+ * A drawing is a *set* of independent things, not a sequence: two people drawing at the same time are
+ * almost always touching different elements, and keying by id means those two edits never meet. A list
+ * would make them meet constantly, because moving one rectangle would be a delete and an insert in a
+ * list two peers are both reordering. Excalidraw already solved ordering without a list: since 0.17
+ * every element carries a **fractional index**, so where an element sits in the z-order is a property
+ * of the element, and inserting between two others is a write to one key.
+ *
+ * The value is the whole serialised element rather than a nested map of its fields, and that is the
+ * other half. Loro would happily merge two concurrent edits of one element field by field — and the
+ * result would be a shape nobody drew: one peer's width with another's height, a line with this one's
+ * points and that one's bounding box. Excalidraw's own answer is the pair it stamps on every mutation
+ * (`version`, `versionNonce`), which picks one *whole* element deterministically; the binding hands
+ * both versions to `reconcileElements` and lets it decide. So the CRDT's job here is to deliver every
+ * peer the same set of candidate elements, and the tie-break is Excalidraw's.
+ *
+ * ## Tombstones stay
+ *
+ * A deleted element is not removed from the map: Excalidraw marks it `isDeleted` and bumps its
+ * version, and that record is what stops a peer who was offline from resurrecting it. It is also what
+ * makes undo work. They accumulate — a drawing that has been worked on for a year carries every
+ * rectangle ever drawn in it — and the answer, when there is one, is a compaction pass that drops
+ * tombstones older than every peer's snapshot. There is no such pass yet, and one is not worth writing
+ * before a real drawing gets slow.
+ */
+
+/** The fields of an Excalidraw element this layer cares about. The rest travels as-is. */
+export interface StoredElement {
+    id: string;
+    version: number;
+    versionNonce: number;
+    /** Fractional index — Excalidraw's own z-ordering, a plain string compare (0.17+). */
+    index?: string;
+    isDeleted?: boolean;
+    type?: string;
+    text?: string;
+    name?: string;
+    link?: string | null;
+    [field: string]: unknown;
+}
+
+/** An image on the canvas: the bytes are a platform blob, never base64 in the document. */
+export interface StoredFile {
+    blobId: string;
+    mimeType: string;
+}
+
+const ELEMENTS = "elements";
+const FILES = "files";
+const SCENE = "scene";
+
+/**
+ * The identity of one *version* of an element, as a string to compare.
+ *
+ * Both halves matter: `version` counts mutations and `versionNonce` is re-rolled with each of them, so
+ * two peers that have made the same number of edits to one element still differ here. It is what the
+ * writer diffs against to answer "is this element the one I already stored?" without comparing whole
+ * objects on every pointer move.
+ */
+export function stamp(element: Pick<StoredElement, "version" | "versionNonce">): string {
+    return `${element.version}.${element.versionNonce}`;
+}
+
+/**
+ * Every element in the document, tombstones included, in z-order.
+ *
+ * Sorted by fractional index rather than left in map order, because a Loro map has no order to speak
+ * of and Excalidraw draws the array back to front. An element with no index sorts last — it can only
+ * come from a scene written by a version older than fractional indices, and putting it on top is the
+ * least surprising place for it.
+ *
+ * The comparison is by code unit and deliberately not `localeCompare`: a fractional index is a string
+ * of ASCII whose *bytes* are the order, and a locale-aware compare sorts `a` before `Z`, which is the
+ * opposite of what generated it.
+ */
+export function readElements(doc: LoroDoc): StoredElement[] {
+    const stored = doc.getMap(ELEMENTS).toJSON() as Record<string, StoredElement>;
+    const last = "￿";
+    return Object.values(stored).sort((a, b) => {
+        const left = a.index ?? last;
+        const right = b.index ?? last;
+        return left < right ? -1 : left > right ? 1 : 0;
+    });
+}
+
+/** The stored version of every element, without materialising the elements themselves. */
+export function readStamps(doc: LoroDoc): Map<string, string> {
+    const stored = doc.getMap(ELEMENTS).toJSON() as Record<string, StoredElement>;
+    return new Map(Object.entries(stored).map(([id, element]) => [id, stamp(element)]));
+}
+
+/**
+ * Stores the elements whose version differs from what `known` says is in the document, and updates
+ * `known` to match. Returns how many were written, which is what the caller logs and what the tests
+ * assert on: the interesting property of this function is how often it writes *nothing*.
+ *
+ * Excalidraw's `onChange` fires on every pointer move with the whole scene, so this is the hot path of
+ * the plugin. The diff is a string compare per element against a map in memory — no reads of the CRDT,
+ * no deep equality, and no write at all for the elements the pointer is not on.
+ */
+export function writeElements(doc: LoroDoc, elements: readonly StoredElement[], known: Map<string, string>): number {
+    const map = doc.getMap(ELEMENTS);
+    let written = 0;
+    for (const element of elements) {
+        const current = stamp(element);
+        if (known.get(element.id) === current) {
+            continue;
+        }
+        map.set(element.id, element as unknown as Record<string, unknown>);
+        known.set(element.id, current);
+        written += 1;
+    }
+    return written;
+}
+
+/**
+ * Records elements as already stored, without writing them.
+ *
+ * Called with what arrived from another peer, immediately before it is handed to the editor. Without
+ * it the `onChange` that the editor fires in response would look like a local edit of every element
+ * that just came in, and each peer would write the other's work straight back — an echo that never
+ * settles because each round bumps nothing and therefore never converges to "no change".
+ */
+export function rememberElements(elements: readonly StoredElement[], known: Map<string, string>): void {
+    for (const element of elements) {
+        known.set(element.id, stamp(element));
+    }
+}
+
+/** The images on the canvas, by Excalidraw's own file id. */
+export function readFiles(doc: LoroDoc): Record<string, StoredFile> {
+    return doc.getMap(FILES).toJSON() as Record<string, StoredFile>;
+}
+
+export function writeFile(doc: LoroDoc, fileId: string, file: StoredFile): void {
+    doc.getMap(FILES).set(fileId, { ...file });
+}
+
+/**
+ * The canvas colour, which is a property of the drawing rather than of whoever is looking at it —
+ * unlike the scroll position, the zoom, the selection and the current tool, none of which are in the
+ * document at all.
+ */
+export function readBackground(doc: LoroDoc): string | undefined {
+    const value = doc.getMap(SCENE).get("background");
+    return typeof value === "string" ? value : undefined;
+}
+
+export function writeBackground(doc: LoroDoc, colour: string): void {
+    if (readBackground(doc) !== colour) {
+        doc.getMap(SCENE).set("background", colour);
+    }
+}
+
+/** Whether anything has ever been drawn here — used to decide whether to fit the view on open. */
+export function isEmpty(doc: LoroDoc): boolean {
+    return doc.getMap(ELEMENTS).size === 0;
+}
+
+/**
+ * The text projection (§5): what the search index and the agent see of a drawing.
+ *
+ * Everything written on the canvas, in z-order, one line each — text elements, the labels bound to
+ * shapes (which are text elements of their own) and frame names. Shapes without words contribute
+ * nothing, which is the honest answer: "rectangle at 40,120" is noise in a search result, and a
+ * diagram whose boxes are unlabelled genuinely has no text in it.
+ */
+export function sceneToText(elements: readonly StoredElement[]): string {
+    const lines: string[] = [];
+    for (const element of elements) {
+        if (element.isDeleted) {
+            continue;
+        }
+        const text = typeof element.text === "string" ? element.text.trim() : "";
+        const name = typeof element.name === "string" ? element.name.trim() : "";
+        const line = text || name;
+        if (line) {
+            lines.push(line);
+        }
+    }
+    return lines.join("\n");
+}

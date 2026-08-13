@@ -1,0 +1,153 @@
+/*
+ * Excalidraw, wearing the product's clothes.
+ *
+ * The editor is unforked (D14), so none of this is a patch: Excalidraw draws its entire interface from
+ * about two hundred CSS custom properties, and this file assigns the twenty-odd that matter to the
+ * platform's design tokens (§2.4.1). Change `--brand` in the shell and the toolbar's selected tool
+ * changes with it; switch the theme and everything here follows, because the tokens themselves do.
+ *
+ * Two rules of the road:
+ *
+ * 1. **Specificity has to be `.excalidraw.excalidraw`.** Excalidraw's own dark theme is written as
+ *    `.excalidraw.theme--dark`, which beats a single class however late it appears. Doubling ours
+ *    matches it, and this file is concatenated *after* theirs (see `styles.ts`), so ours wins.
+ * 2. **Nothing here selects the shell.** These rules are adopted into the document as well as into the
+ *    plugin's shadow root, because Excalidraw portals its dialogs and tooltips to `document.body` and
+ *    they would otherwise be drawn with no stylesheet at all. Everything is under `.excalidraw`.
+ */
+
+.excalidraw.excalidraw {
+    /* The product's typeface, whatever it is: these elements inherit it from the page either way. */
+    --ui-font: inherit;
+
+    /* Surfaces. An "island" is Excalidraw's word for a floating panel — toolbar, properties, menu. */
+    --island-bg-color: var(--popover);
+    --default-bg-color: var(--background);
+    --sidebar-bg-color: var(--popover);
+    --popup-bg-color: var(--popover);
+    --popup-secondary-bg-color: var(--muted);
+    --popup-text-color: var(--popover-foreground);
+    --input-bg-color: var(--background);
+    --input-hover-bg-color: var(--accent);
+    --input-border-color: var(--border);
+    --input-label-color: var(--muted-foreground);
+    --color-surface-lowest: var(--background);
+    --color-surface-low: var(--muted);
+    --color-surface-mid: var(--muted);
+    --color-surface-high: var(--accent);
+    --color-surface-primary-container: var(--brand-tint);
+    --color-on-surface: var(--foreground);
+    --color-on-primary-container: var(--foreground);
+    --text-primary-color: var(--foreground);
+    --overlay-bg-color: color-mix(in oklch, var(--background) 70%, transparent);
+
+    /* Lines. The product draws borders where Excalidraw draws only shadows; see `.Island` below. */
+    --default-border-color: var(--border);
+    --dialog-border-color: var(--border);
+    --sidebar-border-color: var(--border);
+    --list-border-color: var(--border);
+    --avatar-border-color: var(--border);
+    --color-border-outline: var(--border);
+    --color-border-outline-variant: var(--border);
+
+    /* The accent, which is the one colour a person actually notices is different. */
+    --color-primary: var(--brand);
+    --color-primary-darker: var(--brand);
+    --color-primary-darkest: var(--brand);
+    --color-primary-hover: var(--brand);
+    --color-primary-light: var(--brand-tint);
+    --color-primary-light-darker: var(--brand-tint);
+    --color-brand-hover: var(--brand);
+    --color-brand-active: var(--brand);
+    --color-selection: var(--brand);
+    --select-highlight-color: var(--brand);
+    --focus-highlight-color: var(--ring);
+    --link-color: var(--brand);
+    --color-icon-white: var(--brand-foreground);
+
+    /* Buttons, including the grey ramp their hover states are written against. */
+    --button-hover-bg: var(--accent);
+    --button-active-bg: var(--accent);
+    --button-active-border: var(--brand);
+    --button-gray-1: var(--muted);
+    --button-gray-2: var(--accent);
+    --button-gray-3: var(--border);
+
+    /* Geometry and depth, from the same two tokens every card in the product uses. */
+    --border-radius-md: calc(var(--radius) - 2px);
+    --border-radius-lg: var(--radius);
+    --shadow-island:
+        0 1px 2px color-mix(in oklch, var(--foreground) 8%, transparent),
+        0 6px 16px color-mix(in oklch, var(--foreground) 10%, transparent);
+    --modal-shadow:
+        0 8px 24px color-mix(in oklch, var(--foreground) 14%, transparent),
+        0 2px 6px color-mix(in oklch, var(--foreground) 10%, transparent);
+    --sidebar-shadow: var(--shadow-island);
+    --library-dropdown-shadow: var(--shadow-island);
+}
+
+/*
+ * A panel. Excalidraw floats these on a shadow alone; every surface in this product has a hairline
+ * border as well, and without one the toolbar dissolves into a light canvas.
+ */
+.excalidraw.excalidraw .Island {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+.excalidraw.excalidraw .dropdown-menu-container,
+.excalidraw.excalidraw .picker,
+.excalidraw.excalidraw .Stack.popover,
+.excalidraw.excalidraw .popover {
+    border-radius: var(--radius);
+}
+
+/* The tool buttons, the zoom controls and undo/redo: the product's radius, not a 4px one. */
+.excalidraw.excalidraw .ToolIcon__icon,
+.excalidraw.excalidraw .zoom-button,
+.excalidraw.excalidraw .undo-redo-buttons button,
+.excalidraw.excalidraw .dropdown-menu-item {
+    border-radius: calc(var(--radius) - 2px);
+}
+
+/*
+ * The library.
+ *
+ * Its shapes are fetched from excalidraw.com, and a plugin's page may not reach another origin
+ * (`connect-src 'self'`, D4) — so the button opens a panel that can never fill. Hidden rather than
+ * left to fail, until there is somewhere in the platform for a shape library to live.
+ */
+.excalidraw.excalidraw .sidebar-triggers,
+.excalidraw.excalidraw .default-sidebar-trigger {
+    display: none;
+}
+
+/*
+ * A container embedded on the canvas.
+ *
+ * Excalidraw sizes and positions the frame; what is inside it is the shell's embed, in its own shadow
+ * root. It gets the canvas's own surface rather than a transparent one, because an embed floating over
+ * a hand-drawn background with no ground of its own reads as a rendering mistake.
+ */
+.excalidraw.excalidraw .excalidraw__embeddable-container__inner {
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+
+.note-canvas-embed {
+    inline-size: 100%;
+    block-size: 100%;
+    overflow: auto;
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+}
+
+/* The hint Excalidraw shows over an embed on hover ("click to interact"), in the product's chrome. */
+.excalidraw.excalidraw .excalidraw__embeddable-hint {
+    font-family: inherit;
+    border-radius: calc(var(--radius) - 2px);
+    background: var(--popover);
+    color: var(--popover-foreground);
+    border: 1px solid var(--border);
+}

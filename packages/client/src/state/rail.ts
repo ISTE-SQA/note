@@ -140,3 +140,30 @@ export function isGroupDrag(event: DragEvent): boolean {
 export function groupDragPayload(event: DragEvent): string | undefined {
     return event.dataTransfer?.getData(viewGroupDragType) || draggingGroupId.value;
 }
+
+/**
+ * What a drop on a rail tile means: land above it, land below it, or go *in* with it.
+ *
+ * The same three the sidebar's rows offer, turned on their side, and for the same reason — a rail is a
+ * column, so the answer is in how far down the tile the pointer is. The middle meaning "these two
+ * become a folder" is the gesture from a phone's home screen, and it is why the edges have to be
+ * generous: the two things a drop can do here are very different, and the one that rearranges twelve
+ * workspaces into a box is the one that must not happen by accident.
+ */
+export type RailDropSide = "before" | "on" | "after";
+
+/** How much of a tile, top and bottom, means "beside it" rather than "in it". */
+const edge = 0.3;
+
+export function railSideAt(event: DragEvent, options: { middle: boolean } = { middle: true }): RailDropSide {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const ratio = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
+    if (!options.middle) {
+        // Inside an open folder there is no folder to make, so the whole tile is the two edges.
+        return ratio < 0.5 ? "before" : "after";
+    }
+    if (ratio < edge) {
+        return "before";
+    }
+    return ratio > 1 - edge ? "after" : "on";
+}

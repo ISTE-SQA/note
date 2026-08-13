@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import DropLine from "@/components/DropLine.vue";
-import { activeDrag, beginDrag, cancelSpring, endDrag, isContainerDrag, springLoaded } from "@/state/drag";
+import { activeDrag, beginDrag, cancelSpring, endDrag, isContainerDrag, leftElement, springLoaded } from "@/state/drag";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { logger } from "@/lib/logger";
@@ -116,6 +116,16 @@ function clearIndicator(): void {
     dropTarget.value = undefined;
     dropAtEnd.value = false;
     cancelSpring();
+}
+
+/**
+ * The strip is one target, and moving between the tabs inside it is not leaving it. Without the check
+ * every step across the strip took the insertion line down and put it back up a frame later.
+ */
+function onDragLeaveStrip(event: DragEvent): void {
+    if (leftElement(event)) {
+        clearIndicator();
+    }
 }
 
 /**
@@ -251,8 +261,9 @@ function onDrop(event: DragEvent): void {
         data-testid="layout-tab-strip"
         :data-pane-id="pane.id"
         :data-focused="focused || undefined"
+        @dragenter="onDragOverStrip"
         @dragover="onDragOverStrip"
-        @dragleave="clearIndicator"
+        @dragleave="onDragLeaveStrip"
         @drop="onDrop"
     >
         <!-- No `flex-1`: as a flex item the scroller is as wide as the tabs and no wider, so the `+`
@@ -288,6 +299,7 @@ function onDrop(event: DragEvent): void {
                     @mousedown="onMiddleClick($event, tab)"
                     @dragstart="onDragStart($event, tab)"
                     @dragend="onDragEnd"
+                    @dragenter.stop="onDragOverTab($event, tab)"
                     @dragover.stop="onDragOverTab($event, tab)"
                     @drop.stop="onDrop"
                 >

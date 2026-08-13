@@ -1,4 +1,4 @@
-import { railItems } from "@/state/rail";
+import { railItems, railSideAt, type RailDropSide } from "@/state/rail";
 import { emptyLayout, type ViewGroup } from "@note/protocol";
 import { describe, expect, it, vi } from "vitest";
 
@@ -57,5 +57,40 @@ describe("railItems", () => {
         // openable — otherwise the last member is stranded inside a box that no longer draws.
         const items = railItems([group("only", "Work")]);
         expect(items[0]).toMatchObject({ kind: "folder", name: "Work" });
+    });
+});
+
+/**
+ * Where a drop on a tile lands. The rail is a column, so the answer is how far down the tile the
+ * pointer is — and the middle, which means "put these two in a folder", has to be hard enough to hit
+ * on purpose and easy enough to miss by accident.
+ */
+describe("railSideAt", () => {
+    /** A tile 36 tall whose top is at y=100, and a drag arriving `offset` pixels into it. */
+    function at(offset: number, options?: { middle: boolean }): RailDropSide {
+        const event = {
+            clientY: 100 + offset,
+            currentTarget: { getBoundingClientRect: () => ({ top: 100, height: 36 }) }
+        } as unknown as DragEvent;
+        return railSideAt(event, options);
+    }
+
+    it("lands above near the top and below near the bottom", () => {
+        expect(at(2)).toBe("before");
+        expect(at(34)).toBe("after");
+    });
+
+    it("folds when the pointer is on the tile itself", () => {
+        expect(at(18)).toBe("on");
+    });
+
+    it("gives the edges under a third of the tile each, so folding is the deliberate one", () => {
+        expect(at(12)).toBe("on");
+        expect(at(24)).toBe("on");
+    });
+
+    it("splits a tile inside a folder in half, where there is no folder to make", () => {
+        expect(at(17, { middle: false })).toBe("before");
+        expect(at(19, { middle: false })).toBe("after");
     });
 });

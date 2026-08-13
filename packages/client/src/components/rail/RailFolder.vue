@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import RailDropGap from "@/components/rail/RailDropGap.vue";
+import DropLine from "@/components/DropLine.vue";
 import ViewGroupButton from "@/components/rail/ViewGroupButton.vue";
 import { resolveIcon } from "@/components/sidebar/icons";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,16 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { activeGroupId, renameViewGroupFolder, setViewGroupFolder } from "@/state/layout";
-import { FOLDER_PREVIEW, folderOpen, openFolder, toggleFolder, type RailFolderItem } from "@/state/rail";
+import {
+    FOLDER_PREVIEW,
+    folderOpen,
+    isGroupDrag,
+    openFolder,
+    railSideAt,
+    toggleFolder,
+    type RailDropSide,
+    type RailFolderItem
+} from "@/state/rail";
 import { springLoaded, cancelSpring } from "@/state/drag";
 import { vTooltip } from "@/state/tooltip";
 import { FolderOpen, Pencil, Ungroup } from "@lucide/vue";
@@ -26,15 +35,20 @@ import { computed, ref } from "vue";
  *
  * Closed, it is a **quarter-size grid of what is inside**: up to four members, in the order they sit
  * in, so a folder is recognisable by its contents rather than by a name nobody can read at 40 pixels.
- * Open, the box stays where it is and its members are drawn underneath it in a tinted column, so the
- * rail never reorders itself around what somebody has just opened.
+ *
+ * Open, it is **the same box, taller**. The plate the closed folder is drawn on simply extends down
+ * behind its members, so an open folder is one object with things inside it rather than a tile with a
+ * separate tinted column underneath — which is what it looked like, and read as two controls that had
+ * drifted apart. The box is wider than a workspace tile for the same reason: what makes a container
+ * look like a container is that the things in it are inside its edges.
  */
 const props = defineProps<{ folder: RailFolderItem }>();
 
 const emit = defineEmits<{
-    dropOn: [event: DragEvent];
-    /** A drop between two members: the same reorder as the rail's own gaps, but inside this folder. */
-    dropAt: [event: DragEvent, afterId: string | null];
+    /** The folder itself was dropped on: beside it, which reorders, or on it, which puts the tile in. */
+    dropAt: [event: DragEvent, side: RailDropSide];
+    /** A drop between two members: the same reorder as the rail's own, but inside this folder. */
+    dropInside: [event: DragEvent, afterId: string | null];
 }>();
 
 const isOpen = computed(() => folderOpen(props.folder.name));
@@ -50,21 +64,75 @@ function initialOf(group: { name: string }): string {
     return [...(group.name.trim() || "Untitled")][0]?.toUpperCase() ?? "?";
 }
 
+// --- drops on the box itself ---------------------------------------------------------------------
+
+/** Where a drop on the folder's own tile would land, and therefore what to draw. */
+const side = ref<RailDropSide | undefined>(undefined);
+
 /**
  * Resting a drag over a closed folder opens it, so a workspace can be dropped *into* a box without
  * putting down what you are carrying first — the same rule the sidebar's rows and the tab strip
- * follow. Dropping *on* the closed box is still "put it in here", which is what the parent does with
- * the event; this only reveals what is inside.
+ * follow. Dropping *on* the closed box is still "put it in here"; this only reveals what is inside.
  */
 function onDragOver(event: DragEvent): void {
-    emit("dropOn", event);
+    if (!isGroupDrag(event)) {
+        return;
+    }
+    side.value = railSideAt(event);
+    // `dragenter` as well as `dragover`, and cancelled every time: an uncancelled enter leaves the
+    // browser showing "no drop" until the next move event arrives, which is the flicker.
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "move";
+    }
     if (!isOpen.value) {
         springLoaded(`folder:${props.folder.name}`, () => openFolder(props.folder.name));
     }
 }
 
 function onDragLeave(): void {
+    side.value = undefined;
     cancelSpring(`folder:${props.folder.name}`);
+}
+
+function onDrop(event: DragEvent): void {
+    const where = side.value ?? railSideAt(event);
+    side.value = undefined;
+    if (isGroupDrag(event)) {
+        emit("dropAt", event, where);
+    }
+}
+
+// --- drops among the members ---------------------------------------------------------------------
+
+/**
+ * A member tile answers with "above me" or "below me"; which id that is *after* is this list's
+ * business, so the arithmetic is here and the parent is handed the same `afterId` the rail's own
+ * reorder takes.
+ */
+function onMemberDrop(event: DragEvent, where: RailDropSide, index: number): void {
+    const members = props.folder.members;
+    const afterId = where === "before" ? (members[index - 1]?.id ?? null) : (members[index]?.id ?? null);
+    emit("dropInside", event, afterId);
+}
+
+/** The box's own space below the last member: a drop there joins the folder at the end. */
+function onInsideDragOver(event: DragEvent): void {
+    if (!isGroupDrag(event)) {
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "move";
+    }
+}
+
+function onInsideDrop(event: DragEvent): void {
+    if (isGroupDrag(event)) {
+        emit("dropInside", event, props.folder.members.at(-1)?.id ?? null);
+    }
 }
 
 // --- renaming, and taking a folder apart ----------------------------------------------------------
@@ -94,7 +162,24 @@ function unfold(): void {
 </script>
 
 <template>
-    <div class="flex w-full flex-col items-center" data-testid="rail-folder" :data-folder="folder.name">
+    <!--
+        One box, open or closed. Closed it is a plate the size of a tile plus its own padding; open,
+        the same plate carries the members inside it.
+    -->
+    <div
+        :class="
+            cn(
+                'flex w-11 flex-col items-center gap-1 rounded-xl p-1 transition-colors',
+                isOpen ? 'bg-muted' : holdsActive ? 'bg-brand/15 dark:bg-brand/25' : 'bg-muted/70'
+            )
+        "
+        data-testid="rail-folder"
+        :data-folder="folder.name"
+        :data-open="isOpen || undefined"
+        @dragover="onInsideDragOver"
+        @dragenter="onInsideDragOver"
+        @drop="onInsideDrop"
+    >
         <ContextMenu>
             <ContextMenuTrigger as-child>
                 <button
@@ -102,23 +187,31 @@ function unfold(): void {
                     type="button"
                     :class="
                         cn(
-                            'flex size-10 shrink-0 items-center justify-center rounded-lg p-1',
+                            'relative flex size-9 shrink-0 items-center justify-center rounded-lg p-0.5',
                             'transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                             isOpen
-                                ? 'bg-accent/60 text-accent-foreground'
+                                ? 'text-foreground/80 hover:bg-accent hover:text-accent-foreground'
                                 : holdsActive
-                                  ? 'bg-brand/20 text-brand dark:bg-brand/30'
-                                  : 'bg-muted text-foreground/70 hover:bg-accent hover:text-accent-foreground'
+                                  ? 'text-brand'
+                                  : 'text-foreground/70 hover:bg-accent hover:text-accent-foreground',
+                            side === 'on' && 'ring-2 ring-brand'
                         )
                     "
                     :aria-label="`${folder.name} folder, ${folder.members.length} layouts`"
                     :aria-expanded="isOpen"
                     data-testid="rail-folder-button"
+                    :data-drop-side="side"
                     @click="toggleFolder(folder.name)"
+                    @dragenter="onDragOver"
                     @dragover="onDragOver"
                     @dragleave="onDragLeave"
-                    @drop="emit('dropOn', $event)"
+                    @drop="onDrop"
                 >
+                    <DropLine
+                        v-if="side === 'before' || side === 'after'"
+                        orientation="horizontal"
+                        :side="side === 'before' ? 'start' : 'end'"
+                    />
                     <!-- Open, the box says so with one glyph: the grid below it is the contents now. -->
                     <FolderOpen v-if="isOpen" class="size-5" />
                     <span v-else class="grid size-full grid-cols-2 grid-rows-2 gap-0.5" aria-hidden="true">
@@ -147,21 +240,15 @@ function unfold(): void {
             </ContextMenuContent>
         </ContextMenu>
 
-        <!--
-            The members, in a tinted column under the box, so that an open folder reads as one thing
-            with an inside rather than as tiles that happen to be adjacent.
-        -->
-        <div
-            v-if="isOpen"
-            class="mt-1 flex w-9 flex-col items-center gap-1 rounded-lg bg-muted/60 py-1"
-            data-testid="rail-folder-members"
-        >
-            <RailDropGap :after-id="null" @drop-here="emit('dropAt', $event, null)" />
-            <template v-for="group in folder.members" :key="group.id">
-                <ViewGroupButton :group="group" class="size-8" @drop-on="emit('dropOn', $event)" />
-                <RailDropGap :after-id="group.id" @drop-here="emit('dropAt', $event, group.id)" />
-            </template>
-        </div>
+        <template v-if="isOpen">
+            <ViewGroupButton
+                v-for="(group, index) in folder.members"
+                :key="group.id"
+                :group="group"
+                folded
+                @drop-at="(event, where) => onMemberDrop(event, where, index)"
+            />
+        </template>
     </div>
 
     <Dialog v-model:open="renaming">

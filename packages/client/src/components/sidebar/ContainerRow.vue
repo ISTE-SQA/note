@@ -58,7 +58,7 @@ import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vu
 import { configureExisting, creatableTypes, createInto } from "./create";
 import { resolveIcon } from "./icons";
 import { clearRenameRequest, pointerLeftRecently, renameRequestId, type DropPosition } from "./state";
-import { activeDrag, beginDrag, cancelSpring, dragPayload, endDrag, springLoaded } from "@/state/drag";
+import { activeDrag, beginDrag, cancelSpring, dragPayload, endDrag, leftElement, springLoaded } from "@/state/drag";
 import { carriesExternalFiles, uploadFilesInto } from "./uploads";
 
 /**
@@ -491,7 +491,15 @@ function springOpen(): void {
     springLoaded(`row:${props.container.id}`, toggle);
 }
 
-function onDragLeave(): void {
+/**
+ * `dragleave` bubbles and fires on the way between this row's own children — the chevron, the icon,
+ * the label — so taking the indicator down on every one of them is what made it flicker across a row
+ * rather than sit still on it (`leftElement`).
+ */
+function onDragLeave(event: DragEvent): void {
+    if (!leftElement(event)) {
+        return;
+    }
     dropPosition.value = undefined;
     droppingFiles.value = false;
     cancelSpring(`row:${props.container.id}`);
@@ -600,8 +608,10 @@ function onChildrenDragOver(event: DragEvent): void {
     droppingInChildren.value = true;
 }
 
-function onChildrenDragLeave(): void {
-    droppingInChildren.value = false;
+function onChildrenDragLeave(event: DragEvent): void {
+    if (leftElement(event)) {
+        droppingInChildren.value = false;
+    }
 }
 
 async function onChildrenDrop(event: DragEvent): Promise<void> {
@@ -661,6 +671,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     @dblclick="openPermanently"
                     @dragstart="onDragStart"
                     @dragend="onDragEnd"
+                    @dragenter="onDragOver"
                     @dragover="onDragOver"
                     @dragleave="onDragLeave"
                     @drop="onDrop"
@@ -786,14 +797,21 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
             Both line the rows up; only this one draws the branch, and a tree six levels deep is much
             easier to read back out when each level says where it came from. It also means a row never
             has to know how deep it is to look right — `depth` survives only for `aria-level`.
+
+            `ml-3.5` is the chevron's centre, and therefore the point of the chevron once it has turned
+            to face down: 8px of row padding, less the button's half-pixel-out margin, plus half of a
+            16px button. The rule now falls straight out of the arrow that opened the level instead of
+            two pixels to the right of it — and being two pixels further left, with a narrower gutter
+            beside it, each level costs 21px rather than 25.
         -->
         <div
             v-if="isOpen"
             data-slot="container-children"
-            class="mt-0.5 ml-4 flex flex-col gap-0.5 border-l pl-2"
+            class="mt-0.5 ml-3.5 flex flex-col gap-0.5 border-l pl-1.5"
             :class="droppingInChildren && 'rounded-md ring-1 ring-brand ring-inset'"
             role="group"
             :data-dropping="droppingInChildren || undefined"
+            @dragenter="onChildrenDragOver"
             @dragover="onChildrenDragOver"
             @dragleave="onChildrenDragLeave"
             @drop="onChildrenDrop"

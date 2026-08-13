@@ -109,6 +109,27 @@ export function isContainerDrag(event: DragEvent): boolean {
     return event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE) === true;
 }
 
+/**
+ * Whether a `dragleave` really left the element the handler is on.
+ *
+ * `dragleave` is `mouseout`, not `mouseleave`: it fires — and **bubbles** — every time the pointer
+ * crosses from one descendant to another, so a row with an icon and a label in it announces that it
+ * has been left twice on the way across itself. Handlers that take the drop indicator down on leave
+ * therefore took it down constantly, which is the flicker in the tab strip and the sidebar: a line
+ * that appears and disappears as the pointer moves is read as the target refusing the drop.
+ *
+ * The pointer has only really gone when what it moved *to* is outside. A `relatedTarget` of `null` is
+ * outside by definition — it is another window, or the far side of a shadow boundary.
+ */
+export function leftElement(event: DragEvent): boolean {
+    const arriving = event.relatedTarget;
+    const leaving = event.currentTarget;
+    if (!(arriving instanceof Node) || !(leaving instanceof Node)) {
+        return true;
+    }
+    return !leaving.contains(arriving);
+}
+
 // --- hovering with something in your hand ---------------------------------------------------------
 
 /**

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DropLine from "@/components/DropLine.vue";
 import IconPickerDialog from "@/components/rail/IconPickerDialog.vue";
 import { resolveIcon } from "@/components/sidebar/icons";
 import { Button } from "@/components/ui/button";
@@ -25,7 +26,14 @@ import {
     setViewGroupFolder,
     setViewGroupIcon
 } from "@/state/layout";
-import { beginGroupDrag, draggingGroupId, endGroupDrag, isGroupDrag } from "@/state/rail";
+import {
+    beginGroupDrag,
+    draggingGroupId,
+    endGroupDrag,
+    isGroupDrag,
+    railSideAt,
+    type RailDropSide
+} from "@/state/rail";
 import { cancelSpring, springLoaded } from "@/state/drag";
 import type { ViewGroup } from "@note/protocol";
 import { computed, ref } from "vue";
@@ -41,7 +49,14 @@ import { computed, ref } from "vue";
  * group that is closed is neither, and is rendered as a plain tile: it is a saved layout waiting to be
  * opened, and dressing it like an open one would make the rail unreadable.
  */
-const props = defineProps<{ group: ViewGroup }>();
+const props = defineProps<{
+    group: ViewGroup;
+    /**
+     * Drawn inside an open folder, where there is no folder to make: a tile there offers only the two
+     * insertion points, and its whole height is split between them.
+     */
+    folded?: boolean;
+}>();
 
 const isCurrent = computed(() => activeGroupId.value === props.group.id);
 const displayName = computed(() => props.group.name.trim() || "Untitled");
@@ -70,13 +85,30 @@ function activate(): void {
 
 // --- dragging, and being dragged onto ------------------------------------------------------------
 
-const emit = defineEmits<{ dropOn: [event: DragEvent] }>();
+const emit = defineEmits<{
+    /** A tile was dropped on this one: above it, below it, or on it — which means "put these together". */
+    dropAt: [event: DragEvent, side: RailDropSide];
+}>();
 
 /** Set while this tile is the one being carried, so the rail can grey it out where it came from. */
 const lifted = computed(() => draggingGroupId.value === props.group.id);
 
+/** Where a drop would land while the pointer is here, and therefore which line to draw. */
+const side = ref<RailDropSide | undefined>(undefined);
+
 function onDragStart(event: DragEvent): void {
     beginGroupDrag(event, props.group);
+}
+
+/**
+ * Where the pointer is, as one of the three things a drop here can mean — or nothing, over the tile
+ * being carried, which cannot be dropped on itself.
+ */
+function sideAt(event: DragEvent): RailDropSide | undefined {
+    if (lifted.value) {
+        return undefined;
+    }
+    return railSideAt(event, { middle: !props.folded });
 }
 
 /**
@@ -86,14 +118,37 @@ function onDragStart(event: DragEvent): void {
  * switching would take the tile out from under the pointer.
  */
 function onDragOver(event: DragEvent): void {
-    emit("dropOn", event);
-    if (!isGroupDrag(event) && !isCurrent.value) {
-        springLoaded(`group:${props.group.id}`, activate);
+    if (!isGroupDrag(event)) {
+        if (!isCurrent.value) {
+            springLoaded(`group:${props.group.id}`, activate);
+        }
+        return;
+    }
+    const where = sideAt(event);
+    side.value = where;
+    if (!where) {
+        return;
+    }
+    // Both, and on every move: a `dragenter` that is not cancelled makes the browser treat this
+    // element as no-drop until the next `dragover` lands, which is the flicker.
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "move";
     }
 }
 
 function onDragLeave(): void {
+    side.value = undefined;
     cancelSpring(`group:${props.group.id}`);
+}
+
+function onDrop(event: DragEvent): void {
+    const where = side.value ?? sideAt(event);
+    side.value = undefined;
+    if (isGroupDrag(event) && where) {
+        emit("dropAt", event, where);
+    }
 }
 
 function leaveFolder(): void {
@@ -165,14 +220,17 @@ function chooseIcon(name: string | null): void {
                 type="button"
                 :class="
                     cn(
-                        'flex size-10 shrink-0 items-center justify-center rounded-lg text-sm font-medium',
+                        'relative flex size-9 shrink-0 items-center justify-center rounded-lg text-sm font-medium',
                         'transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                         isCurrent
                             ? 'bg-brand/20 text-brand dark:bg-brand/30'
                             : group.open
                               ? 'bg-accent text-accent-foreground'
                               : 'text-foreground/70 hover:bg-accent hover:text-accent-foreground',
-                        lifted && 'opacity-40'
+                        lifted && 'opacity-40',
+                        // Dropped *on* rather than beside: these two become a folder, and the tile says
+                        // so before the mouse comes up.
+                        side === 'on' && 'ring-2 ring-brand'
                     )
                 "
                 :aria-label="`${displayName} view group (${stateLabel})`"
@@ -182,14 +240,21 @@ function chooseIcon(name: string | null): void {
                 :data-group-state="stateLabel"
                 :data-pinned="group.pinned || undefined"
                 :data-lifted="lifted || undefined"
+                :data-drop-side="side"
                 draggable="true"
                 @click="activate"
                 @dragstart="onDragStart"
                 @dragend="endGroupDrag"
+                @dragenter="onDragOver"
                 @dragover="onDragOver"
                 @dragleave="onDragLeave"
-                @drop="emit('dropOn', $event)"
+                @drop="onDrop"
             >
+                <DropLine
+                    v-if="side === 'before' || side === 'after'"
+                    orientation="horizontal"
+                    :side="side === 'before' ? 'start' : 'end'"
+                />
                 <component :is="icon" v-if="icon" class="size-5" />
                 <span v-else aria-hidden="true">{{ initial }}</span>
             </button>

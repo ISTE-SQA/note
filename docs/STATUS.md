@@ -3,7 +3,8 @@
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
 **Current milestone:** M0–M5 complete. M6 (the AI agent) is next. M7 (mail, RocketChat) is done, and
-M9's MediaWiki item was taken out of order on a branch — see below.
+M9's MediaWiki item was taken out of order — built on a branch, now merged into `main` and running
+in the development instance. See below.
 
 ## Done
 
@@ -932,14 +933,25 @@ where wiki pages are written.
   (including that a second pass fetches nothing, that only the page whose revision moved is
   re-fetched, and that a redirect is recorded rather than stored).
 
-**Owed:** it has **not been run inside the shell** — no plugin install, no `plugins:sync`, no service
-token, no container created through the UI. The renderer was verified in a browser against the real
-dev wiki through a throwaway Vite harness (five pages, no console errors, no horizontal overflow) and
-the API client was run against the live wiki on 8082, but the platform wiring is only as good as the
-build and the typecheck. **`npm run test:e2e` was deliberately not run**: `playwright.config.ts` sets
-`reuseExistingServer`, so it would have attached to the _other_ session's dev servers on 8080/4242 and
-its `globalSetup` would have deleted the shared `Tests` directory out from under it. Run the full
-`npm run check`, and a browser pass through the shell, when this branch merges.
+**Run inside the shell since**, which is what the branch owed. Merged onto `main`, and the wiring it
+had never been through was exercised end to end: `npm run plugins:sync` installs `dev.note.mediawiki`,
+a service token sits in `.env` as `MEDIAWIKI_SERVICE_TOKEN`, `wiki-svc` connects to the platform and
+reports `mirroring mediawiki-site, mediawiki-page`, and a **`mediawiki-site` was created through the
+sidebar's own "New…" menu at the top level of the private root** — "Note Test Wiki", pointed at the
+dev wiki on 8082, no credential because it reads anonymously. The mirror brought all five fixture
+pages in as children and a browser pass over them found headings, nested and numbered lists, the
+table, inline `<code>`, `<nowiki>` literals, indentation-preserving `<pre>`, category chips, the
+resolved redirect and the muted red link all correct — no console errors, no horizontal overflow.
+
+**One thing the branch had missed:** `src/cli/sync-plugins.ts` lists the first-party plugins by hand
+and `mediawiki` was not in it, so `plugins:sync` refreshed the other seven and never installed this
+one. Nothing says so — the container type simply does not exist and a create answers "Unknown
+container type". Fixed here; a new plugin with a service has to be added to that list.
+
+**Still owed:** `npm run test:e2e`, and for the same reason as before — `playwright.config.ts` sets
+`reuseExistingServer` and its `globalSetup` deletes the shared `Tests` directory, so running it
+against a dev stack somebody is using takes their fixtures with it. There are no e2e specs for the
+wiki yet. Everything else in `npm run check` passes (737 unit tests, typecheck, lint).
 
 ## Not started, in the order PLAN.md wants them
 

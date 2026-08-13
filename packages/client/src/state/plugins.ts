@@ -22,6 +22,7 @@ import { openContainer } from "@/components/search/navigate";
 import { containersById, ensureContainer } from "@/state/containers";
 import { requestContainer } from "@/state/picker";
 import { attachTooltip } from "@/state/tooltip";
+import { detachedViewScope, nestedViewKey, viewScope } from "@/state/view-state";
 import type {
     BlobApi,
     CapabilityRegistry,
@@ -610,6 +611,38 @@ embedSheet.replaceSync(`
  * `ContainerHost`, never by a plugin — is the only thing they all share, and hopping
  * `getRootNode().host` is what makes shadow roots walkable at all.
  */
+/**
+ * The view an element is inside, by walking out through the shadow roots to the nearest mount point
+ * that declared one (`ContainerHost`, and every embed below it).
+ *
+ * The same walk as {@link containerChain} and for a related reason: an embed is mounted by a plugin
+ * that has no idea which tab it is in, and the shell does — but only from where the element sits in
+ * the page. What it buys is that a mail thread embedded in a folder's reading pane keeps its own view
+ * state, under the tab's, and loses it when that tab closes.
+ */
+function viewKeyOf(element: HTMLElement): string | undefined {
+    let node: Node | null = element;
+    while (node) {
+        if (node instanceof ShadowRoot) {
+            node = node.host;
+            continue;
+        }
+        if (!(node instanceof HTMLElement)) {
+            return undefined;
+        }
+        const key = node.dataset.noteViewKey;
+        if (key) {
+            return key;
+        }
+        const next: Node = node.parentElement ?? node.getRootNode();
+        if (next === node) {
+            return undefined;
+        }
+        node = next;
+    }
+    return undefined;
+}
+
 function containerChain(element: HTMLElement): string[] {
     const ids: string[] = [];
     let node: Node | null = element;
@@ -767,7 +800,22 @@ const ui: UiApi = {
         const stopTheme = watch(theme, applyTheme);
         root.replaceChildren(point);
 
-        const app = createApp(EmbeddedContainer, { containerId, mode: options?.mode ?? "embed", chrome, readonly });
+        // Nested under whatever view this element is inside, so an embedded container's own view state
+        // — which message of a thread is open, where its reader had scrolled — belongs to the tab it
+        // is being read in and dies with it.
+        const host = viewKeyOf(element);
+        const viewKey = host ? nestedViewKey(host, containerId) : undefined;
+        if (viewKey) {
+            point.dataset.noteViewKey = viewKey;
+        }
+
+        const app = createApp(EmbeddedContainer, {
+            containerId,
+            mode: options?.mode ?? "embed",
+            chrome,
+            readonly,
+            viewKey
+        });
         app.config.errorHandler = (error, _instance, info) => {
             logger.error(`embedded container ${containerId} failed`, info, error);
         };
@@ -880,6 +928,12 @@ export interface ContainerContextOptions {
     mode: RenderMode;
     root: ShadowRoot;
     /**
+     * Which *view* this instance is, for `ctx.view` (`state/view-state.ts`) — a tab, or something
+     * embedded inside one. Omitted where there is no such thing, an export or a screenshot, and the
+     * plugin gets a scope that is real but goes nowhere.
+     */
+    viewKey?: string;
+    /**
      * Mounted inside a host that is itself a reading surface, so `permission` is reported as `view`
      * whatever the row says.
      *
@@ -928,6 +982,7 @@ export function createContainerContext(options: ContainerContextOptions): {
         permission: computed(() => (options.readonly === true ? "view" : container.value.permission)),
         mode: options.mode,
         root: options.root,
+        view: options.viewKey ? viewScope(options.viewKey) : detachedViewScope(),
         onDispose(fn: () => void) {
             disposers.push(fn);
         }

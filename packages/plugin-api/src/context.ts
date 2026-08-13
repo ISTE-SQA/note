@@ -363,6 +363,39 @@ export interface ContainerContext extends PluginContext {
     readonly mode: RenderMode;
     /** The shadow root this instance is mounted in. Plugins that measure layout need it. */
     readonly root: ShadowRoot;
+    /** State that belongs to this *view* rather than to the components drawing it. */
+    readonly view: ViewStateApi;
     /** Runs when the instance is unmounted — the plugin's only teardown hook. */
     onDispose(fn: () => void): void;
+}
+
+/**
+ * Where a view keeps what it is *doing*, as opposed to what it is showing.
+ *
+ * A plugin instance is rebuilt more often than it looks: splitting a pane changes the shape of the
+ * layout tree, so the shell reconstructs the subtree at that position; a tab dragged to another pane
+ * arrives as a new instance; a tab pushed out of the pane's live-instance window comes back as one.
+ * The container survives all of that — it is in the database and in a CRDT — but a `ref` inside a
+ * component does not, and neither does the scroll offset, the open item, the half-typed reply.
+ *
+ * So anything of that kind goes here instead:
+ *
+ * ```ts
+ * const selected = ctx.view.ref<string | undefined>("selected", undefined);
+ * ```
+ *
+ * It behaves exactly like a local `ref`, except that the *next* instance of this view is handed the
+ * same one. The scope is the view — the same container open in two panes has two of these, because
+ * they are two views and they scroll independently — and it is released when the view is closed.
+ *
+ * Never a store of record. It is in memory, it is dropped when the tab closes, and it is capped, so
+ * nothing that would be missed belongs in it: that is what `containers`, `document()` and `settings`
+ * are for.
+ */
+export interface ViewStateApi {
+    /**
+     * This view's own `name`d piece of state. `initial` applies only the first time — an instance
+     * built after the first one gets what its predecessor left.
+     */
+    ref<T>(name: string, initial: T): Ref<T>;
 }

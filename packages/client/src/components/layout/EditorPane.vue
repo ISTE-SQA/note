@@ -15,6 +15,7 @@ import {
     openInSplit,
     splitWithTab
 } from "@/state/layout";
+import { tabViewKey } from "@/state/view-state";
 import type { LayoutNode } from "@note/protocol";
 import { computed, ref, watch } from "vue";
 
@@ -312,11 +313,18 @@ const zoneClass = computed(() => {
                 :data-kind="tab.kind === 'chat' ? 'chat' : undefined"
                 :data-visible="tab.id === pane.activeTabId || undefined"
             >
+                <!--
+                    The tab's id is what its view state is keyed by (`state/view-state.ts`), and that is
+                    the point of passing it: this component is rebuilt whenever the shape of the layout
+                    tree changes around it — a split puts a node where a leaf was — while the tab it is
+                    drawing has not changed at all.
+                -->
                 <ContainerHost
                     v-if="tab.containerId !== null"
                     class="h-full"
                     :container-id="tab.containerId"
                     mode="full"
+                    :view-key="tabViewKey(tab.id)"
                 />
                 <!-- The agent, before its first message: a tab with no container behind it yet, which
                      the first thing said in it creates (§8.1). -->

@@ -7,6 +7,7 @@ import { shellEvents } from "@/lib/shell-events";
 // them one by one reads far worse than `tree.` at the call site.
 import * as tree from "@/lib/layout-tree";
 import { api, currentUser } from "@/state/auth";
+import { retainViews, paneViewKey, tabViewKey } from "@/state/view-state";
 import { appendAfter, compareSiblings } from "@note/container-model";
 import { emptyLayout, validateLayout, type Layout, type ViewGroup, type ViewGroupUpdateRequest } from "@note/protocol";
 import { computed, reactive, ref, type ComputedRef } from "vue";
@@ -220,6 +221,7 @@ export async function closeViewGroup(id: string): Promise<void> {
         groupsById.set(id, { ...group, open: false });
     } else {
         groupsById.delete(id);
+        forgetClosedTabs();
     }
     if (activeId.value === id) {
         activeId.value = undefined;
@@ -246,6 +248,7 @@ export async function deleteViewGroup(id: string): Promise<void> {
     }
     cancelSave(id);
     groupsById.delete(id);
+    forgetClosedTabs();
     if (activeId.value === id) {
         activeId.value = undefined;
         await succeed(id);
@@ -528,6 +531,7 @@ function mutate(groupId: string | undefined, apply: (layout: Layout) => Layout):
     }
     const emptied = tree.tabCount(group.layout) > 0 && tree.tabCount(next) === 0;
     groupsById.set(group.id, { ...group, layout: next });
+    forgetClosedTabs();
     const elsewhere = openGroups.value.some((candidate) => candidate.id !== group.id);
     if (emptied && !group.pinned && elsewhere) {
         // A view group closes when its last tab does. Saving the empty layout first would be a
@@ -536,6 +540,27 @@ function mutate(groupId: string | undefined, apply: (layout: Layout) => Layout):
         return;
     }
     schedule(group.id);
+}
+
+/**
+ * Releases the view state (`state/view-state.ts`) of every tab that is no longer open anywhere.
+ *
+ * Here rather than in `closeTab`, because closing a tab is not the only way to lose one: a group is
+ * deleted, a container is removed underneath its tabs, a whole layout is replaced by one from the
+ * server. Recomputing the live set after any mutation is a walk over a handful of arrays and is the
+ * one version of this that cannot be forgotten at a new call site.
+ */
+function forgetClosedTabs(): void {
+    const live = new Set<string>();
+    for (const group of groupsById.values()) {
+        for (const node of group.layout.nodes) {
+            live.add(paneViewKey(node.id));
+            for (const tab of node.tabs) {
+                live.add(tabViewKey(tab.id));
+            }
+        }
+    }
+    retainViews(live);
 }
 
 /**

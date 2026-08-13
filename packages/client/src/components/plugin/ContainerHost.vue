@@ -68,7 +68,17 @@ import {
  * shadow root is what stops Excalidraw's or MediaWiki's global CSS from repainting the shell; the
  * separate application is what stops a plugin's render error from unmounting it.
  */
-const props = defineProps<{ containerId: string; mode: RenderMode; readonly?: boolean }>();
+const props = defineProps<{
+    containerId: string;
+    mode: RenderMode;
+    readonly?: boolean;
+    /**
+     * Which view this instance is, for `ctx.view` (`state/view-state.ts`). A pane passes its tab's
+     * key; an embed is keyed under whatever it is inside. Absent means "this view has no identity" —
+     * an export, a screenshot — and the plugin gets a scope that goes nowhere.
+     */
+    viewKey?: string;
+}>();
 
 const hostRef = useTemplateRef<HTMLElement>("host");
 const failure = ref<{ pluginId: string; message: string } | undefined>(undefined);
@@ -189,6 +199,11 @@ function mountInstance(): void {
     // containers are already open above an embed, and therefore how a document that embeds itself is
     // stopped before it mounts forever.
     point.dataset.noteContainer = containerId.value;
+    // Read back by `UiApi.embed` walking the same way, so that a container embedded in this one is
+    // keyed *under* this view and released with it.
+    if (props.viewKey) {
+        point.dataset.noteViewKey = props.viewKey;
+    }
     applyTheme(point);
     shadow.append(point);
     mountPoint = point;
@@ -245,6 +260,7 @@ function prepare(
             containerId: containerId.value,
             mode: props.mode,
             readonly: props.readonly === true,
+            viewKey: props.viewKey,
             root
         });
         // Registered before `render` runs, so a throw from `render` still releases the context.
@@ -356,7 +372,14 @@ watch(theme, () => {
             <Skeleton class="h-4 w-full max-w-sm" />
         </div>
 
-        <component :is="coreView" v-else-if="coreView" class="h-full" :container-id="containerId" :mode="mode" />
+        <component
+            :is="coreView"
+            v-else-if="coreView"
+            class="h-full"
+            :container-id="containerId"
+            :mode="mode"
+            :view-key="viewKey"
+        />
 
         <div v-else-if="structural" class="flex h-full items-center justify-center p-10">
             <p class="flex max-w-prose flex-col items-center gap-2 text-center text-sm text-muted-foreground">

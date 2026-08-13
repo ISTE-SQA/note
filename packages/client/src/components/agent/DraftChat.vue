@@ -5,7 +5,8 @@ import ChatToolbar from "@/components/agent/ChatToolbar.vue";
 import { useChatDropTarget } from "@/components/agent/chat-drop";
 import { agentContext } from "@/lib/agent-context";
 import { agentRequests, chatSession, draftChatPending, startDraftChat } from "@/state/agent";
-import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
+import { tabViewKey, viewScope } from "@/state/view-state";
+import { computed, nextTick, onMounted, useTemplateRef, watch } from "vue";
 
 /**
  * A conversation that has not started yet (Note.md §8.1): the agent's tab, before its first message.
@@ -26,7 +27,9 @@ const props = defineProps<{
     active?: boolean;
 }>();
 
-const model = ref<string | null>(null);
+/** Both of these belong to the tab rather than to this component — see `state/view-state.ts`. */
+const view = viewScope(tabViewKey(props.tabId));
+const model = view.ref<string | null>("model", null);
 const composer = useTemplateRef<InstanceType<typeof ChatComposer>>("composer");
 
 const contextCount = computed(() => agentContext().length);
@@ -99,6 +102,7 @@ defineExpose({ focusComposer });
                 <ChatComposer
                     ref="composer"
                     v-model:model="model"
+                    :state-key="view.key"
                     :busy="false"
                     :pending="draftChatPending"
                     :context-count="contextCount"

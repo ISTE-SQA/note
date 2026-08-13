@@ -153,6 +153,49 @@ test.describe("the shell", () => {
     });
 
     /**
+     * **View state survives the layout changing shape around it** (`state/view-state.ts`).
+     *
+     * Splitting a pane rebuilds the components at that position: the layout tree gains a node where a
+     * leaf was, so Vue reconstructs the subtree. Nothing about the *view* changed — same tab, same
+     * container — but every `ref` inside it went, and with them the half-written prompt. Which is how
+     * this was reported: "I create a new pane below and the one above reloads".
+     *
+     * The probe is what makes this a test of the fix rather than of an accident. It is set on the live
+     * element and is gone afterwards, which proves the instance really was rebuilt; the text is there
+     * anyway, which is the whole point.
+     */
+    test("keeps what a view is doing when the layout is rearranged around it", async ({ page }) => {
+        await resetLayout(admin);
+        const doc = `Split state ${Date.now()}`;
+        await seed("document", doc);
+
+        await signIn(page);
+        await openFixtures(page, doc);
+        // Something open first: the agent takes a column of its own only when there is a pane to open
+        // it beside, and this test is about the pane *below* an existing one.
+        await row(page, doc).click();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+
+        await page.keyboard.press("Shift");
+        await page.keyboard.press("Shift");
+        await expect(page.getByTestId("layout-pane")).toHaveCount(2);
+        const composer = page.getByTestId("agent-composer").locator(".cm-content");
+        await expect(composer).toBeFocused();
+        await page.keyboard.type("half a question");
+        await expect(composer).toContainText("half a question");
+        await composer.evaluate((element) => element.setAttribute("data-liveness-probe", "chat"));
+
+        const chatPane = page.getByTestId("layout-pane").filter({ has: page.getByTestId("chat-draft") });
+        const box = (await chatPane.boundingBox())!;
+        // The bottom edge of the agent's own column: a new pane below an existing one.
+        await row(page, doc).dragTo(chatPane, { targetPosition: { x: box.width / 2, y: box.height - 12 } });
+        await expect(page.getByTestId("layout-pane")).toHaveCount(3);
+
+        await expect(page.locator("[data-liveness-probe='chat']")).toHaveCount(0);
+        await expect(page.getByTestId("agent-composer").locator(".cm-content")).toContainText("half a question");
+    });
+
+    /**
      * One drop, one outcome (§6.3). A document takes a container dropped into its body as an *embed*,
      * so the pane keeps only its border strip for splitting — and a drop that splits must not also
      * leave an embed behind, which is what the count at the end is watching.

@@ -9,6 +9,7 @@ import { containersById, ensureContainer } from "@/state/containers";
 import { recentContainers } from "@/state/recents";
 import { createSearchController, describeContainerType, ensureContainerTypes } from "@/state/search";
 import { consumeSeed, seedFor } from "@/state/start";
+import { paneViewKey, tabViewKey, viewScope } from "@/state/view-state";
 import { useIntersectionObserver } from "@vueuse/core";
 import { Loader2, Search } from "@lucide/vue";
 import {
@@ -50,6 +51,22 @@ const props = defineProps<{
 
 const controller = createSearchController({ limit: 20 });
 const { term, filters, hits, status, error, hasMore, loadingMore } = controller;
+
+/**
+ * What was typed into the box belongs to the **tab**, not to this component (`state/view-state.ts`).
+ *
+ * The controller is built per instance and this page is rebuilt whenever the layout tree changes
+ * shape around it — splitting a pane is enough — so a half-typed search vanished for reasons that had
+ * nothing to do with searching. Seeded on the way in and mirrored on the way out; the search itself
+ * re-runs from the term, which is cheap and is the only part that has to be current.
+ */
+const kept = viewScope(props.tabId ? tabViewKey(props.tabId) : paneViewKey(props.paneId)).ref("term", "");
+if (kept.value) {
+    term.value = kept.value;
+}
+watch(term, (value) => {
+    kept.value = value;
+});
 
 const searchBox = useTemplateRef<HTMLInputElement>("searchBox");
 

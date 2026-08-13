@@ -27,6 +27,8 @@ const props = defineProps<{
     chatId: string;
     /** A quoted conversation rather than one you are having — see `ChatContainerView`'s embed mode. */
     readonly?: boolean;
+    /** The view this conversation is open in; what the composer keeps its draft under. */
+    stateKey?: string;
 }>();
 
 const session = computed(() => chatSession(props.chatId));
@@ -202,6 +204,7 @@ defineExpose({ focusComposer });
             v-if="!readonly && !empty"
             ref="composer"
             v-model:model="model"
+            :state-key="stateKey"
             :busy="session.streaming.value"
             :context-count="contextCount"
             @send="send"
@@ -218,6 +221,7 @@ defineExpose({ focusComposer });
                     v-if="!readonly"
                     ref="composer"
                     v-model:model="model"
+                    :state-key="stateKey"
                     :busy="session.streaming.value"
                     :context-count="contextCount"
                     :docked="false"

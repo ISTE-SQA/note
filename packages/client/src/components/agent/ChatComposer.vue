@@ -9,6 +9,7 @@ import { NoteEditor } from "@note/editor-document";
 import { ArrowUp, Loader2, Square } from "@lucide/vue";
 import { keymap } from "@codemirror/view";
 import { Prec } from "@codemirror/state";
+import { viewScope } from "@/state/view-state";
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 
 /**
@@ -44,15 +45,27 @@ const props = withDefaults(
          * on an empty one. Only the frame differs — the divider and the padding of a bottom bar.
          */
         docked?: boolean;
+        /** The view this composer belongs to, so what is typed in it outlives the component. */
+        stateKey?: string;
     }>(),
-    { placeholder: undefined, pending: false, docked: true }
+    { placeholder: undefined, pending: false, docked: true, stateKey: undefined }
 );
 
 const model = defineModel<string | null>("model", { required: true });
 
 const emit = defineEmits<{ send: [text: string]; stop: [] }>();
 
-const text = ref("");
+/**
+ * The half-written prompt, kept in the **view's** state rather than this component's
+ * (`state/view-state.ts`).
+ *
+ * A composer is rebuilt more often than anybody typing into it would guess — splitting the pane is
+ * enough, because the layout tree changes shape and Vue reconstructs the subtree — and a sentence
+ * disappearing because a window was rearranged around it is the worst kind of loss: silent, and
+ * caused by something unrelated. `stateKey` is the tab; without one (an embed, a test mounting this
+ * on its own) it falls back to an ordinary ref and behaves as it always did.
+ */
+const text = props.stateKey ? viewScope(props.stateKey).ref("draft", "") : ref("");
 const box = useTemplateRef<InstanceType<typeof NoteEditor>>("box");
 
 const empty = computed(() => text.value.trim() === "");

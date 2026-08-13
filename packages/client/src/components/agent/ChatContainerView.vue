@@ -16,7 +16,12 @@ import type { RenderMode } from "@note/protocol";
  * its type and where it lives, and that strip is a button that opens it — so a second line underneath
  * saying the title again was the same fact twice, in two typefaces, the lower one doing nothing.
  */
-defineProps<{ containerId: string; mode: RenderMode }>();
+const props = defineProps<{
+    containerId: string;
+    mode: RenderMode;
+    /** The view this chat is being read in, so a half-typed follow-up outlives a pane being split. */
+    viewKey?: string;
+}>();
 
 /**
  * No drop target of its own, deliberately. The only part of this component `ChatView` does not already
@@ -29,6 +34,11 @@ defineProps<{ containerId: string; mode: RenderMode }>();
 <template>
     <div class="relative flex h-full min-h-0 flex-col bg-background" data-testid="chat-container">
         <ChatToolbar v-if="mode !== 'embed'" />
-        <ChatView :chat-id="containerId" :readonly="mode === 'embed'" class="min-h-0 flex-1" />
+        <ChatView
+            :chat-id="containerId"
+            :readonly="mode === 'embed'"
+            :state-key="props.viewKey"
+            class="min-h-0 flex-1"
+        />
     </div>
 </template>

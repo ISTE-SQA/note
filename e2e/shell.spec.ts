@@ -34,7 +34,12 @@ async function signIn(page: Page): Promise<void> {
 }
 
 function row(page: Page, title: string) {
-    return page.getByRole("treeitem", { name: title, exact: true }).locator("[data-slot=container-row]").first();
+    return item(page, title).locator("[data-slot=container-row]").first();
+}
+
+/** The row *and* its subtree — where a tree item's own aria state lives. */
+function item(page: Page, title: string) {
+    return page.getByRole("treeitem", { name: title, exact: true }).first();
 }
 
 function tab(page: Page, title: string) {
@@ -150,6 +155,48 @@ test.describe("the shell", () => {
         await tab(page, first).click();
         await expect(page.locator("[data-liveness-probe='1']")).toBeVisible();
         await expect(page.locator("[data-liveness-probe='1']")).toContainText("still here");
+    });
+
+    /**
+     * **The sidebar follows the panes** (`components/sidebar/auto-reveal.ts`).
+     *
+     * The folder is collapsed on purpose before the tab is switched to, because the interesting half
+     * of this is not the highlight — it is that the row the highlight belongs to does not exist yet
+     * when the tab comes forward, and the tree has to open its way back down to it.
+     */
+    test("selects and reveals what the tab in front is showing", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const top = `Reveal top ${stamp}`;
+        const folder = `Reveal folder ${stamp}`;
+        const buried = `Reveal buried ${stamp}`;
+        await seed("document", top);
+        const folderId = await createContainer(admin, fixtureParent, "directory", folder);
+        await createContainer(admin, folderId, "document", buried);
+
+        await signIn(page);
+        await openFixtures(page, top);
+
+        // Two permanent tabs — a preview tab would be replaced by the next open rather than joining it.
+        await row(page, folder).getByRole("button").first().click();
+        await row(page, buried).dblclick();
+        await row(page, top).dblclick();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(2);
+        await expect(item(page, top)).toHaveAttribute("aria-selected", "true");
+
+        // Out of sight: the row is gone from the tree entirely, and so is the level it was on.
+        await row(page, folder).getByRole("button").first().click();
+        await expect(row(page, buried)).toBeHidden();
+
+        await tab(page, buried).click();
+        await expect(item(page, folder)).toHaveAttribute("aria-expanded", "true");
+        await expect(item(page, buried)).toHaveAttribute("aria-selected", "true");
+        await expect(row(page, buried)).toBeInViewport();
+        await expect(item(page, top)).toHaveAttribute("aria-selected", "false");
+
+        // And back, which is the everyday case: a row that is already on screen only changes colour.
+        await tab(page, top).click();
+        await expect(item(page, top)).toHaveAttribute("aria-selected", "true");
     });
 
     /**

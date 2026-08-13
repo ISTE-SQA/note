@@ -615,6 +615,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
         role="treeitem"
         :aria-label="title || 'Untitled'"
         :aria-expanded="expandable ? isOpen : undefined"
+        :aria-selected="isSelected"
         :aria-level="depth + 1"
     >
         <ContextMenu>
@@ -622,7 +623,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                 <div
                     v-tooltip="title"
                     data-slot="container-row"
-                    class="group relative flex h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm select-none hover:bg-accent/75"
+                    class="group relative flex h-8 cursor-pointer scroll-my-2 items-center gap-2 rounded-md px-2 text-sm select-none hover:bg-accent/75"
                     :class="[
                         isSelected && 'bg-accent text-accent-foreground',
                         isDragging && 'opacity-50',

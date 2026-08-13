@@ -56,6 +56,20 @@ export const activePaneId: ComputedRef<string | undefined> = computed(() => {
     return layout ? tree.activePane(layout)?.id : undefined;
 });
 
+/**
+ * The container the focused pane is showing — the answer to "where am I?" for anything outside the
+ * panes that wants to keep up with them, which so far is the sidebar following along (§6.2).
+ *
+ * `undefined` for a blank tab, the start page and the agent's own tab: those are places in the shell,
+ * not places in the tree, and a follower should stay where it is rather than clear itself.
+ */
+export const activeContainerId: ComputedRef<string | undefined> = computed(() => {
+    const layout = activeLayout.value;
+    const pane = layout ? tree.activePane(layout) : undefined;
+    const tab = pane?.tabs.find((candidate) => candidate.id === pane.activeTabId);
+    return tab?.containerId ?? undefined;
+});
+
 /** False until the first listing has resolved — the shell shows a skeleton rather than an empty state. */
 export const layoutReady = ref(false);
 

@@ -879,6 +879,24 @@ and goes solid while it is dragged or focused. `PanelResizer` wears it, `PaneRes
 reka's handle, because `ui/` is CLI-owned) wears it, and the mail plugin restates it inside its shadow
 root exactly as it restates the scrollbar.
 
+### The sidebar follows the panes
+
+**Switching tabs moves the tree with you.** The selection lands on what the tab in front is showing,
+every level above it opens, and the row is scrolled into view — VS Code's auto-reveal, and what
+mdeo-cloud does. It is `components/sidebar/auto-reveal.ts`, watching one new computed,
+`activeContainerId` in `state/layout.ts`, and there is no setting for it: the tree has no other job
+while a tab is in front of the user, so the alternative is not "less interference", it is a tree that
+answers "where is this?" about the wrong thing.
+
+Two details are the whole of it. The row usually **does not exist yet** when the tab comes forward —
+the levels above it open one fetch at a time — so the reveal waits for it to appear rather than
+scrolling once and hoping; a newer tab switch cancels an older walk. And a reveal is **skipped when
+the selection already points at what is showing**, which is what makes clicking a link (§2.3) still
+leave the highlight on the row that was clicked instead of jumping three folders away to the target.
+
+Rows now publish `aria-selected`, which is what a `treeitem` is supposed to do and what the e2e test
+reads.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |

@@ -25,8 +25,9 @@ import {
 } from "@/state/containers";
 import { ClipboardPaste, Link2, Plus } from "@lucide/vue";
 import { permissionAtLeast } from "@note/protocol";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, useTemplateRef } from "vue";
 import ContainerRow from "./ContainerRow.vue";
+import { useAutoReveal } from "./auto-reveal";
 import { creatableTypes, createInto } from "./create";
 import { ensureIcons, resolveIcon } from "./icons";
 import { activeDrag, dragPayload, endDrag, isContainerDrag } from "@/state/drag";
@@ -55,6 +56,12 @@ onMounted(() => {
     void ensureContainerTypesLoaded();
     void loadRoots();
 });
+
+// The tree follows the panes: switching tabs selects what that tab shows and scrolls to it. The
+// element is passed as a getter rather than as a ref because all `auto-reveal` wants is somewhere to
+// look a row up, and this way it never has to care that the sidebar is a component at all.
+const treeElement = useTemplateRef<HTMLElement>("tree");
+useAutoReveal(() => treeElement.value);
 
 // --- creating at the top level ------------------------------------------------------------------
 
@@ -228,7 +235,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 </script>
 
 <template>
-    <div class="flex min-h-0 flex-1 flex-col">
+    <div ref="tree" class="flex min-h-0 flex-1 flex-col">
         <!--
             `scroll-area-fill` (index.css) is load-bearing here: without it the rows' container ends
             where the rows do, and "the space below them is the rest of the top level" is not true —

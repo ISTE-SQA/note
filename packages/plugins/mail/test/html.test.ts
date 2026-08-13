@@ -104,7 +104,10 @@ describe("renderableDocument", () => {
         const document = renderableDocument("<p>hi</p>", { foreground: "#111", background: "#fff", dark: false });
         expect(document).toContain("default-src 'none'");
         expect(document).toContain("img-src data:");
-        expect(document).not.toContain("script-src");
+        // Stated rather than left to `default-src`, because the frame is allowed `allow-same-origin`
+        // so that its height can be measured. Nothing in there can run a script — the sandbox has no
+        // `allow-scripts` — and this says so a second time, in the document itself.
+        expect(document).toContain("script-src 'none'");
         expect(document).toContain("<p>hi</p>");
     });
 

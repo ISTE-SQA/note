@@ -96,6 +96,26 @@ async function readAttachments(ids: string[]): Promise<MailAttachment[]> {
     return attachments;
 }
 
+/**
+ * A name for an image fetched out of a mail body.
+ *
+ * The last path segment when the URL has one worth reading, and the content type's extension when it
+ * does not — tracking pixels are routinely `/p?id=8f2a1c` and would otherwise all be called the same
+ * thing. It is a label on a container in a tree, so it has to be legible before it has to be exact.
+ */
+function imageNameFrom(url: string, contentType: string): string {
+    const extension = contentType.split("/")[1]?.split(";")[0]?.trim() || "img";
+    try {
+        const name = decodeURIComponent(new URL(url).pathname.split("/").filter(Boolean).at(-1) ?? "");
+        if (/\.[a-z0-9]{2,4}$/i.test(name) && name.length <= 80) {
+            return name;
+        }
+        return `${new URL(url).hostname}.${extension}`;
+    } catch {
+        return `image.${extension}`;
+    }
+}
+
 const service = definePluginService({
     baseUrl,
     token,
@@ -199,9 +219,25 @@ const rpc = serveRpc({
             // Bounded on purpose: a mail with two hundred tracking pixels must not become two hundred
             // outbound requests because somebody clicked once.
             const urls = (payload.urls ?? []).filter((url) => /^https?:\/\//i.test(url)).slice(0, MAX_IMAGES);
-            const images: { url: string; blobId: string }[] = [];
+            const images: { url: string; blobId: string; containerId: string }[] = [];
+
+            // What this message already has. A second reading of the same mail must not be a second
+            // request to the sender's server: the first one is the read receipt, and every one after
+            // it says "opened again, at this time" just as loudly.
+            const stored = new Map<string, { blobId: string; containerId: string }>();
+            for await (const child of service.client.iterateChildren(container.id)) {
+                const config = (child.config as Record<string, unknown> | null) ?? {};
+                if (typeof config.remoteUrl === "string" && typeof config.blobId === "string") {
+                    stored.set(config.remoteUrl, { blobId: config.blobId, containerId: child.id });
+                }
+            }
 
             for (const url of urls) {
+                const already = stored.get(url);
+                if (already) {
+                    images.push({ url, ...already });
+                    continue;
+                }
                 try {
                     const response = await fetch(url, {
                         redirect: "follow",
@@ -219,16 +255,46 @@ const rpc = serveRpc({
                     if (bytes.byteLength > MAX_IMAGE_BYTES) {
                         continue;
                     }
-                    const blob = await service.client.uploadBlob(container.id, bytes, {
+                    // A container of its own, exactly like an attachment (§7.6). Once these bytes have
+                    // been fetched they are *ours*: stored where every other byte in this product is
+                    // stored, permissioned like the message they belong to, and — the point — never
+                    // asked of the sender again. `remoteUrl` is what makes that reusable, and is how
+                    // the reader knows this file is a picture from the body rather than an enclosure.
+                    const file = await service.client.createContainer({
+                        type: "file",
+                        parentId: container.id,
+                        title: imageNameFrom(url, type)
+                    });
+                    const blob = await service.client.uploadBlob(file.id, bytes, {
                         contentType: type,
                         safety: "unsafe"
                     });
-                    images.push({ url, blobId: blob.id });
+                    await service.client.updateContainer(file.id, {
+                        config: {
+                            blobId: blob.id,
+                            filename: imageNameFrom(url, type),
+                            contentType: type,
+                            size: bytes.byteLength,
+                            remoteUrl: url
+                        }
+                    });
+                    images.push({ url, blobId: blob.id, containerId: file.id });
                 } catch (error) {
                     // One image that will not load is one image that will not load. The rest of the
                     // mail is worth showing, and a dead URL in a mail from 2019 is the normal case.
                     logger.warn(`could not fetch a remote image for ${container.id}`, error);
                 }
+            }
+
+            // The decision itself, recorded on the message: somebody looked at this mail and said its
+            // pictures were worth loading. The stored files are what the reader draws from, and this is
+            // what says the question was asked and answered — including for the images that failed,
+            // which must not turn into a bar that reappears for ever.
+            if (images.length > 0) {
+                const config = (container.config as Record<string, unknown> | null) ?? {};
+                await service.client.updateContainer(container.id, {
+                    config: { ...config, imagesLoaded: true }
+                });
             }
             return { images };
         },

@@ -13,9 +13,9 @@
  * ## What "safe" means here
  *
  * The document is written by a stranger and is rendered inside a `sandbox`ed iframe with a CSP of its
- * own (see {@link renderableDocument}), so the browser is already refusing to run its scripts, give it
- * an origin, or let it reach the network. This function is the second half of that, and it is not
- * redundant: the sandbox stops the page *doing* things, and this stops it *fetching* things.
+ * own (see {@link renderableDocument}), so the browser is already refusing to run its scripts or let it
+ * reach the network. This function is the second half of that, and it is not redundant: the sandbox
+ * stops the page *doing* things, and this stops it *fetching* things.
  *
  * - **Remote images are not loaded** until a person asks for them, which is the one privacy decision a
  *   mail client cannot get wrong. A remote image in a mail is a read receipt: it tells the sender the
@@ -127,10 +127,10 @@ export function sanitiseMailHtml(source: string): SanitisedHtml {
 /**
  * Puts blocked images back, given what the service fetched for them.
  *
- * The map is URL → `data:` URI, because a sandboxed frame has an opaque origin: a same-origin blob URL
- * in it would be a *cross*-origin request with no cookie on it, and the platform would rightly refuse
- * to serve the bytes. Inlining is the only shape that works, and for images somebody has just asked to
- * see it is the cheaper of the two anyway — they are already in memory.
+ * The map is URL → `data:` URI, because `img-src data:` is the whole of what this document may load: a
+ * blob URL or a link back to the platform is a fetch, and there is no fetch this frame is allowed to
+ * make. Inlining is the only shape that works, and for images somebody has just asked to see it is the
+ * cheaper of the two anyway — they are already in memory.
  */
 export function withImages(html: string, images: Map<string, string>): string {
     const parsed = new DOMParser().parseFromString(html, "text/html");
@@ -192,28 +192,68 @@ export function inlineReferences(html: string): string[] {
  *
  * The colours are handed in rather than inherited, because the frame is a document of its own and
  * inherits nothing from the shadow root around it. A mail that specifies its own colours keeps them —
- * these are only the floor.
+ * these are only the floor. `border` is the scrollbar's, and is optional: a caller that does not know
+ * the reader's tokens gets a grey that is right in both themes rather than nothing at all.
  */
 export function renderableDocument(
     body: string,
-    theme: { foreground: string; background: string; dark: boolean }
+    theme: { foreground: string; background: string; dark: boolean; border?: string }
 ): string {
+    const thumb = theme.border || (theme.dark ? "#454545" : "#d4d4d4");
     return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'; base-uri 'none'">
 <style>
   /* So a mail that styles nothing gets the reader's theme, and one that styles half of itself gets
      form controls and scrollbars that match rather than a white strip in a dark page. */
   html { color-scheme: ${theme.dark ? "dark" : "light"}; }
+  /*
+   * No padding of its own. The card this frame sits in already insets it, and a second inset here read
+   * as a mail floating inside a box a size too big for it. The one thing the frame owes its host is a
+   * measurable height, and padding here is height that belongs to nothing.
+   */
+  /*
+   * An automatic height on both, and it is load-bearing rather than tidy: the host sizes this frame
+   * from the body's height, and a mail that sets a body height of 100% — a common way to paint a
+   * background across a mail client's pane — would answer with the height of the frame it is already
+   * in, and never with its own.
+   */
+  html, body { height: auto; }
   body {
+    /*
+     * A block formatting context, so that the body's height is the whole of what is inside it. Without
+     * it a child's bottom margin collapses *through* the body and a float is not counted at all — so
+     * the measured height came up a line short and the last line of a mail was clipped by the frame
+     * that had just been sized to fit it.
+     */
+    display: flow-root;
     margin: 0;
-    padding: 0.75rem 1rem;
+    padding: 0;
     color: ${theme.foreground};
     background: ${theme.background};
     font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
     overflow-wrap: break-word;
+  }
+
+  /*
+   * The platform's scrollbar, restated. A frame is a document of its own — nothing of the shell's
+   * stylesheet reaches it, and neither does the plugin's — so a mail long enough to scroll drew the
+   * operating system's bar in the middle of an application that has its own everywhere else.
+   * The \`@supports\` keeps the two mechanisms apart, as \`index.css\` explains: Chromium disables
+   * \`::-webkit-scrollbar\` on any element that sets a standard scrollbar property.
+   */
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: ${thumb} transparent; }
+  }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background-color: ${thumb};
+    background-clip: content-box;
+    border: 1px solid transparent;
+    border-radius: 9999px;
   }
   /* A mail's own table layout is load-bearing; only stop it from forcing a horizontal scrollbar. */
   img, table { max-width: 100%; }

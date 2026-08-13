@@ -947,9 +947,9 @@ where wiki pages are written.
   installs itself on first boot (the image lands on the setup wizard otherwise, same trap as
   RocketChat) and allows anonymous read only. `node scripts/seed-wiki.mjs` writes five fixture pages
   through `maintenance/edit.php`, each exercising one thing the renderer has to get right.
-- Tests: 48 unit tests — 40 over the parser and `toText`, 8 over the mirror against a fake wiki
+- Tests: 52 unit tests — 40 over the parser and `toText`, 12 over the mirror against a fake wiki
   (including that a second pass fetches nothing, that only the page whose revision moved is
-  re-fetched, and that a redirect is recorded rather than stored).
+  re-fetched, that a redirect is recorded rather than stored, and the four below).
 
 **Run inside the shell since**, which is what the branch owed. Merged onto `main`, and the wiring it
 had never been through was exercised end to end: `npm run plugins:sync` installs `dev.note.mediawiki`,
@@ -966,10 +966,32 @@ and `mediawiki` was not in it, so `plugins:sync` refreshed the other seven and n
 one. Nothing says so — the container type simply does not exist and a create answers "Unknown
 container type". Fixed here; a new plugin with a service has to be added to that list.
 
+**The mirror was re-triggering itself**, found afterwards by asking why the UI felt slow: 2292
+requests a minute at the dev wiki against a five-minute poll, and 17.7 `containerChanged` frames a
+second at every open browser. Two faults that are harmless alone. A redirect is deliberately never
+given a container, so nothing held its revision id and the update check had to call it changed on
+every pass; and a pass that finds anything changed writes `lastCheckedAt` back to the site, which
+arrives at the service's own `onContainerChanged` as a reason to mirror again. Redirect revision ids
+now live in the site config beside `redirects`, and the handler compares a fingerprint of the
+settings a pass depends on (URL, username, namespace, page bound) instead of reacting to any update
+— so a password change waits for the next scheduled pass rather than reopening the loop. Verified
+after the fix: 0 wiki requests and 0 WebSocket frames over a minute idle, `lastCheckedAt` frozen at
+one pass. **The lesson generalises to any mirror that writes bookkeeping to the container it watches**
+— mail and chat write their own `lastCheckedAt`, and only differ in not having an event handler
+pointed back at it.
+
+Worth knowing about "Check now": it is a whole-site pass, not a page refresh, and it costs ~110ms
+(measured, cold and warm). It never was the slow part.
+
 **Still owed:** `npm run test:e2e`, and for the same reason as before — `playwright.config.ts` sets
 `reuseExistingServer` and its `globalSetup` deletes the shared `Tests` directory, so running it
 against a dev stack somebody is using takes their fixtures with it. There are no e2e specs for the
-wiki yet. Everything else in `npm run check` passes (737 unit tests, typecheck, lint).
+wiki yet. Everything else in `npm run check` passes (741 unit tests, typecheck, lint).
+
+**Unrelated flake, seen while verifying:** `packages/server/test/search.integration.test.ts` fails
+roughly one run in five as part of the whole suite ("stops at a container that breaks inheritance",
+"filters by subtree") and never fails when that file is run alone — so it is cross-file interference
+over the shared database, not a search bug. Not chased down here.
 
 ## Not started, in the order PLAN.md wants them
 

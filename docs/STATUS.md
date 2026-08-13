@@ -695,11 +695,13 @@ above `imap.ts` still works from the markdown turndown produced — it is what s
 agent reads and what a copy-paste yields — but that is not the mail. An invoice is its columns, a
 newsletter is its layout, a signature is its logo, and turndown flattens all three. The original goes
 into a blob on the message container (`config.htmlBlobId`, marked `unsafe` like any byte nobody chose
-to receive) and `MailBody.vue` offers "As sent" / "As text" with the first as the default.
+to receive) and `MailBody.vue` draws it whenever it exists. (It offered an "As sent" / "As text"
+switch at first; see "The reader stops asking questions it knows the answer to" below for why that
+went.)
 
 **Three layers make a stranger's document safe to look at**, and it is worth knowing why there are
-three, because each fails in a different way: a `sandbox`ed iframe with neither `allow-scripts` nor
-`allow-same-origin` (no origin, no scripts, no reach into this page); a CSP of its own inside that
+three, because each fails in a different way: a `sandbox`ed iframe without `allow-scripts` (no
+scripts, whatever the markup says, whatever the sanitiser missed); a CSP of its own inside that
 document, `default-src 'none'`, so nothing loads even if markup names a URL; and a sanitiser
 (`src/html.ts`) that strips scripts, frames, forms, event handlers and `javascript:` URLs before any
 of it gets that far. `test/html.test.ts` is the only suite in the repository that needs a DOM
@@ -709,9 +711,8 @@ boundary tested against a hand-rolled matcher only agrees with itself.
 **Remote images are held back until somebody asks, and the fetch happens in the service.** A remote
 image in a mail is a read receipt. Plugin code is held to `img-src 'self'` (D4) so the browser
 _cannot_ make that request — which is the right shape anyway: the `loadImages` RPC fetches them
-server-side with no referrer, stores them as blobs, and the reader inlines them as `data:` URIs.
-`data:` and not the blob's own URL, because a sandboxed frame has an opaque origin: a same-origin URL
-in it is a _cross_-origin request with no cookie, and the platform correctly refuses it. The mail's
+server-side with no referrer, stores them, and the reader inlines them as `data:` URIs. `data:` and
+not a URL of ours, because `img-src data:` is the whole of what that document may load. The mail's
 own `cid:` parts are the opposite case — they arrived with the message, so they are resolved from the
 stored attachments and shown without asking, which is why `MailAttachment` carries a `cid` now.
 
@@ -763,6 +764,65 @@ before `npm run check`.
 
 **The plugin services had no `--watch`**, so every service edit needed the whole dev stack restarted
 before it took effect. Both use `tsx watch` now.
+
+### The reader stops asking questions it knows the answer to
+
+**A mail nobody has answered is no longer a thread of one.** Every mirrored message used to get a
+thread container wrapped around it on arrival, which put a level in the tree holding exactly one thing
+for ever — for a receipt, a newsletter, a notification, which is most mail. A message now sits in its
+folder as itself carrying `config.threadKey`, and `MailMirror.promote` builds the thread and **moves**
+the original into it the day a reply arrives (moves, so an embed or a search hit pointing at that mail
+still points at it). `collapseSingles` unwraps what the old shape left behind, once per folder, marked
+by `config.singlesCollapsed` so it is not a listing per thread on every poll. The manifest had to
+learn the same thing: `mail-folder` now `contains` `mail-message`, and the platform refused the
+promoting move until it did — the containment check doing exactly its job.
+
+`MailMessage.vue` is therefore the common case rather than the odd one, and has what a reader of a
+single mail needs: the sender's avatar, a drag handle, and the composer. Reply, reply all and forward
+moved into `MailComposer.vue` so both shapes have them, and it finds the account by walking up until
+the type says `mail-account` — a mail is two levels under it or three, depending on whether anybody
+replied.
+
+**The frame measures itself, and that is why `allow-same-origin` is now in the sandbox list.** A mail
+sat in a fixed 28rem box with a "Show more" that opened it to 85vh, so a three-line mail was followed
+by half a screen of white and the button did nothing but add more of it. An iframe cannot report its
+height; the host has to measure it, which needs access to the document. The dangerous pairing is
+`allow-scripts` **with** `allow-same-origin` — a document that can run code and reach its host's origin
+can remove its own sandbox — and there is no `allow-scripts` here, so there is nothing in the frame
+that could use the origin. `script-src 'none'` is stated in the document's CSP as well now rather than
+left to `default-src`.
+
+Two things about the measurement are worth keeping: it reads **`body.scrollHeight`, never
+`documentElement.scrollHeight`**, because the latter is at least the height of the viewport it is
+displayed in — the frame — so it answers with the height it was just given; and the document sets
+`display: flow-root` on `body`, without which a child's bottom margin collapses through it and a float
+is not counted, and the last line of a mail is clipped by a frame sized to fit it.
+
+**The reading pane and the embed caption were two bars saying one thing.** `ui.embed` takes a
+`chrome` option now (`"card" | "none"`, defaulting to the embedded type's own `embedChrome`), so a
+host that has already drawn a caption can say so; the mail reader puts the subject, the message count
+and the close/open-in-a-tab controls in one strip.
+
+**Loading a mail's images is a decision, and decisions are remembered.** `loadImages` stores each
+image as a **file container** of the message with `config.remoteUrl` — bytes in this product are
+containers, permissioned like the message they belong to — and marks the message `imagesLoaded`. On the
+next visit the reader resolves those containers and inlines them without asking, and the service serves
+a repeat request from what is stored rather than fetching again: every extra fetch would tell the
+sender "opened again, at this time" as loudly as the first. They are deliberately _not_ listed in the
+attachment strip, which is what the sender attached; a newsletter has fifteen of them.
+
+**Attachments are draggable** — they were the one card in the platform that could not be picked up.
+
+**The plugin restates the platform's scrollbar** (`::-webkit-scrollbar` + the `@supports` guard), as
+`table` and `editor-document` do, and so does the mail frame's own document: a stylesheet is adopted
+per shadow root and a frame inherits nothing at all, so both were drawing the operating system's bar.
+Embedded, the mail views drop to `height: auto` so the host owns the scrolling instead of two bars
+sitting side by side.
+
+**A converted body still names the sender's image URLs**, so rendering the markdown while the HTML
+loaded fetched them from _this_ page, where the platform's CSP refused them one console error at a
+time. `MailBody.vue` decides from `config.htmlBlobId`, which is known synchronously, instead of from
+the markup, which is not.
 
 ## Deviations from the spec
 

@@ -112,7 +112,7 @@ async function load(): Promise<void> {
         // to be stuck in. The local groups are already adopted, so the window still opens on what it
         // was showing — which is most of what the user wanted from this call anyway.
         loading = undefined;
-        report("Could not load your saved layouts", error);
+        report("Could not load your saved workspaces", error);
     }
 
     const restored = mostRecent(openGroups.value);
@@ -186,7 +186,7 @@ export async function createViewGroup(
         }
         return created;
     } catch (error) {
-        report("Could not create a layout", error);
+        report("Could not create a workspace", error);
         return undefined;
     }
 }
@@ -210,7 +210,7 @@ export async function activateViewGroup(id: string): Promise<void> {
     try {
         adopt(await api.updateViewGroup(id, patch));
     } catch (error) {
-        report("Could not switch to that layout", error);
+        report("Could not switch to that workspace", error);
     }
 }
 
@@ -253,7 +253,7 @@ export async function closeViewGroup(id: string): Promise<void> {
             await api.deleteViewGroup(id);
         }
     } catch (error) {
-        report("Could not close that layout", error);
+        report("Could not close that workspace", error);
     }
 }
 
@@ -270,13 +270,16 @@ export async function deleteViewGroup(id: string): Promise<void> {
     }
     if (isLocalGroupId(id)) {
         persistLocal();
+        await dissolveThinFolders();
         return;
     }
     try {
         await api.deleteViewGroup(id);
     } catch (error) {
-        report("Could not delete that layout", error);
+        report("Could not delete that workspace", error);
     }
+    // Deleting one of two members leaves a box around the other one.
+    await dissolveThinFolders();
 }
 
 /** Picks what to show once `closed` is gone: the most recently used open group, or a new one. */
@@ -327,7 +330,7 @@ export async function saveViewGroupAsPinned(id: string): Promise<void> {
         }
         persistLocal();
     } catch (error) {
-        report("Could not save that layout", error);
+        report("Could not save that workspace", error);
     }
 }
 
@@ -341,11 +344,11 @@ export async function setViewGroupPinned(id: string, pinned: boolean): Promise<v
         await saveViewGroupAsPinned(id);
         return;
     }
-    await patchGroup(id, { pinned: false }, (group) => ({ ...group, pinned: false }), "Could not unpin that layout");
+    await patchGroup(id, { pinned: false }, (group) => ({ ...group, pinned: false }), "Could not unpin that workspace");
 }
 
 export async function renameViewGroup(id: string, name: string): Promise<void> {
-    await patchGroup(id, { name }, (group) => ({ ...group, name }), "Could not rename that layout");
+    await patchGroup(id, { name }, (group) => ({ ...group, name }), "Could not rename that workspace");
 }
 
 export async function setViewGroupIcon(id: string, icon: string | null): Promise<void> {
@@ -361,14 +364,51 @@ export async function setViewGroupIcon(id: string, icon: string | null): Promise
  * a folder that loses its last member stops existing because nothing is left carrying the name.
  */
 export async function setViewGroupFolder(id: string, folder: string | null): Promise<void> {
-    await patchGroup(id, { folder }, (group) => ({ ...group, folder }), "Could not move that layout");
+    await fileUnder(id, folder);
+    await dissolveThinFolders();
 }
 
-/** Renames a folder, which means renaming it on every group filed under it. */
+/** The write on its own, without the tidying up — for the callers that do several of these at once. */
+async function fileUnder(id: string, folder: string | null): Promise<void> {
+    await patchGroup(id, { folder }, (group) => ({ ...group, folder }), "Could not move that workspace");
+}
+
+/**
+ * A folder that is down to one member stops being a folder, and its last member becomes a tile again.
+ *
+ * A folder exists to say "these belong together", and one thing cannot belong with itself: a box drawn
+ * around a single workspace costs a click to reach what it holds and says nothing in exchange. The
+ * state is reachable by ordinary use — drag the second of two out, delete it, and the box stays behind
+ * with the survivor hidden inside it — so it is undone rather than defended against.
+ *
+ * It writes through `fileUnder` rather than through the exported call, which is what keeps this from
+ * calling itself.
+ */
+async function dissolveThinFolders(): Promise<void> {
+    const members = new Map<string, ViewGroup[]>();
+    for (const group of viewGroups.value) {
+        if (group.folder) {
+            const filed = members.get(group.folder) ?? [];
+            filed.push(group);
+            members.set(group.folder, filed);
+        }
+    }
+    const alone = [...members.values()].filter((filed) => filed.length === 1).map((filed) => filed[0]!);
+    await Promise.all(alone.map((group) => fileUnder(group.id, null)));
+}
+
+/**
+ * Renames a folder, which means renaming it on every group filed under it.
+ *
+ * All of them first, and the tidying up once at the end: a rename applied one member at a time passes
+ * through a moment where half the members carry the old name and half the new, and pruning in that
+ * moment would read a two-member folder as two folders of one and dissolve the pair.
+ */
 export async function renameViewGroupFolder(from: string, to: string): Promise<void> {
     const name = to.trim();
     const members = viewGroups.value.filter((group) => group.folder === from);
-    await Promise.all(members.map((group) => setViewGroupFolder(group.id, name || null)));
+    await Promise.all(members.map((group) => fileUnder(group.id, name || null)));
+    await dissolveThinFolders();
 }
 
 /**
@@ -400,8 +440,58 @@ export function freshFolderName(base = "Folder"): string {
  * that lives in this browser, because only the transport differs.
  */
 export async function moveViewGroup(id: string, afterId: string | null, folder?: string | null): Promise<void> {
+    await place(id, afterId, folder);
+    // Dragging the second-to-last tile out of a box is this call, so the box it left is checked here
+    // as well as in `setViewGroupFolder`.
+    await dissolveThinFolders();
+}
+
+/**
+ * Puts two workspaces in a folder together — the gesture from a phone's home screen, and the one
+ * operation here that is **two writes with an invariant between them**.
+ *
+ * It has to be one call for that reason. Filing the target and then moving the dragged one under the
+ * same name passes through a moment where exactly one workspace carries it, and a moment is all
+ * `dissolveThinFolders` needs to decide there is no folder there and take the name off again: the box
+ * appeared and vanished within the drop, which is a folder that "does not work" and no error anywhere.
+ * So the writes happen through {@link place}, which does not tidy up, and the tidying happens once at
+ * the end when both members are in.
+ */
+export async function foldTogether(id: string, withId: string, name?: string): Promise<void> {
+    const dragged = groupsById.get(id);
+    const target = groupsById.get(withId);
+    if (!dragged || !target || id === withId) {
+        return;
+    }
+    // The name *is* the folder's identity, so joining the one the target is already in beats making a
+    // second box of the same two workspaces.
+    const folder = target.folder ?? name ?? freshFolderName();
+    if (!target.folder) {
+        await fileUnder(target.id, folder);
+    }
+    await place(id, withId, folder);
+    await dissolveThinFolders();
+}
+
+/** The move itself, with no tidying up after it: for the callers that make more than one write. */
+async function place(id: string, afterId: string | null, folder?: string | null): Promise<void> {
     const group = groupsById.get(id);
     if (!group) {
+        return;
+    }
+    /*
+     * "Put it after itself" is what letting go of a drag that went nowhere looks like.
+     *
+     * A tile dropped on the run below the last one lands after the last one, and when the tile *is*
+     * the last one that is itself; the same happens either side of the tile it was picked up from. The
+     * order does not change in any of those, but the server refuses the request outright, so a gesture
+     * whose whole meaning was "never mind" answered with an error toast. It is not a move; it is
+     * nothing, and nothing is what it now does.
+     */
+    if (afterId === id) {
+        if (folder !== undefined && folder !== group.folder) {
+            await fileUnder(id, folder);
+        }
         return;
     }
     const ordered = viewGroups.value.filter((other) => other.id !== id);
@@ -423,7 +513,7 @@ export async function moveViewGroup(id: string, afterId: string | null, folder?:
         }
     } catch (error) {
         groupsById.set(id, group);
-        report("Could not move that layout", error);
+        report("Could not move that workspace", error);
     }
 }
 

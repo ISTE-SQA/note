@@ -82,6 +82,11 @@ export type RailItem = RailFolderItem | RailGroupItem;
  * A folder takes the position of its **first** member, so opening and closing one never moves anything
  * else in the column: the box is where the first thing in it was. Members keep the order they already
  * had, which is the same fractional index every other order in this product uses.
+ *
+ * **A box is never drawn around one tile.** `dissolveThinFolders` takes the name off the last member
+ * of a folder, which is the durable half of this rule; this is the other half, and it is needed
+ * because the two sections are laid out separately — a folder with one member saved and one member
+ * open is two members by the data and one tile each by the eye.
  */
 export function railItems(groups: readonly ViewGroup[]): RailItem[] {
     const items: RailItem[] = [];
@@ -101,7 +106,12 @@ export function railItems(groups: readonly ViewGroup[]): RailItem[] {
         folders.set(name, folder);
         items.push(folder);
     }
-    return items;
+    return items.map((item) => (item.kind === "folder" && item.members.length === 1 ? tileOf(item) : item));
+}
+
+/** The one member of a folder that is not a folder any more, as the tile it is drawn as. */
+function tileOf(folder: RailFolderItem): RailGroupItem {
+    return { kind: "group", group: folder.members[0]! };
 }
 
 // --- dragging a tile along the rail -----------------------------------------------------------------

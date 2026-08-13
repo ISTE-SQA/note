@@ -11,12 +11,11 @@ import { cn } from "@/lib/utils";
 import {
     createViewGroup,
     ensureViewGroupsLoaded,
-    freshFolderName,
+    foldTogether,
     moveViewGroup,
     openGroups,
     savedGroups,
     saveViewGroupAsPinned,
-    setViewGroupFolder,
     setViewGroupPinned,
     viewGroups
 } from "@/state/layout";
@@ -141,16 +140,9 @@ async function dropAtItem(
         await moveViewGroup(dragged.id, item.members.at(-1)?.id ?? null, item.name);
         return;
     }
-    if (item.group.id === dragged.id) {
-        return;
-    }
-    // Onto a tile that is not in a folder: a new box holding both, named so that nothing else is
-    // already using the name (`freshFolderName` — the name *is* the identity).
-    const folder = item.group.folder ?? freshFolderName();
-    if (!item.group.folder) {
-        await setViewGroupFolder(item.group.id, folder);
-    }
-    await moveViewGroup(dragged.id, item.group.id, folder);
+    // Onto a tile: a box holding both. One call, because it is two writes that must not be seen
+    // half-done — see `foldTogether`.
+    await foldTogether(dragged.id, item.group.id);
 }
 
 /** A drop inside an open folder: it joins that folder, in the place the pointer was. */
@@ -245,7 +237,7 @@ function toggleNotifications(): void {
          them, and 44 pixels of box needs a column of 56 to sit in. -->
     <nav
         class="flex w-14 shrink-0 flex-col items-center gap-1 border-r py-1.5"
-        aria-label="View groups"
+        aria-label="Workspaces"
         data-testid="side-rail"
         @dragenter="allowDrop"
         @dragover="allowDrop"
@@ -353,14 +345,14 @@ function toggleNotifications(): void {
                         <button
                             type="button"
                             :class="railButton"
-                            aria-label="New view group"
+                            aria-label="New workspace"
                             data-testid="rail-new-view-group"
                             @click="newGroup"
                         >
                             <Plus class="size-5" />
                         </button>
                     </TooltipTrigger>
-                    <TooltipContent side="right">New view group</TooltipContent>
+                    <TooltipContent side="right">New workspace</TooltipContent>
                 </Tooltip>
             </div>
         </ScrollArea>

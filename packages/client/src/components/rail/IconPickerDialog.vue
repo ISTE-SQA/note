@@ -197,7 +197,7 @@ function choose(name: string | null): void {
         <DialogContent class="flex h-[70vh] flex-col gap-4 sm:max-w-md" data-testid="icon-picker">
             <DialogHeader>
                 <DialogTitle>Change icon</DialogTitle>
-                <DialogDescription> Pick the icon for {{ groupName?.trim() || "this view group" }}. </DialogDescription>
+                <DialogDescription> Pick the icon for {{ groupName?.trim() || "this workspace" }}. </DialogDescription>
             </DialogHeader>
 
             <Input

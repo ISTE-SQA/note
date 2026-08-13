@@ -197,7 +197,7 @@ function unfold(): void {
                             side === 'on' && 'ring-2 ring-brand'
                         )
                     "
-                    :aria-label="`${folder.name} folder, ${folder.members.length} layouts`"
+                    :aria-label="`${folder.name} folder, ${folder.members.length} workspaces`"
                     :aria-expanded="isOpen"
                     data-testid="rail-folder-button"
                     :data-drop-side="side"

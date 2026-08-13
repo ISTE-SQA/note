@@ -167,7 +167,7 @@ function close(): void {
 
 async function remove(): Promise<void> {
     const confirmed = await requestConfirmation(`Delete “${displayName.value}”?`, {
-        description: "The view group and its layout are removed. The containers in its tabs are untouched.",
+        description: "The workspace and its layout are removed. The containers in its tabs are untouched.",
         confirmLabel: "Delete"
     });
     if (confirmed) {
@@ -233,7 +233,7 @@ function chooseIcon(name: string | null): void {
                         side === 'on' && 'ring-2 ring-brand'
                     )
                 "
-                :aria-label="`${displayName} view group (${stateLabel})`"
+                :aria-label="`${displayName} (${stateLabel})`"
                 :aria-current="isCurrent ? 'true' : undefined"
                 data-testid="rail-view-group"
                 :data-group-id="group.id"
@@ -261,11 +261,11 @@ function chooseIcon(name: string | null): void {
         </ContextMenuTrigger>
 
         <ContextMenuContent class="w-56">
-            <!-- "Save layout", not "Save as pinned layout": pinning is what the code calls it, and
-                 what the person doing it means is that this window should be kept. -->
+            <!-- "Save workspace", not "Pin": pinning is what the code calls it, and what the person
+                 doing it means is that this arrangement should be kept. -->
             <ContextMenuItem :disabled="group.pinned" @select="savePinned">
                 <Bookmark class="size-4 text-muted-foreground" />
-                Save layout
+                Save workspace
             </ContextMenuItem>
             <ContextMenuItem @select="startRename">
                 <Pencil class="size-4 text-muted-foreground" />
@@ -294,11 +294,11 @@ function chooseIcon(name: string | null): void {
     <Dialog v-model:open="renaming">
         <DialogContent class="sm:max-w-sm" data-testid="rail-rename-dialog">
             <DialogHeader>
-                <DialogTitle>Rename view group</DialogTitle>
+                <DialogTitle>Rename workspace</DialogTitle>
             </DialogHeader>
             <Input
                 v-model="draft"
-                aria-label="View group name"
+                aria-label="Workspace name"
                 autofocus
                 data-testid="rail-rename-input"
                 @keydown.enter.prevent="commitRename"

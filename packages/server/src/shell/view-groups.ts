@@ -62,7 +62,7 @@ export class ViewGroupService {
             })
             .returning();
         if (!row) {
-            throw internal("Could not create the view group");
+            throw internal("Could not create the workspace");
         }
         return toDto(row);
     }
@@ -105,7 +105,7 @@ export class ViewGroupService {
             .where(and(eq(viewGroups.id, id), eq(viewGroups.userId, userId)))
             .returning();
         if (!row) {
-            throw notFound("No such view group");
+            throw notFound("No such workspace");
         }
         return toDto(row);
     }
@@ -121,14 +121,14 @@ export class ViewGroupService {
             .where(and(eq(viewGroups.id, id), eq(viewGroups.userId, userId)))
             .returning({ id: viewGroups.id });
         if (deleted.length === 0) {
-            throw notFound("No such view group");
+            throw notFound("No such workspace");
         }
     }
 
     /** Drag in the rail: places `id` directly after `afterId`, or first when that is null. */
     async reorder(userId: string, id: string, afterId: string | null): Promise<ViewGroup> {
         if (afterId === id) {
-            throw badRequest("A view group cannot be placed after itself");
+            throw badRequest("A workspace cannot be placed after itself");
         }
         await this.row(userId, id);
 
@@ -164,7 +164,7 @@ export class ViewGroupService {
             .where(and(eq(viewGroups.id, id), eq(viewGroups.userId, userId)))
             .returning();
         if (!row) {
-            throw notFound("No such view group");
+            throw notFound("No such workspace");
         }
         return toDto(row);
     }
@@ -208,7 +208,7 @@ export class ViewGroupService {
         if (!row) {
             // Somebody else's group is "no such group", never "not yours": the second answer tells a
             // stranger that an id they guessed exists.
-            throw notFound("No such view group");
+            throw notFound("No such workspace");
         }
         return row;
     }

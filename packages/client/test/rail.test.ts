@@ -45,18 +45,28 @@ describe("railItems", () => {
     });
 
     it("keeps two folders apart, in the order their first members appear", () => {
-        const items = railItems([group("a", "Second"), group("b", "First"), group("c", "Second")]);
+        const items = railItems([group("a", "Second"), group("b", "First"), group("c", "Second"), group("d", "First")]);
         expect(items.map((item) => (item.kind === "folder" ? item.name : item.group.name))).toEqual([
             "Second",
             "First"
         ]);
     });
 
-    it("treats a folder with one member as a folder", () => {
-        // It is how a folder is left after everything else has been dragged out, and it must still be
-        // openable — otherwise the last member is stranded inside a box that no longer draws.
+    it("draws no box around one tile", () => {
+        // A folder says "these belong together", and one thing cannot belong with itself. The state is
+        // reachable — drag the second of two out — and the survivor must not be left inside a box.
         const items = railItems([group("only", "Work")]);
-        expect(items[0]).toMatchObject({ kind: "folder", name: "Work" });
+        expect(items[0]).toMatchObject({ kind: "group" });
+        expect(items[0]!.kind === "group" && items[0]!.group.name).toBe("only");
+    });
+
+    it("keeps the lone tile where the box was", () => {
+        const items = railItems([group("first"), group("only", "Work"), group("last")]);
+        expect(items.map((item) => (item.kind === "group" ? item.group.name : item.name))).toEqual([
+            "first",
+            "only",
+            "last"
+        ]);
     });
 });
 

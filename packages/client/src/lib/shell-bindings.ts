@@ -104,7 +104,7 @@ const actions: ShellAction[] = [
     },
     {
         id: "newViewGroup",
-        label: "New view group",
+        label: "New workspace",
         keys: ["Alt+N"],
         run: () => void createViewGroup({ activate: true })
     },

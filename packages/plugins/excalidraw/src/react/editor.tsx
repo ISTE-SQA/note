@@ -49,15 +49,44 @@ export interface EditorHandle {
 }
 
 export function mountEditor(host: HTMLElement, options: EditorOptions): EditorHandle {
-    let current = options;
+    // The editor's own handle, kept here for {@link closeOnCanvas}. The caller gets it too.
+    let api: ExcalidrawImperativeAPI | undefined;
+    let current: EditorOptions = {
+        ...options,
+        onApi(instance) {
+            api = instance;
+            options.onApi(instance);
+        }
+    };
     // Both roots, for the two halves of the interface: what is mounted here, and what Excalidraw
     // appends to `document.body` — its dialogs and its tooltip, which no shadow root's styles reach.
     adoptEditorStyles(document);
     const around = host.getRootNode();
+    const shadowHost = around instanceof ShadowRoot ? around.host : undefined;
     if (around instanceof ShadowRoot) {
         adoptEditorStyles(around);
+        preventOutsideClick(around.host);
     }
     const root: Root = createRoot(host);
+    host.addEventListener("pointerdown", closeOnCanvas, true);
+
+    /**
+     * "Click away to close", which the line above took away and this puts back.
+     *
+     * Only a press on the canvas itself counts as away. A press on the toolbar, on an island or in
+     * the menu is somebody using the interface, and closing what they have open under their finger is
+     * the bug this whole pair of functions exists to undo.
+     */
+    function closeOnCanvas(event: PointerEvent): void {
+        const onCanvas = event
+            .composedPath()
+            .some((node) => node instanceof HTMLElement && node.matches("canvas.excalidraw__canvas"));
+        const state = api?.getAppState();
+        if (!onCanvas || !api || !state || (!state.openMenu && !state.openPopup)) {
+            return;
+        }
+        api.updateScene({ appState: { openMenu: null, openPopup: null } });
+    }
 
     const draw = (): void => {
         root.render(createElement(StrictMode, null, createElement(Editor, current)));
@@ -85,11 +114,37 @@ export function mountEditor(host: HTMLElement, options: EditorOptions): EditorHa
             }
         },
         destroy() {
+            host.removeEventListener("pointerdown", closeOnCanvas, true);
+            shadowHost?.removeAttribute("data-prevent-outside-click");
             // Asynchronously, because React refuses to unmount a root while it is rendering — which
             // is exactly when this is called if the pane closed during a re-render.
             queueMicrotask(() => root.unmount());
         }
     };
+}
+
+/**
+ * Why the editor's menus were dead to the mouse, and the one attribute that fixes all of them.
+ *
+ * Excalidraw closes a menu, a colour popover or the context menu when you press somewhere else, and
+ * it finds out by listening for `pointerdown` **on the document** and asking whether the menu contains
+ * `event.target`. Inside a shadow root that question has the wrong answer for every press: the DOM
+ * retargets events crossing the boundary, so a listener on the document is told the target is the
+ * shadow *host* — one element for the whole plugin, which no menu contains. Every press inside the
+ * editor therefore read as a press outside it.
+ *
+ * The visible result was a menu that closed on `pointerdown`, which is *before* `mouseup`, so the
+ * press never became a click on anything: the item under the cursor was already gone. Keyboard users
+ * were fine, because Enter dispatches a click directly — which is exactly how this was reported
+ * ("clicking does nothing, tab and enter works").
+ *
+ * Excalidraw has a way out of its own handler, meant for portalled UI: an ancestor carrying
+ * `data-prevent-outside-click`. Marking the host with it makes every one of those handlers ignore
+ * everything inside this plugin — and {@link mountEditor} then closes what is open when the press
+ * really was on the canvas.
+ */
+function preventOutsideClick(shadowHost: Element): void {
+    shadowHost.setAttribute("data-prevent-outside-click", "true");
 }
 
 function Editor(options: EditorOptions): JSX.Element {

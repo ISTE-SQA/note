@@ -1275,6 +1275,14 @@ Seven things, all found by somebody looking at the product rather than by a test
     `MainMenu.DefaultItems.ChangeCanvasBackground`): the transparent default first — the one thing
     Excalidraw's row cannot express — then tints with enough colour to survive the inversion, then a
     colour input for anything else.
+  - And a third pass, for the real cause: **every Excalidraw menu was dead to the mouse.** It closes a
+    popup by listening for `pointerdown` on the _document_ and asking whether the popup contains
+    `event.target` — and a shadow root retargets that to the host, so every press inside the plugin
+    read as a press outside it. The popup unmounted before `mouseup`, so no `click` ever landed;
+    keyboard users were fine, which is exactly how it was reported ("clicking does nothing, tab and
+    enter works"). The host now carries Excalidraw's own escape hatch for portalled UI,
+    `data-prevent-outside-click`, and `editor.tsx` closes what is open when the press really was on
+    the canvas. Anything mounted in a shadow root that brings its own popups will need this.
 - **An embed with a caption was one caption too tall.** `.note-embedded` was 100% of its box _plus_ the
   strip above it, so every embed in a fixed box — a container on a drawing's canvas — scrolled by
   exactly that much. It is a flex column now.

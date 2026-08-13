@@ -134,7 +134,12 @@ onMounted(() => {
 
 <template>
     <div class="mail-thread" data-slot="mail-thread">
-        <h1 class="mail-thread-subject">{{ ctx.container.value.title }}</h1>
+        <!--
+            Only when this thread *is* the page. Embedded — in the folder's reading pane, or in
+            somebody's document — the shell has already drawn a caption with the subject in it, and a
+            heading underneath repeating it is the same words twice with a badge between them.
+        -->
+        <h1 v-if="ctx.mode === 'full'" class="mail-thread-subject">{{ ctx.container.value.title }}</h1>
 
         <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
         <p v-else-if="loading" class="mail-note">Loading…</p>

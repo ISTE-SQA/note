@@ -19,6 +19,63 @@
     font-size: 0.875rem;
 }
 
+/* --- a folder, and the thread being read beside it ---------------------------------------------- */
+
+/*
+ * The folder view is two columns when there is room for two and one when there is not (§7.6). The
+ * decision is made in the component from the *pane's* measured width rather than here, because it
+ * also governs whether a click selects or opens a tab — one rule, in one place, instead of a CSS
+ * breakpoint and a JavaScript threshold that have to be kept in step.
+ */
+.mail-pane {
+    display: flex;
+    height: 100%;
+    min-height: 0;
+}
+
+.mail-pane > .mail-list {
+    flex: 1;
+    min-width: 0;
+}
+
+/*
+ * With a thread open the list stops being elastic: a reader that grows as the window does, above a
+ * list that reflows under it, makes the row you were reading move. Fixed at 24rem, which is under the
+ * 44rem container query above — so the rows are in their stacked three-line form here by construction,
+ * not by a second decision.
+ */
+.mail-pane[data-split] > .mail-list {
+    flex: 0 0 24rem;
+    border-right: 1px solid var(--border);
+    padding-right: 0.75rem;
+}
+
+.mail-reader {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.mail-reader-head {
+    display: flex;
+    gap: 0.25rem;
+    align-items: center;
+    padding: 0.4rem 0.5rem 0.25rem;
+}
+
+.mail-reader-spacer {
+    flex: 1;
+}
+
+/* The embedded thread scrolls inside the reader, so the list beside it keeps its own scroll position. */
+.mail-reader-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+
 /* --- the folder list --------------------------------------------------------------------------- */
 
 .mail-list-head {
@@ -83,10 +140,12 @@
     width: 2rem;
     height: 2rem;
     flex: none;
-    border: 1px solid var(--border);
+    /* Plain until pointed at: an icon this quiet is a tool beside the search field, not a second
+       control competing with it for the eye. */
+    border: 0;
     border-radius: calc(var(--radius) - 2px);
-    background: var(--secondary);
-    color: var(--secondary-foreground);
+    background: transparent;
+    color: var(--muted-foreground);
     cursor: pointer;
 }
 
@@ -136,15 +195,17 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    border-top: 1px solid var(--border);
 }
 
 /*
- * A separator per row, drawn on the list item rather than the button, so it spans the full width
- * including the avatar gutter and does not move when a row is hovered.
+ * A separator *between* rows — `li + li`, so there is no line above the first or below the last. A
+ * list fenced top and bottom reads as a box that ended; these are only there to keep two rows apart.
+ *
+ * Drawn on the list item rather than the button so it spans the full width including the avatar
+ * gutter, and does not move when a row is hovered.
  */
-.mail-rows > li {
-    border-bottom: 1px solid var(--border);
+.mail-rows > li + li {
+    border-top: 1px solid var(--border);
 }
 
 .mail-row {

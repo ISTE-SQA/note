@@ -5,7 +5,7 @@ import { previewOf } from "./preview";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { CONTENT } from "@note/editor-document";
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
  * A folder, as the searchable list §7.6 asks for: one row per thread, newest activity first.
@@ -154,9 +154,91 @@ async function refresh(): Promise<void> {
     }
 }
 
+/**
+ * Where a thread opens (§7.6: "clicking a thread splits the pane, or opens a new tab when the pane is
+ * too narrow").
+ *
+ * The split is drawn **here**, inside the folder's own view, rather than by asking the shell for a
+ * second pane. That is the difference between a plugin arranging its own surface — which this is, and
+ * which it is entitled to do — and a plugin deciding where its successor goes in the shell's layout,
+ * which is the thing the previous comment here refused to do and still refuses. `ui.open` remains the
+ * only way out into a tab, and is what a narrow pane still gets.
+ *
+ * The reader is mounted with `ui.embed`, so the thread is rendered by the platform in a shadow root of
+ * its own: this list does not import `MailThread` for the reading pane, and would render a thread from
+ * another plugin just as well if mail ever had one.
+ */
+const SPLIT_AT = 900;
+
+const paneEl = ref<HTMLElement>();
+const paneWidth = ref(0);
+const selected = ref<string>();
+const readerEl = ref<HTMLElement>();
+
+const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
+const reading = computed(() => (canSplit.value ? selected.value : undefined));
+
 function openThread(row: Row): void {
+    if (canSplit.value) {
+        selected.value = row.thread.id;
+        return;
+    }
     props.ctx.ui.open(row.thread.id);
 }
+
+function closeReader(): void {
+    selected.value = undefined;
+}
+
+/** Out to a tab, from the reader's own header: the one control that escalates a glance to a place. */
+function openInTab(): void {
+    if (selected.value) {
+        props.ctx.ui.open(selected.value);
+    }
+}
+
+/**
+ * Mounting and unmounting the embedded thread.
+ *
+ * Guarded by a generation counter because `ui.embed` is async and a person clicking down a list is
+ * faster than it resolves: without this, two clicks in quick succession can settle in the order they
+ * finished rather than the order they were made, leaving the second-to-last thread on screen.
+ */
+let disposeReader: (() => void) | undefined;
+let readerGeneration = 0;
+
+async function mountReader(containerId: string | undefined): Promise<void> {
+    const mine = ++readerGeneration;
+    disposeReader?.();
+    disposeReader = undefined;
+    if (!containerId) {
+        return;
+    }
+    await nextTick();
+    const element = readerEl.value;
+    if (!element || mine !== readerGeneration) {
+        return;
+    }
+    // `embed` rather than `full`: the shell draws its caption card around an embed, which is where
+    // the subject of the thread being read is written. Asking for `full` here got the subject three
+    // times over — this header, the caption, and the thread's own heading.
+    const dispose = await props.ctx.ui.embed(containerId, element, { mode: "embed" });
+    if (mine === readerGeneration) {
+        disposeReader = dispose;
+    } else {
+        // Superseded while mounting: this one never becomes visible, so it is disposed here rather
+        // than left to leak a mounted Vue app behind the reader that did win.
+        dispose();
+    }
+}
+
+watch(reading, (containerId) => void mountReader(containerId));
+
+onBeforeUnmount(() => {
+    readerGeneration += 1;
+    disposeReader?.();
+    disposeReader = undefined;
+});
 
 const checkedLabel = computed(() =>
     checkedAt.value
@@ -173,75 +255,144 @@ onMounted(() => {
         }
     });
     props.ctx.onDispose(stop);
+
+    // The pane's own width, not the window's: this view is as often half a screen as all of it, and
+    // the split has to close when the pane it lives in is narrowed rather than when the browser is.
+    const observer = new ResizeObserver((entries) => {
+        paneWidth.value = entries[0]?.contentRect.width ?? 0;
+    });
+    if (paneEl.value) {
+        paneWidth.value = paneEl.value.getBoundingClientRect().width;
+        observer.observe(paneEl.value);
+    }
+    props.ctx.onDispose(() => observer.disconnect());
 });
 </script>
 
 <template>
-    <div class="mail-list" data-slot="mail-list">
-        <header class="mail-list-head">
-            <input
-                v-model="filter"
-                class="mail-filter"
-                type="search"
-                placeholder="Search this folder"
-                aria-label="Search this folder"
-            />
-            <span v-if="checkedLabel" class="mail-checked">checked {{ checkedLabel }}</span>
-            <button
-                class="mail-icon-button"
-                type="button"
-                :disabled="refreshing"
-                :data-busy="refreshing || undefined"
-                aria-label="Check for new mail now"
-                title="Check for new mail now — the server checks on its own every minute"
-                @click="refresh"
-            >
-                <!-- Inline rather than an icon font: a plugin's asset budget is its own bundle. -->
-                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-                    <path
-                        d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                    />
-                </svg>
-            </button>
-        </header>
-
-        <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
-        <p v-else-if="loading" class="mail-note">Loading…</p>
-        <p v-else-if="rows.length === 0" class="mail-note">
-            Nothing mirrored here yet. The server checks every minute; the button checks now.
-        </p>
-        <p v-else-if="shown.length === 0" class="mail-note">No thread matches “{{ filter }}”.</p>
-
-        <ul v-else class="mail-rows">
-            <li v-for="row in shown" :key="row.thread.id">
-                <button class="mail-row" type="button" :data-unread="row.unread || undefined" @click="openThread(row)">
-                    <span
-                        v-if="row.info"
-                        class="mail-avatar"
-                        aria-hidden="true"
-                        :style="{
-                            background: avatarColours(row.info).background,
-                            color: avatarColours(row.info).foreground
-                        }"
-                        >{{ initialsOf(row.info) }}</span
-                    >
-                    <span v-else class="mail-avatar mail-avatar-empty" aria-hidden="true"></span>
-
-                    <span class="mail-row-from">{{ row.from }}</span>
-                    <span class="mail-row-subject">{{ row.subject }}</span>
-                    <span class="mail-row-preview">{{ row.preview }}</span>
-
-                    <!-- Always rendered, empty or not: a badge that appears only sometimes is a badge
-                         that shoves the time sideways from row to row. -->
-                    <span class="mail-row-count">{{ row.count > 1 ? row.count : "" }}</span>
-                    <span class="mail-row-when" :title="row.fullWhen">{{ row.when }}</span>
+    <div ref="paneEl" class="mail-pane" :data-split="reading ? '' : undefined" data-slot="mail-list">
+        <div class="mail-list">
+            <header class="mail-list-head">
+                <input
+                    v-model="filter"
+                    class="mail-filter"
+                    type="search"
+                    placeholder="Search this folder"
+                    aria-label="Search this folder"
+                />
+                <span v-if="checkedLabel" class="mail-checked">checked {{ checkedLabel }}</span>
+                <button
+                    class="mail-icon-button"
+                    type="button"
+                    :disabled="refreshing"
+                    :data-busy="refreshing || undefined"
+                    aria-label="Check for new mail now"
+                    title="Check for new mail now — the server checks on its own every minute"
+                    @click="refresh"
+                >
+                    <!-- Inline rather than an icon font: a plugin's asset budget is its own bundle. -->
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <path
+                            d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
+                    </svg>
                 </button>
-            </li>
-        </ul>
+            </header>
+
+            <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
+            <p v-else-if="loading" class="mail-note">Loading…</p>
+            <p v-else-if="rows.length === 0" class="mail-note">
+                Nothing mirrored here yet. The server checks every minute; the button checks now.
+            </p>
+            <p v-else-if="shown.length === 0" class="mail-note">No thread matches “{{ filter }}”.</p>
+
+            <ul v-else class="mail-rows">
+                <li v-for="row in shown" :key="row.thread.id">
+                    <button
+                        class="mail-row"
+                        type="button"
+                        :data-unread="row.unread || undefined"
+                        :data-selected="row.thread.id === reading || undefined"
+                        :aria-current="row.thread.id === reading ? 'true' : undefined"
+                        @click="openThread(row)"
+                    >
+                        <span
+                            v-if="row.info"
+                            class="mail-avatar"
+                            aria-hidden="true"
+                            :style="{
+                                background: avatarColours(row.info).background,
+                                color: avatarColours(row.info).foreground
+                            }"
+                            >{{ initialsOf(row.info) }}</span
+                        >
+                        <span v-else class="mail-avatar mail-avatar-empty" aria-hidden="true"></span>
+
+                        <span class="mail-row-from">{{ row.from }}</span>
+                        <span class="mail-row-subject">{{ row.subject }}</span>
+                        <span class="mail-row-preview">{{ row.preview }}</span>
+
+                        <!-- Always rendered, empty or not: a badge that appears only sometimes is a badge
+                         that shoves the time sideways from row to row. -->
+                        <span class="mail-row-count">{{ row.count > 1 ? row.count : "" }}</span>
+                        <span class="mail-row-when" :title="row.fullWhen">{{ row.when }}</span>
+                    </button>
+                </li>
+            </ul>
+        </div>
+
+        <!--
+            The reader. Present only when a thread is selected *and* the pane has room, so narrowing
+            the pane with one open puts it back in a tab's worth of space rather than squeezing two
+            columns into one.
+        -->
+        <section v-if="reading" class="mail-reader" aria-label="Selected conversation">
+            <!-- Controls only: the embed's own caption says which conversation this is. -->
+            <header class="mail-reader-head">
+                <span class="mail-reader-spacer"></span>
+                <button
+                    class="mail-icon-button"
+                    type="button"
+                    aria-label="Open this conversation in a tab"
+                    title="Open in a tab"
+                    @click="openInTab"
+                >
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <path
+                            d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
+                    </svg>
+                </button>
+                <button
+                    class="mail-icon-button"
+                    type="button"
+                    aria-label="Close this conversation"
+                    title="Close"
+                    @click="closeReader"
+                >
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <path
+                            d="M18 6 6 18M6 6l12 12"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                        />
+                    </svg>
+                </button>
+            </header>
+            <!-- The shell mounts the thread in here, in a shadow root of its own. -->
+            <div ref="readerEl" class="mail-reader-body"></div>
+        </section>
     </div>
 </template>

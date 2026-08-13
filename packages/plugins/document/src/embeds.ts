@@ -123,13 +123,23 @@ function insertRef(view: EditorView, from: number, to: number, containerId: stri
  * The insertion point is the drop point, not the cursor: dragging something to a particular line and
  * having it land where the caret happened to be is the kind of small wrongness that makes an editor
  * feel untrustworthy.
+ *
+ * **Hold shift to drop a reference instead of an embed.** The two are the same gesture aimed at the
+ * same place and differ only in how much of the container comes with it — the whole thing rendered
+ * where it stands, or a badge naming it — so making the second one a second gesture (drop, undo, open
+ * the slash menu, find the container again) would be asking for the same drag twice. Shift is the
+ * modifier the rest of the product uses for "the smaller version of what you just asked for", and the
+ * `dragover` below says which one is on offer before the mouse comes up, because a modifier whose
+ * effect you can only discover by letting go is a modifier nobody presses.
  */
 export function containerDrop(): Extension {
     return EditorView.domEventHandlers({
         dragover(event) {
             if (event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE)) {
                 event.preventDefault();
-                event.dataTransfer.dropEffect = "copy";
+                // `link`, so the cursor itself changes the moment shift goes down: the browser draws
+                // a different badge for each effect, and both are in the sidebar's `effectAllowed`.
+                event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
                 return true;
             }
             return false;
@@ -142,12 +152,15 @@ export function containerDrop(): Extension {
             event.preventDefault();
 
             const at = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
+            const mode: EmbedMode = event.shiftKey ? "link" : "embed";
             const line = view.state.doc.lineAt(at);
             // An embed is a block: it goes on a line of its own rather than into the middle of a
-            // sentence, which is also what makes the live-preview widget render full width.
-            const prefix = line.text.slice(0, at - line.from).trim() === "" ? "" : "\n";
-            const suffix = line.text.slice(at - line.from).trim() === "" ? "\n" : "\n";
-            const text = `${prefix}${encodeEmbed({ containerId, mode: "embed" })}${suffix}`;
+            // sentence, which is also what makes the live-preview widget render full width. A
+            // reference is a word, and belongs in the sentence it was dropped into — so it takes the
+            // drop point exactly as given, with nothing but a space after it.
+            const prefix = mode === "embed" && line.text.slice(0, at - line.from).trim() !== "" ? "\n" : "";
+            const suffix = mode === "embed" ? "\n" : " ";
+            const text = `${prefix}${encodeEmbed({ containerId, mode })}${suffix}`;
 
             view.dispatch({
                 changes: { from: at, insert: text },

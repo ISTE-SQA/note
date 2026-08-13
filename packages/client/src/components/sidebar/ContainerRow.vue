@@ -298,10 +298,12 @@ function onDragStart(event: DragEvent): void {
     event.dataTransfer?.setData(containerDragType, props.container.id);
     event.dataTransfer?.setData("text/plain", props.container.title);
     if (event.dataTransfer) {
-        // `copyMove`, not `move`: dropping a row into the tree moves it, but dropping it into a
-        // document makes an embed and copies nothing. A drop target whose `dropEffect` is not in
-        // `effectAllowed` is silently refused by the browser, so this has to name both.
-        event.dataTransfer.effectAllowed = "copyMove";
+        // `all`, not `move`: dropping a row into the tree moves it, dropping it into a document makes
+        // an embed and copies nothing, and dropping it there with shift held makes a reference — three
+        // effects, `move`, `copy` and `link`. A drop target whose `dropEffect` is not in
+        // `effectAllowed` is silently refused by the browser, with no event and no error, so a fourth
+        // meaning for this drag has to be named here before the target can offer it.
+        event.dataTransfer.effectAllowed = "all";
     }
 }
 

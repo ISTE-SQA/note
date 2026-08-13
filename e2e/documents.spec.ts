@@ -91,6 +91,33 @@ async function type(page: Page, text: string): Promise<void> {
     await page.keyboard.type(text);
 }
 
+/**
+ * Drags a sidebar row into the open document, optionally with shift held.
+ *
+ * The **middle** of the view, deliberately: a container dropped near a pane's edge splits the layout
+ * and opens it there instead (§6.3), so an aim that drifts to the border tests the shell rather than
+ * the editor. Playwright's `dragTo` is not usable here — the modifier has to be down *during* the
+ * drag, and it presses and releases in one call.
+ */
+async function dragRowIntoDocument(page: Page, title: string, options?: { shift?: boolean }): Promise<void> {
+    const source = (await row(page, title).boundingBox())!;
+    const view = (await shown(page).getByTestId("document-view").first().boundingBox())!;
+    const x = view.x + view.width / 2;
+    const y = view.y + view.height / 2;
+    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+    await page.mouse.down();
+    if (options?.shift) {
+        await page.keyboard.down("Shift");
+    }
+    // Two moves: the first starts the drag, the second is the one the editor sees as `dragover`.
+    await page.mouse.move(x, y, { steps: 8 });
+    await page.mouse.move(x, y, { steps: 2 });
+    await page.mouse.up();
+    if (options?.shift) {
+        await page.keyboard.up("Shift");
+    }
+}
+
 test.describe("the document editor", () => {
     test.beforeAll(async () => {
         const { api, token } = await adminApi();
@@ -173,6 +200,37 @@ test.describe("the document editor", () => {
     });
 
     /** `/reference` searches from inside the menu and leaves a badge, not a card (§7.1). */
+    /**
+     * The same drag, twice, with one key between them (§7.1).
+     *
+     * Dropping a container into a document embeds it — the whole thing, rendered where it lands. Held
+     * with shift it leaves a reference instead: a badge in the sentence it was dropped into. They are
+     * the same gesture aimed at the same place and differ only in how much comes with it, so making
+     * the second one a separate errand — drop, undo, open the slash menu, find the container again —
+     * would be asking for the same drag twice.
+     */
+    test("embeds a container dropped into the text, and references one dropped with shift", async ({ page }) => {
+        const stamp = Date.now();
+        const target = `Drop target ${stamp}`;
+        await seedDirectory(target);
+        await signIn(page);
+        // Creating the document in `Tests` already opened that level, so the seeded row is on screen.
+        await createDocument(page, `Drops ${stamp}`);
+        await expect(row(page, target)).toBeVisible();
+
+        await dragRowIntoDocument(page, target);
+        const embed = shown(page).locator(".cm-note-embed-block");
+        await expect(embed).toHaveCount(1, { timeout: 15_000 });
+        await expect(shown(page).getByTestId("note-reference")).toHaveCount(0);
+
+        // Shift held: a badge, and *not* a second embedded copy of the directory.
+        await dragRowIntoDocument(page, target, { shift: true });
+        const badge = shown(page).getByTestId("note-reference").first();
+        await expect(badge).toBeVisible({ timeout: 15_000 });
+        await expect(badge).toContainText(target);
+        await expect(embed).toHaveCount(1);
+    });
+
     test("references another container from the slash menu", async ({ page }) => {
         const stamp = Date.now();
         await seedDirectory(`Ref target ${stamp}`);

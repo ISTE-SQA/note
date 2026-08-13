@@ -45,6 +45,33 @@ const ready = ref(false);
 
 const hasText = computed(() => props.body.trim().length > 0);
 
+/**
+ * Each picture's shape, learnt when it arrives, and handed to CSS as `--w` and `--h`.
+ *
+ * The frame around a picture has to be the size of the picture, and a picture capped in *both*
+ * directions cannot be sized from the stylesheet alone: the browser works out how wide a box around an
+ * image must be from the image's own width and its height cap separately, and when the width cap is the
+ * one that binds the box comes out wider than the picture inside it. That is what a chat message with a
+ * wide screenshot in it looked like — a bordered box with the picture in the left of it and a strip of
+ * empty room down the right. With the shape in hand the cap is one expression (`style.css`), the frame
+ * is exactly the picture, and nothing is ever stretched to fill it.
+ */
+const shapes = ref<Record<string, { w: number; h: number }>>({});
+
+/** The picture's shape as custom properties, or nothing at all until it has one. */
+function shapeOf(id: string): Record<string, string> {
+    const shape = shapes.value[id];
+    return shape ? { "--w": String(shape.w), "--h": String(shape.h) } : {};
+}
+
+function measure(id: string, event: Event): void {
+    const image = event.target as HTMLImageElement;
+    if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+        shapes.value[id] = { w: image.naturalWidth, h: image.naturalHeight };
+    }
+    emit("shown");
+}
+
 function describe(container: Container): Attachment {
     const config = (container.config as Record<string, unknown> | null) ?? {};
     const blobId = typeof config.blobId === "string" ? config.blobId : "";
@@ -81,10 +108,11 @@ onMounted(async () => {
                     v-if="file.imageUrl"
                     class="chat-image"
                     type="button"
-                    :title="`Open ${file.filename}`"
+                    :style="shapeOf(file.container.id)"
+                    :aria-label="`Open ${file.filename}`"
                     @click="ctx.ui.open(file.container.id)"
                 >
-                    <img :src="file.imageUrl" :alt="file.filename" @load="emit('shown')" />
+                    <img :src="file.imageUrl" :alt="file.filename" @load="measure(file.container.id, $event)" />
                 </button>
                 <button v-else class="chat-file" type="button" @click="ctx.ui.open(file.container.id)">
                     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">

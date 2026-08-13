@@ -423,18 +423,26 @@ onMounted(() => {
 <template>
     <div class="chat-conversation" data-slot="chat-conversation">
         <header v-if="showHeader" class="chat-head">
-            <h1 class="chat-title">
-                <RoomMark class="chat-title-mark" :kind="info?.kind ?? 'c'" :discussion="Boolean(info?.parentRoomId)" />
-                {{ room?.title ?? "" }}
-            </h1>
-            <p v-if="info?.topic" class="chat-topic">{{ info.topic }}</p>
+            <!-- The name and the topic share a baseline; the group of them is centred in a bar whose
+                 height is the rail's (`--chat-head`). Two alignments, so two boxes. -->
+            <div class="chat-head-line">
+                <h1 class="chat-title">
+                    <RoomMark
+                        class="chat-title-mark"
+                        :kind="info?.kind ?? 'c'"
+                        :discussion="Boolean(info?.parentRoomId)"
+                    />
+                    {{ room?.title ?? "" }}
+                </h1>
+                <p v-if="info?.topic" class="chat-topic">{{ info.topic }}</p>
+            </div>
             <button
                 class="chat-icon-button"
                 type="button"
                 :disabled="refreshing"
                 :data-busy="refreshing || undefined"
                 aria-label="Check for new messages now"
-                title="Check now — the server checks on its own every half minute"
+                data-tip="Check now — the server checks on its own every half minute"
                 @click="refresh"
             >
                 <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">

@@ -55,6 +55,18 @@
 
 /* --- the pane: rail | splitter | conversation ------------------------------------------------- */
 
+/*
+ * Every column's top bar is the same height, stated once.
+ *
+ * The rail's bar holds a text field, the conversation's holds a title and the thread's holds a close
+ * button, and left to their own padding all three came out within a couple of pixels of each other —
+ * which is worse than being obviously different, because the eye reads it as a wobble in the line
+ * between them rather than as a decision. They sit side by side, so they are one strip.
+ */
+:is(.chat-pane, .chat-conversation, .chat-single) {
+    --chat-head: 3.25rem;
+}
+
 .chat-pane {
     display: flex;
     height: 100%;
@@ -82,9 +94,11 @@
     top: 0;
     z-index: 1;
     display: flex;
+    flex: none;
     gap: 0.5rem;
     align-items: center;
-    padding: 0.6rem 0.75rem;
+    block-size: var(--chat-head);
+    padding: 0 0.75rem;
     border-bottom: 1px solid var(--border);
     background: var(--background);
 }
@@ -313,10 +327,21 @@
 
 .chat-head {
     display: flex;
+    flex: none;
+    gap: 0.5rem;
+    align-items: center;
+    block-size: var(--chat-head);
+    padding: 0 1rem;
+    border-bottom: 1px solid var(--border);
+}
+
+/* The name and the topic, on one baseline, as one thing to centre. */
+.chat-head-line {
+    display: flex;
+    flex: 1;
     gap: 0.5rem;
     align-items: baseline;
-    padding: 0.6rem 1rem;
-    border-bottom: 1px solid var(--border);
+    min-width: 0;
 }
 
 .chat-title {
@@ -547,9 +572,25 @@
     color: var(--accent-foreground);
 }
 
-/* A picture posted in a chat is the message, so it is shown rather than listed. */
+/*
+ * A picture posted in a chat is the message, so it is shown rather than listed.
+ *
+ * **The frame is sized, and the picture fills it.** Capping the picture instead — `max-width` and
+ * `max-height` on the `img` — leaves the box around it the wrong size: a browser works out how wide a
+ * shrink-to-fit box must be by transferring the height cap through the picture's shape, and does not
+ * apply a width cap written with a percentage in it to that answer. A 720×440 screenshot in a wide pane
+ * therefore drew a 448px picture inside a 524px bordered box, which is what "the image looks broken"
+ * was: a frame with the picture in the left of it.
+ *
+ * So the width is stated once, here, as everything it must be at most: the cap, the room there is, the
+ * width this picture may have at the height cap, and the picture's own width — that last one because a
+ * small picture is small, not blown up to fill the space allowed. `--w` and `--h` are the picture's
+ * shape, set by `MessageBody` when the browser has it (there is no other way to know it), and the
+ * fallbacks are a landscape guess for the moment before that.
+ */
 .chat-image {
     display: block;
+    inline-size: min(28rem, 100%, calc(20rem * var(--w, 4) / var(--h, 3)), calc(var(--w, 448) * 1px));
     padding: 0;
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -560,9 +601,8 @@
 
 .chat-image img {
     display: block;
-    max-width: min(28rem, 100%);
-    max-height: 20rem;
-    object-fit: contain;
+    width: 100%;
+    height: auto;
 }
 
 .chat-reactions {
@@ -652,9 +692,11 @@
 
 .chat-thread-head {
     display: flex;
+    flex: none;
     align-items: center;
     justify-content: space-between;
-    padding: 0.5rem 0.5rem 0.5rem 0.85rem;
+    block-size: var(--chat-head);
+    padding: 0 0.5rem 0 0.85rem;
     border-bottom: 1px solid var(--border);
     font-weight: 600;
 }
@@ -674,6 +716,16 @@
 }
 
 .chat-composer-row {
+    /*
+     * One line of the editor, borders included: its line box (`0.95rem × 1.65`, the editor's own),
+     * the padding `note-composer` puts above and below it, and the box's own hairline.
+     *
+     * Stated here because two things have to agree on it. The button was a 2.25rem square beside a box
+     * five pixels taller, which reads as a button that did not quite fit rather than as a smaller one —
+     * so it is that height, and the box is at least that tall, and an empty composer is one clean row.
+     */
+    --chat-line: calc(0.95rem * 1.65 + 0.9rem + 2px);
+
     display: flex;
     gap: 0.5rem;
     align-items: flex-end;
@@ -682,6 +734,7 @@
 .chat-editor {
     flex: 1;
     min-width: 0;
+    min-block-size: var(--chat-line);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     background: var(--background);
@@ -691,10 +744,11 @@
 
 .chat-send {
     display: flex;
+    flex: none;
     align-items: center;
     justify-content: center;
-    width: 2.25rem;
-    height: 2.25rem;
+    inline-size: var(--chat-line);
+    block-size: var(--chat-line);
     border: 1px solid transparent;
     border-radius: var(--radius);
     background: var(--primary);

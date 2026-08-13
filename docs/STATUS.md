@@ -628,8 +628,12 @@ clipped by the block's top edge.
 
 ## Not started, in the order PLAN.md wants them
 
-M6 workflows (§8.2, vue-flow + the BullMQ runner) · M7 diagrams · M8 integrations · M9
-deployment/desktop.
+M7 accounts — mail and RocketChat · M8 diagrams · M9 calendar/wiki/literature · M10 workflows and the
+agent's server side · M11 deployment/desktop.
+
+The numbering changed on 2026-08-13: mail and RocketChat were pulled forward into a new M7, and the
+agent's remaining server-side work (workflows, memory, turn durability) went the other way into M10.
+Milestones 0–6 are done and kept their numbers; only the unstarted ones moved.
 
 ## Things the next session should know
 
@@ -773,3 +777,21 @@ deployment/desktop.
   where the checkbox and its text were on different lines, and list items carrying a paragraph's
   margins. When something changes in how the editor draws markdown, check whether the renderer draws
   it the same way — `MarkdownView` is not exercised by opening a document in a tab.
+- **A core view mounted as an embed loses the shell's stylesheet.** `ui.embed` gives every embedded
+  container a shadow root of its own and adopts only `embedSheet` — deliberately, so an embedding
+  plugin cannot be handed the shell's classes. But the chat is not a plugin: `core-views.ts` says a
+  core view is mounted _without_ a shadow root precisely so it keeps the shell's own components, and
+  an embed is the one path that puts it behind a boundary anyway. It rendered as unstyled text for as
+  long as chats have been embeddable. The shell's compiled CSS is now snapshotted from
+  `document.styleSheets` and adopted alongside the chrome sheet; a plugin is mounted one boundary
+  further down and adopted sheets do not cross into a nested root, so nothing leaks. Anything else
+  added to `core-views.ts` gets this for free — and anything mounted in that root needs the `.dark`
+  class mirrored onto it, because `dark:` compiles to an ancestor selector.
+- **A drop belongs to whatever the pointer is over, and to nothing above it.** Two bugs in the
+  sidebar, one rule. The middle of a row means "into it", but most rows cannot hold most things, and
+  offering nothing there left half of every such row dead; a refused `inside` falls back to an insert
+  beside _that_ row, and stops — walking up the ancestors for a level that would accept it is how a
+  gesture aimed at one row lands three levels away. The indented box an open row draws its children
+  in is the same rule from the other side: it is not a row, so `ContainerTree` read its gutter as the
+  tree's empty space and offered the top level. Anything drawn in the tree that is not a
+  `[data-slot=container-row]` needs to say which level it belongs to, or the top level will claim it.

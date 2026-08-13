@@ -312,7 +312,7 @@ watch(dark, draw);
             type="button"
             @click="expanded = !expanded"
         >
-            {{ expanded ? "Show less" : "Show the rest of this message" }}
+            {{ expanded ? "Show less" : "Show more" }}
         </button>
     </div>
 </template>

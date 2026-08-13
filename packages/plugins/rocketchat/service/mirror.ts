@@ -1,17 +1,23 @@
 import type { Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { RocketChatSource } from "./rocketchat.js";
-import { readSettings, type ChatMessage, type ChatSource } from "./source.js";
+import { fromRocketChat } from "../src/outbound.js";
+import { groupOf, readSettings, type ChatMessage, type ChatRoom, type ChatSource, type RoomGroup } from "./source.js";
 
 /**
- * Mirroring a RocketChat server into the tree (§7.7): server → channel → message.
+ * Mirroring a RocketChat server into the tree (§7.7): server → section → room → message.
  *
  * Deliberately the same shape as the mail mirror, down to the locking, because they are the same job:
  * read somebody else's system, make containers out of it, never fetch everything, and be safe to run
  * again at any moment. Where the two differ is only what the upstream calls things.
  *
- * **The containers are the state.** No cursor file, no local database — how far a channel has been
- * read is `config.lastAt` on the channel container. A restarted service reconciles from the tree.
+ * **The containers are the state.** No cursor file, no local database — how far a room has been read
+ * is `config.lastSync` on the room container. A restarted service reconciles from the tree.
+ *
+ * **The sections are containers too.** RocketChat's own sidebar groups a person's rooms into
+ * discussions, channels and direct messages, and so does this: three folders under the server, each
+ * created the first time a room belongs in it. A flat list of forty rooms is what the tree looked
+ * like before, and a discussion in it was indistinguishable from a channel called `SW6wkYhYKkPCQnyd2`.
  */
 
 export interface ChatMessageConfig {
@@ -19,8 +25,21 @@ export interface ChatMessageConfig {
     at: string;
     authorId: string;
     authorName: string;
+    username: string;
     hasFile: boolean;
+    /** The message this replies to, when it is inside a thread. */
+    threadId?: string;
+    replyCount?: number;
+    reactions?: { emoji: string; usernames: string[] }[];
+    editedAt?: string;
 }
+
+/** What a section container is: one of RocketChat's three sidebar groups, and its title. */
+const SECTIONS: Record<RoomGroup, { title: string; icon: string }> = {
+    discussions: { title: "Discussions", icon: "messages-square" },
+    channels: { title: "Channels", icon: "hash" },
+    direct: { title: "Direct messages", icon: "users" }
+};
 
 function configOf(container: Container): Record<string, unknown> {
     return (container.config as Record<string, unknown> | null) ?? {};
@@ -42,6 +61,34 @@ function titleOf(message: ChatMessage): string {
     const firstLine = message.markdown.split("\n").find((line) => line.trim().length > 0) ?? "";
     const clipped = firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine;
     return clipped || (message.file ? message.file.name : "(no text)");
+}
+
+/** `#` public, a lock for private, a person for a direct message, a speech bubble for a discussion. */
+function iconOf(room: ChatRoom): string {
+    if (room.parentRoomId) {
+        return "message-square-text";
+    }
+    return room.kind === "c" ? "hash" : room.kind === "p" ? "lock" : "user";
+}
+
+function messageConfig(message: ChatMessage): ChatMessageConfig {
+    return {
+        messageId: message.id,
+        at: message.at,
+        authorId: message.authorId,
+        authorName: message.authorName,
+        username: message.username,
+        hasFile: message.file !== undefined,
+        ...(message.threadId ? { threadId: message.threadId } : {}),
+        ...(message.replyCount > 0 ? { replyCount: message.replyCount } : {}),
+        ...(message.reactions.length > 0 ? { reactions: message.reactions } : {}),
+        ...(message.editedAt ? { editedAt: message.editedAt } : {})
+    };
+}
+
+/** Whether two configs say the same thing, so a pass that changed nothing writes nothing. */
+function same(left: unknown, right: unknown): boolean {
+    return JSON.stringify(left) === JSON.stringify(right);
 }
 
 export interface MirrorDeps {
@@ -88,97 +135,202 @@ export class ChatMirror {
 
         const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
         try {
-            const channels = await source.listChannels();
+            const rooms = await source.listRooms();
+            const sections = new Map<RoomGroup, Container>();
             const existing = new Map<string, Container>();
+
+            // Two levels, because both shapes exist: sections with rooms under them, and — in a tree
+            // mirrored before sections did — rooms directly under the server, which are moved below.
             for await (const child of this.deps.client.iterateChildren(serverId)) {
+                if (child.type === "rocketchat-group") {
+                    const group = textAt(child, "group");
+                    if (group) {
+                        sections.set(group as RoomGroup, child);
+                    }
+                    for await (const room of this.deps.client.iterateChildren(child.id)) {
+                        const id = textAt(room, "channelId");
+                        if (id) {
+                            existing.set(id, room);
+                        }
+                    }
+                    continue;
+                }
                 const id = textAt(child, "channelId");
                 if (id) {
                     existing.set(id, child);
                 }
             }
 
-            for (const channel of channels) {
-                let container = existing.get(channel.id);
-                if (!container) {
-                    container = await this.deps.client.createContainer({
-                        type: "rocketchat-channel",
-                        parentId: serverId,
-                        title: channel.name,
-                        // `#` for a public channel, a lock for a private one, a person for a direct
-                        // message: the tree says what kind of room this is without a legend.
-                        icon: channel.kind === "c" ? "hash" : channel.kind === "p" ? "lock" : "user",
-                        config: { channelId: channel.id, kind: channel.kind }
-                    });
-                }
-                await this.syncChannel(source, container, settings.recent);
+            /** Everybody who said something in this pass, so their faces can be fetched once at the end. */
+            const speakers = new Set<string>();
+            for (const room of rooms) {
+                const section = await this.ensureSection(serverId, groupOf(room), sections);
+                const container = await this.ensureRoom(room, section, existing.get(room.id));
+                await this.syncRoom(source, room, container, settings.recent, speakers);
             }
+
+            await this.syncAvatars(source, server, speakers);
         } finally {
             await source.close();
         }
     }
 
-    private async syncChannel(source: ChatSource, channel: Container, recent: number): Promise<void> {
-        const channelId = textAt(channel, "channelId");
-        if (!channelId) {
-            return;
+    /**
+     * A section container, created the first time a room needs it.
+     *
+     * Lazily, rather than three folders on every server: a personal account with no discussions in it
+     * should not have a permanently empty "Discussions" row in the tree, and a section that appears
+     * when its first room does is the same rule RocketChat's own sidebar follows.
+     */
+    private async ensureSection(
+        serverId: string,
+        group: RoomGroup,
+        sections: Map<RoomGroup, Container>
+    ): Promise<Container> {
+        const existing = sections.get(group);
+        if (existing) {
+            return existing;
         }
-        const lastAt = textAt(channel, "lastAt");
-        const messages = await source.fetchRecent(channelId, recent, lastAt);
-        if (messages.length === 0) {
-            return;
+        const created = await this.deps.client.createContainer({
+            type: "rocketchat-group",
+            parentId: serverId,
+            title: SECTIONS[group].title,
+            icon: SECTIONS[group].icon,
+            config: { group }
+        });
+        sections.set(group, created);
+        return created;
+    }
+
+    /**
+     * The container for one room: created, or moved and renamed to match what the server now says.
+     *
+     * The move is what carries a tree mirrored before sections existed across to the new shape, and it
+     * is also what happens when a channel becomes a discussion. Both are the same operation, so
+     * neither needs a migration of its own.
+     */
+    private async ensureRoom(room: ChatRoom, section: Container, existing: Container | undefined): Promise<Container> {
+        const config = {
+            channelId: room.id,
+            kind: room.kind,
+            group: groupOf(room),
+            ...(room.parentRoomId ? { parentRoomId: room.parentRoomId } : {}),
+            ...(room.topic ? { topic: room.topic } : {}),
+            unread: room.unread
+        };
+        if (!existing) {
+            return this.deps.client.createContainer({
+                type: "rocketchat-channel",
+                parentId: section.id,
+                title: room.name,
+                icon: iconOf(room),
+                config
+            });
         }
 
-        const stored = new Set<string>();
-        for await (const child of this.deps.client.iterateChildren(channel.id)) {
+        if (existing.parentId !== section.id) {
+            await this.deps.client.moveContainer(existing.id, { parentId: section.id });
+        }
+        const merged = { ...configOf(existing), ...config };
+        if (existing.title !== room.name || existing.icon !== iconOf(room) || !same(configOf(existing), merged)) {
+            // `lastSync` lives in the same object and must survive this, which is why the update
+            // merges rather than replaces.
+            return this.deps.client.updateContainer(existing.id, {
+                title: room.name,
+                icon: iconOf(room),
+                config: merged
+            });
+        }
+        return existing;
+    }
+
+    private async syncRoom(
+        source: ChatSource,
+        room: ChatRoom,
+        container: Container,
+        recent: number,
+        speakers: Set<string>
+    ): Promise<void> {
+        const mark = textAt(container, "lastSync");
+        const history = await source.fetchSince(room, recent, mark);
+
+        const stored = new Map<string, Container>();
+        for await (const child of this.deps.client.iterateChildren(container.id)) {
             const id = textAt(child, "messageId");
             if (id) {
-                stored.add(id);
+                stored.set(id, child);
             }
         }
 
-        let newest = lastAt ?? "";
-        for (const message of messages) {
+        for (const message of history.messages) {
             // Join and leave notices are the server talking about itself. They are not what anybody
-            // came to read, and mirroring them fills a channel's history with "user joined".
+            // came to read, and mirroring them fills a room's history with "user joined".
             if (message.system) {
-                newest = message.at > newest ? message.at : newest;
                 continue;
             }
             try {
-                if (!stored.has(message.id)) {
-                    await this.storeMessage(source, channel, message);
+                if (message.username) {
+                    speakers.add(message.username);
                 }
-                newest = message.at > newest ? message.at : newest;
+                const existing = stored.get(message.id);
+                if (existing) {
+                    await this.updateMessage(existing, message);
+                } else {
+                    await this.storeMessage(source, container, message);
+                }
             } catch (error) {
                 // Stop at the first failure rather than skipping past it: the mark must not advance
                 // over a message that is not here, or it never will be.
                 this.deps.logger.warn(`could not store message ${message.id}`, error);
-                break;
+                return;
             }
         }
 
-        if (newest && newest !== lastAt) {
-            await this.deps.client.updateContainer(channel.id, {
-                config: { ...configOf(channel), lastAt: newest }
+        for (const deletedId of history.deletedIds) {
+            const gone = stored.get(deletedId);
+            if (gone) {
+                // Deleted upstream, deleted here. A mirror that kept it would be the only copy of a
+                // message somebody has taken back, which is not a record — it is a leak.
+                await this.deps.client.deleteContainer(gone.id).catch(() => undefined);
+            }
+        }
+
+        if (history.mark && history.mark !== mark) {
+            await this.deps.client.updateContainer(container.id, {
+                config: { ...configOf(container), lastSync: history.mark }
             });
         }
     }
 
-    private async storeMessage(source: ChatSource, channel: Container, message: ChatMessage): Promise<void> {
-        const config: ChatMessageConfig = {
-            messageId: message.id,
-            at: message.at,
-            authorId: message.authorId,
-            authorName: message.authorName,
-            hasFile: message.file !== undefined
-        };
+    /**
+     * A message that is already here and has changed upstream: an edit, or somebody reacting to it.
+     *
+     * One-way and last-write-wins, silently, which is the rule for every mirror in this product
+     * (D3): what RocketChat says is what this shows, and there is no version of this that asks.
+     */
+    private async updateMessage(container: Container, message: ChatMessage): Promise<void> {
+        const config = messageConfig(message);
+        if (!same(configOf(container), config) || container.title !== titleOf(message)) {
+            await this.deps.client.updateContainer(container.id, {
+                title: titleOf(message),
+                config: config as unknown as Record<string, unknown>
+            });
+        }
+        if (message.editedAt) {
+            // Only for an edit: rewriting the body of every message whose reactions moved would burn
+            // a CRDT update per reaction, and produce a document history of edits nobody made.
+            await this.deps.client.writeContent(container.id, fromRocketChat(message.markdown), "replace");
+        }
+    }
+
+    private async storeMessage(source: ChatSource, room: Container, message: ChatMessage): Promise<void> {
         const container = await this.deps.client.createContainer({
             type: "rocketchat-message",
-            parentId: channel.id,
+            parentId: room.id,
             title: titleOf(message),
-            config: config as unknown as Record<string, unknown>
+            config: messageConfig(message) as unknown as Record<string, unknown>
         });
-        await this.deps.client.writeContent(container.id, message.markdown, "replace");
+        await this.deps.client.writeContent(container.id, fromRocketChat(message.markdown), "replace");
 
         if (!message.file) {
             return;
@@ -208,5 +360,52 @@ export class ChatMirror {
                 size: attachment.content.byteLength
             }
         });
+    }
+
+    /**
+     * Profile pictures, mirrored to blobs on the server container.
+     *
+     * They live there, and not on each message, because a picture belongs to a person rather than to
+     * a sentence: one blob per account, referenced by `config.avatars` as `username → blobId`, and
+     * the browser resolves it through the platform's own origin like every other image (D4).
+     *
+     * Fetched once per person and not re-checked. A changed photograph therefore stays stale until
+     * somebody deletes the map — which is the cheap end of a trade whose expensive end is one HTTP
+     * request per participant per poll, forever, to learn that nothing has changed.
+     */
+    private async syncAvatars(source: ChatSource, server: Container, speakers: Set<string>): Promise<void> {
+        const config = configOf(server);
+        const known = (config.avatars as Record<string, string> | undefined) ?? {};
+        const wanted = [...speakers].filter((username) => !known[username]);
+        if (wanted.length === 0) {
+            return;
+        }
+
+        const avatars = { ...known };
+        for (const username of wanted) {
+            try {
+                const picture = await source.fetchAvatar(username);
+                if (!picture) {
+                    continue;
+                }
+                const blob = await this.deps.client.uploadBlob(server.id, picture.content, {
+                    contentType: picture.contentType,
+                    role: `avatar:${username}`,
+                    safety: "unsafe"
+                });
+                avatars[username] = blob.id;
+            } catch (error) {
+                // A face is a nicety; the initials the browser draws instead are not a failure worth
+                // stopping a mirror pass for.
+                this.deps.logger.warn(`could not mirror ${username}'s avatar`, error);
+            }
+        }
+
+        if (!same(avatars, known)) {
+            // Written only when it changed. This is a container the service also *listens* to, and a
+            // pass that writes on every run is a mirror that triggers itself forever — the loop the
+            // wiki mirror was caught in.
+            await this.deps.client.updateContainer(server.id, { config: { ...config, avatars } });
+        }
     }
 }

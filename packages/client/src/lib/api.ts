@@ -10,8 +10,11 @@ import type {
     CopyContainerRequest,
     CreateChatRequest,
     CreateContainerRequest,
+    CreateExportRequest,
     EmbedCheck,
     ErrorCode,
+    ExportFormat,
+    ExportJob,
     ForkChatRequest,
     InstallPluginRequest,
     Invite,
@@ -316,6 +319,23 @@ export class ApiClient {
             `/api/containers/${encodeURIComponent(id)}/can-embed?${query.toString()}`
         );
         return answer.allowed;
+    }
+
+    /**
+     * Asks for a container to be rendered to a file (D13).
+     *
+     * 202 and a job, not a file: the rendering happens in another process with a headless browser in
+     * it, and the caller polls {@link getExport} until the job is `done` or `failed`.
+     */
+    async createExport(id: string, format: ExportFormat = "pdf"): Promise<ExportJob> {
+        return this.request<ExportJob>(`/api/containers/${encodeURIComponent(id)}/export`, {
+            method: "POST",
+            body: { format } satisfies CreateExportRequest
+        });
+    }
+
+    async getExport(jobId: string): Promise<ExportJob> {
+        return this.request<ExportJob>(`/api/exports/${encodeURIComponent(jobId)}`);
     }
 
     /**

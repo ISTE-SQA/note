@@ -30,6 +30,7 @@ import type {
     ContainerContext,
     ContainerTypeImpl,
     DocumentHandle,
+    ExportApi,
     NotePlugin,
     PluginContext,
     PluginLogger,
@@ -445,6 +446,40 @@ const blobApi: BlobApi = {
     contentUrl: (blobId, containerId, options) => blobContentUrl(blobId, containerId, options),
     bytes: (blobId, containerId, options) => fetchBlobBytes(api, blobId, containerId, options),
     setSafety: (blobId, containerId, safety) => setBlobSafety(api, blobId, containerId, safety)
+};
+
+/**
+ * How often a waiting export is asked about, and how long the waiting lasts by default.
+ *
+ * A second, because a render is a browser launch plus a page load and nothing about it finishes in
+ * less; two minutes, because that is longer than any container this product has and short enough that
+ * a stuck render service is reported as one rather than as a button that never comes back.
+ */
+const EXPORT_POLL_MS = 1000;
+const EXPORT_TIMEOUT_MS = 120_000;
+
+const exportApi: ExportApi = {
+    async render(containerId, options = {}) {
+        const deadline = Date.now() + (options.timeoutMs ?? EXPORT_TIMEOUT_MS);
+        let job = await api.createExport(containerId, options.format ?? "pdf");
+        while (job.status === "queued" || job.status === "running") {
+            if (options.signal?.aborted) {
+                throw new Error("The export was cancelled");
+            }
+            if (Date.now() > deadline) {
+                // The job itself is not cancelled: it is queued server-side and will finish there,
+                // referenced by the container it renders. Only this wait gives up.
+                throw new Error("The export is taking longer than expected; it will finish in the background");
+            }
+            await new Promise((resolve) => setTimeout(resolve, EXPORT_POLL_MS));
+            job = await api.getExport(job.id);
+        }
+        if (job.status === "failed" || !job.blobId) {
+            throw new Error(job.error ?? "The export failed");
+        }
+        const blob = await getBlob(api, job.blobId, containerId);
+        return { blobId: blob.id, contentType: blob.contentType };
+    }
 };
 
 /**
@@ -908,6 +943,7 @@ function createPluginContext(pluginId: string, containerId?: string, disposers: 
         },
         containers: containerApi,
         blobs: blobApi,
+        exports: exportApi,
         capabilities: createCapabilityRegistry({ pluginId, containerId }, openContainerContext),
         commands: createCommandRegistry(pluginId),
         settings: createSettingsApi(pluginId),

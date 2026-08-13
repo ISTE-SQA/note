@@ -1,5 +1,5 @@
 import { definePluginService, serveRpc, type Logger } from "@note/plugin-sdk-server";
-import type { PluginRpcEnvelope } from "@note/protocol";
+import type { Container, PluginRpcEnvelope } from "@note/protocol";
 import { ChatMirror } from "./mirror.js";
 import { RocketChatSource } from "./rocketchat.js";
 import { readSettings } from "./source.js";
@@ -64,36 +64,94 @@ const service = definePluginService({
 const identity = await service.start();
 logger.info(`mirroring ${identity.containerTypes.join(", ")}`);
 
+/**
+ * The account a container belongs to, found by walking up.
+ *
+ * Not a fixed number of steps, because there is no fixed number any more: a channel is two levels
+ * under its server now that the sections are containers, a message is three, and a file attached to a
+ * message is four. Walking until the type says `rocketchat-server` is the only version of this that
+ * is right for all of them.
+ */
+async function serverOf(containerId: string): Promise<Container> {
+    let current: Container | undefined = await service.client.getContainer(containerId);
+    for (let step = 0; step < 6 && current; step += 1) {
+        if (current.type === "rocketchat-server") {
+            return current;
+        }
+        current = current.parentId ? await service.client.getContainer(current.parentId) : undefined;
+    }
+    throw new Error("That container is not inside a RocketChat server");
+}
+
+/** A signed-in source for one server container, from its own config and its own secrets. */
+async function connect(server: Container): Promise<RocketChatSource> {
+    const secrets = await service.client.getSecrets(server.id);
+    return new RocketChatSource(readSettings((server.config as Record<string, unknown>) ?? {}, secrets));
+}
+
+function textAt(container: Container, key: string): string {
+    const config = (container.config as Record<string, unknown> | null) ?? {};
+    return typeof config[key] === "string" ? (config[key] as string) : "";
+}
+
+/** A file the browser has already put in the platform: an attachment, or a rendered export (D13). */
+interface OutboundFile {
+    blobId: string;
+    /** The container the blob is reached through — what the ACL guard checks. */
+    containerId: string;
+    filename: string;
+    contentType: string;
+}
+
 const rpc = serveRpc({
     token,
     port,
     logger,
     handlers: {
         /**
-         * Posts a message to a channel.
+         * Posts a message to a channel, with whatever the composer could not say in text attached.
          *
          * Called on the **channel**, so the platform's permission check is about the container the
          * person is looking at. As with mail, the agent has no route here: there is no send tool, and
          * §8's rule is kept by absence rather than by a check.
+         *
+         * `attachments` are blobs the platform already holds — an export the composer asked for, or a
+         * file that was already in the tree. They are read back through the platform (never from
+         * object storage, which this service has no credential for) and uploaded to RocketChat. The
+         * first upload carries the text, so a message and the picture it is about arrive together
+         * rather than as two entries with somebody else's sentence between them.
          */
         send: async (envelope: PluginRpcEnvelope) => {
-            const payload = (envelope.payload ?? {}) as { markdown?: string };
+            const payload = (envelope.payload ?? {}) as {
+                markdown?: string;
+                threadId?: string;
+                attachments?: OutboundFile[];
+            };
             const channel = await service.client.getContainer(envelope.containerId);
             if (channel.type !== "rocketchat-channel") {
                 throw new Error("send must be called on a channel");
             }
-            const config = (channel.config as Record<string, unknown> | null) ?? {};
-            const channelId = typeof config.channelId === "string" ? config.channelId : "";
+            const channelId = textAt(channel, "channelId");
             if (!channelId) {
                 throw new Error("That channel has no upstream id");
             }
-            // The server is the channel's parent, and the credentials are its, not the payload's.
-            const server = await service.client.getContainer(channel.parentId ?? "");
-            const secrets = await service.client.getSecrets(server.id);
-            const settings = readSettings((server.config as Record<string, unknown>) ?? {}, secrets);
-            const source = new RocketChatSource(settings);
+            const server = await serverOf(channel.id);
+            const source = await connect(server);
+            const markdown = payload.markdown ?? "";
+            const attachments = payload.attachments ?? [];
             try {
-                await source.send(channelId, payload.markdown ?? "");
+                if (attachments.length === 0) {
+                    await source.send(channelId, markdown, { threadId: payload.threadId });
+                } else {
+                    for (const [index, attachment] of attachments.entries()) {
+                        const content = await service.client.readBlob(attachment.blobId, attachment.containerId);
+                        await source.upload(
+                            channelId,
+                            { filename: attachment.filename, contentType: attachment.contentType, content },
+                            { markdown: index === 0 ? markdown : undefined, threadId: payload.threadId }
+                        );
+                    }
+                }
             } finally {
                 await source.close();
             }
@@ -104,14 +162,41 @@ const rpc = serveRpc({
             return { sent: true };
         },
 
-        /** "Check now", from the channel view. */
-        refresh: async (envelope: PluginRpcEnvelope) => {
-            const container = await service.client.getContainer(envelope.containerId);
-            const serverId = container.type === "rocketchat-server" ? container.id : (container.parentId ?? "");
-            if (serverId) {
-                mirror ??= new ChatMirror({ client: service.client, logger });
-                await mirror.syncServer(serverId);
+        /**
+         * Adds or removes this account's reaction, from the message it is called on.
+         *
+         * A reaction is a write to somebody else's system like any other, so it goes the same way a
+         * message does: through the platform, which checks that this user may edit the container,
+         * and never from the browser (D4).
+         */
+        react: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as { emoji?: string; on?: boolean };
+            const message = await service.client.getContainer(envelope.containerId);
+            if (message.type !== "rocketchat-message") {
+                throw new Error("react must be called on a message");
             }
+            const messageId = textAt(message, "messageId");
+            const emoji = payload.emoji ?? "";
+            if (!messageId || !emoji) {
+                throw new Error("A reaction needs a message and an emoji");
+            }
+            const server = await serverOf(message.id);
+            const source = await connect(server);
+            try {
+                await source.react(messageId, emoji, payload.on !== false);
+            } finally {
+                await source.close();
+            }
+            mirror ??= new ChatMirror({ client: service.client, logger });
+            await mirror.syncServer(server.id);
+            return { reacted: true };
+        },
+
+        /** "Check now", from any of this plugin's views. */
+        refresh: async (envelope: PluginRpcEnvelope) => {
+            const server = await serverOf(envelope.containerId);
+            mirror ??= new ChatMirror({ client: service.client, logger });
+            await mirror.syncServer(server.id);
             return { refreshed: true };
         }
     }

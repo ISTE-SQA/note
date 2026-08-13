@@ -44,8 +44,11 @@ export const manifest = {
             name: "RocketChat server",
             icon: "message-circle",
             creatableIn: ["directory"],
-            contains: ["rocketchat-channel"],
-            structural: true,
+            contains: ["rocketchat-group"],
+            // Not structural any more: a server *is* the client — the rail of rooms and the
+            // conversation beside it — and a place the shell refuses to open is a place nobody can
+            // use as one. Its sections are still in the tree, and still expand there.
+            structural: false,
             referencable: true,
             copyable: false,
             requiresConfiguration: true,
@@ -71,10 +74,29 @@ export const manifest = {
             secrets: ["password"]
         },
         {
+            /**
+             * One of RocketChat's three sidebar sections — discussions, channels, direct messages —
+             * as a folder in the tree.
+             *
+             * It has a view as well as children, and the view is the *same* room list the server has,
+             * showing this section alone. That is the shape RocketChat's own client has: the sidebar
+             * is grouped, and a group is a thing you can collapse and look at on its own.
+             */
+            type: "rocketchat-group",
+            name: "Room group",
+            icon: "messages-square",
+            creatableIn: ["rocketchat-server"],
+            contains: ["rocketchat-channel"],
+            offered: false,
+            structural: false,
+            referencable: true,
+            copyable: false
+        },
+        {
             type: "rocketchat-channel",
             name: "Channel",
             icon: "hash",
-            creatableIn: ["rocketchat-server"],
+            creatableIn: ["rocketchat-group"],
             contains: ["rocketchat-message"],
             offered: false,
             // A channel has children *and* a view: the conversation is the view, and the tree lists it.

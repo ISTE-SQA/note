@@ -1,0 +1,91 @@
+import { readRoom, type RoomInfo } from "./config";
+import type { Container } from "@note/protocol";
+
+/**
+ * The rail's shape: RocketChat's three sections, in RocketChat's order.
+ *
+ * Pure, and separate from the view, because "which section is this room in and where does it sort"
+ * is the kind of rule that is easy to get wrong and impossible to see wrong in a screenshot — a
+ * discussion filed under Channels looks exactly like a channel with a strange name.
+ */
+
+export interface RoomRow {
+    container: Container;
+    info: RoomInfo;
+}
+
+export interface Section {
+    group: string;
+    title: string;
+    icon: string;
+    rooms: RoomRow[];
+}
+
+/** Section order and titles. Discussions first, as RocketChat's own sidebar has them. */
+const ORDER = [
+    { group: "discussions", title: "Discussions", icon: "messages" },
+    { group: "channels", title: "Channels", icon: "hash" },
+    { group: "direct", title: "Direct messages", icon: "people" }
+] as const;
+
+/** What a group container says it is, falling back to its title for one mirrored before `group` existed. */
+export function groupOf(container: Container): string {
+    const raw = (container.config as Record<string, unknown> | null) ?? {};
+    if (typeof raw.group === "string" && raw.group) {
+        return raw.group;
+    }
+    const title = container.title.toLowerCase();
+    return title.startsWith("direct") ? "direct" : title.startsWith("discussion") ? "discussions" : "channels";
+}
+
+export interface GroupedRooms {
+    /** The group container, so a section header can open it as a place of its own. */
+    container: Container;
+    rooms: Container[];
+}
+
+/**
+ * The sections to draw, from the group containers under a server.
+ *
+ * `only` narrows it to one section, which is what a group container's own view shows: the same rail,
+ * with the same rows, holding one of the three.
+ *
+ * `filter` matches a room's title case-insensitively. An empty section is dropped rather than drawn
+ * empty — a heading with nothing under it reads as a room list that failed to load.
+ */
+export function sectionsOf(groups: GroupedRooms[], options: { filter?: string; only?: string } = {}): Section[] {
+    const needle = (options.filter ?? "").trim().toLowerCase();
+    const sections: Section[] = [];
+
+    for (const { group, title, icon } of ORDER) {
+        if (options.only && options.only !== group) {
+            continue;
+        }
+        const rooms = groups
+            .filter((entry) => groupOf(entry.container) === group)
+            .flatMap((entry) => entry.rooms)
+            .filter((room) => !needle || room.title.toLowerCase().includes(needle))
+            .map((container) => ({ container, info: readRoom(container) }))
+            .sort(byName);
+        if (rooms.length > 0) {
+            sections.push({ group, title, icon, rooms });
+        }
+    }
+    return sections;
+}
+
+/**
+ * Alphabetical, and not by recent activity.
+ *
+ * RocketChat's own default is activity, which needs a last-message timestamp per room on every pass
+ * — and a list whose rows move while you are reading it is the reason its own users turn that off.
+ * The unread badge is what says "something happened here"; the order stays where you left it.
+ */
+function byName(left: RoomRow, right: RoomRow): number {
+    return left.container.title.localeCompare(right.container.title, undefined, { sensitivity: "base" });
+}
+
+/** Everything unread across a set of sections, for the badge on a collapsed section header. */
+export function unreadIn(section: Section): number {
+    return section.rooms.reduce((total, room) => total + room.info.unread, 0);
+}

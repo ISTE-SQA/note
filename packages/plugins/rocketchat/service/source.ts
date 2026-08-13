@@ -6,13 +6,39 @@
  * interface is what the mirror is tested against, with no server anywhere.
  */
 
-export interface ChatChannel {
+/** Which of the sidebar's three sections a room belongs in. RocketChat's own client groups the same way. */
+export type RoomGroup = "channels" | "direct" | "discussions";
+
+export interface ChatRoom {
     /** RocketChat's room id. Stable, and what the mirror keys on. */
     id: string;
-    /** `#general`, without the hash. */
+    /** `#general` without the hash, or the other person's display name for a direct message. */
     name: string;
     /** `c` public, `p` private, `d` direct. Kept so a listing can say what kind of room this is. */
     kind: string;
+    /**
+     * The room this one hangs off, for a discussion. RocketChat models a discussion as an ordinary
+     * room with a `prid`, which is why a client that only looks at `t` shows them as loose channels
+     * with machine-generated names.
+     */
+    parentRoomId: string | undefined;
+    topic: string;
+    /** How many messages this account has not read. What the rail's badge shows. */
+    unread: number;
+}
+
+/**
+ * Which section a room belongs in.
+ *
+ * A discussion first, because a discussion *is* a `c` or a `p` and would otherwise be filed as a
+ * channel — which is how it looks in every client that forgets to check `prid`, complete with the
+ * random slug RocketChat gives it for a name.
+ */
+export function groupOf(room: Pick<ChatRoom, "kind" | "parentRoomId">): RoomGroup {
+    if (room.parentRoomId) {
+        return "discussions";
+    }
+    return room.kind === "d" ? "direct" : "channels";
 }
 
 export interface ChatAttachment {
@@ -21,12 +47,27 @@ export interface ChatAttachment {
     content: Uint8Array;
 }
 
+/** One emoji and everybody who reacted with it. `:thumbsup:` as RocketChat writes it, colons included. */
+export interface ChatReaction {
+    emoji: string;
+    usernames: string[];
+}
+
 export interface ChatMessage {
     id: string;
-    /** ISO 8601, and the mirror's high-water mark: RocketChat pages by timestamp, not by sequence. */
+    /** ISO 8601: when it was said. What the transcript orders by and what a reader sees. */
     at: string;
+    /**
+     * ISO 8601: when it last *changed* — an edit, a reaction, a reply. The mirror's high-water mark,
+     * because a message whose reactions changed has the same `at` it always had, and paging by `at`
+     * is how the first version of this mirror never noticed a single reaction.
+     */
+    updatedAt: string;
     authorId: string;
+    /** The display name — "Ben Okafor". Empty when the account has never set one. */
     authorName: string;
+    /** The handle — "ben". Always present, and what RocketChat itself falls back to. */
+    username: string;
     /** The message text. RocketChat's own format is close enough to markdown to be treated as it. */
     markdown: string;
     /**
@@ -39,21 +80,54 @@ export interface ChatMessage {
     file: { id: string; name: string; contentType: string } | undefined;
     /** A join/leave/topic-change notice rather than something somebody said. */
     system: boolean;
+    /** The message this one replies to, for a threaded reply. RocketChat's `tmid`. */
+    threadId: string | undefined;
+    /** How many replies this message has, when it is the head of a thread. */
+    replyCount: number;
+    reactions: ChatReaction[];
+    /** Set when the message has been edited upstream, so the reader can be told. */
+    editedAt: string | undefined;
+}
+
+/** What one pass over a room's history found. */
+export interface ChatHistory {
+    messages: ChatMessage[];
+    /** Ids of messages that have been deleted upstream since the mark. */
+    deletedIds: string[];
+    /** The new mark: the newest `updatedAt` seen, or the old one when nothing moved. */
+    mark: string;
 }
 
 export interface ChatSource {
     /** The rooms this account is in. Never every room on the server. */
-    listChannels(): Promise<ChatChannel[]>;
+    listRooms(): Promise<ChatRoom[]>;
     /**
-     * The most recent messages in a channel, oldest first.
+     * What has changed in a room since the mark, oldest first.
      *
-     * `since` is the mirror's mark: with one, only what arrived after it; without one, the newest
-     * `limit` and no more. There is deliberately no way to ask for everything.
+     * With a mark, only what has been written or touched after it; without one, the newest `limit`
+     * and no more. There is deliberately no way to ask for everything.
+     *
+     * The whole room rather than its id, because RocketChat's history endpoints are per room *kind* —
+     * a private group read through `channels.history` is a 403, which is how the first version of
+     * this mirrored public channels and quietly nothing else.
      */
-    fetchRecent(channelId: string, limit: number, since?: string): Promise<ChatMessage[]>;
+    fetchSince(room: ChatRoom, limit: number, since: string | undefined): Promise<ChatHistory>;
     /** The bytes of one uploaded file. Undefined when the server no longer has it — retention (§7.7). */
     fetchFile(file: { id: string; name: string; contentType: string }): Promise<ChatAttachment | undefined>;
-    send(channelId: string, markdown: string): Promise<void>;
+    /**
+     * Somebody's profile picture, as the server has it.
+     *
+     * Fetched here rather than in the browser because the browser cannot: plugin code is held to
+     * `img-src 'self'` (D4, ADR 0007), so an avatar from a chat server on another host is not a
+     * request it is able to make. Mirrored to a blob, it is same-origin like every other image.
+     */
+    fetchAvatar(username: string): Promise<ChatAttachment | undefined>;
+    /** Posts a message. `threadId` makes it a reply inside that thread rather than a new line. */
+    send(roomId: string, markdown: string, options?: { threadId?: string }): Promise<void>;
+    /** Uploads a file to a room, with an optional message alongside it. */
+    upload(roomId: string, file: ChatAttachment, options?: { markdown?: string; threadId?: string }): Promise<void>;
+    /** Adds or removes this account's reaction. RocketChat's emoji, colons included. */
+    react(messageId: string, emoji: string, on: boolean): Promise<void>;
     close(): Promise<void>;
 }
 

@@ -304,6 +304,33 @@ export class PluginServiceClient {
         );
     }
 
+    /**
+     * Reads stored bytes back: an attachment to forward, an export to post somewhere else.
+     *
+     * Its own path rather than {@link request}, which parses every response as JSON — and one attempt
+     * rather than the retry loop, because the caller is holding the whole file in memory and a
+     * platform that is down will still be down in eight seconds. `containerId` is the container the
+     * blob is *reached through*, which is what the ACL guard understands: deduplication means one
+     * object can belong to several containers and a blob has no permissions of its own.
+     */
+    async readBlob(blobId: string, containerId: string, signal?: AbortSignal): Promise<Uint8Array> {
+        const path = `/api/blobs/${encodeURIComponent(blobId)}/content?containerId=${encodeURIComponent(containerId)}`;
+        const timeout = AbortSignal.timeout(this.timeoutMs * 4);
+        const response = await this.fetchImpl(this.baseUrl + path, {
+            method: "GET",
+            headers: { authorization: `Bearer ${this.token}` },
+            signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+        });
+        if (!response.ok) {
+            throw new PluginApiError(
+                response.status === 404 ? "not_found" : response.status === 403 ? "forbidden" : "internal",
+                `The platform answered ${response.status} for a blob read`,
+                response.status
+            );
+        }
+        return new Uint8Array(await response.arrayBuffer());
+    }
+
     /** Stores or replaces credentials — for a token the service obtained itself, such as a refresh token. */
     async setSecrets(id: string, secrets: Record<string, string | null>, signal?: AbortSignal): Promise<void> {
         await this.request<unknown>(`/api/containers/${encodeURIComponent(id)}/secrets`, {

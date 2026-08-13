@@ -2,11 +2,12 @@ import type { PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 import { ChatMirror } from "../service/mirror.js";
-import type { ChatMessage, ChatSource } from "../service/source.js";
+import type { ChatHistory, ChatMessage, ChatRoom, ChatSource } from "../service/source.js";
 
 /**
- * The chat mirror against a fake server, testing the same properties as mail's: what the *second*
- * pass does, that nothing bulk-loads, and that three passes at once behave as one.
+ * The chat mirror against a fake server, testing the same properties as mail's — what the *second*
+ * pass does, that nothing bulk-loads, and that three passes at once behave as one — plus the four
+ * things this mirror has and that one does not: sections, threads, reactions and faces.
  */
 
 let nextId = 0;
@@ -62,18 +63,31 @@ function fakePlatform() {
         async createContainer(input: Record<string, unknown>) {
             return make(input);
         },
-        async updateContainer(id: string, patch: { config?: Record<string, unknown> }) {
+        async updateContainer(id: string, patch: { title?: string; config?: Record<string, unknown> }) {
             const existing = containers.get(id)!;
-            const updated = { ...existing, config: patch.config ?? existing.config };
+            const updated = {
+                ...existing,
+                title: patch.title ?? existing.title,
+                config: patch.config ?? existing.config
+            };
             containers.set(id, updated);
             return updated;
+        },
+        async moveContainer(id: string, request: { parentId: string | null }) {
+            const existing = containers.get(id)!;
+            const moved = { ...existing, parentId: request.parentId };
+            containers.set(id, moved);
+            return moved;
+        },
+        async deleteContainer(id: string) {
+            containers.delete(id);
         },
         async writeContent(id: string, text: string) {
             content.set(id, text);
             return text.length;
         },
         async uploadBlob() {
-            return { id: "b1" } as never;
+            return { id: `b${++nextId}` } as never;
         }
     } as unknown as PluginServiceClient;
 
@@ -86,32 +100,66 @@ function message(id: string, at: string, markdown: string, extra: Partial<ChatMe
     return {
         id,
         at,
+        updatedAt: at,
         authorId: "u1",
-        authorName: "Anna",
+        authorName: "Anna Meier",
+        username: "anna",
         markdown,
         file: undefined,
         system: false,
+        threadId: undefined,
+        replyCount: 0,
+        reactions: [],
+        editedAt: undefined,
         ...extra
     };
 }
 
-function fakeSource(messages: ChatMessage[]) {
+const GENERAL: ChatRoom = {
+    id: "GENERAL",
+    name: "general",
+    kind: "c",
+    parentRoomId: undefined,
+    topic: "",
+    unread: 0
+};
+
+/**
+ * A server that answers with the given rooms and messages. `asked` records the mark each pass came
+ * in with, which is how "never asks for everything twice" is checked.
+ */
+function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
     const asked: (string | undefined)[] = [];
+    const avatars: string[] = [];
+    let deleted: string[] = [];
+
     const source: ChatSource = {
-        listChannels: async () => [{ id: "GENERAL", name: "general", kind: "c" }],
-        fetchRecent: async (_channelId, limit, since) => {
+        listRooms: async () => rooms,
+        fetchSince: async (_room, limit, since): Promise<ChatHistory> => {
             asked.push(since);
-            return messages.filter((entry) => !since || entry.at > since).slice(-limit);
+            const selected = (since ? messages.filter((entry) => entry.updatedAt > since) : messages).slice(-limit);
+            const mark = messages
+                .map((entry) => entry.updatedAt)
+                .reduce((newest, entry) => (entry > newest ? entry : newest), since ?? "");
+            const history = { messages: selected, deletedIds: deleted, mark };
+            deleted = [];
+            return history;
         },
         fetchFile: async (file) => ({
             filename: file.name,
             contentType: file.contentType,
             content: new Uint8Array([1, 2, 3])
         }),
+        fetchAvatar: async (username) => {
+            avatars.push(username);
+            return { filename: `${username}.png`, contentType: "image/png", content: new Uint8Array([9]) };
+        },
         send: async () => undefined,
+        upload: async () => undefined,
+        react: async () => undefined,
         close: async () => undefined
     };
-    return { source, asked };
+    return { source, asked, avatars, remove: (ids: string[]) => (deleted = ids) };
 }
 
 function serverIn(platform: ReturnType<typeof fakePlatform>): Container {
@@ -127,8 +175,12 @@ function mirrorFor(platform: ReturnType<typeof fakePlatform>, source: ChatSource
     return new ChatMirror({ client: platform.client, logger: silent, connect: () => source });
 }
 
+function ofType(platform: ReturnType<typeof fakePlatform>, type: string): Container[] {
+    return [...platform.containers.values()].filter((container) => container.type === type);
+}
+
 describe("mirroring a chat server", () => {
-    it("makes a channel and its messages, and writes each body", async () => {
+    it("makes a section, a room and its messages, and writes each body", async () => {
         const platform = fakePlatform();
         const server = serverIn(platform);
         const { source } = fakeSource([
@@ -138,10 +190,132 @@ describe("mirroring a chat server", () => {
 
         await mirrorFor(platform, source).syncServer(server.id);
 
-        const channels = [...platform.containers.values()].filter((c) => c.type === "rocketchat-channel");
-        expect(channels).toHaveLength(1);
-        expect(channels[0]!.icon).toBe("hash");
+        const sections = ofType(platform, "rocketchat-group");
+        expect(sections.map((section) => section.title)).toEqual(["Channels"]);
+        const rooms = ofType(platform, "rocketchat-channel");
+        expect(rooms).toHaveLength(1);
+        expect(rooms[0]!.parentId).toBe(sections[0]!.id);
+        expect(rooms[0]!.icon).toBe("hash");
         expect([...platform.content.values()]).toEqual(["Morning", "Coffee?"]);
+    });
+
+    it("files a direct message and a discussion in their own sections", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource(
+            [message("m1", "2026-08-01T10:00:00.000Z", "Hi")],
+            [
+                GENERAL,
+                { id: "D1", name: "Nik", kind: "d", parentRoomId: undefined, topic: "", unread: 3 },
+                { id: "R1", name: "Rollback plan", kind: "c", parentRoomId: "GENERAL", topic: "", unread: 0 }
+            ]
+        );
+
+        await mirrorFor(platform, source).syncServer(server.id);
+
+        const sections = new Map(
+            ofType(platform, "rocketchat-group").map((section) => [
+                (section.config as { group: string }).group,
+                section.id
+            ])
+        );
+        const rooms = new Map(ofType(platform, "rocketchat-channel").map((room) => [room.title, room]));
+        expect(rooms.get("Nik")!.parentId).toBe(sections.get("direct"));
+        expect(rooms.get("Rollback plan")!.parentId).toBe(sections.get("discussions"));
+        expect(rooms.get("general")!.parentId).toBe(sections.get("channels"));
+        // The unread count travels, because the rail draws a badge from it.
+        expect((rooms.get("Nik")!.config as { unread: number }).unread).toBe(3);
+    });
+
+    it("moves a room mirrored before the sections existed, rather than making a second one", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const legacy = platform.make({
+            type: "rocketchat-channel",
+            parentId: server.id,
+            title: "general",
+            config: { channelId: "GENERAL", kind: "c" }
+        });
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")]);
+
+        await mirrorFor(platform, source).syncServer(server.id);
+
+        expect(ofType(platform, "rocketchat-channel")).toHaveLength(1);
+        const section = ofType(platform, "rocketchat-group")[0]!;
+        expect(platform.containers.get(legacy.id)!.parentId).toBe(section.id);
+    });
+
+    it("keeps a threaded reply as a reply, and counts them on the message it answers", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([
+            message("m1", "2026-08-01T10:00:00.000Z", "Deploy is out", { replyCount: 2 }),
+            message("m2", "2026-08-01T10:01:00.000Z", "Error rate is flat", { threadId: "m1" }),
+            message("m3", "2026-08-01T10:02:00.000Z", "Latency is up", { threadId: "m1" })
+        ]);
+
+        await mirrorFor(platform, source).syncServer(server.id);
+
+        const stored = ofType(platform, "rocketchat-message").map(
+            (container) => container.config as Record<string, unknown>
+        );
+        expect(stored.find((config) => config.messageId === "m1")!.replyCount).toBe(2);
+        expect(stored.filter((config) => config.threadId === "m1")).toHaveLength(2);
+    });
+
+    it("takes a reaction that arrives after the message, without rewriting the body", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const first = message("m1", "2026-08-01T10:00:00.000Z", "Deploy is out");
+        const { source } = fakeSource([first]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        // The same message, touched later: the reaction moved `updatedAt` and left `at` alone, which
+        // is exactly the case a mirror paging by `at` never sees.
+        first.reactions = [{ emoji: ":rocket:", usernames: ["ben"] }];
+        first.updatedAt = "2026-08-01T11:00:00.000Z";
+        platform.content.clear();
+        await mirror.syncServer(server.id);
+
+        const stored = ofType(platform, "rocketchat-message");
+        expect(stored).toHaveLength(1);
+        expect((stored[0]!.config as { reactions: unknown }).reactions).toEqual([
+            { emoji: ":rocket:", usernames: ["ben"] }
+        ]);
+        // Nothing was written to the document: only an edit does that.
+        expect([...platform.content.values()]).toEqual([]);
+    });
+
+    it("removes a message that was deleted upstream", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source, remove } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Oops")]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(1);
+
+        remove(["m1"]);
+        await mirror.syncServer(server.id);
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(0);
+    });
+
+    it("fetches each person's face once and stores it on the server", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source, avatars } = fakeSource([
+            message("m1", "2026-08-01T10:00:00.000Z", "One"),
+            message("m2", "2026-08-01T10:01:00.000Z", "Two", { username: "ben", authorId: "u2" })
+        ]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await mirror.syncServer(server.id);
+
+        expect(avatars.sort()).toEqual(["anna", "ben"]);
+        const stored = platform.containers.get(server.id)!.config as { avatars: Record<string, string> };
+        expect(Object.keys(stored.avatars).sort()).toEqual(["anna", "ben"]);
     });
 
     it("titles a message with its own first line, so the tree can tell two apart", async () => {
@@ -151,7 +325,7 @@ describe("mirroring a chat server", () => {
 
         await mirrorFor(platform, source).syncServer(server.id);
 
-        const stored = [...platform.containers.values()].find((c) => c.type === "rocketchat-message");
+        const stored = ofType(platform, "rocketchat-message")[0];
         expect(stored!.title).toBe("Deploy is out");
     });
 
@@ -168,7 +342,7 @@ describe("mirroring a chat server", () => {
         await mirror.syncServer(server.id);
 
         expect([...platform.content.values()]).toEqual(["Hello"]);
-        // The second pass starts after the newest message it saw, notice included.
+        // The second pass starts after the newest thing it saw, notice included.
         expect(asked).toEqual([undefined, "2026-08-01T10:01:00.000Z"]);
     });
 
@@ -200,8 +374,7 @@ describe("mirroring a chat server", () => {
 
         await mirrorFor(platform, source).syncServer(server.id);
 
-        const files = [...platform.containers.values()].filter((c) => c.type === "file");
-        expect(files.map((file) => file.title)).toEqual(["notes.pdf"]);
+        expect(ofType(platform, "file").map((file) => file.title)).toEqual(["notes.pdf"]);
     });
 
     it("runs one pass per server however many ask at once", async () => {
@@ -213,6 +386,6 @@ describe("mirroring a chat server", () => {
         await Promise.all([mirror.syncServer(server.id), mirror.syncServer(server.id), mirror.syncServer(server.id)]);
 
         expect(asked).toHaveLength(1);
-        expect([...platform.containers.values()].filter((c) => c.type === "rocketchat-message")).toHaveLength(1);
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(1);
     });
 });

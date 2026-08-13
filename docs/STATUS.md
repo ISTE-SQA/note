@@ -897,6 +897,81 @@ leave the highlight on the row that was clicked instead of jumping three folders
 Rows now publish `aria-selected`, which is what a `treeitem` is supposed to do and what the e2e test
 reads.
 
+### RocketChat becomes a chat client
+
+The mirror worked and the view did not: one flat list of rooms in the tree, a transcript with a name
+and a time on it, and a composer. What §7.7 asks for is the thing people already know, so this is now
+RocketChat's own shape — **rooms on the left in sections, the conversation in the middle, a thread
+beside it, and the message box at the bottom**. Everything below is in `packages/plugins/rocketchat`.
+
+**The sections are containers.** `rocketchat-group` is a new type: _Discussions_, _Channels_,
+_Direct messages_, created lazily by the mirror when a room first belongs in one. They are folders in
+the tree that expand like any other, and they **open**, into the same rail with one section in it —
+which is what makes them worth having rather than three labels. A server is no longer `structural`:
+it opens into the whole client. A tree mirrored before this is carried across by `ensureRoom`, which
+_moves_ a stray room into its section rather than making a second copy of it.
+
+**A discussion is a room with a `prid`**, not a channel with an odd name, and a direct message is
+titled after the person rather than after the pair of usernames. Both come from `subscriptions.get`,
+which is what RocketChat's own sidebar is drawn from and the only place four of these live: `fname`,
+`prid`, whether the conversation is still open, and the unread count the rail's badge shows.
+
+**Threads are threads.** A reply carries `tmid`, so it is kept out of the transcript and shown in a
+panel beside it, under the message it answers — the parent carries "4 replies", and the panel has its
+own composer that posts back into the thread. The first pass has to ask for `showThreadMessages=true`
+or RocketChat leaves every reply out of the history, which is right for a client that draws them in a
+panel and silently wrong for a mirror.
+
+**A message is drawn the way a chat draws one**: the person's real picture, their display name, their
+handle, the time, the words, the reactions, and the count of replies. The picture is mirrored — the
+service fetches `/avatar/<username>` and stores a blob on the server container, keyed by handle in
+`config.avatars` — because a plugin cannot fetch an image from another origin (D4) and because
+drawing our own initials would make the same colleague look like a different person in every other
+client. Initials remain the fallback. Reactions are chips with counts and the people in the tooltip;
+clicking one adds or removes yours through the service.
+
+**Later passes read `chat.syncMessages`**, which answers by `_updatedAt` rather than by `ts`. That is
+the difference between a mirror that sees a conversation's first hour and one that notices an edit, a
+reaction or a reply afterwards — the old mirror paged by `ts` and could not see any of the three. A
+message deleted upstream is deleted here, because the alternative is being the only remaining copy of
+something somebody took back.
+
+**The composer is the document editor, and what a chat message cannot carry is exported.** Markdown's
+`**bold**` is RocketChat's `*bold*` and markdown's `*italic*` is its `_italic_`, so `src/outbound.ts`
+converts the three emphasis marks, turns a heading into a bold line, fences a table (the only way
+columns survive a chat) and leaves code alone in both forms. A container dropped into the box becomes
+a **reference** (§7.7, ADR 0012) and goes out as a link. A container _embedded_ is rendered to a PNG
+by the platform (D13) and attached to the message, with the link beside it: the picture is the record
+of what was sent, the link is where the work continues.
+
+**Rendering from a plugin is new plumbing.** `ctx.exports.render(containerId, { format })` creates the
+export job, polls it and resolves to a blob (`plugin-api`, implemented in `state/plugins.ts` over two
+new `ApiClient` methods). It is the first consumer of D13 outside the render service itself.
+
+**The export is handed to the room, not passed by id.** A service may only reach containers of the
+types it declares, so the chat service can no more read a blob hanging off a _document_ than read the
+document — the first version 404'd on exactly that. The browser, which may read both, fetches the
+rendered bytes and uploads them against the room container; the service reads them from there and
+uploads them to RocketChat with the message in one call. `readBlob` on `PluginServiceClient` is the
+new half of that.
+
+**Navigation and refresh are the mail list's**, deliberately: a draggable splitter whose position is
+view state, a room that opens in a tab instead of a column when the pane is under 820px, "check now"
+as an icon rather than a call to action, and rows that drag out under the one shared container
+flavour. Drafts, the open thread, the filter, the collapsed sections and the rail's width all live in
+`ctx.view`, so splitting a pane keeps them.
+
+**Test data**: `node scripts/seed-chat.mjs` fills the development RocketChat with people whose display
+names differ from their handles, a thread, a discussion, direct messages, a private channel,
+reactions, an upload and a message that is nothing but formatting. It is re-runnable — rooms and
+people that exist are left alone, and a message is posted only if that room has none with the same
+text.
+
+**Verified in a browser, not only in tests.** 24 unit tests cover the conversion and the mirror
+(sections, threads, reactions arriving late, deletions, faces, the move of a legacy room). There is
+still **no e2e test** for chat, for the reason the rest of M7 has none: the suite needs
+`docker-compose.test.yaml` up, and running it attaches to whatever dev stack is on 4242.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |

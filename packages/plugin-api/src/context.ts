@@ -4,6 +4,7 @@ import type {
     Container,
     ContainerPage,
     CreateContainerRequest,
+    ExportFormat,
     PermissionLevel,
     RenderMode
 } from "@note/protocol";
@@ -139,6 +140,32 @@ export interface BlobApi {
      * meaning of "I have looked at this".
      */
     setSafety(blobId: string, containerId: string, safety: BlobSafety): Promise<BlobRecord>;
+}
+
+/**
+ * Rendering a container to a file (D13, ADR 0006).
+ *
+ * A plugin asks; a headless browser somewhere else does the work, and what comes back is a blob in
+ * the platform's own storage — reachable through {@link BlobApi} like any other, and never a file in
+ * this tab's memory. That is the shape the platform already had, and it is the right one here: an
+ * export is minutes of work in the worst case, and a browser tab is the wrong place to wait.
+ *
+ * It exists for the thing that keeps coming up in the integrations: a table, a diagram, a whole
+ * document has to leave this product for somewhere that cannot render it — a chat message, a mail —
+ * and the honest way to send it is as a picture of itself with a link back to the real thing (§7.6,
+ * §7.7).
+ */
+export interface ExportApi {
+    /**
+     * Renders `containerId` and resolves once the file is stored, with the blob to reach it by.
+     *
+     * Rejects if the render fails or if `timeoutMs` passes first — the job carries on server-side in
+     * that case, which is a feature: the file is still produced and still referenced by the container.
+     */
+    render(
+        containerId: string,
+        options?: { format?: ExportFormat; timeoutMs?: number; signal?: AbortSignal }
+    ): Promise<{ blobId: string; contentType: string }>;
 }
 
 /**
@@ -315,6 +342,8 @@ export interface PluginContext {
     readonly platform: PlatformInfo;
     readonly containers: ContainerApi;
     readonly blobs: BlobApi;
+    /** Rendering a container to a file (D13) — what a plugin sends when text will not carry it. */
+    readonly exports: ExportApi;
     readonly capabilities: CapabilityRegistry;
     readonly commands: CommandRegistry;
     readonly settings: SettingsApi;

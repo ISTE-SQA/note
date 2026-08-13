@@ -1,14 +1,23 @@
-import type { ChatAttachment, ChatChannel, ChatMessage, ChatSource, ChatAccountSettings } from "./source.js";
+import type {
+    ChatAttachment,
+    ChatHistory,
+    ChatMessage,
+    ChatReaction,
+    ChatRoom,
+    ChatSource,
+    ChatAccountSettings
+} from "./source.js";
 
 /**
  * RocketChat's REST API, as much of it as a mirror needs (§7.7).
  *
- * The endpoints are the ones the official clients use — `login`, `channels.list.joined`,
- * `channels.history`, `chat.postMessage` — with the same auth headers, because a server administrator
- * who sees this traffic should recognise it as a client rather than as something scraping them.
+ * The endpoints are the ones the official clients use — `login`, `subscriptions.get`, the three
+ * `*.history` calls, `chat.syncMessages`, `chat.sendMessage`, `rooms.upload` — with the same auth
+ * headers, because a server administrator who sees this traffic should recognise it as a client
+ * rather than as something scraping them.
  *
  * **Not implemented here: realtime DDP.** §7.7 asks for it and this polls instead. The difference a
- * user sees is latency, and the difference the *server* sees is a request per channel per interval
+ * user sees is latency, and the difference the *server* sees is a request per room per interval
  * rather than an idle socket — which is the wrong side of the trade for a busy instance and is
  * recorded as owed work rather than pretended away.
  */
@@ -17,29 +26,37 @@ interface LoginResult {
     data?: { userId?: string; authToken?: string };
 }
 
-interface RoomsResponse {
-    channels?: RawRoom[];
-    groups?: RawRoom[];
-    ims?: RawRoom[];
+interface RawSubscription {
+    rid: string;
+    /** The room's slug, or the other person's *username* for a direct message. */
+    name?: string;
+    /** What a client shows: the room's display name, or the other person's display name. */
+    fname?: string;
+    t?: string;
+    prid?: string;
+    unread?: number;
+    open?: boolean;
 }
 
 interface RawRoom {
     _id: string;
-    name?: string;
-    fname?: string;
-    t?: string;
-    usernames?: string[];
+    topic?: string;
 }
 
 interface RawMessage {
     _id: string;
     ts: string;
+    _updatedAt?: string;
     msg?: string;
     /** Present on join/leave/topic messages: `uj`, `ul`, `room_changed_topic`, and friends. */
     t?: string;
     u?: { _id?: string; username?: string; name?: string };
     file?: { _id: string; name?: string; type?: string };
-    attachments?: { title?: string; title_link?: string; image_type?: string }[];
+    /** RocketChat's `tmid`: the message this one is a threaded reply to. */
+    tmid?: string;
+    tcount?: number;
+    editedAt?: string;
+    reactions?: Record<string, { usernames?: string[] }>;
 }
 
 export class RocketChatSource implements ChatSource {
@@ -68,23 +85,30 @@ export class RocketChatSource implements ChatSource {
         return this.auth;
     }
 
-    private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
+    private async request(path: string, init: RequestInit = {}, timeoutMs = 30_000): Promise<Response> {
         const auth = await this.login();
-        const response = await fetch(`${this.settings.url}/api/v1/${path}`, {
+        const response = await fetch(`${this.settings.url}/${path}`, {
             ...init,
             headers: {
                 "X-Auth-Token": auth.token,
                 "X-User-Id": auth.userId,
-                ...(init.body ? { "content-type": "application/json" } : {}),
                 ...init.headers
             },
-            signal: AbortSignal.timeout(30_000)
+            signal: AbortSignal.timeout(timeoutMs)
         });
         if (response.status === 401) {
             // The token expired or was revoked on the server. Forgetting it means the next call logs
             // in again rather than failing forever with a credential that is no longer one.
             this.auth = undefined;
         }
+        return response;
+    }
+
+    private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
+        const response = await this.request(`api/v1/${path}`, {
+            ...init,
+            headers: { ...(init.body ? { "content-type": "application/json" } : {}), ...init.headers }
+        });
         if (!response.ok) {
             throw new Error(`RocketChat answered ${response.status} for ${path.split("?")[0]}`);
         }
@@ -92,52 +116,94 @@ export class RocketChatSource implements ChatSource {
     }
 
     /**
-     * The rooms this account is in: public channels, private groups and direct messages alike.
+     * The rooms this account is in — channels, private groups, discussions and direct messages alike.
      *
-     * Three calls rather than one because RocketChat keeps them in three collections with three
-     * endpoints — and a direct message has no name, so it is titled after whoever is in it, which is
-     * what every client does and what makes the sidebar readable.
+     * From **subscriptions** rather than from the three room listings, because a subscription is what
+     * RocketChat's own sidebar is drawn from and it is the only place four of these live: `fname` (a
+     * direct message has no name of its own, and a discussion's `name` is a random slug), `prid`,
+     * whether the conversation is still open, and how much of it is unread.
      */
-    async listChannels(): Promise<ChatChannel[]> {
-        const [channels, groups, ims] = await Promise.all([
-            this.call<RoomsResponse>("channels.list.joined?count=200"),
-            this.call<RoomsResponse>("groups.list?count=200").catch(() => ({}) as RoomsResponse),
-            this.call<RoomsResponse>("im.list?count=200").catch(() => ({}) as RoomsResponse)
+    async listRooms(): Promise<ChatRoom[]> {
+        const [subscriptions, rooms] = await Promise.all([
+            this.call<{ update?: RawSubscription[] }>("subscriptions.get"),
+            // Topics only. A failure here costs a subtitle, so it is not worth failing the pass for.
+            this.call<{ update?: RawRoom[] }>("rooms.get").catch(() => ({}) as { update?: RawRoom[] })
         ]);
+        const topics = new Map((rooms.update ?? []).map((room) => [room._id, room.topic ?? ""]));
 
-        const rooms: ChatChannel[] = [];
-        for (const room of channels.channels ?? []) {
-            rooms.push({ id: room._id, name: room.name ?? room.fname ?? room._id, kind: "c" });
-        }
-        for (const room of groups.groups ?? []) {
-            rooms.push({ id: room._id, name: room.name ?? room.fname ?? room._id, kind: "p" });
-        }
-        for (const room of ims.ims ?? []) {
-            const others = (room.usernames ?? []).filter((name) => name !== this.settings.username);
-            rooms.push({ id: room._id, name: others.join(", ") || (room.fname ?? room._id), kind: "d" });
-        }
-        return rooms;
+        return (
+            (subscriptions.update ?? [])
+                // A conversation the user has closed is not on their sidebar, and mirroring it would put
+                // it back — in the tree, where they cannot close it again.
+                .filter((subscription) => subscription.open !== false)
+                .map((subscription) => ({
+                    id: subscription.rid,
+                    name: subscription.fname || subscription.name || subscription.rid,
+                    kind: subscription.t ?? "c",
+                    parentRoomId: subscription.prid,
+                    topic: topics.get(subscription.rid) ?? "",
+                    unread: typeof subscription.unread === "number" ? subscription.unread : 0
+                }))
+        );
     }
 
-    async fetchRecent(channelId: string, limit: number, since?: string): Promise<ChatMessage[]> {
-        const query = new URLSearchParams({ roomId: channelId, count: String(limit) });
-        if (since) {
-            // `oldest` is exclusive on the server's side of the comparison in practice; the mirror
-            // re-checks by id anyway, because "in practice" is not a guarantee.
-            query.set("oldest", since);
+    /**
+     * A room's history, in the only two shapes that are bounded.
+     *
+     * **The first pass** reads the newest `limit` through the room kind's own `history` endpoint, and
+     * that is the whole of what this plugin will ever know about that room's past: §7.7's "never a
+     * sync-all path" is not a preference, because a company's RocketChat has years in it.
+     *
+     * **Every pass after that** reads `chat.syncMessages`, which answers by `_updatedAt` rather than
+     * by `ts`. That difference is the reason it is here: an edit, a reaction and a reply all leave the
+     * message's `ts` where it was, so a mirror that pages by `ts` — as this one used to — sees a
+     * conversation's first hour and never notices anything that happens to it afterwards.
+     */
+    async fetchSince(room: ChatRoom, limit: number, since: string | undefined): Promise<ChatHistory> {
+        if (!since) {
+            // `showThreadMessages`, or the first pass silently mirrors a channel with every threaded
+            // reply missing: RocketChat's history endpoints leave them out by default, which is right
+            // for a client that draws threads in a panel and wrong for a mirror that stores them.
+            const query = new URLSearchParams({
+                roomId: room.id,
+                count: String(limit),
+                showThreadMessages: "true"
+            });
+            const result = await this.call<{ messages?: RawMessage[] }>(`${historyPath(room.kind)}?${query}`);
+            return this.toHistory(result.messages ?? [], [], since);
         }
-        const result = await this.call<{ messages?: RawMessage[] }>(`channels.history?${query.toString()}`);
-        const messages = (result.messages ?? []).map((raw) => this.toMessage(raw));
+        const query = new URLSearchParams({ roomId: room.id, lastUpdate: since });
+        const result = await this.call<{ result?: { updated?: RawMessage[]; deleted?: RawMessage[] } }>(
+            `chat.syncMessages?${query}`
+        );
+        return this.toHistory(result.result?.updated ?? [], result.result?.deleted ?? [], since);
+    }
+
+    private toHistory(updated: RawMessage[], deleted: RawMessage[], since: string | undefined): ChatHistory {
+        const messages = updated.map((raw) => this.toMessage(raw));
         // RocketChat answers newest first; a conversation reads the other way.
-        return messages.sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+        messages.sort((left, right) => Date.parse(left.at) - Date.parse(right.at));
+        let mark = since ?? "";
+        for (const message of [...messages, ...deleted.map((raw) => this.toMessage(raw))]) {
+            mark = message.updatedAt > mark ? message.updatedAt : mark;
+        }
+        return { messages, deletedIds: deleted.map((raw) => raw._id), mark };
     }
 
     private toMessage(raw: RawMessage): ChatMessage {
+        const reactions: ChatReaction[] = Object.entries(raw.reactions ?? {}).map(([emoji, value]) => ({
+            emoji,
+            usernames: value.usernames ?? []
+        }));
         return {
             id: raw._id,
             at: raw.ts,
+            // A message RocketChat has never touched since has no `_updatedAt` in some payloads; its
+            // own timestamp is then the truth about when it last changed.
+            updatedAt: raw._updatedAt ?? raw.ts,
             authorId: raw.u?._id ?? "",
-            authorName: raw.u?.name || raw.u?.username || "",
+            authorName: raw.u?.name ?? "",
+            username: raw.u?.username ?? "",
             markdown: raw.msg ?? "",
             file: raw.file?._id
                 ? {
@@ -146,7 +212,11 @@ export class RocketChatSource implements ChatSource {
                       contentType: raw.file.type ?? "application/octet-stream"
                   }
                 : undefined,
-            system: typeof raw.t === "string" && raw.t.length > 0
+            system: typeof raw.t === "string" && raw.t.length > 0,
+            threadId: raw.tmid,
+            replyCount: typeof raw.tcount === "number" ? raw.tcount : 0,
+            reactions,
+            editedAt: raw.editedAt
         };
     }
 
@@ -158,13 +228,10 @@ export class RocketChatSource implements ChatSource {
      * not exceptional, and a mirror that threw on one would stop mirroring the messages after it.
      */
     async fetchFile(file: { id: string; name: string; contentType: string }): Promise<ChatAttachment | undefined> {
-        const auth = await this.login();
-        const response = await fetch(
-            `${this.settings.url}/file-upload/${encodeURIComponent(file.id)}/${encodeURIComponent(file.name)}`,
-            {
-                headers: { "X-Auth-Token": auth.token, "X-User-Id": auth.userId },
-                signal: AbortSignal.timeout(60_000)
-            }
+        const response = await this.request(
+            `file-upload/${encodeURIComponent(file.id)}/${encodeURIComponent(file.name)}`,
+            {},
+            60_000
         );
         if (!response.ok) {
             return undefined;
@@ -176,10 +243,79 @@ export class RocketChatSource implements ChatSource {
         };
     }
 
-    async send(channelId: string, markdown: string): Promise<void> {
-        await this.call("chat.postMessage", {
+    /**
+     * Somebody's profile picture.
+     *
+     * `/avatar/<username>` is what RocketChat's own client points its `<img>` at, and it always
+     * answers: an uploaded photograph if there is one, and otherwise the initials-on-a-colour SVG the
+     * server draws itself. Both are worth mirroring — the second is what that person looks like in
+     * every other client, so drawing our own instead would make the same conversation show two
+     * different people.
+     */
+    async fetchAvatar(username: string): Promise<ChatAttachment | undefined> {
+        const response = await this.request(`avatar/${encodeURIComponent(username)}`, {}, 15_000);
+        if (!response.ok) {
+            return undefined;
+        }
+        const contentType = response.headers.get("content-type") ?? "image/png";
+        const extension = contentType.includes("svg") ? "svg" : contentType.includes("png") ? "png" : "jpg";
+        return {
+            filename: `${username}.${extension}`,
+            contentType,
+            content: new Uint8Array(await response.arrayBuffer())
+        };
+    }
+
+    /**
+     * Posts a message. `chat.sendMessage` rather than `chat.postMessage`, because only the former
+     * carries `tmid` — replying inside a thread is otherwise a new line in the channel.
+     */
+    async send(roomId: string, markdown: string, options: { threadId?: string } = {}): Promise<void> {
+        await this.call("chat.sendMessage", {
             method: "POST",
-            body: JSON.stringify({ roomId: channelId, text: markdown })
+            body: JSON.stringify({
+                message: { rid: roomId, msg: markdown, ...(options.threadId ? { tmid: options.threadId } : {}) }
+            })
+        });
+    }
+
+    /**
+     * Uploads a file, with the message that goes with it in the same call.
+     *
+     * One call rather than two so the file and the sentence explaining it cannot be separated by
+     * somebody else's message arriving between them — and so a failed upload leaves nothing behind.
+     */
+    async upload(
+        roomId: string,
+        file: ChatAttachment,
+        options: { markdown?: string; threadId?: string } = {}
+    ): Promise<void> {
+        const form = new FormData();
+        // Copied into a plain `ArrayBuffer` first: a `Uint8Array` may be backed by a `SharedArrayBuffer`,
+        // which `Blob` does not accept, and the type system is right that we cannot know which this is.
+        const bytes = new Uint8Array(file.content.byteLength);
+        bytes.set(file.content);
+        form.append("file", new Blob([bytes.buffer], { type: file.contentType }), file.filename);
+        if (options.markdown) {
+            form.append("msg", options.markdown);
+        }
+        if (options.threadId) {
+            form.append("tmid", options.threadId);
+        }
+        const response = await this.request(
+            `api/v1/rooms.upload/${encodeURIComponent(roomId)}`,
+            { method: "POST", body: form },
+            120_000
+        );
+        if (!response.ok) {
+            throw new Error(`RocketChat refused the upload (${response.status})`);
+        }
+    }
+
+    async react(messageId: string, emoji: string, on: boolean): Promise<void> {
+        await this.call("chat.react", {
+            method: "POST",
+            body: JSON.stringify({ messageId, emoji, shouldReact: on })
         });
     }
 
@@ -187,5 +323,17 @@ export class RocketChatSource implements ChatSource {
         // Nothing to close: every call is an HTTP request. The token is dropped so a restarted mirror
         // does not reuse one that may have been revoked while it was idle.
         this.auth = undefined;
+    }
+}
+
+/** RocketChat keeps one history endpoint per room kind, and refuses the wrong one with a 403. */
+function historyPath(kind: string): string {
+    switch (kind) {
+        case "d":
+            return "im.history";
+        case "p":
+            return "groups.history";
+        default:
+            return "channels.history";
     }
 }

@@ -585,6 +585,14 @@ function findDescendant(node: HtmlElement, tag: string): HtmlElement | null {
 }
 
 function renderBlockElement(node: HtmlElement): string[] {
+    // An embed can be a block as well as a span — a picture on its own line, a table in a page —
+    // and the reference is on the element itself while its *content* is whatever the renderer drew
+    // inside it. Read here, before descending, or a copied embed arrives as the `<img>` it rendered
+    // to: a `blob:` URL that means nothing in the document it was pasted into.
+    const embed = embedFromElement(node);
+    if (embed !== null) {
+        return [embed];
+    }
     switch (node.tag) {
         case "p":
         case "dt":

@@ -167,6 +167,15 @@ describe("htmlToMarkdown tolerance", () => {
         expect(htmlToMarkdown(`<p><span data-note-embed="${ID}"></span></p>`)).toBe(`!embed[${ID}]{mode=embed}`);
     });
 
+    it("reads a block embed back as the reference, not as what it rendered to", () => {
+        // What a copy out of rendered markdown carries: the wrapper `EmbedHost` draws, with the
+        // picture the file plugin put inside it. The reference is the element's, not the picture's,
+        // and the `blob:` URL means nothing in the document this is being pasted into.
+        expect(
+            htmlToMarkdown(`<div class="note-embed" data-note-embed="${ID}"><img src="blob:http://x/1"></div>`)
+        ).toBe(`!embed[${ID}]{mode=embed}`);
+    });
+
     it("treats a span claiming an id we cannot use as an ordinary span", () => {
         expect(htmlToMarkdown('<p><span data-note-embed="../secret">text</span></p>')).toBe("text");
     });

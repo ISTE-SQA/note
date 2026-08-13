@@ -40,17 +40,18 @@ What this makes easy, what it makes hard, and what would have to change to rever
 
 ## Written
 
-| #                                                      | Subject                                                                             | Status   |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------- | -------- |
-| [0001](0001-document-editor-core.md)                   | Document editor core — CodeMirror 6 over markdown source                            | accepted |
-| [0003](0003-sql-authoritative-containment-tree.md)     | SQL-authoritative containment tree, for now                                         | accepted |
-| [0004](0004-plugin-runtime-and-mounting.md)            | Plugins share the shell's Vue runtime instead of bundling it                        | accepted |
-| [0005](0005-blob-storage-and-uploads.md)               | Presigned uploads, verified server-side; blobs are reached through a container      | accepted |
-| [0006](0006-background-jobs-and-the-render-service.md) | BullMQ for background work; a container-scoped token for the render service         | accepted |
-| [0008](0008-the-shell-layout-document.md)              | The shell's layout is one flat document per view group, stored per user             | accepted |
-| [0009](0009-the-agent-chat-is-a-container.md)          | The agent's chat is a container with a server-owned message tree                    | accepted |
-| [0010](0010-accounts-secrets-and-plugin-services.md)   | Accounts are containers, secrets are not, and a service writes through the platform | accepted |
-| [0011](0011-document-sections-are-containers.md)       | A document's sections are containers, derived from its headings                     | accepted |
-| [0012](0012-one-drag-many-drop-targets.md)             | One drag payload; the target decides what a drop does                               | accepted |
-| [0013](0013-view-state-belongs-to-the-view.md)         | What a view is doing is kept outside the components drawing it                      | accepted |
-| [0014](0014-a-mirrored-wiki-page-is-a-document.md)     | A mirrored wiki page is a document, translated at mirror time                       | accepted |
+| #                                                        | Subject                                                                             | Status   |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------- |
+| [0001](0001-document-editor-core.md)                     | Document editor core — CodeMirror 6 over markdown source                            | accepted |
+| [0003](0003-sql-authoritative-containment-tree.md)       | SQL-authoritative containment tree, for now                                         | accepted |
+| [0004](0004-plugin-runtime-and-mounting.md)              | Plugins share the shell's Vue runtime instead of bundling it                        | accepted |
+| [0005](0005-blob-storage-and-uploads.md)                 | Presigned uploads, verified server-side; blobs are reached through a container      | accepted |
+| [0006](0006-background-jobs-and-the-render-service.md)   | BullMQ for background work; a container-scoped token for the render service         | accepted |
+| [0008](0008-the-shell-layout-document.md)                | The shell's layout is one flat document per view group, stored per user             | accepted |
+| [0009](0009-the-agent-chat-is-a-container.md)            | The agent's chat is a container with a server-owned message tree                    | accepted |
+| [0010](0010-accounts-secrets-and-plugin-services.md)     | Accounts are containers, secrets are not, and a service writes through the platform | accepted |
+| [0011](0011-document-sections-are-containers.md)         | A document's sections are containers, derived from its headings                     | accepted |
+| [0012](0012-one-drag-many-drop-targets.md)               | One drag payload; the target decides what a drop does                               | accepted |
+| [0013](0013-view-state-belongs-to-the-view.md)           | What a view is doing is kept outside the components drawing it                      | accepted |
+| [0014](0014-a-mirrored-wiki-page-is-a-document.md)       | A mirrored wiki page is a document, translated at mirror time                       | accepted |
+| [0015](0015-a-drawing-is-an-id-keyed-map-of-elements.md) | A drawing is an id-keyed map of elements, and the editor arbitrates                 | accepted |

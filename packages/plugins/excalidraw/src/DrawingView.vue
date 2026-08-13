@@ -1,4 +1,7 @@
 <script setup lang="ts">
+// Before anything imports Excalidraw, statically or dynamically: the editor resolves its font
+// sources while its own module body runs, and a bundler is free to order this plugin's code after it.
+import "./react/fonts.js";
 import { bindScene, type SceneBinding } from "./binding.js";
 import { containerFromLink, embedSkeleton, referenceSkeleton } from "./embeds.js";
 import { SceneFiles } from "./files.js";

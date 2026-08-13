@@ -1,3 +1,6 @@
+// First, and it has to be first: it settles where Excalidraw's fonts come from before the
+// library computes their sources. See `fonts.ts`.
+import "./fonts.js";
 import { containerOf } from "../embeds.js";
 import { EmbeddedContainer } from "./EmbeddedContainer.js";
 import { Excalidraw, MainMenu, WelcomeScreen } from "@excalidraw/excalidraw";
@@ -17,26 +20,6 @@ import { adoptEditorStyles } from "./styles.js";
  * on the other side that has to know either framework exists: `mountEditor` takes plain values and
  * returns plain functions.
  */
-
-declare global {
-    interface Window {
-        EXCALIDRAW_ASSET_PATH?: string | string[];
-    }
-}
-
-/**
- * Where the editor's fonts come from.
- *
- * Excalidraw loads its handwriting fonts at runtime and falls back to a public CDN when nobody says
- * otherwise — which `connect-src 'self'` (D4) refuses, correctly, and the text would render in a
- * fallback face. The files ship in this plugin's own assets (see `vite.config.ts`), and this points
- * the library at them relative to *this module's* URL, so the answer is the platform's asset proxy
- * whatever origin the plugin came from.
- *
- * Built by hand rather than with `new URL("./excalidraw/", import.meta.url)`, which the bundler reads
- * as a reference to an asset it should resolve at build time — and there is no such file then.
- */
-window.EXCALIDRAW_ASSET_PATH = import.meta.url.replace(/[^/]+$/, "excalidraw/");
 
 export interface EditorOptions {
     /** The scene as it stands in the CRDT, read once before mounting so there is no empty flash. */

@@ -1182,9 +1182,73 @@ roughly one run in five as part of the whole suite ("stops at a container that b
 "filters by subtree") and never fails when that file is run alone — so it is cross-file interference
 over the shared database, not a search bug. Not chased down here.
 
+### Milestone 8 — Excalidraw (§7.4, D14)
+
+Built on a branch (`excalidraw`), which is why it lands before M9's calendar item. `packages/plugins/excalidraw`
+is one container type, `excalidraw`, declaring `excalidraw@1` — a Loro map keyed by element id, each
+key holding one serialised Excalidraw element. The reasoning is in
+[ADR 0015](adr/0015-a-drawing-is-an-id-keyed-map-of-elements.md); what follows is what exists and what
+was seen working.
+
+- **Unforked.** The published `@excalidraw/excalidraw` package, driven through the imperative API it
+  documents. `src/binding.ts` writes the local scene into the map — diffing against the versions it
+  last stored, so a pointer move costs a string compare and no write — and on a remote update hands
+  local and remote elements to Excalidraw's own `reconcileElements`, which picks a whole element by
+  `version`/`versionNonce` and never replaces the one under the user's hands. Loro decides what
+  everyone has; Excalidraw decides what everyone sees.
+- **React lives in `src/react/` and nowhere else** (ADR 0004 anticipated this). `mountEditor` takes
+  plain values and hands back plain functions; no VNode, ref or component crosses the boundary. **One
+  copy of React only**: the plugin asks for the version Excalidraw's own dependency tree resolves,
+  because two copies give a null dispatcher, a blank canvas, and an error message that mentions
+  neither.
+- **Presence, not a collaboration server.** Pointers, buttons and selections ride the platform's
+  presence channel at 12 Hz; `handle.presence.peers` becomes Excalidraw's `collaborators` map, so it
+  draws the cursors, the names and the remote selection outlines itself. Colour is a hash of the user
+  id, so every tab computes the same one without a round trip.
+- **A container dropped on the canvas is an `embeddable` element** the shell mounts through
+  `ui.embed` — read-only, in its own shadow root, permission-checked, and rendered by whichever plugin
+  owns it. Shift drops a reference instead, exactly as in a document, and so does a drop the platform
+  refuses to embed because it would close a loop. The element carries the container's URL in `link`,
+  so the scene is honest outside this product and a click opens a pane rather than navigating.
+- **Images are blobs** (§3.4), not base64 in the CRDT: the document holds `fileId -> blobId`, uploads
+  happen when Excalidraw first sees a picture, and a peer's picture is fetched and handed back to the
+  editor.
+- **It looks like the product.** `src/react/theme.css` points the twenty-odd Excalidraw variables that
+  matter at the design tokens, so panels, menus, dialogs and the accent are ours and follow the theme.
+  The sheet is constructed and adopted into **both** the shadow root and the document, because
+  Excalidraw portals its dialogs and tooltip to `document.body`. The handwriting fonts ship in the
+  plugin's own assets and the library's CDN fallback is stripped from every `FontFace` before the
+  browser sees it — `font-src 'self'` blocked it anyway, but a dozen CSP violations per open is
+  indistinguishable from something being broken.
+- **An embed is a picture, not an editor** (`DrawingPreview.vue`, also the export projection): a
+  canvas in a page would eat the page's scroll. It is redrawn when a peer edits.
+
+**Verified in a browser.** A rectangle and a label drawn with the mouse survive a reload (they come
+back from the CRDT, in Excalifont — so the fonts load from our origin). Two clients on one canvas: the
+second sees the first's rectangle and ellipse, the first sees the second's diamond, and each sees the
+other's named cursor, avatar and selection outline. A document dropped on the canvas renders as the
+shell's embed card inside the element; shift-dropped, it is a linked text label. The same drawing
+embedded in a document renders as a scaling SVG. In dark mode the editor's islands take
+`--popover`/`--foreground`. 10 unit tests cover the schema: the diff writes nothing when nothing
+changed, tombstones survive, z-order is compared by code unit rather than by locale, and two peers who
+both move one rectangle converge on the same set.
+
+**Still owed:** the **Hylimo** half of M8 (§7.5) is not started. No e2e specs — same reason as M7 and
+M9: the suite attaches to whatever dev stack is on 4242 and its `globalSetup` deletes the shared
+`Tests` directory. Tombstones are never compacted. The shape library is hidden, because its shapes
+come from excalidraw.com and a plugin may not reach another origin. A drawing's **words are not in the
+search index**: the server projects `document@1` only, and `toText` is browser code — a platform gap,
+not a plugin one, and the same is true of every table in the product.
+
+**To run it before this branch merges:** the plugin is installed in the development instance from the
+worktree's own origin (`PLUGIN_ORIGIN_PORT=4320 node scripts/serve-plugins.mjs`, then
+`PLUGIN_ORIGIN_URL=http://127.0.0.1:4320 npm run plugins:sync`). After the merge it is an ordinary
+first-party plugin: it is in `build:plugins`, `typecheck:plugins` and `sync-plugins.ts`, so a plain
+`npm run plugins:sync` installs it from 4310.
+
 ## Not started, in the order PLAN.md wants them
 
-M8 diagrams · M9 calendar and literature (the wiki item is done, above) · M10 workflows and the
+M8's Hylimo half · M9 calendar and literature (the wiki item is done, above) · M10 workflows and the
 agent's server side · M11 deployment/desktop.
 
 The numbering changed on 2026-08-13: mail and RocketChat were pulled forward into a new M7 (now done),

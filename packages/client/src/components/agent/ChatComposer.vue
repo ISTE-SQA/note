@@ -9,8 +9,9 @@ import { NoteEditor } from "@note/editor-document";
 import { ArrowUp, Loader2, Square } from "@lucide/vue";
 import { keymap } from "@codemirror/view";
 import { Prec } from "@codemirror/state";
+import { reserveSpace } from "@/state/reserved";
 import { viewScope } from "@/state/view-state";
-import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, ref, useTemplateRef, watch, watchPostEffect } from "vue";
 
 /**
  * What you type to the agent — **the document editor**, not a text field (§8.1).
@@ -54,6 +55,27 @@ const props = withDefaults(
 const model = defineModel<string | null>("model", { required: true });
 
 const emit = defineEmits<{ send: [text: string]; stop: [] }>();
+
+/**
+ * The space the agent's own button must keep out of (ADR 0016) — the same contract a plugin's view
+ * gets through `ctx.ui.reserve`, and the shell has to keep it too.
+ *
+ * **Docked, the reservation is the bar and not the box inside it.** A composer with a `max-inline-size`
+ * usually leaves the corners of a pane free, which is the whole reason reservations are rectangles —
+ * but the bar this one sits in is opaque chrome the full width of the pane, with its own border and
+ * background, so a button floating in the corner of it is on the composer as far as anybody looking is
+ * concerned. Undocked, there is no bar: the box floats over the conversation on an empty chat, the
+ * corners really are free, and the reservation is the box.
+ */
+const bar = useTemplateRef<HTMLElement>("bar");
+const card = useTemplateRef<HTMLElement>("card");
+
+watchPostEffect((onCleanup) => {
+    const element = props.docked ? bar.value : card.value;
+    if (element) {
+        onCleanup(reserveSpace(element));
+    }
+});
 
 /**
  * The half-written prompt, kept in the **view's** state rather than this component's
@@ -144,8 +166,9 @@ watch(
         (`ChatView` sets the same `max-w-3xl`), and a composer that ran the full width of a maximised
         pane put the send button a hand's travel away from the last word of the answer above it.
     -->
-    <div :class="docked ? 'shrink-0 border-t bg-background p-2' : ''">
+    <div ref="bar" :class="docked ? 'shrink-0 border-t bg-background p-2' : ''">
         <div
+            ref="card"
             class="mx-auto w-full max-w-3xl rounded-xl border bg-card shadow-xs transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
         >
             <!--

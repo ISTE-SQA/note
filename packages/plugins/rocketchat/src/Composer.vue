@@ -2,7 +2,7 @@
 import { containerDrop } from "./drag";
 import { toRocketChat, type ContainerLabel } from "./outbound";
 import { findEmbeds } from "@note/editor-model";
-import { NoteEditor } from "@note/editor-document";
+import { NoteEditor, sendOnEnter } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 
@@ -60,7 +60,9 @@ onMounted(() => {
 });
 onBeforeUnmount(() => release?.());
 
-const extensions = [containerDrop()];
+// Enter posts the message and Shift-Enter starts a line — the chat convention, and the one place
+// this editor behaves differently from a page.
+const extensions = [containerDrop(), sendOnEnter(() => void send())];
 const canSend = computed(() => draft.value.trim().length > 0 && !sending.value);
 
 /**

@@ -1257,6 +1257,24 @@ drawing has no upstream to mirror: sign in, subscribe, import the snapshot, writ
 update. Elements have fixed ids and `version` 1, so a second run rewrites the same scene and loses
 nothing that was moved by hand.
 
+### Three things a background tab, a bar and a Return key were doing wrong (2026-08-13)
+
+- **A drawing went on drawing after you left it.** Inactive tabs are hidden with `visibility: hidden`,
+  because that is the only way to hide the pixels and keep the layout box a scroll offset lives in —
+  but `visibility` is _inherited_, so a descendant may argue with it, and Excalidraw's bottom bar does
+  exactly that (`.zen-mode-visibility { visibility: visible }`). Its zoom and undo island stayed on
+  screen over whatever tab was in front. `EditorPane` adds `opacity-0`, which no descendant can undo.
+  Anything hiding somebody else's UI should reach for opacity rather than visibility.
+- **The agent's button sat on the agent's own composer.** ADR 0016 gave plugins `ctx.ui.reserve` and
+  the shell never used it on itself. `ChatComposer` reserves now — the _bar_ when docked, not the box
+  inside it: the box has a `max-inline-size` and would leave the corner free, but the bar around it is
+  opaque chrome the full width of the pane, so a button floating in its corner is on the composer as
+  far as anybody looking is concerned. Undocked, on an empty chat, the box is the reservation.
+- **Return sends a chat message.** `sendOnEnter` in `editor-document`, so the composer keeps being the
+  document editor and only its Return key differs; Shift-Return starts a line, and an open slash menu
+  gets the key first (`completionStatus`), so `/embed` still picks a command rather than posting the
+  word.
+
 ### One request per screen, not per line (2026-08-13)
 
 "Loading the backlog takes about five seconds, and there seem to be countless small requests."

@@ -300,12 +300,18 @@ const zoneClass = computed(() => {
 
                 `inert` on the hidden ones keeps them out of the tab order and away from the caret,
                 which is the part that `visibility: hidden` alone does not buy.
+
+                And `opacity-0` alongside it, because `visibility` is *inherited* and a descendant may
+                therefore argue with it: Excalidraw sets `visibility: visible` on its own bottom bar
+                (`.zen-mode-visibility`), so a drawing left in a background tab went on drawing its
+                zoom and undo island over whatever tab was in front. Opacity is the one a descendant
+                cannot undo, which is what makes it the right instrument for hiding somebody else's UI.
             -->
             <div
                 v-for="tab in liveTabs"
                 :key="tab.id"
                 class="absolute inset-0"
-                :class="tab.id === pane.activeTabId ? '' : 'invisible'"
+                :class="tab.id === pane.activeTabId ? '' : 'invisible opacity-0'"
                 :inert="tab.id !== pane.activeTabId"
                 :aria-hidden="tab.id === pane.activeTabId ? undefined : 'true'"
                 data-testid="layout-instance"

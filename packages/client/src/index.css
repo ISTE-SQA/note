@@ -300,6 +300,30 @@
     outline: none;
 }
 
+/*
+ * A scroll region is not a control, and does not wear a focus ring.
+ *
+ * `components/ui/scroll-area` is the shadcn CLI's output and is never hand-edited, so this is the
+ * wrapper rule instead — unlayered, which is how it beats the utilities the component carries.
+ *
+ * The viewport is focusable so a scrolled region can be worked with the arrow keys, and reka gives it
+ * `tabindex`; the ring shadcn draws on it then appears at the worst possible moment. Clicking anywhere
+ * in the blank part of a page focuses the viewport, and Chromium promotes a focused element to
+ * `:focus-visible` on the *next keystroke of any kind* — so a single tap of Shift drew a three-pixel
+ * ring around the entire start page. Shift is not an incidental key here: double-tapping it is how the
+ * agent is summoned (§8.1), which means the first half of a shortcut people use all day was lighting
+ * up the window.
+ *
+ * What is lost is a focus indicator for somebody who reached the region with Tab. It is the right
+ * trade: the stops inside the region are what a keyboard user is aiming at and each of them still
+ * shows its own ring, and a page-sized rectangle is not a legible way to say "the arrow keys scroll
+ * here" in any case.
+ */
+[data-slot="scroll-area-viewport"]:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
 /* A divider between stacked panes is the same thing turned through ninety degrees. */
 .note-resizer[data-orientation="vertical"] {
     inline-size: auto;

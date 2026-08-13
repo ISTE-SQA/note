@@ -123,7 +123,9 @@ test.describe("the document editor", () => {
         const { api, token } = await adminApi();
         // The directory plugin too: one of these tests embeds a directory in a document, which is the
         // case that proves an embed crosses plugins rather than being a document-in-a-document trick.
-        for (const name of ["document", "directory"]) {
+        // The table plugin because `/table` is a document command that creates a container of *its*
+        // type, so the two only work together.
+        for (const name of ["document", "directory", "table"]) {
             const response = await api.post("/api/plugins", {
                 headers: { authorization: `Bearer ${token}` },
                 data: { url: `${pluginOrigin}/${name}` }
@@ -229,6 +231,44 @@ test.describe("the document editor", () => {
         await expect(badge).toBeVisible({ timeout: 15_000 });
         await expect(badge).toContainText(target);
         await expect(embed).toHaveCount(1);
+    });
+
+    /**
+     * The cell the caret is in is *filled*, not outlined.
+     *
+     * Asserted on the computed style rather than by eye because the failure this guards against is
+     * silent: the fill is a token declared in the shell's stylesheet and read from inside the table
+     * plugin's shadow root, and a version of this written with `light-dark()` compiled — through
+     * Lightning CSS — to a declaration that resolved to nothing at all. The cell simply stopped
+     * highlighting, in both themes, with no error anywhere. A rule that renders no colour is exactly
+     * what "background is not transparent" catches.
+     */
+    test("fills the table cell the caret is in, and outlines nothing", async ({ page }) => {
+        await signIn(page);
+        await createDocument(page, `Cells ${Date.now()}`);
+
+        await type(page, "/table");
+        const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+        await expect(command).toBeVisible({ timeout: 10_000 });
+        await command.click();
+
+        const cells = shown(page).locator("td[data-cell]");
+        await expect(cells.first()).toBeVisible({ timeout: 20_000 });
+
+        const cell = cells.nth(3);
+        const field = cell.locator(".note-table-field");
+        // Before the caret is in it, the cell carries no fill of its own.
+        const idle = await cell.evaluate((element) => getComputedStyle(element).backgroundColor);
+        await field.click();
+        await expect(field).toBeFocused();
+
+        const active = await cell.evaluate((element) => getComputedStyle(element).backgroundColor);
+        expect(active, "the focused cell is filled").not.toEqual(idle);
+        expect(active, "and the fill actually resolves to a colour").not.toMatch(/^rgba\(0, 0, 0, 0\)$/);
+
+        // And the field itself draws no ring: the fill replaced it, rather than joining it.
+        const outline = await field.evaluate((element) => getComputedStyle(element).outlineStyle);
+        expect(outline).toBe("none");
     });
 
     test("references another container from the slash menu", async ({ page }) => {

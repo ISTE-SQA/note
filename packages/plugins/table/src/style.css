@@ -212,10 +212,37 @@
     font-weight: 600;
 }
 
-.note-table-field:focus-visible {
-    outline: 2px solid var(--primary, currentColor);
-    outline-offset: 2px;
-    border-radius: 2px;
+/*
+ * The cell the caret is in, as a fill rather than a ring.
+ *
+ * The ring used to be on the *field*, which is inset from the cell's own edges by the cell's padding
+ * and then pushed out again by `outline-offset` — so it drew a second, smaller, differently-rounded
+ * rectangle floating across the grid lines. Two boxes where the eye expects one, and the smaller one
+ * was not the cell. A fill says the same thing along the edges that are already on screen.
+ *
+ * On the `td` and found with `:has()`, because the colour has to reach the grid lines and pick up the
+ * corner radius at the four corners; `.note-table-cell` is the padded box inside it and stops short of
+ * both. The `:has()` takes its specificity from the argument, which is what puts this above `-head`
+ * and `-hot` — a focused heading and a focused cell in a hot row both need to win.
+ *
+ * `:focus`, not `:focus-visible`: this is no longer a focus *ring*, it is "the cell you are in", and
+ * that is as true when the cell was clicked as when it was arrowed into.
+ *
+ * `--brand` rather than `--primary`, for the reason `client/src/index.css` gives where the token is
+ * declared: `--primary` is shadcn's near-black, which tints to a grey indistinguishable from the
+ * header row two cells away. "The one you are in" is what the brand token is for, and it is worn as a
+ * tint everywhere else it appears.
+ *
+ * Read as a finished colour rather than mixed here, because the tint is deeper in dark mode and this
+ * sheet cannot tell which theme is on: it is adopted into a shadow root, where no selector reaches the
+ * shell's `.dark`. `light-dark()` looks like the answer and is not — Lightning CSS lowers it to
+ * `--lightningcss-*` properties emitted beside whatever declares `color-scheme`, which is the shell's
+ * stylesheet, so inside this bundle it compiles to a declaration that resolves to nothing at all and
+ * the cell simply stops highlighting. The token crosses the boundary by inheritance instead, which is
+ * the whole theming contract with plugins.
+ */
+.note-table td[data-cell]:has(.note-table-field:focus) {
+    background: var(--brand-tint, color-mix(in oklch, var(--brand, currentColor) 18%, transparent));
 }
 
 /* --- row and column controls -------------------------------------------------------------------- */

@@ -96,6 +96,20 @@
      */
     --brand: oklch(0.55 0.24 260);
     --brand-foreground: oklch(0.985 0.002 247.839);
+    /*
+     * The brand worn as a wash — "this is the one you are in", for a surface rather than a two-pixel
+     * indicator: the focused cell of a table, and anything else that has to be picked out of a grid of
+     * identical boxes without being outlined.
+     *
+     * Declared as a finished colour, per theme, rather than left to the reader to mix, because the two
+     * percentages are not the same decision twice: a mid blue at 18% over a near-black ground is a
+     * smudge, so dark deepens it — the same correction `--brand` itself gets a few lines up. A plugin
+     * cannot make that correction for itself. Its stylesheet is adopted into a shadow root where no
+     * selector can see `.dark`, and `light-dark()` is not a way out: Lightning CSS lowers it to
+     * `--lightningcss-*` custom properties that are emitted beside whatever declares `color-scheme` —
+     * this file — so in a plugin's own bundle it compiles to a declaration that resolves to nothing.
+     */
+    --brand-tint: color-mix(in oklch, var(--brand) 18%, transparent);
     --secondary: oklch(0.93 0.003 264.542);
     --secondary-foreground: oklch(0.21 0.034 264.665);
     --muted: oklch(0.93 0.003 264.542);
@@ -154,6 +168,7 @@
     --primary-foreground: oklch(0.21 0.034 264.665);
     --brand: oklch(0.74 0.17 258);
     --brand-foreground: oklch(0.21 0.034 264.665);
+    --brand-tint: color-mix(in oklch, var(--brand) 30%, transparent);
     --secondary: oklch(0.278 0.033 256.848);
     --secondary-foreground: oklch(0.985 0.002 247.839);
     --muted: oklch(0.278 0.033 256.848);

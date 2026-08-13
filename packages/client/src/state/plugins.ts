@@ -722,7 +722,11 @@ const ui: UiApi = {
         // this element, which the embedded container cannot reach from inside its shadow root. The
         // same answer goes in as a prop, because the caption belongs to whatever the frame contains.
         // A reference is a badge, and a badge is never in a card: it sits inside a sentence.
-        const chrome = options?.mode === "reference" ? "none" : await embedChromeFor(containerId);
+        // A reference is a badge and is never in a card; otherwise the host's opinion wins if it has
+        // one, because a host that draws its own caption knows something the type cannot: that the
+        // shell's would be the second one on screen.
+        const chrome =
+            options?.mode === "reference" ? "none" : (options?.chrome ?? (await embedChromeFor(containerId)));
         element.dataset.noteEmbedChrome = chrome;
         const readonly = options?.readonly === true;
 

@@ -229,6 +229,20 @@ export interface UiApi {
         options?: {
             mode?: RenderMode;
             /**
+             * Whether the shell draws its caption card around the embed. Defaults to whatever the
+             * embedded type asks for (`ContainerTypeImpl.embedChrome`), which is the right answer
+             * almost everywhere and is why this is rarely passed.
+             *
+             * `"none"` is for a host that has **already drawn the caption itself** — the mail reader
+             * puts the conversation's subject in the same strip as its own close and open-in-a-tab
+             * controls, and the shell's caption underneath it was the subject a second time, in a
+             * second bar, directly below the first.
+             *
+             * It is a request about chrome and nothing else: the embed is mounted, isolated and
+             * permission-checked identically either way.
+             */
+            chrome?: "card" | "none";
+            /**
              * Mount it as a reading surface: no edit controls, whatever the user's permission on the
              * container itself.
              *

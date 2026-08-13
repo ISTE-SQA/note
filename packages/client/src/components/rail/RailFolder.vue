@@ -19,12 +19,13 @@ import {
     folderOpen,
     isGroupDrag,
     openFolder,
+    railAccepts,
     railSideAt,
     toggleFolder,
     type RailDropSide,
     type RailFolderItem
 } from "@/state/rail";
-import { springLoaded, cancelSpring } from "@/state/drag";
+import { springLoaded, cancelSpring, leftElement } from "@/state/drag";
 import { vTooltip } from "@/state/tooltip";
 import { FolderOpen, Pencil, Ungroup } from "@lucide/vue";
 import { computed, ref } from "vue";
@@ -52,6 +53,14 @@ const emit = defineEmits<{
 }>();
 
 const isOpen = computed(() => folderOpen(props.folder.name));
+
+/**
+ * Which half of the rail this box is in, which is the half its members are in: `railItems` is run over
+ * each section separately, so a name carried by both a saved and an unsaved workspace is drawn as two
+ * boxes, and each of them only takes its own kind.
+ */
+const saved = computed(() => props.folder.members[0]?.pinned ?? false);
+const accepts = computed(() => railAccepts(saved.value));
 const preview = computed(() => props.folder.members.slice(0, FOLDER_PREVIEW));
 const holdsActive = computed(() => props.folder.members.some((group) => group.id === activeGroupId.value));
 
@@ -75,7 +84,7 @@ const side = ref<RailDropSide | undefined>(undefined);
  * follow. Dropping *on* the closed box is still "put it in here"; this only reveals what is inside.
  */
 function onDragOver(event: DragEvent): void {
-    if (!isGroupDrag(event)) {
+    if (!isGroupDrag(event) || !accepts.value) {
         return;
     }
     side.value = railSideAt(event);
@@ -91,7 +100,11 @@ function onDragOver(event: DragEvent): void {
     }
 }
 
-function onDragLeave(): void {
+/** As on a tile: `dragleave` fires on the way onto the folder's own glyph, and that is not leaving. */
+function onDragLeave(event: DragEvent): void {
+    if (!leftElement(event)) {
+        return;
+    }
     side.value = undefined;
     cancelSpring(`folder:${props.folder.name}`);
 }
@@ -99,7 +112,7 @@ function onDragLeave(): void {
 function onDrop(event: DragEvent): void {
     const where = side.value ?? railSideAt(event);
     side.value = undefined;
-    if (isGroupDrag(event)) {
+    if (isGroupDrag(event) && accepts.value) {
         emit("dropAt", event, where);
     }
 }
@@ -119,7 +132,7 @@ function onMemberDrop(event: DragEvent, where: RailDropSide, index: number): voi
 
 /** The box's own space below the last member: a drop there joins the folder at the end. */
 function onInsideDragOver(event: DragEvent): void {
-    if (!isGroupDrag(event)) {
+    if (!isGroupDrag(event) || !accepts.value) {
         return;
     }
     event.preventDefault();
@@ -130,7 +143,7 @@ function onInsideDragOver(event: DragEvent): void {
 }
 
 function onInsideDrop(event: DragEvent): void {
-    if (isGroupDrag(event)) {
+    if (isGroupDrag(event) && accepts.value) {
         emit("dropInside", event, props.folder.members.at(-1)?.id ?? null);
     }
 }

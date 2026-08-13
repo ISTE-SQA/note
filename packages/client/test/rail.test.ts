@@ -1,4 +1,4 @@
-import { railItems, railSideAt, type RailDropSide } from "@/state/rail";
+import { beginGroupDrag, endGroupDrag, railAccepts, railItems, railSideAt, type RailDropSide } from "@/state/rail";
 import { emptyLayout, type ViewGroup } from "@note/protocol";
 import { describe, expect, it, vi } from "vitest";
 
@@ -102,5 +102,39 @@ describe("railSideAt", () => {
     it("splits a tile inside a folder in half, where there is no folder to make", () => {
         expect(at(17, { middle: false })).toBe("before");
         expect(at(19, { middle: false })).toBe("after");
+    });
+});
+
+describe("railAccepts", () => {
+    /** A `dragstart` needs somewhere to write the payload; nothing here reads it back. */
+    function lift(saved: boolean): void {
+        const dataTransfer = { effectAllowed: "", setData: () => undefined } as unknown as DataTransfer;
+        beginGroupDrag({ dataTransfer } as unknown as DragEvent, { ...group("carried"), pinned: saved });
+    }
+
+    it("takes anything when nothing of ours is in the air", () => {
+        endGroupDrag();
+        expect(railAccepts(true)).toBe(true);
+        expect(railAccepts(false)).toBe(true);
+    });
+
+    it("keeps a saved workspace in the saved half", () => {
+        lift(true);
+        expect(railAccepts(true)).toBe(true);
+        expect(railAccepts(false)).toBe(false);
+        endGroupDrag();
+    });
+
+    it("keeps an unsaved one out of it", () => {
+        lift(false);
+        expect(railAccepts(false)).toBe(true);
+        expect(railAccepts(true)).toBe(false);
+        endGroupDrag();
+    });
+
+    it("forgets which half when the drag ends", () => {
+        lift(true);
+        endGroupDrag();
+        expect(railAccepts(false)).toBe(true);
     });
 });

@@ -397,9 +397,9 @@ export async function saveViewGroupAsPinned(id: string): Promise<void> {
         return;
     }
     if (isEmptyWorkspace(group)) {
-        // Every route to "this one is worth keeping" comes through here — the menu item, and dragging
-        // a tile into the saved half of the rail — so this is where the refusal belongs. It is said out
-        // loud because the drag has no disabled state to show instead.
+        // Every route to "this one is worth keeping" comes through here, so this is where the refusal
+        // belongs — said out loud rather than as a disabled menu item, because the caller may be a
+        // keystroke or a command with nothing to grey out.
         toast.info("There is nothing open in this workspace to save");
         return;
     }
@@ -432,8 +432,11 @@ export async function saveViewGroupAsPinned(id: string): Promise<void> {
 }
 
 /**
- * Un-saving a layout: it stays on the server as an ordinary open group rather than being deleted, so
- * dragging a tile out of the saved section is not a way to lose a layout by accident. Pinning goes the
+ * Un-saving a layout: it stays on the server as an ordinary open group rather than being deleted.
+ *
+ * Nothing in the rail reaches this by dragging any more — a tile dropped in the other half of the rail
+ * used to be unpinned by the crossing, which turned "take this out of its folder" into "throw away the
+ * layout the account is holding". Saving and un-saving are deliberate (ADR 0019). Pinning goes the
  * other way through {@link saveViewGroupAsPinned}, which has to *create* the row for a local group.
  */
 export async function setViewGroupPinned(id: string, pinned: boolean): Promise<void> {

@@ -126,10 +126,14 @@ export const viewGroupDragType = "application/x-note-view-group";
 
 export const draggingGroupId = ref<string | undefined>(undefined);
 
+/** Which half of the rail the workspace in the air came from. See {@link railAccepts}. */
+const draggingSaved = ref<boolean | undefined>(undefined);
+
 export const railDragging: ComputedRef<boolean> = computed(() => draggingGroupId.value !== undefined);
 
 export function beginGroupDrag(event: DragEvent, group: ViewGroup): void {
     draggingGroupId.value = group.id;
+    draggingSaved.value = group.pinned;
     if (!event.dataTransfer) {
         return;
     }
@@ -140,6 +144,28 @@ export function beginGroupDrag(event: DragEvent, group: ViewGroup): void {
 
 export function endGroupDrag(): void {
     draggingGroupId.value = undefined;
+    draggingSaved.value = undefined;
+}
+
+/**
+ * **The two halves of the rail do not mix.** A saved workspace can be reordered and filed among the
+ * saved ones, an unsaved one among the unsaved ones, and no drag crosses between them.
+ *
+ * Whether a workspace is saved is decided by "Save workspace" and by nothing else (ADR 0019), so the
+ * split is a *reading* of what the tiles are rather than two bins to sort them into. Crossing used to
+ * pin or unpin, which meant the ordinary way out of a folder — drag it downwards into open space —
+ * silently threw away the layout the account was holding.
+ *
+ * A target in the wrong half does not merely refuse the drop: it must not cancel the event either, so
+ * the pointer says "no" the whole way across it, and it must draw no insertion line and no ring. A blue
+ * marker under a drop that will not happen is worse than no marker at all.
+ *
+ * `undefined` while nothing of ours is being dragged, and for a drag that began in another window,
+ * where the payload is unreadable until the drop — in which case everything accepts and the drop
+ * itself is the backstop (`taken`).
+ */
+export function railAccepts(saved: boolean): boolean {
+    return draggingSaved.value === undefined || draggingSaved.value === saved;
 }
 
 /** Whether this drag is a rail tile — answerable during `dragover`, where the payload is not. */

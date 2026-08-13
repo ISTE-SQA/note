@@ -16,14 +16,12 @@ import {
     newWorkspacePage,
     openGroups,
     savedGroups,
-    saveViewGroupAsPinned,
-    setViewGroupPinned,
     viewGroups
 } from "@/state/layout";
 import {
     groupDragPayload,
     isGroupDrag,
-    railDragging,
+    railAccepts,
     railItems,
     endGroupDrag,
     type RailDropSide,
@@ -93,7 +91,7 @@ const openItems = computed(() => railItems(unpinnedOpenGroups.value));
  * tile on the way somewhere else folded the two of them together and ended the drag underneath the
  * pointer. Hovering is now indication only, in the tile itself; this is where anything happens.
  */
-function taken(event: DragEvent): ViewGroup | undefined {
+function taken(event: DragEvent, saved: boolean): ViewGroup | undefined {
     if (!isGroupDrag(event)) {
         return undefined;
     }
@@ -101,7 +99,11 @@ function taken(event: DragEvent): ViewGroup | undefined {
     event.stopPropagation();
     const id = groupDragPayload(event);
     endGroupDrag();
-    return id ? viewGroups.value.find((group) => group.id === id) : undefined;
+    const group = id ? viewGroups.value.find((other) => other.id === id) : undefined;
+    // The half of the rail a tile is in is what it *is*, not where it was dropped: every target in the
+    // other half has already refused to be one, and this is the backstop for the drag whose payload
+    // could not be read until now (`railAccepts`).
+    return group?.pinned === saved ? group : undefined;
 }
 
 /**
@@ -111,27 +113,26 @@ function taken(event: DragEvent): ViewGroup | undefined {
  * - on a tile → the two of them become a folder, or the dragged one joins the folder that tile is
  *   already in. This is the gesture everybody knows from a phone's home screen.
  * - on a folder → it joins that folder, at the end.
- * - above or below either → it lands there, at the top level of the section, which is also how a tile
- *   is taken *out* of a folder.
- * - into the other section → saved becomes open, or open becomes saved, which is the same "Save
- *   layout" the tile's own menu offers.
+ * - above or below either → it lands there, at the top level, which is also how a tile is taken *out*
+ *   of a folder.
+ *
+ * **Nothing here saves or unsaves a workspace, and nothing crosses between the halves** — see
+ * `railAccepts`. Each of these takes the section it belongs to and refuses anything from the other one.
  */
 async function dropAtItem(
     event: DragEvent,
     items: RailItem[],
     index: number,
-    section: "saved" | "open",
-    side: RailDropSide
+    side: RailDropSide,
+    saved: boolean
 ): Promise<void> {
-    const dragged = taken(event);
+    const dragged = taken(event, saved);
     const item = items[index];
     if (!dragged || !item) {
         return;
     }
-    await pinFor(dragged.id, section, dragged.pinned);
-
     if (side !== "on") {
-        // Beside a tile is the section's own order, folder or no folder: a tile dropped between two
+        // Beside a tile is the rail's own order, folder or no folder: a tile dropped between two
         // top-level tiles comes out of whatever box it was in, which is the only way back out by drag.
         const afterId = side === "before" ? (index > 0 ? lastIdOf(items[index - 1]!) : null) : lastIdOf(item);
         await moveViewGroup(dragged.id, afterId, null);
@@ -147,40 +148,43 @@ async function dropAtItem(
 }
 
 /** A drop inside an open folder: it joins that folder, in the place the pointer was. */
-async function dropInFolder(
-    event: DragEvent,
-    afterId: string | null,
-    section: "saved" | "open",
-    folder: string
-): Promise<void> {
-    const dragged = taken(event);
+async function dropInFolder(event: DragEvent, afterId: string | null, folder: string, saved: boolean): Promise<void> {
+    const dragged = taken(event, saved);
     if (!dragged) {
         return;
     }
-    await pinFor(dragged.id, section, dragged.pinned);
     await moveViewGroup(dragged.id, afterId, folder);
 }
 
-/** A drop on a section but on nothing in it: the end of that section, at the top level. */
-async function dropInSection(event: DragEvent, section: "saved" | "open", afterId: string | null): Promise<void> {
-    const dragged = taken(event);
+/**
+ * A drop on a section but on nothing in it — the margins either side of a folder box, the run below the
+ * last tile. It is the top level, at the end, and it is the roomiest way out of a folder.
+ */
+async function dropInSection(event: DragEvent, afterId: string | null, saved: boolean): Promise<void> {
+    const dragged = taken(event, saved);
     if (!dragged) {
         return;
     }
-    await pinFor(dragged.id, section, dragged.pinned);
     await moveViewGroup(dragged.id, afterId, null);
 }
 
 /**
- * Crossing between the sections is the pin, and it is not symmetrical: an unpinned group lives only in
- * this browser, so saving it *creates* the server row that the rest of its life happens on.
+ * A section takes its own kind, and **stops the event when it does not**.
+ *
+ * Stopping it is the point: the `nav` cancels everything that reaches it, so that crossing the rail's
+ * furniture does not flash the forbidden cursor, and a section that merely declined would have its
+ * refusal cancelled by the handler above it. Stopped here, nothing cancels the event, and the pointer
+ * says "you cannot put that here" for the whole height of the wrong half.
  */
-async function pinFor(id: string, section: "saved" | "open", pinned: boolean): Promise<void> {
-    if (section === "saved" && !pinned) {
-        await saveViewGroupAsPinned(id);
-    } else if (section === "open" && pinned) {
-        await setViewGroupPinned(id, false);
+function sectionDragOver(event: DragEvent, saved: boolean): void {
+    if (!isGroupDrag(event)) {
+        return;
     }
+    if (!railAccepts(saved)) {
+        event.stopPropagation();
+        return;
+    }
+    allowDrop(event);
 }
 
 /** Where a drop *after* this item lands: the item itself, or the last member of a folder. */
@@ -274,16 +278,16 @@ function toggleNotifications(): void {
         <ScrollArea class="min-h-0 w-full flex-1">
             <div class="flex flex-col items-center gap-1 py-0.5">
                 <!--
-                    The saved layouts, then the open ones, each its own drop area: which section a tile
-                    lands in is what decides whether it is saved or only open here, so the sections are
-                    the drop targets and the gaps inside them are the insertion points.
+                    The saved layouts, then the open ones. The split is a *reading* of the tiles, not a
+                    pair of buckets to sort them into: a drag reorders and files into folders within one
+                    half and never crosses, so nothing here can save or unsave a workspace.
                 -->
                 <div
                     class="flex w-full flex-col items-center gap-1"
                     data-testid="rail-section-saved"
-                    @dragenter="allowDrop"
-                    @dragover="allowDrop"
-                    @drop="dropInSection($event, 'saved', savedGroups.at(-1)?.id ?? null)"
+                    @dragenter="sectionDragOver($event, true)"
+                    @dragover="sectionDragOver($event, true)"
+                    @drop="dropInSection($event, savedGroups.at(-1)?.id ?? null, true)"
                 >
                     <template
                         v-for="(item, index) in savedItems"
@@ -292,23 +296,15 @@ function toggleNotifications(): void {
                         <RailFolder
                             v-if="item.kind === 'folder'"
                             :folder="item"
-                            @drop-at="(event, side) => dropAtItem(event, savedItems, index, 'saved', side)"
-                            @drop-inside="(event, afterId) => dropInFolder(event, afterId, 'saved', item.name)"
+                            @drop-at="(event, side) => dropAtItem(event, savedItems, index, side, true)"
+                            @drop-inside="(event, afterId) => dropInFolder(event, afterId, item.name, true)"
                         />
                         <ViewGroupButton
                             v-else
                             :group="item.group"
-                            @drop-at="(event, side) => dropAtItem(event, savedItems, index, 'saved', side)"
+                            @drop-at="(event, side) => dropAtItem(event, savedItems, index, side, true)"
                         />
                     </template>
-                    <!-- Somewhere to aim at while a tile is in the air: a section with nothing in it is
-                         nothing to hit, and "save this layout" is exactly the drop that finds it empty. -->
-                    <div
-                        v-if="railDragging && savedItems.length === 0"
-                        class="h-9 w-9 rounded-lg border border-dashed border-muted-foreground/40"
-                        aria-hidden="true"
-                        data-testid="rail-section-empty"
-                    />
                 </div>
 
                 <div v-if="showSeparator" class="w-7 py-1">
@@ -318,9 +314,9 @@ function toggleNotifications(): void {
                 <div
                     class="flex w-full flex-col items-center gap-1"
                     data-testid="rail-section-open"
-                    @dragenter="allowDrop"
-                    @dragover="allowDrop"
-                    @drop="dropInSection($event, 'open', unpinnedOpenGroups.at(-1)?.id ?? null)"
+                    @dragenter="sectionDragOver($event, false)"
+                    @dragover="sectionDragOver($event, false)"
+                    @drop="dropInSection($event, unpinnedOpenGroups.at(-1)?.id ?? null, false)"
                 >
                     <template
                         v-for="(item, index) in openItems"
@@ -329,21 +325,15 @@ function toggleNotifications(): void {
                         <RailFolder
                             v-if="item.kind === 'folder'"
                             :folder="item"
-                            @drop-at="(event, side) => dropAtItem(event, openItems, index, 'open', side)"
-                            @drop-inside="(event, afterId) => dropInFolder(event, afterId, 'open', item.name)"
+                            @drop-at="(event, side) => dropAtItem(event, openItems, index, side, false)"
+                            @drop-inside="(event, afterId) => dropInFolder(event, afterId, item.name, false)"
                         />
                         <ViewGroupButton
                             v-else
                             :group="item.group"
-                            @drop-at="(event, side) => dropAtItem(event, openItems, index, 'open', side)"
+                            @drop-at="(event, side) => dropAtItem(event, openItems, index, side, false)"
                         />
                     </template>
-                    <div
-                        v-if="railDragging && openItems.length === 0"
-                        class="h-9 w-9 rounded-lg border border-dashed border-muted-foreground/40"
-                        aria-hidden="true"
-                        data-testid="rail-section-empty"
-                    />
                 </div>
 
                 <Tooltip>

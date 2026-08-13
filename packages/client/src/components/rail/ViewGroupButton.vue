@@ -33,10 +33,11 @@ import {
     draggingGroupId,
     endGroupDrag,
     isGroupDrag,
+    railAccepts,
     railSideAt,
     type RailDropSide
 } from "@/state/rail";
-import { cancelSpring, springLoaded } from "@/state/drag";
+import { cancelSpring, leftElement, springLoaded } from "@/state/drag";
 import type { ViewGroup } from "@note/protocol";
 import { computed, ref } from "vue";
 
@@ -107,7 +108,7 @@ function onDragStart(event: DragEvent): void {
  * being carried, which cannot be dropped on itself.
  */
 function sideAt(event: DragEvent): RailDropSide | undefined {
-    if (lifted.value) {
+    if (lifted.value || !railAccepts(props.group.pinned)) {
         return undefined;
     }
     return railSideAt(event, { middle: !props.folded });
@@ -140,7 +141,20 @@ function onDragOver(event: DragEvent): void {
     }
 }
 
-function onDragLeave(): void {
+/**
+ * Only when the pointer has actually left the tile — `dragleave` is `mouseout`, so it fires on the way
+ * onto this tile's *own* icon, its initial, its unsaved dot.
+ *
+ * That is the whole of the flicker when one workspace is held over another. The middle of a tile means
+ * "put these two in a folder" and says so with a ring, and the middle of a tile is exactly where the
+ * icon is: crossing onto it fired a leave that cleared the ring, and the next `dragover` — a frame or
+ * three later, or not until the pointer moved again — put it back. The ring blinked on and off while
+ * the pointer sat still in the one place where it means something.
+ */
+function onDragLeave(event: DragEvent): void {
+    if (!leftElement(event)) {
+        return;
+    }
     side.value = undefined;
     cancelSpring(`group:${props.group.id}`);
 }

@@ -144,6 +144,24 @@ export const containerPageSchema = z.object({
 
 export type ContainerPage = z.infer<typeof containerPageSchema>;
 
+// --- embeds ------------------------------------------------------------------------------------------
+
+export const embedCheckQuerySchema = z.object({
+    /** The container that would be embedded. */
+    target: idSchema
+});
+
+export const embedCheckSchema = z.object({
+    /**
+     * False when embedding the target would close a loop — the target already renders the container
+     * asking, directly or through a chain of embeds. A **link** is always allowed, because a link is
+     * drawn as a badge and never mounts what it points at.
+     */
+    allowed: z.boolean()
+});
+
+export type EmbedCheck = z.infer<typeof embedCheckSchema>;
+
 // --- access control ---------------------------------------------------------------------------------
 
 export const subjectTypes = ["user", "group"] as const;

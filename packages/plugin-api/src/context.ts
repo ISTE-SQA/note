@@ -64,6 +64,18 @@ export interface ContainerApi {
      * is a modal and stops what you were doing.
      */
     search(query: string, options?: { types?: string[]; limit?: number }): Promise<ContainerSearchHit[]>;
+    /**
+     * Whether `containerId` may embed `targetId` without closing a loop — ask before writing an embed.
+     *
+     * An embed mounts what it points at, so a chain of them that comes back round has no bottom: the
+     * renderer keeps mounting containers until the tab gives up. The platform answers from the embed
+     * graph, which spans containers this plugin has never loaded and may not be allowed to read.
+     *
+     * A **link** needs no such question and never fails one. It renders as a badge and mounts nothing,
+     * so it may point anywhere — including back at the document it sits in — which is what makes it
+     * the right thing to fall back to when this answers false.
+     */
+    canEmbed(containerId: string, targetId: string): Promise<boolean>;
     /** Fires for any container the user can see, not only this plugin's types. */
     onChanged(listener: (event: { containerId: string; parentId: string | null; change: string }) => void): () => void;
 }
@@ -295,6 +307,29 @@ export interface PluginContext {
     readonly ui: UiApi;
     readonly events: EventBus;
     readonly log: PluginLogger;
+    /**
+     * Asks this plugin's own **backend service** to do something (D9, ADR 0010): send this mail, post
+     * this message, refresh this folder.
+     *
+     * The call goes through the platform rather than over the wire, and it has to: a plugin's frontend
+     * is held to `connect-src 'self'` (D4) and cannot reach its service's origin. What the platform
+     * does on the way is the useful part — it checks that this user has the named permission on that
+     * container, in the same guard as every other permission question, before the service hears about
+     * it at all.
+     *
+     * `containerId` is required because it is what that check is *on*. An action about nothing in
+     * particular has no permission to check and therefore no place here.
+     *
+     * Rejects when the plugin has no service, when it has no service token, when the service does not
+     * answer, and when the service refuses. The four are distinguishable in the message and not in the
+     * type: to the caller they are all "that did not happen".
+     */
+    rpc(request: {
+        containerId: string;
+        action: string;
+        payload?: unknown;
+        permission?: PermissionLevel;
+    }): Promise<unknown>;
     /**
      * Opens the CRDT document of a container the plugin is allowed to read.
      *

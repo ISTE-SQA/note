@@ -234,6 +234,30 @@ test.describe("the document editor", () => {
     });
 
     /**
+     * A document dropped into itself becomes a **reference**, and the drop still does something.
+     *
+     * The failure this guards against is not a wrong badge, it is a dead tab: an embed mounts what it
+     * points at, so a document containing itself mounts itself, forever. The platform answers
+     * `can-embed` from the embed graph before the text is written and the drop degrades to a link,
+     * which renders as a badge and mounts nothing.
+     */
+    test("turns an embed that would contain its own page into a reference", async ({ page }) => {
+        const title = `Loop ${Date.now()}`;
+        await signIn(page);
+        await createDocument(page, title);
+
+        // The document's own row, dragged into the document it names.
+        await dragRowIntoDocument(page, title);
+
+        const badge = shown(page).getByTestId("note-reference").first();
+        await expect(badge).toBeVisible({ timeout: 15_000 });
+        await expect(badge).toContainText(title);
+        // Nothing mounted: no embed card, and the page is still alive to be asked.
+        await expect(shown(page).locator(".cm-note-embed-block")).toHaveCount(0);
+        await expect(shown(page).getByTestId("document-view").first()).toBeVisible();
+    });
+
+    /**
      * The cell the caret is in is *filled*, not outlined.
      *
      * Asserted on the computed style rather than by eye because the failure this guards against is

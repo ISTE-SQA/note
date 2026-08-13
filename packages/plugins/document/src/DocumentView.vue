@@ -68,7 +68,7 @@ onBeforeUnmount(() => release?.());
                 :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
                 :embed="embed"
                 :commands="embedCommands(ctx)"
-                :extensions="[containerDrop(), tableImport(ctx)]"
+                :extensions="[containerDrop(ctx), tableImport(ctx)]"
                 placeholder="Write something, or press / for commands"
             />
             <MarkdownView v-else :source="source" :embed="embed" />

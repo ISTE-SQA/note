@@ -307,3 +307,86 @@ describe("the container_reference mirror", () => {
         expect(await referencesOf(source)).toHaveLength(0);
     });
 });
+
+/**
+ * The half of the loop guard that stops one being written (`Note.md` §3.3). The shell has a second,
+ * last-resort guard at mount time; this is the one that answers before an embed exists, so a drop can
+ * leave a link where an embed would have hung the renderer.
+ */
+describe("GET /api/containers/:id/can-embed", () => {
+    async function canEmbed(containerId: string, target: string, token = owner.token): Promise<boolean> {
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${containerId}/can-embed?target=${target}`,
+            headers: auth(token)
+        });
+        expect(response.statusCode).toBe(200);
+        return response.json().allowed as boolean;
+    }
+
+    it("allows an embed that goes nowhere near itself", async () => {
+        const page = await newContainer("document", "Page");
+        const target = await newContainer("document", "Target");
+        expect(await canEmbed(page, target)).toBe(true);
+    });
+
+    it("refuses a container embedding itself", async () => {
+        const page = await newContainer("document", "Page");
+        expect(await canEmbed(page, page)).toBe(false);
+    });
+
+    it("refuses the pair that would embed each other", async () => {
+        const page = await newContainer("document", "Page");
+        const other = await newContainer("document", "Other");
+        // `other` already renders `page`, so `page` may not render `other`.
+        await edit(other, documentPeer(401), `!embed[${page}]\n`);
+        expect(await canEmbed(page, other)).toBe(false);
+    });
+
+    it("refuses a ring that closes three containers later", async () => {
+        const page = await newContainer("document", "Page");
+        const middle = await newContainer("document", "Middle");
+        const far = await newContainer("document", "Far");
+
+        await edit(middle, documentPeer(402), `!embed[${far}]\n`);
+        await edit(far, documentPeer(403), `!embed[${page}]\n`);
+
+        // page → middle → far → page. Nothing here is adjacent to the container asking.
+        expect(await canEmbed(page, middle)).toBe(false);
+    });
+
+    it("ignores links, which mount nothing and may point anywhere", async () => {
+        const page = await newContainer("document", "Page");
+        const other = await newContainer("document", "Other");
+        // A *reference* back to the page is a badge, not a mount, so it closes no ring.
+        await edit(other, documentPeer(404), `!embed[${page}]{mode=link}\n`);
+        expect(await canEmbed(page, other)).toBe(true);
+    });
+
+    it("terminates on a ring that is already in the data", async () => {
+        // Two documents that embed each other, written before the check existed. The walk must
+        // finish rather than following the loop forever.
+        const first = await newContainer("document", "First");
+        const second = await newContainer("document", "Second");
+        await edit(first, documentPeer(405), `!embed[${second}]\n`);
+        await edit(second, documentPeer(406), `!embed[${first}]\n`);
+
+        const outside = await newContainer("document", "Outside");
+        expect(await canEmbed(outside, first)).toBe(true);
+        expect(await canEmbed(first, second)).toBe(false);
+    });
+
+    it("is refused to somebody who may not read the container asking", async () => {
+        const page = await newContainer("document", "Page");
+        const target = await newContainer("document", "Target");
+        // 404, not 403 — the same refusal the rest of the container routes give. The answer maps the
+        // embed graph, so a 403 would confirm the existence of a container to somebody who cannot
+        // read it, which is the disclosure the guard exists to prevent.
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${page}/can-embed?target=${target}`,
+            headers: auth(stranger.token)
+        });
+        expect(response.statusCode).toBe(404);
+    });
+});

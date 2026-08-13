@@ -10,6 +10,7 @@ import type {
     CopyContainerRequest,
     CreateChatRequest,
     CreateContainerRequest,
+    EmbedCheck,
     ErrorCode,
     ForkChatRequest,
     InstallPluginRequest,
@@ -20,6 +21,7 @@ import type {
     NotificationEmitRequest,
     NotificationListResponse,
     NotificationMute,
+    PermissionLevel,
     Plugin,
     PluginRuntime,
     SearchQuery,
@@ -60,6 +62,15 @@ export class ApiRequestError extends Error {
 export type CreateContainerInput = Pick<CreateContainerRequest, "type" | "parentId"> &
     Partial<Omit<CreateContainerRequest, "type" | "parentId">>;
 
+/** What {@link NoteApi.callPlugin} sends: the wire shape, before the platform's defaults are applied. */
+export interface PluginRpcRequestInput {
+    containerId: string;
+    action: string;
+    payload?: unknown;
+    /** The permission the platform should require on that container. Defaults to `edit`. */
+    permission?: PermissionLevel;
+}
+
 /**
  * A container type the sidebar may create. Milestone 2 moves this to the plugin registry and to
  * `@note/protocol`; until then the server declares the shape inline on `/api/container-types`.
@@ -71,6 +82,10 @@ export interface ContainerTypeDescriptor {
     /** Lucide icon name. */
     icon: string;
     requiresConfiguration: boolean;
+    /** JSON Schema for the questions asked before one is created (ADR 0010); null when there are none. */
+    configSchema: Record<string, unknown> | null;
+    /** Which of those answers are credentials: written once, never read back into a browser. */
+    secrets: string[];
     /** Pure structure: a container of containers, with no view to open. See `state/container-types`. */
     structural: boolean;
     /** Parent types this may live under, created or moved; `"*"` means anywhere the user may edit. */
@@ -288,6 +303,43 @@ export class ApiClient {
 
     async updateContainer(id: string, patch: UpdateContainerRequest): Promise<Container> {
         return this.request<Container>(`/api/containers/${encodeURIComponent(id)}`, { method: "PATCH", body: patch });
+    }
+
+    /**
+     * Whether `id` may embed `target` without closing a loop of embeds. Asked before an embed is
+     * written; a refusal means the caller should leave a **link** instead, which mounts nothing and is
+     * therefore always allowed.
+     */
+    async canEmbed(id: string, target: string): Promise<boolean> {
+        const query = new URLSearchParams({ target });
+        const answer = await this.request<EmbedCheck>(
+            `/api/containers/${encodeURIComponent(id)}/can-embed?${query.toString()}`
+        );
+        return answer.allowed;
+    }
+
+    /**
+     * Which credentials a configured container has stored — the names, never the values (ADR 0010).
+     * There is no route that would give a browser more than this, by design.
+     */
+    async containerSecretNames(id: string): Promise<string[]> {
+        const status = await this.request<{ names: string[] }>(
+            `/api/containers/${encodeURIComponent(id)}/secrets/status`
+        );
+        return status.names;
+    }
+
+    /**
+     * Asks a plugin's own service to do something (ADR 0010). The platform checks the caller's
+     * permission on the container and forwards; the browser never reaches the service's origin, which
+     * is what keeps `connect-src 'self'` true.
+     */
+    async callPlugin(pluginId: string, request: PluginRpcRequestInput): Promise<unknown> {
+        const response = await this.request<{ result?: unknown }>(
+            `/api/plugins/${encodeURIComponent(pluginId)}/rpc`,
+            { method: "POST", body: request }
+        );
+        return response.result;
     }
 
     async copyContainer(id: string, request: CopyContainerRequest): Promise<Container> {

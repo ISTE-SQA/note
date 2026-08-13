@@ -393,6 +393,20 @@ const containerApi: ContainerApi = {
     update: (id, patch) => api.updateContainer(id, patch),
     move: (id, request) => api.moveContainer(id, request),
     remove: (id) => api.deleteContainer(id),
+    /**
+     * Fails **closed**. A network error, a container the platform cannot find, a plugin asking about
+     * something it may not read: none of those are permission to mount a possible loop. The caller
+     * leaves a link instead, which is a slightly smaller thing than what was asked for rather than a
+     * document that hangs the tab.
+     */
+    async canEmbed(containerId, targetId) {
+        try {
+            return await api.canEmbed(containerId, targetId);
+        } catch (error) {
+            logger.warn("could not check whether an embed would recurse", containerId, targetId, error);
+            return false;
+        }
+    },
     async search(query, options) {
         const response = await api.search({
             q: query,
@@ -623,14 +637,18 @@ function containerChain(element: HTMLElement): string[] {
 }
 
 /**
- * Waits until `element` is in the document, for a few frames.
+ * Waits until `element` is in the document, for up to half a second of frames.
  *
  * A CodeMirror widget builds its DOM *before* the editor inserts it, so an embed's host element is
  * detached at the moment the plugin asks us to fill it — and an element with no ancestors cannot be
  * asked what is above it. Everything that depends on the answer has to wait for this.
+ *
+ * The budget is generous because the answer is used to **refuse** a mount, not to delay one: a
+ * connected element returns on the first check and pays nothing, and only an element that never
+ * arrives waits out the whole thing. Thirty frames is far past any real insertion and still finite.
  */
 async function whenConnected(element: HTMLElement): Promise<boolean> {
-    for (let attempt = 0; attempt < 3 && !element.isConnected; attempt += 1) {
+    for (let attempt = 0; attempt < 30 && !element.isConnected; attempt += 1) {
         await new Promise((resolve) => requestAnimationFrame(resolve));
     }
     return element.isConnected;
@@ -708,10 +726,27 @@ const ui: UiApi = {
         element.dataset.noteEmbedChrome = chrome;
         const readonly = options?.readonly === true;
 
-        if ((await whenConnected(element)) && containerChain(element).includes(containerId)) {
-            // A document that embeds itself — or a pair that embed each other — would mount for as
-            // long as the browser had memory. Nothing in the data model forbids writing it, because
-            // an embed is a line of text a user can type, so the recursion has to stop here.
+        // The last-resort guard against a loop of embeds. `ContainerApi.canEmbed` is what stops one
+        // being *written*; this is what stops one already in a document from mounting containers until
+        // the tab dies — a document written before that check existed, or one whose mirror had not yet
+        // caught up with the keystroke that closed the ring.
+        //
+        // **A reference is exempt, and has to be.** It draws an icon and a name and mounts nothing at
+        // all, so a chain of them cannot recurse, and a document naming itself is an ordinary thing to
+        // write — the badge is how you point at the page you are on. Guarding it was a real bug: a
+        // container dropped into itself is *deliberately* degraded to a reference, and this then
+        // replaced that reference with a message about embedding, which is not what it was.
+        const mounts = options?.mode !== "reference";
+        // It fails **closed**, and that is the part worth keeping. An element that never joins the
+        // page cannot be asked what is above it, so there is no chain to check and no way to know
+        // whether mounting here recurses; mounting anyway would spawn an embed that does the same,
+        // detached and invisible, for as long as there is memory. Refusing costs nothing in exchange,
+        // because an element outside the document renders to nobody either way.
+        if (mounts && !(await whenConnected(element))) {
+            root.replaceChildren(placeholder("This embed could not be placed on the page."));
+            return () => root.replaceChildren();
+        }
+        if (mounts && containerChain(element).includes(containerId)) {
             root.replaceChildren(placeholder("This container is already open further up; it cannot embed itself."));
             return () => root.replaceChildren();
         }
@@ -814,6 +849,10 @@ function createPluginContext(pluginId: string, containerId?: string, disposers: 
         ui,
         events: shellEvents,
         log: createPluginLogger(pluginId),
+        // The plugin's own service, reached the only way a browser can reach one: through the
+        // platform, which checks the permission first (ADR 0010). `pluginId` comes from the context
+        // rather than from the caller, so a plugin cannot address somebody else's service.
+        rpc: (request) => api.callPlugin(pluginId, request),
         document: (id: string) => openDocument(id, disposers)
     };
 }

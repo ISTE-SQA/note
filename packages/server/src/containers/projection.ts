@@ -1,5 +1,5 @@
 import { deriveTitle, findEmbeds, toPlainText, type EmbedMode } from "@note/editor-model";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Actor } from "../auth/principal.js";
 import type { CrdtService } from "../crdt/service.js";
@@ -79,6 +79,45 @@ export class DocumentProjection {
         await this.acl.requireActor(actor, containerId, "view");
         const row = await this.containers.row(containerId);
         return (await this.isMarkdown(row.type)) ? toPlainText(await this.source(containerId)) : "";
+    }
+
+    /**
+     * Whether `targetId` may be embedded inside `containerId` without closing a loop.
+     *
+     * A cycle of embeds is not a bad edge in a graph, it is a renderer that mounts containers until
+     * the tab dies: an embed mounts the target, which mounts its own embeds, and a document that
+     * reaches itself has no bottom. The shell has a last-resort guard at mount time (`ui.embed` walks
+     * the chain of hosts above it), but a guard that fires after the fact leaves a placeholder in
+     * somebody's document where they wanted content. This is the half that stops it being written.
+     *
+     * Only `embed` edges are walked. A **link** is a badge — an icon, a name and a click — and mounts
+     * nothing, so a link may point anywhere, including straight back at its own document.
+     *
+     * The mirror is derived on a settle, so this trails a burst of typing by a debounce. That makes it
+     * a check against everything already written rather than against a keystroke landing now, which is
+     * why the mount-time guard stays.
+     */
+    async canEmbed(actor: Actor, containerId: string, targetId: string): Promise<boolean> {
+        await this.acl.requireActor(actor, containerId, "view");
+        if (containerId === targetId) {
+            return false;
+        }
+        // Reachability from the target: if the thing being embedded already renders this container,
+        // however far down, then putting it in here closes the loop. `UNION` rather than `UNION ALL`
+        // is what terminates the walk on a graph that may already contain a cycle among others.
+        const reached = await this.db.execute<{ ok: number }>(sql`
+            WITH RECURSIVE reachable(id) AS (
+                SELECT ${targetId}::uuid
+                UNION
+                SELECT reference.target_container_id
+                FROM container_reference reference
+                JOIN reachable ON reference.source_container_id = reachable.id
+                WHERE reference.mode = 'embed'
+            )
+            SELECT 1 AS ok FROM reachable WHERE id = ${containerId}::uuid LIMIT 1
+        `);
+        // postgres.js hands back the rows themselves rather than a result object wrapping them.
+        return reached.length === 0;
     }
 
     /** Recomputes everything derived from one document. Safe to run again at any time. */

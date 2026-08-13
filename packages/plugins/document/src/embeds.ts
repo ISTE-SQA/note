@@ -63,7 +63,7 @@ export function embedCommands(ctx: ContainerContext): SlashCommand[] {
                 view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
                 const containerId = await ctx.ui.pickContainer({ title: "Embed a container" });
                 if (containerId) {
-                    insertRef(view, from, from, containerId, "embed");
+                    await insertRef(ctx, view, from, from, containerId, "embed");
                 }
             },
             search: (query) => findContainers(ctx, query, "embed")
@@ -77,7 +77,7 @@ export function embedCommands(ctx: ContainerContext): SlashCommand[] {
                 view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
                 const containerId = await ctx.ui.pickContainer({ title: "Reference a container" });
                 if (containerId) {
-                    insertRef(view, from, from, containerId, "link");
+                    await insertRef(ctx, view, from, from, containerId, "link");
                 }
             },
             search: (query) => findContainers(ctx, query, "link")
@@ -100,11 +100,43 @@ async function findContainers(ctx: ContainerContext, query: string, mode: EmbedM
             id: hit.id,
             label: hit.title || "Untitled",
             detail: hit.type,
-            apply: (view: EditorView, from: number, to: number) => insertRef(view, from, to, hit.id, mode)
+            apply: (view: EditorView, from: number, to: number) => insertRef(ctx, view, from, to, hit.id, mode)
         }));
 }
 
-function insertRef(view: EditorView, from: number, to: number, containerId: string, mode: EmbedMode): void {
+/**
+ * The mode an embed of `containerId` may actually be written in.
+ *
+ * `embed` is a request, not a guarantee. An embed mounts what it points at, so a ring of them —
+ * a document embedding a table whose cell embeds that document — has no bottom and mounts containers
+ * until the tab dies. The platform holds the embed graph and answers whether this one closes a ring;
+ * when it does, the insertion becomes a **link**, which renders as a badge naming the container and
+ * mounts nothing, so it may point anywhere at all.
+ *
+ * Downgrading rather than refusing is deliberate. The gesture was "put this container here", and a
+ * badge that opens it is a smaller version of that; a refusal is nothing, plus a message explaining
+ * that nothing happened.
+ */
+async function resolveMode(ctx: ContainerContext, containerId: string, mode: EmbedMode): Promise<EmbedMode> {
+    if (mode === "link" || (await ctx.containers.canEmbed(ctx.containerId, containerId))) {
+        return mode;
+    }
+    ctx.ui.toast("Added as a reference instead", {
+        kind: "info",
+        description: "Embedding this container here would put the page inside itself."
+    });
+    return "link";
+}
+
+async function insertRef(
+    ctx: ContainerContext,
+    view: EditorView,
+    from: number,
+    to: number,
+    containerId: string,
+    requested: EmbedMode
+): Promise<void> {
+    const mode = await resolveMode(ctx, containerId, requested);
     // An embed is a block and goes on a line of its own; a reference is a word and stays in the
     // sentence it was typed into.
     const encoded = encodeEmbed({ containerId, mode });
@@ -132,7 +164,7 @@ function insertRef(view: EditorView, from: number, to: number, containerId: stri
  * `dragover` below says which one is on offer before the mouse comes up, because a modifier whose
  * effect you can only discover by letting go is a modifier nobody presses.
  */
-export function containerDrop(): Extension {
+export function containerDrop(ctx: ContainerContext): Extension {
     return EditorView.domEventHandlers({
         dragover(event) {
             if (event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE)) {
@@ -151,22 +183,28 @@ export function containerDrop(): Extension {
             }
             event.preventDefault();
 
+            // Read now, used after the await below: the pointer is gone by the time the platform has
+            // answered, and `posAtCoords` on a stale coordinate would land the drop somewhere else.
             const at = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
-            const mode: EmbedMode = event.shiftKey ? "link" : "embed";
-            const line = view.state.doc.lineAt(at);
-            // An embed is a block: it goes on a line of its own rather than into the middle of a
-            // sentence, which is also what makes the live-preview widget render full width. A
-            // reference is a word, and belongs in the sentence it was dropped into — so it takes the
-            // drop point exactly as given, with nothing but a space after it.
-            const prefix = mode === "embed" && line.text.slice(0, at - line.from).trim() !== "" ? "\n" : "";
-            const suffix = mode === "embed" ? "\n" : " ";
-            const text = `${prefix}${encodeEmbed({ containerId, mode })}${suffix}`;
+            const requested: EmbedMode = event.shiftKey ? "link" : "embed";
 
-            view.dispatch({
-                changes: { from: at, insert: text },
-                selection: { anchor: at + text.length },
-                scrollIntoView: true
-            });
+            void (async () => {
+                const mode = await resolveMode(ctx, containerId, requested);
+                const line = view.state.doc.lineAt(at);
+                // An embed is a block: it goes on a line of its own rather than into the middle of a
+                // sentence, which is also what makes the live-preview widget render full width. A
+                // reference is a word, and belongs in the sentence it was dropped into — so it takes
+                // the drop point exactly as given, with nothing but a space after it.
+                const prefix = mode === "embed" && line.text.slice(0, at - line.from).trim() !== "" ? "\n" : "";
+                const suffix = mode === "embed" ? "\n" : " ";
+                const text = `${prefix}${encodeEmbed({ containerId, mode })}${suffix}`;
+
+                view.dispatch({
+                    changes: { from: at, insert: text },
+                    selection: { anchor: at + text.length },
+                    scrollIntoView: true
+                });
+            })();
             return true;
         }
     });

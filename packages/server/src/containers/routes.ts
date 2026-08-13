@@ -6,6 +6,8 @@ import {
     containerSchema,
     copyContainerRequestSchema,
     createContainerRequestSchema,
+    embedCheckQuerySchema,
+    embedCheckSchema,
     idSchema,
     moveContainerRequestSchema,
     secretStatusSchema,
@@ -96,6 +98,29 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         async (request) => ({ text: await app.documentProjection.text(actorOf(request), request.params.id) })
     );
 
+    /**
+     * Whether `:id` may embed `?target` without closing a loop of embeds — asked *before* the embed is
+     * written, by whatever is about to write it (a drop, a slash command, the agent). See
+     * `DocumentProjection.canEmbed` for why this cannot be answered by the client alone: the embed
+     * graph is a DAG spanning containers it may not have loaded, and half of it may not be readable
+     * by this user at all.
+     */
+    routes.get(
+        "/api/containers/:id/can-embed",
+        {
+            preHandler: app.requireUserOrService,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                querystring: embedCheckQuerySchema,
+                response: { 200: embedCheckSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => ({
+            allowed: await app.documentProjection.canEmbed(actorOf(request), request.params.id, request.query.target)
+        })
+    );
+
     routes.post(
         "/api/containers",
         {
@@ -184,6 +209,39 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             }
         },
         async (request) => containers.restore(actorOf(request), request.params.id)
+    );
+
+    /**
+     * Every container of one of the calling service's own types.
+     *
+     * A stateless service has to reconcile after a restart — which mail accounts exist, which folders
+     * were already mirrored — and until now it could only learn that from events, which is to say
+     * only about things that changed while it happened to be connected. Scoped to the service's
+     * declared types by the same rule that governs everything else it may touch, so this discloses
+     * nothing it could not already reach one id at a time.
+     *
+     * Users are refused rather than served a filtered version: a person browsing by type is what
+     * search is for, and it applies the ACL.
+     */
+    routes.get(
+        "/api/containers/by-type",
+        {
+            preHandler: app.requirePluginService,
+            schema: {
+                tags: ["containers"],
+                querystring: z.object({
+                    type: z.string().min(1).max(120),
+                    after: idSchema.optional(),
+                    limit: z.coerce.number().int().min(1).max(500).default(200)
+                }),
+                response: { 200: containerPageSchema, 403: apiErrorSchema }
+            }
+        },
+        async (request) =>
+            containers.listByType({ service: request.service! }, request.query.type, {
+                after: request.query.after,
+                limit: request.query.limit
+            })
     );
 
     // --- content, written by the server (ADR 0010) --------------------------------------------------
@@ -369,6 +427,9 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         label: z.string(),
         icon: z.string(),
         requiresConfiguration: z.boolean(),
+        /** The questions to ask before creating one, and which of the answers are credentials. */
+        configSchema: z.record(z.string(), z.unknown()).nullable(),
+        secrets: z.array(z.string()),
         structural: z.boolean(),
         // Sent so the client can answer "what may be put here" for every level of the tree from one
         // listing, instead of a request per menu. The filtering it does with these is cosmetic:
@@ -400,6 +461,8 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 label: descriptor.label,
                 icon: descriptor.icon,
                 requiresConfiguration: descriptor.requiresConfiguration,
+                configSchema: descriptor.configSchema ?? null,
+                secrets: descriptor.secrets,
                 structural: descriptor.structural,
                 creatableIn: descriptor.creatableIn,
                 contains: descriptor.contains,

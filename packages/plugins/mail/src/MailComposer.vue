@@ -209,57 +209,64 @@ onMounted(() => void readMyAddress());
 </script>
 
 <template>
-    <section ref="box" class="mail-compose">
-        <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
+    <!-- The reservation is the content, not the bar (ADR 0017): the shell keeps one distance from
+         every reserved box, and measuring this one from the outside of the bar's padding would put
+         the agent's button further from this composer than from the one next to it. -->
+    <section class="mail-compose">
+        <div ref="box" class="mail-compose-body">
+            <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
 
-        <div v-if="!composing" class="mail-compose-actions">
-            <button class="mail-button" type="button" @click="compose('reply')">
-                {{ sent ? "Reply again" : "Reply" }}
-            </button>
-            <button class="mail-button" type="button" @click="compose('replyAll')">Reply all</button>
-            <button class="mail-button" type="button" @click="compose('forward')">Forward</button>
-        </div>
-        <template v-else>
-            <!--
+            <div v-if="!composing" class="mail-compose-actions">
+                <button class="mail-button" type="button" @click="compose('reply')">
+                    {{ sent ? "Reply again" : "Reply" }}
+                </button>
+                <button class="mail-button" type="button" @click="compose('replyAll')">Reply all</button>
+                <button class="mail-button" type="button" @click="compose('forward')">Forward</button>
+            </div>
+            <template v-else>
+                <!--
                 Editable, and pre-filled rather than fixed: reply-all guesses the recipients and a
                 guess you cannot correct before sending is worse than no guess. A forward starts with
                 the field empty, because it has nobody to guess.
             -->
-            <label class="mail-field">
-                <span class="mail-field-label">To</span>
-                <input
-                    v-model="toField"
-                    class="mail-filter"
-                    type="text"
-                    autocomplete="off"
-                    placeholder="somebody@example.com"
-                />
-            </label>
-            <label v-if="mode !== 'reply'" class="mail-field">
-                <span class="mail-field-label">Cc</span>
-                <input v-model="ccField" class="mail-filter" type="text" autocomplete="off" />
-            </label>
-            <label class="mail-field">
-                <span class="mail-field-label">Subject</span>
-                <input v-model="subjectField" class="mail-filter" type="text" />
-            </label>
-            <p v-if="forwarded.length > 0" class="mail-compose-head">
-                Carrying {{ forwarded.length }} {{ forwarded.length === 1 ? "attachment" : "attachments" }}.
-            </p>
+                <label class="mail-field">
+                    <span class="mail-field-label">To</span>
+                    <input
+                        v-model="toField"
+                        class="mail-filter"
+                        type="text"
+                        autocomplete="off"
+                        placeholder="somebody@example.com"
+                    />
+                </label>
+                <label v-if="mode !== 'reply'" class="mail-field">
+                    <span class="mail-field-label">Cc</span>
+                    <input v-model="ccField" class="mail-filter" type="text" autocomplete="off" />
+                </label>
+                <label class="mail-field">
+                    <span class="mail-field-label">Subject</span>
+                    <input v-model="subjectField" class="mail-filter" type="text" />
+                </label>
+                <p v-if="forwarded.length > 0" class="mail-compose-head">
+                    Carrying {{ forwarded.length }} {{ forwarded.length === 1 ? "attachment" : "attachments" }}.
+                </p>
 
-            <!-- The product's own editor, unbound: a draft belongs to whoever is writing it.
+                <!-- The product's own editor, unbound: a draft belongs to whoever is writing it.
                  `note-composer` is the editor's class for "this is a box, not a page" — it drops the
                  40vh of scroll room a document reserves under its last line, and the reading measure
                  that would otherwise centre a reply in the middle of a wide pane. -->
-            <div class="mail-compose-editor">
-                <NoteEditor v-model="draft" class="note-composer" :placeholder="placeholder" />
-            </div>
-            <div class="mail-compose-actions">
-                <button class="mail-button" type="button" :disabled="sending" @click="send">
-                    {{ sending ? "Sending…" : "Send" }}
-                </button>
-                <button class="mail-button mail-button-quiet" type="button" @click="composing = false">Cancel</button>
-            </div>
-        </template>
+                <div class="mail-compose-editor">
+                    <NoteEditor v-model="draft" class="note-composer" :placeholder="placeholder" />
+                </div>
+                <div class="mail-compose-actions">
+                    <button class="mail-button" type="button" :disabled="sending" @click="send">
+                        {{ sending ? "Sending…" : "Send" }}
+                    </button>
+                    <button class="mail-button mail-button-quiet" type="button" @click="composing = false">
+                        Cancel
+                    </button>
+                </div>
+            </template>
+        </div>
     </section>
 </template>

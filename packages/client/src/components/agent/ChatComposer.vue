@@ -60,20 +60,21 @@ const emit = defineEmits<{ send: [text: string]; stop: [] }>();
  * The space the agent's own button must keep out of (ADR 0016) — the same contract a plugin's view
  * gets through `ctx.ui.reserve`, and the shell has to keep it too.
  *
- * **Docked, the reservation is the bar and not the box inside it.** A composer with a `max-inline-size`
- * usually leaves the corners of a pane free, which is the whole reason reservations are rectangles —
- * but the bar this one sits in is opaque chrome the full width of the pane, with its own border and
- * background, so a button floating in the corner of it is on the composer as far as anybody looking is
- * concerned. Undocked, there is no bar: the box floats over the conversation on an empty chat, the
- * corners really are free, and the reservation is the box.
+ * **The reservation is the box, not the bar it sits in.** It used to be the bar when docked, on the
+ * grounds that the bar is opaque chrome the full width of the pane and a button floating in the corner
+ * of it looks like it is *on* the composer. That reasoning held only while the button was never on
+ * screen at the same time as this composer. Now it is — over a conversation it means "new chat" — and
+ * a full-width reservation leaves it stranded in mid-air above the bar, pointing at nothing, which
+ * looks far more broken than a button beside a composer that stops well short of it.
+ *
+ * What must stay clear is what can be clicked, and that is the box: in a narrow column it spans the
+ * pane and the button still climbs above it, which is what keeps Send reachable.
  */
-const bar = useTemplateRef<HTMLElement>("bar");
 const card = useTemplateRef<HTMLElement>("card");
 
 watchPostEffect((onCleanup) => {
-    const element = props.docked ? bar.value : card.value;
-    if (element) {
-        onCleanup(reserveSpace(element));
+    if (card.value) {
+        onCleanup(reserveSpace(card.value));
     }
 });
 
@@ -166,7 +167,7 @@ watch(
         (`ChatView` sets the same `max-w-3xl`), and a composer that ran the full width of a maximised
         pane put the send button a hand's travel away from the last word of the answer above it.
     -->
-    <div ref="bar" :class="docked ? 'shrink-0 border-t bg-background p-2' : ''">
+    <div :class="docked ? 'shrink-0 border-t bg-background p-2' : ''">
         <div
             ref="card"
             class="mx-auto w-full max-w-3xl rounded-xl border bg-card shadow-xs transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"

@@ -696,13 +696,22 @@
  */
 .mail-compose {
     flex: none;
+    padding: 0.6rem 1.25rem 0.75rem;
+    border-top: 1px solid var(--border);
+    background: var(--background);
+}
+
+/*
+ * The bar is the padding, the border and the background; this is what is *in* it. They are two
+ * elements because the shell is handed one of them to keep its floating chrome off (ADR 0017), and
+ * the answer is the content — a reservation measured around the padding would hold the agent's
+ * button further from this composer than from any other.
+ */
+.mail-compose-body {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
     align-items: flex-start;
-    padding: 0.6rem 1.25rem 0.75rem;
-    border-top: 1px solid var(--border);
-    background: var(--background);
 }
 
 :is([data-mode="embed"], [data-mode="sidebar"]) .mail-compose {

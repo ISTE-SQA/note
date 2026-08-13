@@ -60,6 +60,9 @@ export interface ToolDeps {
 /** How much of a container's text one tool call may return. Beyond this the model is reading noise. */
 const maxTextChars = 20_000;
 
+/** How many rows a single `list_children` walk may produce, however deep it was asked to go. */
+const maxTreeNodes = 300;
+
 export async function buildTools(deps: ToolDeps): Promise<AgentTool[]> {
     const creatable = (await deps.types.knownTypes()).filter(
         (descriptor) => descriptor.offered && !descriptor.requiresConfiguration
@@ -112,29 +115,68 @@ export async function buildTools(deps: ToolDeps): Promise<AgentTool[]> {
                 name: "list_children",
                 description:
                     "List what is directly inside a container. Use it to walk the tree; a directory's whole " +
-                    "content is its children.",
+                    "content is its children. Omit containerId to list the roots — the top level of the " +
+                    "tree, which is where a container with no parent lives. Pass depth to walk further " +
+                    "down in one call and get the subtree as an indented listing.",
                 parameters: {
                     type: "object",
                     properties: {
-                        containerId: { type: "string" },
+                        containerId: {
+                            type: "string",
+                            description: "The container to look inside. Omit it for the top level."
+                        },
+                        depth: {
+                            type: "integer",
+                            minimum: 1,
+                            maximum: 4,
+                            description: "How many levels to descend. 1 (the default) is the direct children."
+                        },
                         limit: { type: "integer", minimum: 1, maximum: 100 }
                     },
-                    required: ["containerId"]
+                    required: []
                 }
             },
+            /**
+             * The roots are reachable *without* an id, and they have to be: they have no parent to be
+             * listed from, so a tool that always demands a container id makes the top level of the
+             * tree the one place the agent cannot go. Asked to create something "on the root level" it
+             * tried `""`, then `"root"`, was told both times that an id must be a uuid, and ended by
+             * asking the user to paste one.
+             *
+             * An *unusable* id is still an error — `"root"` is a wrong answer, not an absent one, and
+             * silently listing the top level for it would teach the model that made-up ids work.
+             */
             async run(ctx, args) {
-                const page = await deps.containers.children(ctx.userId, requireId(args.containerId), {
-                    limit: asNumber(args.limit, 50),
-                    includeDeleted: false
-                });
-                if (page.items.length === 0) {
+                const given = args.containerId;
+                const asksForRoots = given === undefined || given === null || String(given).trim() === "";
+                const depth = Math.min(4, Math.max(1, asNumber(args.depth, 1)));
+                const limit = Math.min(100, asNumber(args.limit, 50));
+                const budget = { left: maxTreeNodes };
+
+                if (asksForRoots) {
+                    const roots = await deps.containers.roots(ctx.userId);
+                    const lines: string[] = [];
+                    for (const [index, root] of roots.entries()) {
+                        const whose = index === 0 ? " — the user's own root" : "";
+                        lines.push(`- ${root.title || "(untitled)"} [${root.type}] id=${root.id}${whose}`);
+                        if (depth > 1) {
+                            lines.push(...(await walk(deps, ctx, root.id, depth - 1, limit, budget, 1)));
+                        }
+                    }
+                    return {
+                        summary: `${roots.length} root${roots.length === 1 ? "" : "s"}`,
+                        detail: lines.join("\n")
+                    };
+                }
+
+                const lines = await walk(deps, ctx, requireId(given), depth, limit, budget, 0);
+                if (lines.length === 0) {
                     return { summary: "empty", detail: "This container has no children." };
                 }
+                const truncated = budget.left <= 0 ? "\n[…more, not listed]" : "";
                 return {
-                    summary: `${page.items.length} item${page.items.length === 1 ? "" : "s"}`,
-                    detail: page.items
-                        .map((child) => `- ${child.title || "(untitled)"} [${child.type}] id=${child.id}`)
-                        .join("\n")
+                    summary: `${lines.length} item${lines.length === 1 ? "" : "s"}`,
+                    detail: lines.join("\n") + truncated
                 };
             }
         },
@@ -155,6 +197,19 @@ export async function buildTools(deps: ToolDeps): Promise<AgentTool[]> {
                 const container = await deps.containers.get(ctx.userId, containerId);
                 const text = await readText(deps, ctx, containerId, container.type);
                 if (!text.trim()) {
+                    // A directory has no text of its own and never will: what is *in* it is its
+                    // children, so reading one hands back the listing rather than the true but
+                    // useless "no text projection" — which read as a dead end and stopped a walk that
+                    // had every right to continue.
+                    if (container.hasChildren) {
+                        const lines = await walk(deps, ctx, containerId, 1, 50, { left: maxTreeNodes }, 0);
+                        return {
+                            summary: `${container.title || "(untitled)"} — ${lines.length} item${lines.length === 1 ? "" : "s"}`,
+                            detail:
+                                `"${container.title}" is a ${container.type}; its content is what is inside it:\n` +
+                                lines.join("\n")
+                        };
+                    }
                     return {
                         summary: `${container.title || "(untitled)"} — no text`,
                         detail:
@@ -308,6 +363,48 @@ async function writeMarkdown(
     return deps.content.apply(containerId, content, mode);
 }
 
+/**
+ * A container's subtree as an indented listing.
+ *
+ * Depth-first and bounded twice — `limit` per level, `budget` across the whole walk — because a tree
+ * is the one shape where "list what is in there" can quietly mean forty thousand rows. What it does
+ * *not* do is guess: a child whose listing the guard refuses is skipped silently, since the parent
+ * listing has already told the model that the child exists and refusing again adds nothing.
+ *
+ * The permission check is `children`'s, per call, as everywhere else — the walk is exactly a sequence
+ * of the listings the user could have asked for one at a time.
+ */
+async function walk(
+    deps: ToolDeps,
+    ctx: ToolContext,
+    parentId: string,
+    depth: number,
+    limit: number,
+    budget: { left: number },
+    indent: number
+): Promise<string[]> {
+    if (depth <= 0 || budget.left <= 0) {
+        return [];
+    }
+    const page = await deps.containers.children(ctx.userId, parentId, { limit, includeDeleted: false });
+    const lines: string[] = [];
+    for (const child of page.items) {
+        if (budget.left <= 0) {
+            break;
+        }
+        budget.left -= 1;
+        lines.push(`${"  ".repeat(indent)}- ${child.title || "(untitled)"} [${child.type}] id=${child.id}`);
+        if (depth > 1 && child.hasChildren) {
+            try {
+                lines.push(...(await walk(deps, ctx, child.id, depth - 1, limit, budget, indent + 1)));
+            } catch {
+                // Not readable one level down. The row above still names it, which is the honest state.
+            }
+        }
+    }
+    return lines;
+}
+
 async function readText(deps: ToolDeps, ctx: ToolContext, containerId: string, type: string): Promise<string> {
     if (type === "document") {
         return deps.projection.text(ctx.userId, containerId);
@@ -381,10 +478,19 @@ function describeHit(hit: SearchHit): string {
     return `- ${hit.title || "(untitled)"} [${hit.type}] id=${hit.containerId}${where ? ` in ${where}` : ""}\n  ${snippet}`;
 }
 
+/**
+ * The message matters as much as the check. "A container id is required and must be a UUID" tells a
+ * model that its guess was wrong and nothing about what a right one would be, which is how a request
+ * to create a document at the top level turned into two rejected guesses and a question back to the
+ * user. Saying where ids come from makes the next call the correct one.
+ */
 function requireId(value: unknown): string {
     const id = asId(value);
     if (!id) {
-        throw new Error("A container id is required and must be a UUID.");
+        throw new Error(
+            "A container id is required and must be a UUID. Ids come from search_containers or " +
+                "list_children; call list_children with no containerId to list the roots."
+        );
     }
     return id;
 }

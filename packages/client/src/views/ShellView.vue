@@ -9,7 +9,7 @@ import { connection } from "@/lib/connection";
 import { activeGroup, agentVisible, ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
 import { ensurePluginsLoaded } from "@/state/plugins";
 import { clearanceAbove, observeLayout, remeasureReserved, reservedBoxes } from "@/state/reserved";
-import { openAgent } from "@/state/agent";
+import { agentBlank, openAgent } from "@/state/agent";
 import {
     paneAreaWidth,
     resizeSidebar,
@@ -107,8 +107,13 @@ watchEffect(() => (paneAreaWidth.value = Math.round(width.value)));
  * help button — says so with `ctx.ui.reserve`, and the button climbs above it rather than sitting on
  * top of a control nobody can then click. Recomputed from the boxes, which are measured; the transition
  * on `bottom` is what turns "it is somewhere else now" into a movement the eye can follow.
+ *
+ * `gap` is what it keeps once it has climbed, and it is deliberately larger than `inset`: resting in
+ * the corner the button has a window edge below it, but sitting above a composer it has *content*
+ * below it, and the same distance that reads as a margin against the frame reads as touching against
+ * a box.
  */
-const AGENT_BUTTON = { width: 44, height: 44, inset: 16, gap: 12 };
+const AGENT_BUTTON = { width: 44, height: 44, inset: 16, gap: 20 };
 
 const agentBottom = computed(() => {
     const element = paneArea.value;
@@ -196,9 +201,10 @@ watch(
                 movable, splittable, closable like any other — and in a window too narrow to hold both
                 it is a tab in the pane that is already there, which is `state/agent.ts`'s decision.
 
-                The button hides while the agent is the tab on screen. It floats over the bottom right
-                corner of the pane area, which is now the agent's own composer, and a door drawn on
-                top of the room it opens is in the way. Double-tap Shift still reaches it.
+                The button hides only while the agent is on screen **and empty** — a blank draft, the
+                one state where it would lead where you already are. Over a finished conversation it
+                stays, and means the next thing there is to want: a new chat, the way it would give
+                you one from any other tab. Double-tap Shift is the same door.
             -->
             <!--
                 The button floats over the panes, so whatever a plugin has drawn in the bottom right
@@ -211,20 +217,22 @@ watch(
             <div ref="paneArea" class="relative flex min-h-0 min-w-0 flex-1">
                 <LayoutRoot class="min-h-0 min-w-0 flex-1" />
 
-                <Tooltip v-if="!agentVisible">
+                <Tooltip v-if="!agentBlank">
                     <TooltipTrigger as-child>
                         <button
                             type="button"
                             class="absolute right-4 flex size-11 items-center justify-center rounded-xl bg-brand text-brand-foreground shadow-[0_10px_28px_-6px_rgb(0_0_0/0.45),0_4px_10px_-3px_rgb(0_0_0/0.35)] transition-[bottom,transform] duration-200 ease-out hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none active:scale-95 motion-reduce:transition-none"
                             :style="{ bottom: `${agentBottom}px` }"
-                            aria-label="Agent"
+                            :aria-label="agentVisible ? 'New chat' : 'Agent'"
                             data-testid="shell-agent-button"
                             @click="openAgent"
                         >
                             <Sparkles class="size-5" />
                         </button>
                     </TooltipTrigger>
-                    <TooltipContent side="left">Agent — double-tap Shift</TooltipContent>
+                    <TooltipContent side="left">
+                        {{ agentVisible ? "New chat" : "Agent" }} — double-tap Shift
+                    </TooltipContent>
                 </Tooltip>
             </div>
         </div>

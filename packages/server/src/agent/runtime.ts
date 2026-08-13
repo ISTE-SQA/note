@@ -4,7 +4,7 @@ import type { ContainerService } from "../containers/service.js";
 import type { Logger } from "../logger.js";
 import type { SearchService } from "../search/service.js";
 import type { ChatService } from "./chats.js";
-import { buildMessages, contextBlock, finishingInstruction } from "./prompt.js";
+import { buildMessages, contextBlock, finishingInstruction, rootsBlock } from "./prompt.js";
 import { ProviderError, type LlmProvider, type LlmToolCall } from "./provider.js";
 import { buildTools, type AgentTool, type ToolDeps } from "./tools.js";
 
@@ -110,8 +110,11 @@ export class AgentRuntime {
         const byName = new Map(tools.map((tool) => [tool.spec.name, tool]));
 
         const path = await this.deps.chats.activePath(request.chatId);
-        const context = await contextBlock(this.deps.containers, request.userId, request.context);
-        const messages = buildMessages(path, context);
+        const [roots, context] = await Promise.all([
+            rootsBlock(this.deps.containers, request.userId),
+            contextBlock(this.deps.containers, request.userId, request.context)
+        ]);
+        const messages = buildMessages(path, [roots, context]);
 
         let answer = "";
         for (let round = 0; round <= maxRounds; round += 1) {

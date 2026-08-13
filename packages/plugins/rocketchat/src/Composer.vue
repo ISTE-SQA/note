@@ -152,10 +152,12 @@ async function send(): Promise<void> {
 
 <template>
     <!-- The shell keeps its floating chrome off this box (ADR 0016): the Send button is in the corner
-         the agent's button wants, and used to be underneath it. -->
-    <section ref="box" class="chat-composer" data-slot="chat-composer">
+         the agent's button wants, and used to be underneath it. The reservation is the *row* and not
+         the bar around it (ADR 0017): the bar's padding is not a control, and clearing it as though it
+         were put this composer's button ten pixels further from its content than every other one. -->
+    <section class="chat-composer" data-slot="chat-composer">
         <p v-if="failure" class="chat-note chat-note-bad">{{ failure }}</p>
-        <div class="chat-composer-row">
+        <div ref="box" class="chat-composer-row">
             <div class="chat-editor">
                 <!-- `note-composer` is the editor's own class for "this is a box, not a page": it
                      undoes the 40vh of scroll room a document reserves under its last line. -->

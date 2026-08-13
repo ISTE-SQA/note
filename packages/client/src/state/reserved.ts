@@ -14,6 +14,12 @@ import { computed, ref, shallowRef, type ComputedRef } from "vue";
  * button occupies one corner and nothing else. What the shell needs to know is the box, so that is
  * what it asks for and what it measures.
  *
+ * **The box you drew, not the strip that positions it** (ADR 0017). A reservation names the thing that
+ * can be seen and clicked — the card, the row, the island — never the full-width bar around it. Two
+ * things follow, and both were wrong before it was written down: the corner of a wide pane stays free,
+ * because a capped composer really does leave it free; and the gap kept above every reservation is one
+ * distance, rather than one distance plus however much padding each author happened to point at.
+ *
  * **Measured, not declared.** Every reservation is a live element. A box that grows as somebody types,
  * a control that moves when the sidebar is dragged, a panel that appears with a selection — all of it
  * is the same code path, because the answer is always `getBoundingClientRect()` at the moment it is

@@ -23,7 +23,8 @@ change exactly what they can, no more, and every tool call is checked against th
 
 How to work:
 - You do not know what exists until you look. Use search_containers to find things, list_children to
-  walk the tree, and read_container to read one. Never invent a container id or a title.
+  walk the tree — with no containerId for the top level, and a depth to see a whole subtree at once —
+  and read_container to read one. Never invent a container id or a title.
 - Cite what you used. Refer to a container by its title, and where it helps the reader open it, write
   an embed: !embed[<container-id>]{mode=link} renders as a chip they can click. Use mode=embed to
   render the container inline instead.
@@ -37,6 +38,42 @@ Hard limits, which are enforced and not negotiable:
 - You may **draft** mail and chat messages, never send them. Nothing you do reaches anyone but the
   person you are talking to.
 - You cannot change permissions or share anything.`;
+
+/**
+ * Where the tree starts, named and with ids.
+ *
+ * Without this the agent could not reach the top level *at all*: every tool takes a container id, the
+ * roots have no parent to be listed from, and nothing told it what they are called. Asked to put a
+ * document "on the root level" it guessed `""`, then `"root"`, was told twice that an id must be a
+ * uuid, and gave up by asking the user to paste one — a fair conclusion from what it could see, and a
+ * hole in the tools rather than a failure of the model.
+ *
+ * Handed over up front rather than left to a discovery call, because it is one short line that every
+ * second request would otherwise spend a tool round on, and because "which of these is *mine*" is not
+ * something a listing says: a shared root looks exactly like the user's own.
+ */
+export async function rootsBlock(containers: ContainerService, userId: string): Promise<string> {
+    let roots;
+    try {
+        roots = await containers.roots(userId);
+    } catch {
+        // The turn is worth more than the block: an agent without it is the agent as it was.
+        return "";
+    }
+    if (roots.length === 0) {
+        return "";
+    }
+    const [own, ...shared] = roots;
+    const lines = [`- ${own!.title || "Home"} [${own!.type}] id=${own!.id} — the user's own root`];
+    for (const root of shared.slice(0, 20)) {
+        lines.push(`- ${root.title || "(untitled)"} [${root.type}] id=${root.id} — shared with the user`);
+    }
+    return (
+        "The top level of the tree. These are the roots; everything else is inside one of them, and " +
+        '"the root level" or "the top level" means the first of them unless the user says otherwise:\n' +
+        lines.join("\n")
+    );
+}
 
 /** The `full` view of a chat lists the containers it was given; the panel gets them from its group. */
 export async function contextBlock(
@@ -71,10 +108,12 @@ export async function contextBlock(
  * world that no longer exists — it can call the tool again, cheaply, and see what is true now. What
  * survives is what was said, which is what a conversation is.
  */
-export function buildMessages(path: readonly ChatNode[], context: string): LlmMessage[] {
+export function buildMessages(path: readonly ChatNode[], context: readonly string[]): LlmMessage[] {
     const messages: LlmMessage[] = [{ role: "system", content: instructions }];
-    if (context) {
-        messages.push({ role: "system", content: context });
+    for (const block of context) {
+        if (block) {
+            messages.push({ role: "system", content: block });
+        }
     }
     for (const node of path) {
         if (node.role === "user") {

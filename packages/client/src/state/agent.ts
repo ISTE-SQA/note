@@ -6,6 +6,7 @@ import {
     activateTab,
     activeLayout,
     agentTab,
+    agentVisible,
     ensureViewGroupsLoaded,
     openBlankTab,
     openBlankTabAside,
@@ -522,14 +523,51 @@ async function openAgentTab(): Promise<string | undefined> {
 }
 
 /**
+ * The agent on screen with **nothing in it** — nothing said yet, waiting for a first question.
+ *
+ * This, and not {@link agentVisible}, is when the shell's floating button has nothing left to offer:
+ * the door is open and the room behind it is empty. With a conversation on screen the button still
+ * means something — *ask something else* — and hiding it there left the one place where a new chat is
+ * the obvious next thing to want as the one place with no button for it.
+ *
+ * Empty is emptiness, not the absence of a container: a chat with no messages and a draft with no
+ * chat are the same screen (`ChatView` draws one template for both), so they answer the same here.
+ * A session nobody has opened yet is not called empty — it is unknown, and the button showing for a
+ * moment longer is the cheaper mistake.
+ */
+export const agentBlank: ComputedRef<boolean> = computed(() => {
+    const open = agentTab.value;
+    if (!open || !agentVisible.value) {
+        return false;
+    }
+    if (!open.containerId) {
+        return true;
+    }
+    const session = sessions.get(open.containerId);
+    return session !== undefined && !session.loading.value && session.turns.value.length === 0;
+});
+
+/**
  * Opens the agent: its tab if the group has one, the conversation it was last in if not, and a draft
  * if there is no such conversation. The corner button and the double-tap-Shift binding both land here.
+ *
+ * With a conversation already on screen it means **a new one** instead. The button is a door, and the
+ * one thing a door cannot do is lead where you already are: standing in a finished conversation, "the
+ * agent" is not the answer to what the button is for — asking something else is. Nothing is lost by
+ * it, for the same reason `newChat` costs nothing: the conversation it replaces is a container, one
+ * row in the sidebar and one entry in the recent list away.
  */
 export async function openAgent(): Promise<void> {
     await ensureViewGroupsLoaded();
 
     const open = agentTab.value;
     if (open) {
+        if (agentVisible.value && !agentBlank.value) {
+            await newChat();
+            return;
+        }
+        // Open but behind another tab, or already blank: bring it forward as it is. Wiping a
+        // conversation the user cannot currently see would be a surprise, not a shortcut.
         activateTab(open.paneId, open.tabId);
         await askAgain();
         return;

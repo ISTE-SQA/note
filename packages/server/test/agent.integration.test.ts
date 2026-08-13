@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ChatService } from "../src/agent/chats.js";
 import { MockProvider } from "../src/agent/mock.js";
 import { AgentRuntime } from "../src/agent/runtime.js";
+import { buildTools, type ToolDeps } from "../src/agent/tools.js";
 import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { AclService } from "../src/containers/acl.js";
@@ -34,6 +35,8 @@ let close: () => Promise<void>;
 let chats: ChatService;
 let containers: ContainerService;
 let runtime: AgentRuntime;
+/** What `buildTools` needs, assembled once — the tool tests call the tools directly. */
+let toolDeps: () => ToolDeps;
 
 const owner = { id: uuidv7(), email: `${prefix}-owner@example.test`, token: "" };
 const stranger = { id: uuidv7(), email: `${prefix}-stranger@example.test`, token: "" };
@@ -105,6 +108,16 @@ beforeAll(async () => {
     const types = new ContainerTypeRegistry(db, app.server.log);
     containers = new ContainerService(db, acl, types, app.server.log);
     chats = new ChatService(db, acl, containers, app.server.log);
+    toolDeps = () => ({
+        db,
+        acl,
+        containers,
+        types,
+        projection: app.server.documentProjection,
+        crdt: new CrdtService(db, app.server.log),
+        search: app.server.searchService,
+        content: app.server.contentWriter
+    });
     runtime = new AgentRuntime({
         db,
         acl,
@@ -299,6 +312,62 @@ describe("the tools", () => {
         // The mock always searches; the point is that the stranger's container is not among the hits.
         const results = node!.steps.filter((step) => step.kind === "tool").map((step) => step.detail);
         expect(results.join("\n")).not.toContain(secret.id);
+    });
+
+    /**
+     * The top level used to be the one place the agent could not go: every tool wanted a container
+     * id, and the roots have no parent to be listed from. Asked to create a document "on the root
+     * level" it guessed `""`, then `"root"`, was told twice that an id must be a uuid, and gave up.
+     */
+    it("lists the roots when asked for children without an id", async () => {
+        const tools = await buildTools(toolDeps());
+        const list = tools.find((tool) => tool.spec.name === "list_children")!;
+        const root = await containers.ensureUserRoot(owner.id);
+
+        for (const args of [{}, { containerId: "" }]) {
+            const outcome = await list.run({ userId: owner.id }, args);
+            expect(outcome.detail).toContain(root.id);
+            expect(outcome.detail).toContain("the user's own root");
+        }
+        // An id that is merely wrong is still an error: silently listing the roots for "root" would
+        // teach the model that invented ids work.
+        await expect(list.run({ userId: owner.id }, { containerId: "root" })).rejects.toThrow(/uuid/i);
+        expect(list.spec.parameters.required).toEqual([]);
+    });
+
+    it("walks a subtree in one call, and reads a directory as what is inside it", async () => {
+        const root = await containers.ensureUserRoot(owner.id);
+        const folder = await containers.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Walkable",
+            icon: null,
+            config: null
+        });
+        const child = await containers.create(owner.id, {
+            type: "document",
+            parentId: folder.id,
+            title: "Deep note",
+            icon: null,
+            config: null
+        });
+
+        const tools = await buildTools(toolDeps());
+        const list = tools.find((tool) => tool.spec.name === "list_children")!;
+        const read = tools.find((tool) => tool.spec.name === "read_container")!;
+
+        const shallow = await list.run({ userId: owner.id }, { containerId: root.id });
+        expect(shallow.detail).toContain(folder.id);
+        expect(shallow.detail).not.toContain(child.id);
+
+        const deep = await list.run({ userId: owner.id }, { containerId: root.id, depth: 2 });
+        expect(deep.detail).toContain(child.id);
+
+        // A directory has no text and never will; its content is its children, and reading one used
+        // to answer "no text projection" — true, useless, and the end of the walk.
+        const inside = await read.run({ userId: owner.id }, { containerId: folder.id });
+        expect(inside.detail).toContain(child.id);
+        expect(inside.detail).not.toContain("no text projection");
     });
 });
 

@@ -19,6 +19,12 @@ export interface MessageInfo {
     date: string;
     seen: boolean;
     hasAttachments: boolean;
+    /**
+     * The opening words of the body, written by the mirror. Empty for anything mirrored before
+     * previews existed — the list treats that as "not known yet" and reads the body once, rather than
+     * showing a blank line where the content should be.
+     */
+    preview: string;
 }
 
 function config(container: Container): Record<string, unknown> {
@@ -46,7 +52,8 @@ export function readMessage(container: Container): MessageInfo {
         cc: list(container, "cc"),
         date: text(container, "date"),
         seen: raw.seen === true,
-        hasAttachments: raw.hasAttachments === true
+        hasAttachments: raw.hasAttachments === true,
+        preview: text(container, "preview")
     };
 }
 

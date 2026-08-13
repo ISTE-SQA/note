@@ -1,6 +1,10 @@
 import type { Container } from "@note/protocol";
 import type { Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import { ImapMailProvider } from "./imap.js";
+// Shared with the browser half deliberately: the mirror computes a preview when a mail arrives, and
+// the list computes one for anything mirrored before previews existed. Two implementations would mean
+// two answers for the same message depending on when it landed.
+import { previewOf } from "../src/preview.js";
 import { readSettings, type MailMessage, type MailProvider } from "./provider.js";
 
 /**
@@ -29,6 +33,12 @@ export interface MailMessageConfig {
     date: string;
     seen: boolean;
     hasAttachments: boolean;
+    /**
+     * The message's opening words (`preview.ts`), so a folder's list can say what a mail is about
+     * without opening it. Stored rather than derived on read for the reason the rest of this config
+     * exists: drawing a list must not cost one body fetch per row.
+     */
+    preview: string;
 }
 
 function configOf(container: Container): Record<string, unknown> {
@@ -229,7 +239,8 @@ export class MailMirror {
             cc: message.cc.map((address) => address.address),
             date: message.date,
             seen: message.seen,
-            hasAttachments: message.attachments.length > 0
+            hasAttachments: message.attachments.length > 0,
+            preview: previewOf(message.markdown)
         };
 
         const container = await this.deps.client.createContainer({

@@ -70,20 +70,97 @@
     border-color: transparent;
 }
 
+/*
+ * The manual "check now".
+ *
+ * An icon, because the mirror is not waiting to be told: the service polls every account on its own
+ * timer with nothing open (`main.ts`), so this is a "do it now" rather than the way mail arrives. A
+ * full-width labelled button said the opposite.
+ */
+.mail-icon-button {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    flex: none;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+    cursor: pointer;
+}
+
+.mail-icon-button:hover:not(:disabled) {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+.mail-icon-button:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.mail-icon-button[data-busy] svg {
+    animation: mail-spin 0.9s linear infinite;
+}
+
+@keyframes mail-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* Motion is decoration here; the disabled state already says the button is working. */
+@media (prefers-reduced-motion: reduce) {
+    .mail-icon-button[data-busy] svg {
+        animation: none;
+    }
+}
+
+.mail-checked {
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+
+/*
+ * The rows are a **container query context**, not a media query one. What decides whether a row has
+ * room for one line or needs three is the width of the list itself — which is a pane's width, or half
+ * of one once a thread is open beside it — and never the width of the window. A media query here would
+ * lay the list out for a 1600px screen while it sat in a 380px column.
+ */
 .mail-rows {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     list-style: none;
     margin: 0;
     padding: 0;
+    border-top: 1px solid var(--border);
+}
+
+/*
+ * A separator per row, drawn on the list item rather than the button, so it spans the full width
+ * including the avatar gutter and does not move when a row is hovered.
+ */
+.mail-rows > li {
+    border-bottom: 1px solid var(--border);
 }
 
 .mail-row {
     display: grid;
-    /* Sender, subject, count, date: the subject takes whatever the other three leave. */
-    grid-template-columns: minmax(6rem, 12rem) 1fr auto auto;
-    gap: 0.75rem;
-    align-items: baseline;
+    /*
+     * Avatar, sender, subject, preview, count, time.
+     *
+     * The last two columns are **fixed**, which is the point: the time sat immediately after a badge
+     * that is only there when a thread has more than one message, so it landed in a different place on
+     * every row. A column that is always the same width — with an empty cell in it when there is
+     * nothing to say — is what makes a column of times read as a column.
+     */
+    grid-template-columns: auto minmax(7rem, 11rem) minmax(5rem, 1fr) minmax(0, 1.4fr) 1.75rem 4.5rem;
+    grid-template-areas: "avatar from subject preview count when";
+    gap: 0.15rem 0.75rem;
+    align-items: center;
     width: 100%;
     padding: 0.5rem 0.6rem;
     border: 0;
@@ -100,8 +177,47 @@
     color: var(--accent-foreground);
 }
 
-.mail-row-from,
+.mail-row[data-selected] {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+.mail-avatar {
+    grid-area: avatar;
+    display: grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 999px;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    user-select: none;
+}
+
+.mail-avatar-empty {
+    background: var(--muted);
+}
+
+.mail-row-from {
+    grid-area: from;
+}
+
 .mail-row-subject {
+    grid-area: subject;
+}
+
+.mail-row-preview {
+    grid-area: preview;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+}
+
+.mail-row-from,
+.mail-row-subject,
+.mail-row-preview {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -113,17 +229,63 @@
 }
 
 .mail-row-count {
+    grid-area: count;
+    justify-self: end;
+    min-width: 1.25rem;
     padding: 0 0.35rem;
     border-radius: 999px;
+    text-align: center;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+}
+
+/* Only a badge when there is a number in it: an empty pill is a smudge. */
+.mail-row-count:not(:empty) {
     background: var(--muted);
     color: var(--muted-foreground);
-    font-size: 0.75rem;
 }
 
 .mail-row-when {
+    grid-area: when;
+    justify-self: end;
     color: var(--muted-foreground);
     font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/*
+ * Narrow: three rows instead of six columns.
+ *
+ * Sender and time on the first, subject and count on the second, the preview across the third — the
+ * shape every mail client on a phone converges on, and the shape this list needs the moment a thread
+ * is open beside it. The avatar spans all three.
+ */
+@container (max-width: 44rem) {
+    .mail-row {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas:
+            "avatar from    when"
+            "avatar subject count"
+            "avatar preview preview";
+        align-items: start;
+        padding: 0.55rem 0.6rem;
+    }
+
+    .mail-avatar {
+        align-self: start;
+        margin-top: 0.1rem;
+    }
+
+    .mail-row-preview {
+        /* Two lines of content on the third row: the extra one is free here and is what makes the
+           stacked layout worth having over the single line it replaces. */
+        white-space: normal;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+    }
 }
 
 .mail-note {

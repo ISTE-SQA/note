@@ -126,10 +126,12 @@ const GENERAL: ChatRoom = {
 
 /**
  * A server that answers with the given rooms and messages. `asked` records the mark each pass came
- * in with, which is how "never asks for everything twice" is checked.
+ * in with, which is how "never asks for everything twice" is checked; `before` records where each
+ * page of history started, which is how scrolling upwards is checked.
  */
 function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
     const asked: (string | undefined)[] = [];
+    const before: string[] = [];
     const avatars: string[] = [];
     let deleted: string[] = [];
 
@@ -145,6 +147,12 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
             deleted = [];
             return history;
         },
+        fetchBefore: async (_room, limit, at): Promise<ChatHistory> => {
+            before.push(at);
+            const older = messages.filter((entry) => entry.at < at).slice(-limit);
+            const mark = older.map((entry) => entry.updatedAt).reduce((newest, e) => (e > newest ? e : newest), "");
+            return { messages: older, deletedIds: [], mark };
+        },
         fetchFile: async (file) => ({
             filename: file.name,
             contentType: file.contentType,
@@ -159,7 +167,7 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
         react: async () => undefined,
         close: async () => undefined
     };
-    return { source, asked, avatars, remove: (ids: string[]) => (deleted = ids) };
+    return { source, asked, before, avatars, remove: (ids: string[]) => (deleted = ids) };
 }
 
 function serverIn(platform: ReturnType<typeof fakePlatform>): Container {
@@ -179,6 +187,21 @@ function ofType(platform: ReturnType<typeof fakePlatform>, type: string): Contai
     return [...platform.containers.values()].filter((container) => container.type === type);
 }
 
+/**
+ * Opening a room — what the browser does the first time somebody looks at one, and what makes the
+ * mirror read any messages at all. A pass over the account by itself mirrors rooms and nothing in
+ * them, so nearly every test here has to open one before there is anything to assert about.
+ */
+async function open(
+    platform: ReturnType<typeof fakePlatform>,
+    mirror: ChatMirror,
+    server: Container,
+    title = "general"
+): Promise<{ added: number; reachedStart: boolean }> {
+    const room = ofType(platform, "rocketchat-channel").find((container) => container.title === title)!;
+    return mirror.loadHistory(server.id, room.id);
+}
+
 describe("mirroring a chat server", () => {
     it("makes a section, a room and its messages, and writes each body", async () => {
         const platform = fakePlatform();
@@ -187,8 +210,10 @@ describe("mirroring a chat server", () => {
             message("m1", "2026-08-01T10:00:00.000Z", "Morning"),
             message("m2", "2026-08-01T10:01:00.000Z", "Coffee?")
         ]);
+        const mirror = mirrorFor(platform, source);
 
-        await mirrorFor(platform, source).syncServer(server.id);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
 
         const sections = ofType(platform, "rocketchat-group");
         expect(sections.map((section) => section.title)).toEqual(["Channels"]);
@@ -253,8 +278,10 @@ describe("mirroring a chat server", () => {
             message("m2", "2026-08-01T10:01:00.000Z", "Error rate is flat", { threadId: "m1" }),
             message("m3", "2026-08-01T10:02:00.000Z", "Latency is up", { threadId: "m1" })
         ]);
+        const mirror = mirrorFor(platform, source);
 
-        await mirrorFor(platform, source).syncServer(server.id);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
 
         const stored = ofType(platform, "rocketchat-message").map(
             (container) => container.config as Record<string, unknown>
@@ -271,6 +298,7 @@ describe("mirroring a chat server", () => {
         const mirror = mirrorFor(platform, source);
 
         await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
         // The same message, touched later: the reaction moved `updatedAt` and left `at` alone, which
         // is exactly the case a mirror paging by `at` never sees.
         first.reactions = [{ emoji: ":rocket:", usernames: ["ben"] }];
@@ -294,6 +322,7 @@ describe("mirroring a chat server", () => {
         const mirror = mirrorFor(platform, source);
 
         await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
         expect(ofType(platform, "rocketchat-message")).toHaveLength(1);
 
         remove(["m1"]);
@@ -311,6 +340,7 @@ describe("mirroring a chat server", () => {
         const mirror = mirrorFor(platform, source);
 
         await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
         await mirror.syncServer(server.id);
 
         expect(avatars.sort()).toEqual(["anna", "ben"]);
@@ -322,8 +352,10 @@ describe("mirroring a chat server", () => {
         const platform = fakePlatform();
         const server = serverIn(platform);
         const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Deploy is out\nsecond line")]);
+        const mirror = mirrorFor(platform, source);
 
-        await mirrorFor(platform, source).syncServer(server.id);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
 
         const stored = ofType(platform, "rocketchat-message")[0];
         expect(stored!.title).toBe("Deploy is out");
@@ -339,10 +371,11 @@ describe("mirroring a chat server", () => {
         const mirror = mirrorFor(platform, source);
 
         await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
         await mirror.syncServer(server.id);
 
         expect([...platform.content.values()]).toEqual(["Hello"]);
-        // The second pass starts after the newest thing it saw, notice included.
+        // The pass after the room was opened starts from the newest thing it saw, notice included.
         expect(asked).toEqual([undefined, "2026-08-01T10:01:00.000Z"]);
     });
 
@@ -356,6 +389,7 @@ describe("mirroring a chat server", () => {
         const mirror = mirrorFor(platform, source);
 
         await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
         const after = platform.containers.size;
         await mirror.syncServer(server.id);
 
@@ -371,8 +405,10 @@ describe("mirroring a chat server", () => {
                 file: { id: "f1", name: "notes.pdf", contentType: "application/pdf" }
             })
         ]);
+        const mirror = mirrorFor(platform, source);
 
-        await mirrorFor(platform, source).syncServer(server.id);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
 
         expect(ofType(platform, "file").map((file) => file.title)).toEqual(["notes.pdf"]);
     });
@@ -383,9 +419,83 @@ describe("mirroring a chat server", () => {
         const { source, asked } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "One")]);
         const mirror = mirrorFor(platform, source);
 
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
         await Promise.all([mirror.syncServer(server.id), mirror.syncServer(server.id), mirror.syncServer(server.id)]);
 
-        expect(asked).toHaveLength(1);
+        // Two: the page the room was opened with, and one pass for the three that asked together.
+        expect(asked).toHaveLength(2);
         expect(ofType(platform, "rocketchat-message")).toHaveLength(1);
+    });
+
+    /**
+     * The bound on what adding an account costs. A company's RocketChat is a hundred rooms with years
+     * in them, and a mirror that took a window of each on connect would spend minutes fetching
+     * conversations nobody has asked to see (§7.7).
+     */
+    it("mirrors the rooms and none of their messages until one is opened", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source, asked } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await mirror.syncServer(server.id);
+
+        expect(ofType(platform, "rocketchat-channel")).toHaveLength(1);
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(0);
+        expect(asked).toEqual([]);
+
+        // And opening it is the request that reads it — one page, and the mark that makes every later
+        // pass incremental.
+        const opened = await open(platform, mirror, server);
+        expect(opened.added).toBe(1);
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(1);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+        expect((room.config as { lastSync?: string }).lastSync).toBe("2026-08-01T10:00:00.000Z");
+    });
+
+    it("takes the page above the oldest message it has when a reader scrolls up", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source, before } = fakeSource([
+            message("m1", "2026-08-01T09:00:00.000Z", "Oldest"),
+            message("m2", "2026-08-01T10:00:00.000Z", "Newer")
+        ]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+
+        // A first page that holds only the newest message: `recent` is one here, so the second call
+        // is the only way m1 can arrive.
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+        await platform.client.updateContainer(server.id, {
+            config: { url: "http://chat.test", username: "anna", recent: 1 }
+        });
+        await mirror.loadHistory(server.id, room.id);
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(1);
+
+        const older = await mirror.loadHistory(server.id, room.id);
+
+        expect(before).toEqual(["2026-08-01T10:00:00.000Z"]);
+        expect(older.added).toBe(1);
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(2);
+        // A full page is not the beginning: there may be another one above it, and the reader is not
+        // told to stop until a page comes back short.
+        expect(older.reachedStart).toBe(false);
+
+        const beginning = await mirror.loadHistory(server.id, room.id);
+        expect(before).toEqual(["2026-08-01T10:00:00.000Z", "2026-08-01T09:00:00.000Z"]);
+        expect(beginning).toEqual({ added: 0, reachedStart: true });
+        expect((platform.containers.get(room.id)!.config as { reachedStart?: boolean }).reachedStart).toBe(true);
+    });
+
+    it("says a room has no more past when its first page comes back short", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "The only thing said here")]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+
+        expect((await open(platform, mirror, server)).reachedStart).toBe(true);
     });
 });

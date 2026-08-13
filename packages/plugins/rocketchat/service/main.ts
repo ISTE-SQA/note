@@ -192,6 +192,23 @@ const rpc = serveRpc({
             return { reacted: true };
         },
 
+        /**
+         * One more page of a room's past, or its first one.
+         *
+         * Called by the conversation when it is opened on a room nothing has been mirrored for, and
+         * again whenever the reader scrolls to the top of what is here. The service is where the
+         * bound lives: the browser asks for "more", not for "everything before 2019".
+         */
+        history: async (envelope: PluginRpcEnvelope) => {
+            const room = await service.client.getContainer(envelope.containerId);
+            if (room.type !== "rocketchat-channel") {
+                throw new Error("history must be called on a channel");
+            }
+            const server = await serverOf(room.id);
+            mirror ??= new ChatMirror({ client: service.client, logger });
+            return mirror.loadHistory(server.id, room.id);
+        },
+
         /** "Check now", from any of this plugin's views. */
         refresh: async (envelope: PluginRpcEnvelope) => {
             const server = await serverOf(envelope.containerId);

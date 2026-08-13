@@ -18,6 +18,14 @@ import { computed, nextTick, onMounted, ref, shallowRef, watch } from "vue";
  * So a message with replies carries a count, and clicking it opens the thread beside the transcript,
  * which is exactly what RocketChat's own client does and for the same reason: the reply belongs to
  * its parent, and the channel carries on underneath.
+ *
+ * **A room is opened, not loaded.** What is on screen is the last page of it; scrolling up asks for
+ * the page above, and when the mirror runs out it asks RocketChat for one more. Adding an account
+ * mirrors no messages at all, so the first time a room is opened this is what fetches it.
+ *
+ * **Nothing is drawn until all of it can be.** Every message's text and every face is in hand before
+ * the first paint, which costs a moment on opening and buys a conversation that does not rearrange
+ * itself under the reader — the thing a chat client must never do, and the thing this one did.
  */
 const props = withDefaults(
     defineProps<{
@@ -40,12 +48,29 @@ interface Entry {
     day: string;
 }
 
+interface Stored {
+    container: Container;
+    info: MessageInfo;
+}
+
+/** How many messages are on screen to begin with, and how many more each step upwards adds. */
+const PAGE = 40;
+/** How close to the top counts as "at the top", in pixels. A page arrives before the reader lands. */
+const NEAR_TOP = 240;
+
 const room = shallowRef<Container>();
 const server = shallowRef<Container>();
-const messages = shallowRef<{ container: Container; info: MessageInfo }[]>();
+const messages = shallowRef<Stored[]>([]);
+/** `containerId → markdown`, read once each. A mirrored message is not a document anybody is typing. */
+const bodies = shallowRef(new Map<string, string>());
 const loading = ref(true);
 const failure = ref("");
 const refreshing = ref(false);
+/** A page of history is on its way; the reader is told, and a second request is not made. */
+const paging = ref(false);
+const reachedStart = ref(false);
+/** How many of the mirrored messages are drawn, counted from the newest. */
+const shown = ref(PAGE);
 
 /** Which message's thread is open beside the transcript. View state: it survives a pane being split. */
 const threadOf = props.ctx.view.ref<string | undefined>(`thread:${props.roomId}`, undefined);
@@ -58,9 +83,13 @@ const self = computed(() => {
     return typeof config.username === "string" ? config.username : "";
 });
 
-/** The channel itself: everything that is not a reply inside a thread. */
+/** Everything said in the room itself — a thread's replies live in the panel, not in the channel. */
+const channel = computed(() => messages.value.filter((entry) => !entry.info.threadId));
+/** Whether anything above what is drawn can still be reached, here or on the server. */
+const hasOlder = computed(() => shown.value < channel.value.length || !reachedStart.value);
+
 const transcript = computed<Entry[]>(() => {
-    const rows = (messages.value ?? []).filter((entry) => !entry.info.threadId);
+    const rows = channel.value.slice(Math.max(0, channel.value.length - shown.value));
     return rows.map((entry, index) => ({
         container: entry.container,
         info: entry.info,
@@ -69,7 +98,7 @@ const transcript = computed<Entry[]>(() => {
     }));
 });
 
-const threadParent = computed(() => (messages.value ?? []).find((entry) => entry.container.id === threadOf.value));
+const threadParent = computed(() => messages.value.find((entry) => entry.container.id === threadOf.value));
 
 /** A thread is its parent and everything whose `threadId` names it, oldest first. */
 const threadReplies = computed<Entry[]>(() => {
@@ -77,7 +106,7 @@ const threadReplies = computed<Entry[]>(() => {
     if (!parentId) {
         return [];
     }
-    const rows = (messages.value ?? []).filter((entry) => entry.info.threadId === parentId);
+    const rows = messages.value.filter((entry) => entry.info.threadId === parentId);
     return rows.map((entry, index) => ({
         container: entry.container,
         info: entry.info,
@@ -86,19 +115,100 @@ const threadReplies = computed<Entry[]>(() => {
     }));
 });
 
-async function load(): Promise<void> {
+function bodyOf(container: Container): string {
+    return bodies.value.get(container.id) ?? "";
+}
+
+/**
+ * Every mirrored message in the room, in the order it was said.
+ *
+ * Paged through to the end, because the newest are at the end: children come back oldest first, and
+ * the last page is the one a conversation opens on. The cap is a backstop against a room somebody has
+ * scrolled a very long way up — what bounds this in practice is the mirror, which only holds what has
+ * been asked for.
+ */
+async function readMessages(): Promise<Stored[]> {
+    const rows: Stored[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < 12; page += 1) {
+        const answer = await props.ctx.containers.children(props.roomId, { limit: 200, after });
+        for (const child of answer.items) {
+            if (child.type === "rocketchat-message") {
+                rows.push({ container: child, info: readMessage(child) });
+            }
+        }
+        if (!answer.nextCursor) {
+            break;
+        }
+        after = answer.nextCursor;
+    }
+    return rows.sort((left, right) => Date.parse(left.info.at) - Date.parse(right.info.at));
+}
+
+/**
+ * The text of every message about to be drawn, fetched before it is.
+ *
+ * A handful at a time: fifty parallel requests to one origin queue in the browser anyway, and a
+ * conversation that opens in two hundred milliseconds rather than one hundred is not something anybody
+ * notices — a conversation whose lines appear one after another is.
+ */
+async function loadBodies(rows: Stored[]): Promise<void> {
+    const wanted = rows.filter((entry) => !bodies.value.has(entry.container.id));
+    const next = new Map(bodies.value);
+    for (let index = 0; index < wanted.length; index += 8) {
+        const batch = wanted.slice(index, index + 8);
+        const texts = await Promise.all(
+            batch.map((entry) => props.ctx.containers.content(entry.container.id).catch(() => ""))
+        );
+        batch.forEach((entry, offset) => next.set(entry.container.id, texts[offset] ?? ""));
+    }
+    bodies.value = next;
+}
+
+/** The messages that will be on screen: the visible tail, plus whatever an open thread holds. */
+function visible(rows: Stored[], count: number): Stored[] {
+    const channelRows = rows.filter((entry) => !entry.info.threadId);
+    const tail = channelRows.slice(Math.max(0, channelRows.length - count));
+    const parent = rows.find((entry) => entry.container.id === threadOf.value);
+    if (!parent) {
+        return tail;
+    }
+    return [...tail, parent, ...rows.filter((entry) => entry.info.threadId === parent.info.messageId)];
+}
+
+/**
+ * Opening a room, and every reload after that.
+ *
+ * The order matters: the room, then its first page of history if it has never had one, then the
+ * messages, their text and the faces — and only then is any of it on screen. Loading in this order is
+ * the whole of the "no flicker" story.
+ */
+async function load(options: { keepShown?: boolean; fetch?: boolean } = {}): Promise<void> {
     failure.value = "";
     try {
-        const [container, page] = await Promise.all([
-            props.ctx.containers.get(props.roomId),
-            props.ctx.containers.children(props.roomId, { limit: 300 })
-        ]);
+        let container = await props.ctx.containers.get(props.roomId);
+        if (options.fetch && !readRoom(container).lastSync) {
+            // Never mirrored: adding the account did not read this room's messages, and opening it is
+            // the request that does. The service bounds it to one page.
+            //
+            // Only when this load *is* an opening. The mirror creates a container per message, each of
+            // which arrives here as a change and reloads this view — and a reload that asked for
+            // history again while the first page was still landing fetched the same page over and
+            // over, which is how one channel came to hold three copies of itself.
+            await pull();
+            container = await props.ctx.containers.get(props.roomId);
+        }
+        reachedStart.value = readRoom(container).reachedStart;
+
+        const [rows, owner] = await Promise.all([readMessages(), findServer(container)]);
+        if (!options.keepShown) {
+            shown.value = PAGE;
+        }
+        await loadBodies(visible(rows, shown.value));
+
         room.value = container;
-        messages.value = page.items
-            .filter((child) => child.type === "rocketchat-message")
-            .map((child) => ({ container: child, info: readMessage(child) }))
-            .sort((left, right) => Date.parse(left.info.at) - Date.parse(right.info.at));
-        void loadServer(container);
+        server.value = owner;
+        messages.value = rows;
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -112,15 +222,88 @@ async function load(): Promise<void> {
  * Walked rather than counted: a room is two levels under its server now that the sections are
  * containers, and it was one before them. Both trees exist.
  */
-async function loadServer(from: Container): Promise<void> {
+async function findServer(from: Container): Promise<Container | undefined> {
     let current: Container | undefined = from;
     for (let step = 0; step < 4 && current?.parentId; step += 1) {
         current = await props.ctx.containers.get(current.parentId).catch(() => undefined);
         if (current?.type === "rocketchat-server") {
-            server.value = current;
-            return;
+            return current;
         }
     }
+    return undefined;
+}
+
+/** Asks the service for one more page of this room's past. Returns whether the room began there. */
+async function pull(): Promise<boolean> {
+    const answer = (await props.ctx.rpc({ containerId: props.roomId, action: "history" })) as {
+        reachedStart?: boolean;
+    };
+    return answer?.reachedStart === true;
+}
+
+/**
+ * Scrolling upwards: more of what is mirrored, and then more of what is not.
+ *
+ * The reader's place is kept by measuring from the *bottom* — content is being inserted above them,
+ * so the distance to the end is the thing that has not changed. Scroll position measured from the top
+ * would move by exactly the height of what just arrived, which is the classic version of this bug.
+ */
+async function showOlder(): Promise<void> {
+    if (paging.value || loading.value || !hasOlder.value) {
+        return;
+    }
+    paging.value = true;
+    const element = log.value;
+    const fromBottom = element ? element.scrollHeight - element.scrollTop : 0;
+    try {
+        if (shown.value >= channel.value.length) {
+            reachedStart.value = await pull();
+            await load({ keepShown: true });
+        }
+        shown.value = Math.min(shown.value + PAGE, channel.value.length);
+        await loadBodies(visible(messages.value, shown.value));
+        await nextTick();
+        if (element) {
+            element.scrollTop = element.scrollHeight - fromBottom;
+        }
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : String(error);
+    } finally {
+        paging.value = false;
+    }
+    await fillTheView();
+}
+
+/**
+ * More history until there is enough of it to scroll.
+ *
+ * A page that does not fill the pane cannot be scrolled to the top of, so without this a short first
+ * page is where the conversation stops — the reader has nothing to pull on and no button to press,
+ * because this is a scroll and not a button.
+ */
+async function fillTheView(): Promise<void> {
+    const element = log.value;
+    if (!element || !hasOlder.value || paging.value) {
+        return;
+    }
+    if (element.scrollHeight > element.clientHeight + NEAR_TOP) {
+        return;
+    }
+    await showOlder();
+}
+
+function onScroll(): void {
+    if (log.value && log.value.scrollTop < NEAR_TOP) {
+        void showOlder();
+    }
+}
+
+/** Opening a thread: its replies are fetched before the panel appears, for the same reason. */
+async function openThread(container: Container): Promise<void> {
+    const parent = messages.value.find((entry) => entry.container.id === container.id);
+    const replies = parent ? messages.value.filter((entry) => entry.info.threadId === parent.info.messageId) : [];
+    await loadBodies([...(parent ? [parent] : []), ...replies]);
+    threadOf.value = container.id;
 }
 
 /** "Check now": the platform forwards it to this plugin's service, which reads the server (ADR 0010). */
@@ -128,7 +311,7 @@ async function refresh(): Promise<void> {
     refreshing.value = true;
     try {
         await props.ctx.rpc({ containerId: props.roomId, action: "refresh" });
-        await load();
+        await load({ keepShown: true });
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -157,29 +340,50 @@ async function stickToBottom(force = false): Promise<void> {
     }
 }
 
+/** Opening this room: fetch its first page if it has never had one, then start at the newest. */
+async function opened(): Promise<void> {
+    await load({ fetch: true });
+    await stickToBottom(true);
+    await fillTheView();
+}
+
 watch(
-    () => transcript.value.length,
+    () => transcript.value.at(-1)?.container.id,
     () => void stickToBottom()
 );
 watch(
     () => props.roomId,
     () => {
         loading.value = true;
-        messages.value = undefined;
-        void load().then(() => stickToBottom(true));
+        messages.value = [];
+        bodies.value = new Map();
+        void opened();
     }
 );
 
 onMounted(() => {
-    void load().then(() => stickToBottom(true));
-    // The service creates containers as it mirrors, and updates them when a reaction lands. Both
-    // arrive here as a change on this room's children.
+    void opened();
+
+    /**
+     * Reloading when the mirror writes something.
+     *
+     * Coalesced, because a page of history arrives as forty separate creations in the space of a
+     * second and each one of them is a change on this room. Forty reloads of the same conversation
+     * is work nobody sees the result of, and while they were in flight the view spent the second
+     * re-reading containers rather than drawing them.
+     */
+    let pending: ReturnType<typeof setTimeout> | undefined;
     const stop = props.ctx.containers.onChanged((event) => {
-        if (event.parentId === props.roomId || event.containerId === props.roomId) {
-            void load();
+        if (event.parentId !== props.roomId && event.containerId !== props.roomId) {
+            return;
         }
+        clearTimeout(pending);
+        pending = setTimeout(() => void load({ keepShown: true }), 300);
     });
-    props.ctx.onDispose(stop);
+    props.ctx.onDispose(() => {
+        clearTimeout(pending);
+        stop();
+    });
 });
 </script>
 
@@ -215,11 +419,17 @@ onMounted(() => {
 
         <div class="chat-columns">
             <div class="chat-main">
-                <div ref="log" class="chat-log">
+                <div ref="log" class="chat-log" @scroll.passive="onScroll">
                     <p v-if="failure" class="chat-note chat-note-bad">{{ failure }}</p>
                     <p v-else-if="loading" class="chat-note">Loading…</p>
-                    <p v-else-if="transcript.length === 0" class="chat-note">
-                        Nothing mirrored here yet. “Check now” asks the server.
+                    <p v-else-if="transcript.length === 0" class="chat-note">Nothing has been said in here yet.</p>
+
+                    <!-- The top of what is loaded. Reaching it *is* the request for more, so there is
+                         nothing to press here: either a page is on its way, or this is the beginning
+                         of the room and there is no page to ask for. -->
+                    <p v-else-if="paging" class="chat-older"><span>Loading earlier messages…</span></p>
+                    <p v-else-if="!hasOlder" class="chat-older chat-older-done">
+                        <span>The beginning of the conversation</span>
                     </p>
 
                     <template v-for="entry in transcript" :key="entry.container.id">
@@ -230,12 +440,14 @@ onMounted(() => {
                             :ctx="ctx"
                             :container="entry.container"
                             :info="entry.info"
+                            :body="bodyOf(entry.container)"
                             :run="entry.run && !entry.day"
                             :avatars="avatars"
                             :server-id="server?.id ?? ''"
                             :self="self"
                             :active="entry.container.id === threadOf"
-                            @open-thread="threadOf = $event.id"
+                            @open-thread="openThread"
+                            @shown="stickToBottom()"
                         />
                     </template>
                 </div>
@@ -270,6 +482,7 @@ onMounted(() => {
                         :ctx="ctx"
                         :container="threadParent.container"
                         :info="threadParent.info"
+                        :body="bodyOf(threadParent.container)"
                         :run="false"
                         :avatars="avatars"
                         :server-id="server?.id ?? ''"
@@ -282,6 +495,7 @@ onMounted(() => {
                         :ctx="ctx"
                         :container="reply.container"
                         :info="reply.info"
+                        :body="bodyOf(reply.container)"
                         :run="reply.run"
                         :avatars="avatars"
                         :server-id="server?.id ?? ''"

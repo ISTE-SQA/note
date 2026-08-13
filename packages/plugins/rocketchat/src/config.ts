@@ -32,6 +32,14 @@ export interface RoomInfo {
     topic: string;
     unread: number;
     parentRoomId: string;
+    /**
+     * When the mirror last read this room — and, by its absence, that nobody ever has. Adding an
+     * account mirrors rooms and not their contents, so an unsynced room is one to ask for a first
+     * page of before drawing it.
+     */
+    lastSync: string;
+    /** The mirror has the oldest message there is: scrolling up has nothing left to ask for. */
+    reachedStart: boolean;
 }
 
 function config(container: Container): Record<string, unknown> {
@@ -71,7 +79,9 @@ export function readRoom(container: Container): RoomInfo {
         group: text(raw, "group"),
         topic: text(raw, "topic"),
         unread: count(raw, "unread"),
-        parentRoomId: text(raw, "parentRoomId")
+        parentRoomId: text(raw, "parentRoomId"),
+        lastSync: text(raw, "lastSync"),
+        reachedStart: raw.reachedStart === true
     };
 }
 
@@ -144,45 +154,4 @@ export function continues(previous: MessageInfo | undefined, current: MessageInf
     }
     const gap = Date.parse(current.at) - Date.parse(previous.at);
     return Number.isFinite(gap) && gap >= 0 && gap < 5 * 60_000;
-}
-
-/**
- * The characters behind RocketChat's shortcodes, for the ones people actually press.
- *
- * Deliberately a short list and not an emoji library: a reaction bar is a dozen glyphs, a full set is
- * a megabyte, and the fallback — showing `:shipit:` as written — is honest rather than broken. Names
- * are RocketChat's, which are GitHub's.
- */
-const EMOJI: Record<string, string> = {
-    ":+1:": "👍",
-    ":thumbsup:": "👍",
-    ":-1:": "👎",
-    ":thumbsdown:": "👎",
-    ":smile:": "😄",
-    ":grinning:": "😀",
-    ":joy:": "😂",
-    ":slight_smile:": "🙂",
-    ":wink:": "😉",
-    ":thinking:": "🤔",
-    ":heart:": "❤️",
-    ":fire:": "🔥",
-    ":tada:": "🎉",
-    ":rocket:": "🚀",
-    ":eyes:": "👀",
-    ":clap:": "👏",
-    ":pray:": "🙏",
-    ":ok_hand:": "👌",
-    ":white_check_mark:": "✅",
-    ":heavy_check_mark:": "✔️",
-    ":x:": "❌",
-    ":warning:": "⚠️",
-    ":bug:": "🐛",
-    ":sob:": "😭",
-    ":100:": "💯",
-    ":coffee:": "☕",
-    ":wave:": "👋"
-};
-
-export function emojiFor(shortcode: string): string {
-    return EMOJI[shortcode] ?? shortcode;
 }

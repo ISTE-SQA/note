@@ -8,6 +8,51 @@
  * write in pinned to the bottom.
  */
 
+/*
+ * The platform's scrollbar, restated inside the shadow root.
+ *
+ * A stylesheet is adopted per root and the shell's does not cross the boundary, so without this every
+ * scroller in this plugin — the rail, the transcript, the thread beside it — drew the operating
+ * system's bar in the middle of an application that has its own everywhere else. Same rules as
+ * `client/src/index.css` and the same restatement the mail plugin carries, including the `@supports`
+ * that keeps the two mechanisms apart: Chromium disables `::-webkit-scrollbar` styling on any element
+ * that sets a standard scrollbar property, so declaring both leaves every browser with the generic
+ * `thin` bar instead of this one.
+ */
+@supports not selector(::-webkit-scrollbar) {
+    :is(.chat-pane, .chat-conversation, .chat-single),
+    :is(.chat-pane, .chat-conversation, .chat-single) * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--border, currentColor) transparent;
+    }
+}
+
+:is(.chat-pane, .chat-conversation, .chat-single)::-webkit-scrollbar,
+:is(.chat-pane, .chat-conversation, .chat-single) ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+:is(.chat-pane, .chat-conversation, .chat-single)::-webkit-scrollbar-track,
+:is(.chat-pane, .chat-conversation, .chat-single) ::-webkit-scrollbar-track,
+:is(.chat-pane, .chat-conversation, .chat-single) ::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+/* A transparent border with `background-clip: content-box` is the inset — a thumb cannot have padding. */
+:is(.chat-pane, .chat-conversation, .chat-single)::-webkit-scrollbar-thumb,
+:is(.chat-pane, .chat-conversation, .chat-single) ::-webkit-scrollbar-thumb {
+    background-color: var(--border, currentColor);
+    background-clip: content-box;
+    border: 1px solid transparent;
+    border-radius: 9999px;
+}
+
+:is(.chat-pane, .chat-conversation, .chat-single)::-webkit-scrollbar-thumb:hover,
+:is(.chat-pane, .chat-conversation, .chat-single) ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted-foreground, currentColor);
+}
+
 /* --- the pane: rail | splitter | conversation ------------------------------------------------- */
 
 .chat-pane {
@@ -167,31 +212,78 @@
     white-space: nowrap;
 }
 
+/*
+ * How many messages are waiting, beside the room they are in.
+ *
+ * A count, not a badge. A filled pill in the brand colour on every unread row turns the rail into a
+ * scoreboard — the eye goes to the loudest thing on it rather than to the conversation you came for,
+ * and RocketChat's own sidebar is quieter than that. The row is already in bold; this only has to say
+ * how many.
+ */
 .chat-unread {
-    min-width: 1.25rem;
-    padding: 0 0.35rem;
-    border-radius: 999px;
-    background: var(--primary);
-    color: var(--primary-foreground);
+    padding: 0 0.15rem;
+    color: var(--muted-foreground);
     font-size: 0.6875rem;
     font-weight: 600;
     line-height: 1.25rem;
-    text-align: center;
     font-variant-numeric: tabular-nums;
 }
 
-.chat-splitter {
-    flex: 0 0 5px;
-    cursor: col-resize;
-    background: var(--border);
-    opacity: 0.35;
+.chat-room[data-unread] .chat-unread {
+    color: var(--foreground);
 }
 
-.chat-splitter:hover,
-.chat-splitter[data-dragging],
-.chat-splitter:focus-visible {
+/*
+ * The separator between the rail and the conversation, which is also the handle that moves it.
+ *
+ * **The shell's `.note-resizer`, restated** — the same thing the mail plugin does, and for the same
+ * reason: a stylesheet is adopted per shadow root, so the rule that dresses the sidebar's edge and the
+ * border between two panes (`client/src/index.css`) does not reach in here, and a third look for the
+ * same gesture on the same screen is exactly what a reader notices. Same hairline, same hit strip
+ * either side of it, same brand highlight under the pointer and solid while it is dragged. If that
+ * rule changes, this one changes with it.
+ */
+.chat-splitter {
+    position: relative;
+    flex: none;
+    align-self: stretch;
+    width: 1px;
+    background: var(--border);
+    cursor: col-resize;
+    touch-action: none;
+}
+
+/* The hit area: wider than the line, and above the columns either side of it. */
+.chat-splitter::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -4px;
+    z-index: 20;
+}
+
+.chat-splitter::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -1px;
+    background: var(--brand, currentColor);
+    opacity: 0;
+    transition: opacity 150ms;
+    pointer-events: none;
+}
+
+.chat-splitter:hover::after {
+    opacity: 0.7;
+}
+
+.chat-splitter:focus-visible::after,
+.chat-splitter[data-dragging]::after {
     opacity: 1;
-    background: var(--primary);
+}
+
+.chat-splitter:focus-visible {
+    outline: none;
 }
 
 .chat-selected {
@@ -277,6 +369,22 @@
     padding: 0.75rem 1rem 1rem;
 }
 
+/*
+ * The top of what has been loaded: a page arrives as the reader reaches it, and this is what stands
+ * there in the meantime. Also the button, for anybody who would rather ask than scroll.
+ */
+.chat-older {
+    display: flex;
+    justify-content: center;
+    margin: 0.25rem 0 0.75rem;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+}
+
+.chat-older-done {
+    opacity: 0.7;
+}
+
 .chat-day {
     display: flex;
     gap: 0.75rem;
@@ -331,12 +439,29 @@
     background: var(--muted);
 }
 
+/*
+ * The face: initials on a colour, with the photograph laid over them once it arrives.
+ *
+ * Two elements in one square rather than one swapped for the other. A picture that replaces a
+ * placeholder is a flash of something else on every scroll, and the picture is fetched per person per
+ * message row — this way the square is right from the first frame and the photograph only sharpens it.
+ */
 .chat-avatar-initials {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
+    overflow: hidden;
     font-size: 0.8125rem;
     font-weight: 600;
+}
+
+.chat-avatar-photo {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
 }
 
 /* A continued message keeps the column and shows its own time only when pointed at. */
@@ -379,6 +504,19 @@
 
 .chat-body {
     padding-top: 0.05rem;
+}
+
+/*
+ * A message starts at the left edge of the message, whatever the window is doing.
+ *
+ * `editor-document` centres its rendered markdown inside a 56rem measure, which is right for a page
+ * and wrong for a line of speech: on a wide monitor it left every sentence floating in the middle of
+ * the pane, a hand's width from the name and the face it belongs to. The measure stays — a paragraph
+ * somebody pasted into a chat is still prose — but it is aligned rather than centred.
+ */
+.chat-body .note-markdown {
+    margin-inline: 0;
+    max-width: min(var(--note-measure, 56rem), 100%);
 }
 
 .chat-files {
@@ -461,8 +599,20 @@
     background: color-mix(in oklab, var(--primary) 15%, var(--background));
 }
 
-.chat-reaction-emoji {
-    font-size: 0.9rem;
+.chat-reaction-mark {
+    display: inline-flex;
+    align-items: center;
+    color: var(--muted-foreground);
+}
+
+.chat-reaction[data-mine] .chat-reaction-mark {
+    color: var(--primary);
+}
+
+/* The ones with no drawing of their own, shown as the word they are called by. */
+.chat-reaction-name {
+    font-size: 0.7rem;
+    letter-spacing: 0.01em;
 }
 
 .chat-reaction-count {
@@ -539,6 +689,12 @@
     border: 1px solid var(--border);
     border-radius: var(--radius);
     background: var(--background);
+}
+
+/* And the same for what is being written: a box you type into is not a page either. */
+.chat-editor .cm-note-host .cm-content {
+    margin-inline: 0;
+    max-width: 100%;
 }
 
 .chat-send {

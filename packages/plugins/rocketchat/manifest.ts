@@ -8,9 +8,10 @@ import type { PluginManifestInput } from "@note/protocol";
  * by hand; a message's body is markdown declared `document@1`, so the platform can search it, the
  * agent can read it and a document can embed it without this plugin running.
  *
- * **Nothing bulk-loads.** `recent` bounds what a channel mirrors, and the service only asks for what
- * has arrived since it last looked. §7.7's "never a sync-all path" is not a preference: a company's
- * RocketChat has years of messages in it and this is a mirror, not an archive migration.
+ * **Nothing bulk-loads.** Adding the account mirrors the *rooms* and none of their messages: a room
+ * is read when somebody opens it, one page at a time, and kept up to date only from then on. §7.7's
+ * "never a sync-all path" is not a preference — a company's RocketChat has years of messages in a
+ * hundred rooms, and this is a mirror, not an archive migration.
  *
  * **Files are kept.** RocketChat's retention deletes attachments; a copy that lives here outlives it,
  * which §7.7 calls out as the *especially* important half.
@@ -65,9 +66,11 @@ export const manifest = {
                     password: { type: "string", title: "Password or personal access token" },
                     recent: {
                         type: "integer",
-                        title: "Messages to mirror per channel",
-                        description: "The most recent this many. Older messages stay on the server.",
-                        default: 100
+                        title: "Messages per page of history",
+                        description:
+                            "How much is fetched when a room is opened, and each time you scroll " +
+                            "further back into it.",
+                        default: 50
                     }
                 }
             },

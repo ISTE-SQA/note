@@ -19,7 +19,11 @@
  * - **direct messages**, which have no name of their own and are titled after whoever is in them;
  * - a **private channel**, so the three sections of the sidebar all have something in them;
  * - **reactions** by several people on one message, which is how the count and the tooltip get tested;
- * - **uploads**, because RocketChat's retention deletes them and keeping them is the point (§7.7);
+ * - **uploads** that are worth looking at — a chart and a screen mock — because an attachment is the
+ *   one thing in a chat client that is *shown* rather than written, and because RocketChat's retention
+ *   deletes them upstream while this keeps them (§7.7);
+ * - a channel with **more than one page** in it, which is the only way scrolling up through history
+ *   gets tested at all;
  * - a message that is nothing but **formatting**, which is what proves the composer's markdown
  *   survives the round trip through RocketChat's own dialect.
  *
@@ -49,44 +53,164 @@ const PEOPLE = [
 
 const EVERYONE = PEOPLE.map((person) => person.username);
 
-/** A tiny PNG, generated rather than embedded so this file stays readable: 64×64, four coloured bands. */
-function bandedPng() {
-    const width = 64;
-    const height = 64;
-    const bands = [
-        [79, 140, 255],
-        [255, 138, 76],
-        [72, 199, 142],
-        [232, 84, 128]
-    ];
-    const raw = Buffer.alloc((width * 3 + 1) * height);
-    for (let y = 0; y < height; y += 1) {
-        const row = y * (width * 3 + 1);
-        raw[row] = 0;
-        const band = bands[Math.floor(y / (height / bands.length))];
-        for (let x = 0; x < width; x += 1) {
-            raw.set(band, row + 1 + x * 3);
+/**
+ * Enough of a drawing surface to make a picture worth looking at, generated rather than embedded so
+ * this file stays readable.
+ *
+ * The pictures matter more than they sound: an attachment is the one thing in a chat client that is
+ * *shown* rather than written, and the seeded one used to be four coloured stripes — which proves the
+ * bytes arrive and tells you nothing about whether a screenshot in a conversation looks right. These
+ * are the shapes people actually paste into a work chat: a chart and a screen mock.
+ */
+class Canvas {
+    constructor(width, height, background = [255, 255, 255]) {
+        this.width = width;
+        this.height = height;
+        this.pixels = Buffer.alloc(width * height * 3);
+        this.fill(0, 0, width, height, background);
+    }
+
+    /**
+     * A filled rectangle. Every coordinate is rounded first: a fractional one lands on a byte that is
+     * not the start of a pixel, and the picture comes out in colours nobody asked for — which is
+     * exactly what the plotted points did until this line existed.
+     */
+    fill(x, y, width, height, colour) {
+        const left = Math.max(0, Math.round(x));
+        const top = Math.max(0, Math.round(y));
+        const end = Math.min(this.width, Math.round(x) + Math.round(width));
+        const foot = Math.min(this.height, Math.round(y) + Math.round(height));
+        for (let row = top; row < foot; row += 1) {
+            for (let column = left; column < end; column += 1) {
+                this.pixels.set(colour, (row * this.width + column) * 3);
+            }
         }
     }
-    const chunk = (type, data) => {
-        const length = Buffer.alloc(4);
-        length.writeUInt32BE(data.length);
-        const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
-        const crc = Buffer.alloc(4);
-        crc.writeUInt32BE(crc32(body));
-        return Buffer.concat([length, body, crc]);
-    };
-    const ihdr = Buffer.alloc(13);
-    ihdr.writeUInt32BE(width, 0);
-    ihdr.writeUInt32BE(height, 4);
-    ihdr[8] = 8; // bit depth
-    ihdr[9] = 2; // truecolour
-    return Buffer.concat([
-        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-        chunk("IHDR", ihdr),
-        chunk("IDAT", deflateSync(raw)),
-        chunk("IEND", Buffer.alloc(0))
-    ]);
+
+    /** A straight line between two points, thick enough to survive being looked at in a chat. */
+    line(x1, y1, x2, y2, colour, weight = 2) {
+        const steps = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1), 1);
+        for (let step = 0; step <= steps; step += 1) {
+            const x = Math.round(x1 + ((x2 - x1) * step) / steps);
+            const y = Math.round(y1 + ((y2 - y1) * step) / steps);
+            this.fill(x - (weight >> 1), y - (weight >> 1), weight, weight, colour);
+        }
+    }
+
+    png() {
+        const raw = Buffer.alloc((this.width * 3 + 1) * this.height);
+        for (let y = 0; y < this.height; y += 1) {
+            raw[y * (this.width * 3 + 1)] = 0; // filter: none
+            this.pixels.copy(raw, y * (this.width * 3 + 1) + 1, y * this.width * 3, (y + 1) * this.width * 3);
+        }
+        const chunk = (type, data) => {
+            const length = Buffer.alloc(4);
+            length.writeUInt32BE(data.length);
+            const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+            const crc = Buffer.alloc(4);
+            crc.writeUInt32BE(crc32(body));
+            return Buffer.concat([length, body, crc]);
+        };
+        const ihdr = Buffer.alloc(13);
+        ihdr.writeUInt32BE(this.width, 0);
+        ihdr.writeUInt32BE(this.height, 4);
+        ihdr[8] = 8; // bit depth
+        ihdr[9] = 2; // truecolour
+        return Buffer.concat([
+            Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+            chunk("IHDR", ihdr),
+            chunk("IDAT", deflateSync(raw)),
+            chunk("IEND", Buffer.alloc(0))
+        ]);
+    }
+}
+
+/** The picture somebody posts when the graphs move: a week of latency, with the spike in it. */
+function latencyChart() {
+    const canvas = new Canvas(720, 360, [252, 252, 253]);
+    const ink = [30, 41, 59];
+    const grid = [226, 232, 240];
+    const brand = [79, 110, 247];
+    const warn = [239, 108, 84];
+    const left = 70;
+    const bottom = 300;
+    const right = 680;
+
+    for (let step = 0; step <= 4; step += 1) {
+        const y = bottom - step * 55;
+        canvas.fill(left, y, right - left, 1, grid);
+        canvas.fill(left - 22, y - 1, 14, 3, ink);
+    }
+    canvas.line(left, 40, left, bottom, ink, 2);
+    canvas.line(left, bottom, right, bottom, ink, 2);
+
+    const series = [120, 118, 126, 131, 124, 129, 122, 127, 133, 210, 246, 198, 150, 138, 132, 129];
+    const step = (right - left) / (series.length - 1);
+    const scale = (value) => bottom - Math.round((value / 300) * (bottom - 40));
+    for (let index = 1; index < series.length; index += 1) {
+        const spike = series[index] > 180 || series[index - 1] > 180;
+        canvas.line(
+            left + (index - 1) * step,
+            scale(series[index - 1]),
+            left + index * step,
+            scale(series[index]),
+            spike ? warn : brand,
+            4
+        );
+    }
+    for (const [index, value] of series.entries()) {
+        canvas.fill(left + index * step - 3, scale(value) - 3, 7, 7, value > 180 ? warn : brand);
+    }
+    // The legend, as two swatches: no text, because a bitmap font in a seed script is a font in a seed
+    // script. The shape says "chart" on its own, which is all this has to do.
+    canvas.fill(left, 20, 40, 10, brand);
+    canvas.fill(left + 56, 20, 40, 10, warn);
+    return canvas.png();
+}
+
+/** The other thing people paste: a screen, mocked up in grey boxes. */
+function screenMock() {
+    const canvas = new Canvas(720, 440, [244, 245, 248]);
+    const chrome = [30, 41, 59];
+    const panel = [255, 255, 255];
+    const line = [203, 213, 225];
+    const brand = [79, 110, 247];
+    const accent = [16, 185, 129];
+
+    canvas.fill(0, 0, 720, 44, chrome);
+    for (const [index, colour] of [
+        [255, 95, 86],
+        [255, 189, 46],
+        [39, 201, 63]
+    ].entries()) {
+        canvas.fill(18 + index * 22, 18, 12, 12, colour);
+    }
+    canvas.fill(120, 14, 420, 18, [51, 65, 85]);
+
+    canvas.fill(0, 44, 190, 396, panel);
+    for (let row = 0; row < 7; row += 1) {
+        canvas.fill(20, 76 + row * 34, 14, 14, row === 2 ? brand : line);
+        canvas.fill(46, 80 + row * 34, row === 2 ? 120 : 96, 8, row === 2 ? chrome : line);
+    }
+
+    canvas.fill(214, 68, 480, 120, panel);
+    canvas.fill(234, 88, 240, 12, chrome);
+    canvas.fill(234, 112, 420, 8, line);
+    canvas.fill(234, 130, 380, 8, line);
+    canvas.fill(234, 152, 90, 22, brand);
+
+    for (let card = 0; card < 2; card += 1) {
+        const x = 214 + card * 250;
+        canvas.fill(x, 212, 230, 108, panel);
+        canvas.fill(x + 20, 232, 120, 10, chrome);
+        canvas.fill(x + 20, 254, 190, 8, line);
+        canvas.fill(x + 20, 272, 160, 8, line);
+        canvas.fill(x + 20, 294, 60, 10, card === 0 ? accent : brand);
+    }
+    canvas.fill(214, 344, 480, 76, panel);
+    canvas.fill(234, 364, 300, 10, line);
+    canvas.fill(234, 386, 380, 8, line);
+    return canvas.png();
 }
 
 let crcTable;
@@ -382,14 +506,52 @@ await say(deployments, "chris", "Unrelated: staging is on 4.3-rc1 now.");
 await say(rollback, "anna", "If we do have to roll back, the migration is reversible up to 4.2.3.");
 await say(rollback, "ben", "Agreed. Beyond that we would have to restore from a snapshot.");
 
-// #random: an upload, because a picture in a channel is a File container here and the retention that
-// deletes it upstream is the reason this plugin keeps it (§7.7).
-await ensureUpload(random, "bands.png", "image/png", bandedPng(), "The palette we settled on.");
+// Pictures, because a picture in a channel is a File container here and the retention that deletes it
+// upstream is the reason this plugin keeps it (§7.7) — and because an attachment is the one thing in a
+// chat client that is shown rather than written, so there had better be one worth showing.
+await ensureUpload(
+    deployments,
+    "latency-week.png",
+    "image/png",
+    latencyChart(),
+    "Latency for the week — the spike is the 4.2 deploy."
+);
+await ensureUpload(
+    random,
+    "new-shell.png",
+    "image/png",
+    screenMock(),
+    "First pass at the new shell. Opinions welcome."
+);
 await say(random, "chris", "Lunch?");
 await say(random, "nik", "Yes. Somewhere with a roof this time.");
 
 await say(leadership, "anna", "Budget review moved to Thursday.");
 await say(leadership, "nik", "Thanks — I will bring the hiring plan.");
+
+/*
+ * A channel with more in it than one page, so that scrolling upwards has something to do.
+ *
+ * The client shows the last forty messages of a room and asks the service for the page above when the
+ * reader reaches the top; the service asks RocketChat. None of that is exercised by a channel with six
+ * messages in it, which is how a mirror that fetched everything on connect went unnoticed for so long.
+ */
+const backlog = await ensureRoom("c", "backlog");
+const backlogHistory = await historyOf(backlog);
+const CHATTER = [
+    "Picked this one up, looks like a config problem.",
+    "Reproduced on staging with the same payload.",
+    "Merged — thanks for the quick review.",
+    "This is waiting on the design call tomorrow.",
+    "Reverted for now; the migration needs a second look.",
+    "Left a comment on the ticket.",
+    "Can somebody take a look at the flaky test in this area?",
+    "Fixed by the retry change that went out this morning."
+];
+for (let index = 0; index < 140; index += 1) {
+    const person = EVERYONE[index % EVERYONE.length];
+    await say(backlog, person, `#${1000 + index} — ${CHATTER[index % CHATTER.length]}`, { history: backlogHistory });
+}
 
 await say(withNik, ADMIN_USER, "This is your own second account. Talk to yourself here.");
 await say(withNik, "nik", "Hello from the other browser.");

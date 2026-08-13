@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { CONTENT, MarkdownView } from "@note/editor-document";
+import { MarkdownView } from "@note/editor-document";
 import { computed, onMounted, ref, shallowRef } from "vue";
 
 /**
  * One message's text and whatever it carried.
  *
- * The text is read from the container's own CRDT document — a message is a `document@1` container,
- * written by the service through the platform (ADR 0010) — and rendered by the platform's read-only
+ * The text arrives as a prop rather than being fetched here: the conversation reads every message it
+ * is about to draw *before* drawing any of them, so a room opens as a room rather than as fifty lines
+ * appearing one at a time. It is the markdown the mirror wrote, rendered by the platform's read-only
  * renderer, so a chat message looks like every other piece of text here and can be quoted into a
  * document by copying it.
  *
@@ -18,7 +19,17 @@ import { computed, onMounted, ref, shallowRef } from "vue";
  * client is a client that has forgotten what it is for. The bytes come from the platform's own origin
  * like every other image here, which is what makes showing them possible at all under `img-src 'self'`.
  */
-const props = defineProps<{ ctx: ContainerContext; container: Container }>();
+const props = defineProps<{
+    ctx: ContainerContext;
+    container: Container;
+    /** The message's markdown, already read by the conversation. */
+    body: string;
+    /** Whether the mirror stored an upload under this message. Almost never true, and cheap to ask. */
+    hasFile: boolean;
+}>();
+
+/** Fired when a picture has finished loading and the message is therefore its final height. */
+const emit = defineEmits<{ shown: [] }>();
 
 interface Attachment {
     container: Container;
@@ -29,11 +40,10 @@ interface Attachment {
     imageUrl: string;
 }
 
-const body = ref("");
 const files = shallowRef<Attachment[]>([]);
 const ready = ref(false);
 
-const hasText = computed(() => body.value.trim().length > 0);
+const hasText = computed(() => props.body.trim().length > 0);
 
 function describe(container: Container): Attachment {
     const config = (container.config as Record<string, unknown> | null) ?? {};
@@ -49,12 +59,14 @@ function describe(container: Container): Attachment {
 }
 
 onMounted(async () => {
-    const [handle, children] = await Promise.all([
-        props.ctx.document(props.container.id),
-        props.ctx.containers.children(props.container.id, { limit: 20 })
-    ]);
-    await handle.ready;
-    body.value = handle.doc.getText(CONTENT).toString();
+    if (!props.hasFile) {
+        // The overwhelming majority of messages. `hasFile` is on the container the mirror wrote, so
+        // asking is free — and a transcript that listed every message's children would make one
+        // request per line to learn that there is nothing under it.
+        ready.value = true;
+        return;
+    }
+    const children = await props.ctx.containers.children(props.container.id, { limit: 20 });
     files.value = children.items.filter((child) => child.type === "file").map(describe);
     ready.value = true;
 });
@@ -72,7 +84,7 @@ onMounted(async () => {
                     :title="`Open ${file.filename}`"
                     @click="ctx.ui.open(file.container.id)"
                 >
-                    <img :src="file.imageUrl" :alt="file.filename" loading="lazy" />
+                    <img :src="file.imageUrl" :alt="file.filename" @load="emit('shown')" />
                 </button>
                 <button v-else class="chat-file" type="button" @click="ctx.ui.open(file.container.id)">
                     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">

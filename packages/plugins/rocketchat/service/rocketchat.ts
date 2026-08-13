@@ -151,8 +151,9 @@ export class RocketChatSource implements ChatSource {
      * A room's history, in the only two shapes that are bounded.
      *
      * **The first pass** reads the newest `limit` through the room kind's own `history` endpoint, and
-     * that is the whole of what this plugin will ever know about that room's past: §7.7's "never a
-     * sync-all path" is not a preference, because a company's RocketChat has years in it.
+     * stops there: §7.7's "never a sync-all path" is not a preference, because a company's RocketChat
+     * has years in it. Anything above that window is reached one page at a time by {@link fetchBefore},
+     * when a reader scrolls up to it and not before.
      *
      * **Every pass after that** reads `chat.syncMessages`, which answers by `_updatedAt` rather than
      * by `ts`. That difference is the reason it is here: an edit, a reaction and a reply all leave the
@@ -161,22 +162,38 @@ export class RocketChatSource implements ChatSource {
      */
     async fetchSince(room: ChatRoom, limit: number, since: string | undefined): Promise<ChatHistory> {
         if (!since) {
-            // `showThreadMessages`, or the first pass silently mirrors a channel with every threaded
-            // reply missing: RocketChat's history endpoints leave them out by default, which is right
-            // for a client that draws threads in a panel and wrong for a mirror that stores them.
-            const query = new URLSearchParams({
-                roomId: room.id,
-                count: String(limit),
-                showThreadMessages: "true"
-            });
-            const result = await this.call<{ messages?: RawMessage[] }>(`${historyPath(room.kind)}?${query}`);
-            return this.toHistory(result.messages ?? [], [], since);
+            return this.fetchWindow(room, limit, undefined);
         }
         const query = new URLSearchParams({ roomId: room.id, lastUpdate: since });
         const result = await this.call<{ result?: { updated?: RawMessage[]; deleted?: RawMessage[] } }>(
             `chat.syncMessages?${query}`
         );
         return this.toHistory(result.result?.updated ?? [], result.result?.deleted ?? [], since);
+    }
+
+    /**
+     * One page of a room's past, ending just before `before` — or the newest page when there is no
+     * `before` yet.
+     *
+     * `showThreadMessages`, or a page arrives with every threaded reply missing: RocketChat's history
+     * endpoints leave them out by default, which is right for a client that draws threads in a panel
+     * of their own and wrong for a mirror that stores them as containers.
+     */
+    async fetchBefore(room: ChatRoom, limit: number, before: string): Promise<ChatHistory> {
+        return this.fetchWindow(room, limit, before);
+    }
+
+    private async fetchWindow(room: ChatRoom, limit: number, before: string | undefined): Promise<ChatHistory> {
+        const query = new URLSearchParams({
+            roomId: room.id,
+            count: String(limit),
+            showThreadMessages: "true",
+            // `latest` is exclusive with `inclusive=false`, so a page cannot repeat the message the
+            // previous one ended on — and cannot stall on a room where two messages share a second.
+            ...(before ? { latest: before, inclusive: "false" } : {})
+        });
+        const result = await this.call<{ messages?: RawMessage[] }>(`${historyPath(room.kind)}?${query}`);
+        return this.toHistory(result.messages ?? [], [], undefined);
     }
 
     private toHistory(updated: RawMessage[], deleted: RawMessage[], since: string | undefined): ChatHistory {

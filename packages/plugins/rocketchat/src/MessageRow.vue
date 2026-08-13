@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import MessageBody from "./MessageBody.vue";
+import ReactionMark from "./ReactionMark.vue";
 import { avatarColours, initialsOf } from "./avatar";
 import { startChatDrag } from "./drag";
-import { emojiFor, fullLabel, speakerName, timeLabel, type MessageInfo } from "./config";
+import { fullLabel, speakerName, timeLabel, type MessageInfo } from "./config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, ref } from "vue";
@@ -23,6 +24,8 @@ const props = defineProps<{
     ctx: ContainerContext;
     container: Container;
     info: MessageInfo;
+    /** The message's markdown, read by the conversation before it drew any of this. */
+    body: string;
     /** True when this continues the message above: same person, minutes apart. */
     run: boolean;
     /** `username → blobId` for the mirrored faces, and the container they are reached through. */
@@ -34,7 +37,7 @@ const props = defineProps<{
     active?: boolean;
 }>();
 
-const emit = defineEmits<{ openThread: [Container] }>();
+const emit = defineEmits<{ openThread: [Container]; shown: [] }>();
 
 const busy = ref("");
 
@@ -93,16 +96,17 @@ async function react(emoji: string, on: boolean): Promise<void> {
         @dragstart="startChatDrag($event, container.id, container.title)"
     >
         <div class="chat-message-gutter">
-            <template v-if="!run">
-                <img v-if="avatarUrl" class="chat-avatar" :src="avatarUrl" :alt="name" loading="lazy" />
-                <span
-                    v-else
-                    class="chat-avatar chat-avatar-initials"
-                    aria-hidden="true"
-                    :style="{ background: colours.background, color: colours.foreground }"
-                    >{{ initialsOf(info.authorName, info.username) }}</span
-                >
-            </template>
+            <!-- The initials are the picture's own backdrop rather than a state before it: a face that
+                 fades up out of a coloured square with the right letters in it never flashes, and an
+                 account with no photograph simply keeps the square. -->
+            <span
+                v-if="!run"
+                class="chat-avatar chat-avatar-initials"
+                :style="{ background: colours.background, color: colours.foreground }"
+            >
+                <span aria-hidden="true">{{ initialsOf(info.authorName, info.username) }}</span>
+                <img v-if="avatarUrl" class="chat-avatar-photo" :src="avatarUrl" :alt="name" />
+            </span>
             <!-- The run's own timestamp, in the space the avatar would take. Shown on hover, because
                  a column of times beside every line is noise until the moment somebody wants one. -->
             <span v-else class="chat-run-time" :title="fullLabel(info.at)">{{ timeLabel(info.at) }}</span>
@@ -116,7 +120,13 @@ async function react(emoji: string, on: boolean): Promise<void> {
                 <span v-if="info.editedAt" class="chat-edited" title="Edited on the server">edited</span>
             </p>
 
-            <MessageBody :ctx="ctx" :container="container" />
+            <MessageBody
+                :ctx="ctx"
+                :container="container"
+                :body="body"
+                :has-file="info.hasFile"
+                @shown="emit('shown')"
+            />
 
             <ul v-if="info.reactions.length > 0" class="chat-reactions">
                 <li v-for="reaction in info.reactions" :key="reaction.emoji">
@@ -128,7 +138,7 @@ async function react(emoji: string, on: boolean): Promise<void> {
                         :title="reaction.usernames.join(', ')"
                         @click="react(reaction.emoji, !mine(reaction.usernames))"
                     >
-                        <span class="chat-reaction-emoji">{{ emojiFor(reaction.emoji) }}</span>
+                        <ReactionMark :emoji="reaction.emoji" />
                         <span class="chat-reaction-count">{{ reaction.usernames.length }}</span>
                     </button>
                 </li>

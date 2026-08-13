@@ -91,6 +91,25 @@ function same(left: unknown, right: unknown): boolean {
     return JSON.stringify(left) === JSON.stringify(right);
 }
 
+/**
+ * The upstream room a mirrored container stands for, read back out of its own config.
+ *
+ * Needed because history is fetched for rooms the listing pass is not currently looking at: somebody
+ * scrolling upwards asks for one room's past, and re-listing the account to find out what kind of room
+ * it is would be a request to learn what the container already says.
+ */
+function roomOf(container: Container): ChatRoom {
+    const config = configOf(container);
+    return {
+        id: textAt(container, "channelId") ?? "",
+        name: container.title,
+        kind: textAt(container, "kind") ?? "c",
+        parentRoomId: textAt(container, "parentRoomId"),
+        topic: textAt(container, "topic") ?? "",
+        unread: typeof config.unread === "number" ? config.unread : 0
+    };
+}
+
 export interface MirrorDeps {
     client: PluginServiceClient;
     logger: Logger;
@@ -101,8 +120,28 @@ export interface MirrorDeps {
 export class ChatMirror {
     /** One pass per server at a time; see the mail mirror, where the overlapping-pass bug was found. */
     private readonly running = new Map<string, Promise<void>>();
+    /**
+     * Everything else that writes about one server, in a queue of its own.
+     *
+     * Two things ask for messages now — the poll and a reader opening or scrolling a room — and they
+     * must not be in the same room at the same time. Both read "what is already stored", decide what
+     * is missing and create it, so overlapping them stores the same page twice: a hundred and forty
+     * messages mirrored as three hundred, which is what this looked like before the queue existed.
+     */
+    private readonly chain = new Map<string, Promise<unknown>>();
 
     constructor(private readonly deps: MirrorDeps) {}
+
+    /** Runs `work` after everything else queued for this server, whether that succeeded or not. */
+    private serialize<T>(serverId: string, work: () => Promise<T>): Promise<T> {
+        const previous = this.chain.get(serverId) ?? Promise.resolve();
+        const next = previous.then(work, work);
+        this.chain.set(
+            serverId,
+            next.catch(() => undefined)
+        );
+        return next;
+    }
 
     async syncAll(): Promise<void> {
         for await (const server of this.deps.client.iterateByType("rocketchat-server")) {
@@ -119,7 +158,9 @@ export class ChatMirror {
         if (running) {
             return running;
         }
-        const pass = this.readServer(serverId).finally(() => this.running.delete(serverId));
+        const pass = this.serialize(serverId, () => this.readServer(serverId)).finally(() =>
+            this.running.delete(serverId)
+        );
         this.running.set(serverId, pass);
         return pass;
     }
@@ -244,6 +285,15 @@ export class ChatMirror {
         return existing;
     }
 
+    /**
+     * One room's new and changed messages — and **nothing at all** for a room nobody has opened.
+     *
+     * `lastSync` is the mark, and its absence is the answer to "how much of this account should adding
+     * it read": none of it. A company's RocketChat is years of conversation across a hundred rooms, and
+     * a mirror that pulled a window of every one of them on connect would spend minutes and megabytes
+     * on messages nobody asked to see. Opening a room is the request, and it arrives as the `history`
+     * action; from then on this keeps that room up to date.
+     */
     private async syncRoom(
         source: ChatSource,
         room: ChatRoom,
@@ -252,15 +302,11 @@ export class ChatMirror {
         speakers: Set<string>
     ): Promise<void> {
         const mark = textAt(container, "lastSync");
-        const history = await source.fetchSince(room, recent, mark);
-
-        const stored = new Map<string, Container>();
-        for await (const child of this.deps.client.iterateChildren(container.id)) {
-            const id = textAt(child, "messageId");
-            if (id) {
-                stored.set(id, child);
-            }
+        if (!mark) {
+            return;
         }
+        const history = await source.fetchSince(room, recent, mark);
+        const stored = await this.storedMessages(container.id);
 
         for (const message of history.messages) {
             // Join and leave notices are the server talking about itself. They are not what anybody
@@ -299,6 +345,95 @@ export class ChatMirror {
             await this.deps.client.updateContainer(container.id, {
                 config: { ...configOf(container), lastSync: history.mark }
             });
+        }
+    }
+
+    /** Every message this room already holds, by its upstream id. */
+    private async storedMessages(roomContainerId: string): Promise<Map<string, Container>> {
+        const stored = new Map<string, Container>();
+        for await (const child of this.deps.client.iterateChildren(roomContainerId)) {
+            const id = textAt(child, "messageId");
+            if (id) {
+                stored.set(id, child);
+            }
+        }
+        return stored;
+    }
+
+    /**
+     * One more page of a room's past — or its first page, which is the same operation from the other
+     * end (§7.7).
+     *
+     * This is what a reader asking for history looks like from down here: opening a room that has
+     * never been mirrored takes the newest page, and scrolling to the top of what is already here
+     * takes the page above it. Both are bounded, and neither has a version that fetches everything.
+     *
+     * `reachedStart` is how the browser knows to stop asking: a page that comes back short is the
+     * beginning of the room, and there is nothing above it to load.
+     */
+    async loadHistory(serverId: string, roomContainerId: string): Promise<{ added: number; reachedStart: boolean }> {
+        return this.serialize(serverId, () => this.readHistory(serverId, roomContainerId));
+    }
+
+    private async readHistory(
+        serverId: string,
+        roomContainerId: string
+    ): Promise<{ added: number; reachedStart: boolean }> {
+        const server = await this.deps.client.getContainer(serverId);
+        const secrets = await this.deps.client.getSecrets(serverId);
+        const settings = readSettings(configOf(server), secrets);
+        const container = await this.deps.client.getContainer(roomContainerId);
+        const room = roomOf(container);
+        if (!room.id) {
+            throw new Error("That room has no upstream id");
+        }
+
+        const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
+        const speakers = new Set<string>();
+        try {
+            const stored = await this.storedMessages(container.id);
+            const oldest = [...stored.values()]
+                .map((child) => textAt(child, "at") ?? "")
+                .filter((at) => at.length > 0)
+                .sort()[0];
+
+            const history = oldest
+                ? await source.fetchBefore(room, settings.recent, oldest)
+                : await source.fetchSince(room, settings.recent, undefined);
+
+            let added = 0;
+            for (const message of history.messages) {
+                if (message.system || stored.has(message.id)) {
+                    continue;
+                }
+                if (message.username) {
+                    speakers.add(message.username);
+                }
+                // Created now, so a page of old messages lands after the newer ones in the tree's own
+                // order. The conversation sorts by when things were said and is unaffected; putting
+                // them back in place would be one move call per message for a row order nobody reads.
+                await this.storeMessage(source, container, message);
+                added += 1;
+            }
+
+            // Short page, no more past: RocketChat was asked for a full one and had less to give.
+            const reachedStart = history.messages.length < settings.recent;
+            const config = configOf(container);
+            const patch: Record<string, unknown> = { ...config, reachedStart };
+            // The mark, if this room has not got one — which is the case whenever a page has been
+            // fetched and no later pass has run yet, not only on the very first one. Without it the
+            // room still reads as "never opened", and the next reader fetches the same page again.
+            // An empty room gets *now*: there is nothing behind it, and every later pass should ask
+            // only what has happened since.
+            if (!textAt(container, "lastSync")) {
+                patch.lastSync = history.mark || new Date().toISOString();
+            }
+            await this.deps.client.updateContainer(container.id, { config: patch });
+
+            await this.syncAvatars(source, server, speakers);
+            return { added, reachedStart };
+        } finally {
+            await source.close();
         }
     }
 

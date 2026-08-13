@@ -112,6 +112,14 @@ export interface ChatSource {
      * this mirrored public channels and quietly nothing else.
      */
     fetchSince(room: ChatRoom, limit: number, since: string | undefined): Promise<ChatHistory>;
+    /**
+     * The `limit` messages immediately *older* than `before`, oldest first.
+     *
+     * What scrolling upwards is made of. It is the only way to reach a room's past at all: the first
+     * pass takes one window of the newest messages and stops, so everything above it exists upstream
+     * and nowhere else until somebody asks for it.
+     */
+    fetchBefore(room: ChatRoom, limit: number, before: string): Promise<ChatHistory>;
     /** The bytes of one uploaded file. Undefined when the server no longer has it — retention (§7.7). */
     fetchFile(file: { id: string; name: string; contentType: string }): Promise<ChatAttachment | undefined>;
     /**
@@ -135,13 +143,21 @@ export interface ChatAccountSettings {
     url: string;
     username: string;
     password: string;
+    /**
+     * How many messages one page of history is — the first window of a room, and each step of
+     * scrolling up through it afterwards.
+     *
+     * Not "how much of this server to mirror": there is no setting for that, because the answer is
+     * "what somebody has looked at". A company's RocketChat has years in it and adding the account
+     * must not read them (§7.7).
+     */
     recent: number;
 }
 
 /** Reads a server container's `config` plus its secrets into settings, applying the defaults. */
 export function readSettings(config: Record<string, unknown>, secrets: Record<string, string>): ChatAccountSettings {
     const text = (key: string): string => (typeof config[key] === "string" ? config[key] : "");
-    const recent = typeof config.recent === "number" ? config.recent : 100;
+    const recent = typeof config.recent === "number" ? config.recent : 50;
     return {
         // A trailing slash turns every request path into a double slash, which RocketChat answers
         // with a redirect the fetch refuses to follow.

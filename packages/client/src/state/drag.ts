@@ -74,8 +74,13 @@ export function endDrag(): void {
 if (typeof window !== "undefined") {
     window.addEventListener("dragstart", (event) => {
         const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
-        if (data) {
-            activeDrag.value = decodeContainerDrag(data);
+        const decoded = data ? decodeContainerDrag(data) : undefined;
+        // Only ever *sets*. A payload this cannot read is one somebody else wrote, and clearing the
+        // ref on it would undo the `beginDrag` that has just run one handler earlier — which is
+        // exactly what happened while a tab's id was being validated as a uuid: the shell's own drag
+        // erased itself on the way out of the element that started it.
+        if (decoded) {
+            activeDrag.value = decoded;
         }
     });
     window.addEventListener("dragend", () => endDrag());

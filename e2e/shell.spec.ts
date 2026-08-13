@@ -195,6 +195,41 @@ test.describe("the shell", () => {
         await expect(pane.locator(".cm-note-embed-block")).toHaveCount(1);
     });
 
+    /**
+     * A tab is a drag source like a row is (ADR 0012): the same payload, so the same targets. It can
+     * still be carried between panes, and it can now also be filed on the tree as a **link** and
+     * dropped into a document as an **embed**.
+     */
+    test("drags a tab onto the tree as a link, and into a document as an embed", async ({ page }) => {
+        await resetLayout(admin);
+        const page1 = `Tabbed A ${Date.now()}`;
+        const page2 = `Tabbed B ${Date.now()}`;
+        await seed("document", page1);
+        await seed("document", page2);
+
+        await signIn(page);
+        await openFixtures(page, page1);
+        await row(page, page1).click();
+        // Dropped on the strip rather than clicked: a click opens a *preview* tab, and the next
+        // click would replace it rather than adding to it.
+        await row(page, page2).dragTo(page.getByTestId("layout-tab-strip").first());
+        await expect(page.getByTestId("layout-tab")).toHaveCount(2);
+
+        // Onto the file tree: a second name for the container, and the tab stays open — filing
+        // something is not closing it.
+        await tab(page, page2).dragTo(row(page, testsRoot));
+        await expect(page.getByRole("treeitem", { name: page2, exact: true })).toHaveCount(2, { timeout: 15_000 });
+        await expect(page.getByTestId("layout-tab")).toHaveCount(2);
+
+        // Into the open document: an embed, not a third tab and not a move of the tab.
+        await tab(page, page1).click();
+        const editor = page.locator("[data-testid=layout-instance][data-visible] .cm-content");
+        await expect(editor).toBeVisible();
+        await tab(page, page2).dragTo(editor, { targetPosition: { x: 300, y: 300 } });
+        await expect(page.locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
+        await expect(page.getByTestId("layout-tab")).toHaveCount(2);
+    });
+
     test("resizes the sidebar by its edge, and collapses it past the threshold", async ({ page }) => {
         await signIn(page);
 

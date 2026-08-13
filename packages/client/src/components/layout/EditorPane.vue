@@ -179,7 +179,12 @@ function onDragOver(event: DragEvent): void {
     }
     const zoned = zoneFor(event);
     const target = wouldSplitBackwards(zoned) ? "center" : zoned;
-    if (target === "center" && embedding.value && payload.kind === "container") {
+    // The middle of a document belongs to the document, whatever the drag started as (ADR 0012) — a
+    // tab dropped there is an embed, not a tab moved into this pane. Moving and splitting have their
+    // own targets: the strip, and the border. The exception is a drag carrying no container at all —
+    // a start page, the agent before its first message — which has nothing to embed and so is still
+    // the pane's to take.
+    if (target === "center" && embedding.value && activeDrag.value?.containerId) {
         // The document's own drop handling takes it from here.
         zone.value = undefined;
         return;

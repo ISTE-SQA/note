@@ -57,8 +57,14 @@ export const containerDragSchema = z.object({
      * message. Such a drag can be moved between panes and is not a container anybody can embed.
      */
     containerId: idSchema.nullable(),
-    /** Set when `origin` is `tab`: which tab, so a drop on a strip can reorder rather than reopen. */
-    tabId: idSchema.optional(),
+    /**
+     * Set when `origin` is `tab`: which tab, so a drop on a strip can reorder rather than reopen.
+     *
+     * **Not** an `idSchema`. A tab id is minted by the layout document (ADR 0008) and looks like
+     * `tab-87wn3a-3`; validating it as a uuid rejected every tab drag, and because the decoder
+     * answers "not one of ours" rather than throwing, the failure was silent.
+     */
+    tabId: z.string().min(1).max(200).optional(),
     /**
      * Set when `origin` is `block`: the document the block was taken from, and its range within that
      * document's source.

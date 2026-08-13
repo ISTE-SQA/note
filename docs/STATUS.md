@@ -946,10 +946,11 @@ where wiki pages are written.
   installs itself on first boot (the image lands on the setup wizard otherwise, same trap as
   RocketChat) and allows anonymous read only. `node scripts/seed-wiki.mjs` writes five fixture pages
   through `maintenance/edit.php`, each exercising one thing the renderer has to get right.
-- Tests: 71 unit tests — 36 over the parser, 17 over the wikitext-to-markdown translation, 4 over the
-  pipe-table reader, 14 over the mirror against a fake wiki (that a second pass fetches nothing, that
+- Tests: 72 unit tests — 36 over the parser, 17 over the wikitext-to-markdown translation, 4 over the
+  pipe-table reader, 15 over the mirror against a fake wiki (that a second pass fetches nothing, that
   only the page whose revision moved is re-fetched, that a redirect is recorded rather than stored,
-  that a picture is not downloaded again because the page around it was edited, and the rest below).
+  that two pages embedding one picture share one container, that a picture is not downloaded again
+  because the page around it was edited, and the rest below).
 
 **Run inside the shell since**, which is what the branch owed. Merged onto `main`, and the wiring it
 had never been through was exercised end to end: `npm run plugins:sync` installs `dev.note.mediawiki`,
@@ -1016,14 +1017,28 @@ the same file container. That last one needed a fix in `editor-model` — only i
 for `data-note-embed`, so a block embed came back as the `<img>` it had rendered to, with a `blob:`
 URL that means nothing where it lands.
 
-**`[[File:…]]` is mirrored as a File container** under the page and embedded in the text, the same
-shape as a mail attachment, because `connect-src 'self'` makes a linked picture a broken picture in
-every reader's browser. The bytes are skipped when MediaWiki's `sha1` for the file has not moved.
-Marked **safe**, unlike a mail attachment: nobody chose to receive a mail, and somebody deliberately
-pointed Note at this wiki. `scripts/seed-wiki.mjs` now uploads `scripts/fixtures/export-pipeline.png`
-and _Export pipeline_ embeds it, so the case exists in the dev wiki.
+**`[[File:…]]` is mirrored as a File container** in a `Media` container **under the site** — not under
+the page, which is where the first attempt put it by analogy with a mail attachment. A file on
+MediaWiki is not part of an article: it has its own page in the `File:` namespace and any number of
+articles embed the same upload, so two pages using one diagram would have mirrored the same bytes
+twice. The page's text embeds it by id instead. It is mirrored rather than linked because
+`connect-src 'self'` makes a linked picture a broken picture in every reader's browser; the bytes are
+skipped when MediaWiki's `sha1` has not moved; it is marked **safe**, unlike a mail attachment,
+because somebody deliberately pointed Note at this wiki. `scripts/seed-wiki.mjs` uploads
+`scripts/fixtures/export-pipeline.png` and _Export pipeline_ embeds it, so the case exists in the dev
+wiki.
 
 **"Check now" is an icon button**, the same one the mail toolbar has.
+
+**A file preview no longer flickers through three states.** An embedded picture showed a red "this
+file has not been marked safe" panel, then a broken-image icon with the filename beside it, then the
+picture. The first two were both false. The safety flag lives on the blob row, which is a fetch away,
+and `FileView` folded "not known yet" into "unsafe" — so every safe picture in the product carried a
+warning for a few hundred milliseconds — and then rendered an `<img>` with an empty `src` while the
+bytes loaded, which is a broken-image icon and its alt text. Unknown now draws a box the size the
+picture will be (dimensions are measured at upload and carried over by the wiki mirror) and the
+`<img>` waits for its object URL. It is still closed: a preview needs the row to have arrived _and_
+to say safe. The fix is in the file plugin, so mail attachments get it too.
 
 **A format change needs a re-mirror.** The update check compares revision ids, so pages mirrored
 before this keep their wikitext until the wiki edits them. In development:
@@ -1032,7 +1047,7 @@ before this keep their wikitext until the wiki edits them. In development:
 **Still owed:** `npm run test:e2e`, and for the same reason as before — `playwright.config.ts` sets
 `reuseExistingServer` and its `globalSetup` deletes the shared `Tests` directory, so running it
 against a dev stack somebody is using takes their fixtures with it. There are no e2e specs for the
-wiki yet. Everything else in `npm run check` passes (761 unit tests, typecheck, lint).
+wiki yet. Everything else in `npm run check` passes (766 unit tests, typecheck, lint).
 
 **Unrelated flake, seen while verifying:** `packages/server/test/search.integration.test.ts` fails
 roughly one run in five as part of the whole suite ("stops at a container that breaks inheritance",

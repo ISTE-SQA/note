@@ -50,9 +50,16 @@ two:
   mean rewriting every page that mentions it. The view maps the URL back to a title and opens the
   container when it has one — so the link is truthful when copied out and local when clicked in.
 
-**A `[[File:…]]` is mirrored as a File container** under the page and embedded in the markdown, the
-same shape a mail attachment has (§7.6). A plugin's page may not fetch from another origin
-(`connect-src 'self'`, D9), so a linked image would be a broken image in every reader's browser.
+**A `[[File:…]]` is mirrored as a File container** and embedded in the markdown. A plugin's page may
+not fetch from another origin (`connect-src 'self'`, D9), so a linked image would be a broken image
+in every reader's browser.
+
+It lives in a **`Media` container under the site**, not under the page — which is the one place this
+does _not_ copy the mail plugin, where an attachment belongs to the message it arrived with. A file
+on MediaWiki is not part of an article: it has its own page in the `File:` namespace and any number
+of articles embed the same upload. Putting it under whichever article was fetched first would mirror
+the same bytes twice for two pages that use one diagram, and would say something about the wiki that
+is not true. Containment is where a thing lives; an embed is a page pointing at it.
 
 ## Consequences
 

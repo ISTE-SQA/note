@@ -154,6 +154,27 @@ export function writeFile(doc: LoroDoc, fileId: string, file: StoredFile): void 
 }
 
 /**
+ * A canvas of no colour of its own: the pane's surface shows through, so a drawing is the colour of
+ * the product around it and follows the theme. It is what a drawing nobody has chosen a colour for
+ * has, and Excalidraw's own word for it — the value its renderer treats as "do not fill".
+ */
+export const TRANSPARENT = "transparent";
+
+/**
+ * What the canvas colour can be chosen from, in the order it is offered (`react/CanvasBackground.tsx`
+ * explains why these and not Excalidraw's own five). Tints rather than papers: the dark theme inverts
+ * the canvas, and a colour that is nearly white inverts to a colour that is nearly black.
+ */
+export const CANVAS_PICKS: readonly { colour: string; label: string }[] = [
+    { colour: TRANSPARENT, label: "Match the theme" },
+    { colour: "#ffffff", label: "Paper" },
+    { colour: "#ffec99", label: "Yellow" },
+    { colour: "#ffd8a8", label: "Orange" },
+    { colour: "#d3f9d8", label: "Green" },
+    { colour: "#d0ebff", label: "Blue" }
+];
+
+/**
  * The canvas colour, which is a property of the drawing rather than of whoever is looking at it —
  * unlike the scroll position, the zoom, the selection and the current tool, none of which are in the
  * document at all.

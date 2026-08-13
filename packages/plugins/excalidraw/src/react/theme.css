@@ -156,6 +156,33 @@
     display: none;
 }
 
+.excalidraw.excalidraw .note-canvas-picks {
+    gap: 0.35rem;
+    justify-content: flex-start;
+}
+
+/*
+ * The last swatch in the canvas-background row, which is a colour input wearing a swatch's clothes:
+ * the input itself covers the square and is invisible, so clicking anywhere on the square opens the
+ * picker. It shows a spectrum rather than the colour in force — the swatch that is in force already
+ * wears the ring, and a square that is sometimes empty (the transparent default) is not a control
+ * anybody would press.
+ */
+.excalidraw.excalidraw .note-canvas-swatch {
+    display: block;
+    cursor: pointer;
+    background-image: conic-gradient(from 0.25turn, #ff8787, #ffd43b, #69db7c, #4dabf7, #b197fc, #ff8787);
+}
+
+.excalidraw.excalidraw .note-canvas-swatch input {
+    inline-size: 100%;
+    block-size: 100%;
+    opacity: 0;
+    padding: 0;
+    border: 0;
+    cursor: pointer;
+}
+
 /* The hint Excalidraw shows over an embed on hover ("click to interact"), in the product's chrome. */
 .excalidraw.excalidraw .excalidraw__embeddable-hint {
     font-family: inherit;

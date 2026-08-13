@@ -3,7 +3,7 @@
 // sources while its own module body runs, and a bundler is free to order this plugin's code after it.
 import "./react/fonts.js";
 import { loadFiles } from "./files.js";
-import { readBackground, readElements } from "./scene.js";
+import { readBackground, readElements, TRANSPARENT } from "./scene.js";
 import type { ContainerContext } from "@note/plugin-api";
 import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import { onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
@@ -63,7 +63,7 @@ async function draw(): Promise<void> {
         const background = readBackground(handle.doc);
         // "transparent" is what a drawing that never chose a colour stores, and painting it would put
         // a white rectangle in the middle of a dark page.
-        const painted = background !== undefined && background !== "transparent";
+        const painted = background !== undefined && background !== TRANSPARENT;
         const svg = await exportToSvg({
             elements: elements as unknown as OrderedExcalidrawElement[],
             appState: {

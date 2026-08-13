@@ -6,7 +6,7 @@ import { bindScene, type SceneBinding } from "./binding.js";
 import { containerFromLink, containerOf, embedSkeleton, referenceSkeleton } from "./embeds.js";
 import { SceneFiles } from "./files.js";
 import { bindPresence, type PresenceBinding } from "./presence.js";
-import { isEmpty, readBackground, readElements, readFiles } from "./scene.js";
+import { isEmpty, readBackground, readElements, readFiles, TRANSPARENT } from "./scene.js";
 import type { EditorHandle } from "./react/editor.js";
 import type { ContainerContext } from "@note/plugin-api";
 import type { AppState, ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
@@ -82,8 +82,9 @@ async function open(): Promise<void> {
                 // No colour of its own until somebody picks one: a transparent canvas lets the pane's
                 // own surface through, so a drawing is the same colour as the product around it and
                 // follows the theme without storing a decision nobody made. Excalidraw's default is
-                // white, which is right in one theme and a lamp in the other.
-                viewBackgroundColor: background ?? "transparent",
+                // white, which is right in one theme and a lamp in the other. Choosing a colour is
+                // still one click away — see `react/CanvasBackground.tsx`.
+                viewBackgroundColor: background ?? TRANSPARENT,
                 ...(camera.value ? { scrollX: camera.value.scrollX, scrollY: camera.value.scrollY } : {}),
                 ...(camera.value ? ({ zoom: { value: camera.value.zoom } } as never) : {})
             },

@@ -2,11 +2,12 @@
 // library computes their sources. See `fonts.ts`.
 import "./fonts.js";
 import { containerOf } from "../embeds.js";
+import { CanvasBackground } from "./CanvasBackground.js";
 import { EmbeddedContainer } from "./EmbeddedContainer.js";
 import { Excalidraw, MainMenu, WelcomeScreen } from "@excalidraw/excalidraw";
 import type { NonDeleted, ExcalidrawEmbeddableElement } from "@excalidraw/excalidraw/element/types";
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
-import { StrictMode, createElement, type JSX } from "react";
+import { StrictMode, createElement, useState, type JSX } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { adoptEditorStyles } from "./styles.js";
 
@@ -92,6 +93,11 @@ export function mountEditor(host: HTMLElement, options: EditorOptions): EditorHa
 }
 
 function Editor(options: EditorOptions): JSX.Element {
+    // The editor's own handle on itself, for the one piece of chrome this plugin draws rather than
+    // configures. It arrives a tick after the first render, which is why the control below tolerates
+    // not having it yet.
+    const [api, setApi] = useState<ExcalidrawImperativeAPI>();
+
     const renderEmbeddable = (element: NonDeleted<ExcalidrawEmbeddableElement>): JSX.Element | null => {
         const containerId = containerOf(element);
         return containerId
@@ -101,7 +107,10 @@ function Editor(options: EditorOptions): JSX.Element {
 
     return (
         <Excalidraw
-            excalidrawAPI={options.onApi}
+            excalidrawAPI={(instance) => {
+                setApi(instance);
+                options.onApi(instance);
+            }}
             initialData={options.initialData}
             theme={options.theme}
             viewModeEnabled={options.viewMode}
@@ -134,7 +143,10 @@ function Editor(options: EditorOptions): JSX.Element {
                     export: false,
                     saveAsImage: true,
                     clearCanvas: true,
-                    changeViewBackgroundColor: true,
+                    // The canvas colour is this plugin's own control, in the menu below — see
+                    // `CanvasBackground.tsx`. This turns off the one it replaces, along with its
+                    // entry in the command palette.
+                    changeViewBackgroundColor: false,
                     // The theme follows the product's, from the shell.
                     toggleTheme: false
                 }
@@ -142,7 +154,11 @@ function Editor(options: EditorOptions): JSX.Element {
         >
             <MainMenu>
                 <MainMenu.DefaultItems.SearchMenu />
-                <MainMenu.DefaultItems.ChangeCanvasBackground />
+                {!options.viewMode && (
+                    <MainMenu.ItemCustom>
+                        <CanvasBackground api={api} />
+                    </MainMenu.ItemCustom>
+                )}
                 <MainMenu.DefaultItems.SaveAsImage />
                 <MainMenu.Separator />
                 <MainMenu.DefaultItems.ClearCanvas />

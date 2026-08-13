@@ -1268,6 +1268,13 @@ Seven things, all found by somebody looking at the product rather than by a test
 - **A drawing has no colour of its own.** A new canvas is `transparent`, so the pane's own surface shows
   through and follows the theme — Excalidraw's white default is right in one theme and a lamp in the
   other. A colour picked in the menu is still stored and still wins.
+  - Which made the picker look broken, and it took a second pass: Excalidraw offers white and four
+    papers within nine per cent of white, and the dark theme _inverts_ the canvas rather than drawing
+    dark — so all five arrive at the same near-black, as do the five swatches, which carry the same
+    filter. The plugin draws the control itself now (`react/CanvasBackground.tsx`, in place of
+    `MainMenu.DefaultItems.ChangeCanvasBackground`): the transparent default first — the one thing
+    Excalidraw's row cannot express — then tints with enough colour to survive the inversion, then a
+    colour input for anything else.
 - **An embed with a caption was one caption too tall.** `.note-embedded` was 100% of its box _plus_ the
   strip above it, so every embed in a fixed box — a container on a drawing's canvas — scrolled by
   exactly that much. It is a flex column now.

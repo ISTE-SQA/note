@@ -233,11 +233,16 @@ html:has(.note-export) body {
     --border: #e5e7eb;
 }
 
+/*
+ * The exportable projection, and the exact rectangle a PNG export is cropped to — the render service
+ * photographs this element rather than the page around it. Hence the padding: without it a picture of
+ * a note has its first line against the top edge.
+ */
 .note-export-page {
     display: block;
     max-width: 46rem;
     margin: 0 auto;
-    padding: 0 0.5rem;
+    padding: 1.25rem 1rem;
 }
 
 .note-export-failure {

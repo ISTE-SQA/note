@@ -92,6 +92,15 @@ export class Renderer {
             }
 
             if (details.format === "png") {
+                // The **content**, not the page it is laid out on. `fullPage` photographs the sheet
+                // of paper: a viewport-tall white rectangle with a paragraph at the top of it and a
+                // margin either side, which is what a chat message carrying an exported note actually
+                // looked like — a picture of nothing with some text in the corner. The element is the
+                // exportable projection itself, so what comes back is as tall as what it says.
+                const content = page.locator(".note-export-page");
+                if ((await content.count()) > 0) {
+                    return await content.screenshot({ type: "png" });
+                }
                 return await page.screenshot({ type: "png", fullPage: true });
             }
 

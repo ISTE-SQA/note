@@ -146,6 +146,39 @@
     gap: 0.75rem;
 }
 
+/*
+ * The line above a picture nobody has vouched for. A strip, not a panel: the file is on screen, and
+ * this says what is known about it rather than standing in front of it.
+ */
+.note-file-caution {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0 0 0.5rem;
+    padding: 0.35rem 0.6rem;
+    border: 1px solid var(--border, rgb(0 0 0 / 0.15));
+    border-radius: var(--radius, 0.5rem);
+    background: var(--muted, rgb(0 0 0 / 0.04));
+    color: var(--muted-foreground, inherit);
+    font-size: 0.8125rem;
+}
+
+.note-file-caution button {
+    margin-inline-start: auto;
+    padding: 0.15rem 0.6rem;
+    border: 1px solid var(--border, rgb(0 0 0 / 0.15));
+    border-radius: var(--radius, 0.5rem);
+    background: var(--background, transparent);
+    color: var(--foreground, inherit);
+    font: inherit;
+    font-size: 0.8125rem;
+    cursor: pointer;
+}
+
+.note-file-caution button:hover {
+    background: var(--accent, rgb(0 0 0 / 0.05));
+}
+
 /* --- the viewers --------------------------------------------------------------------------------- */
 
 .note-file-viewer {

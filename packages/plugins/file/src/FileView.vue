@@ -21,10 +21,11 @@ const PdfViewer = defineAsyncComponent(() => import("./PdfViewer.vue"));
  * else — and, before anything has been uploaded, a drop zone. `embed` is the same preview with no
  * chrome, sized by whatever is hosting it. `sidebar` is one line.
  *
- * The safe/unsafe flag (§3.4) gates all of it: an `unsafe` blob is never previewed on its own, in any
- * mode. The user is told what the file claims to be and has to ask for it, which is the whole point —
- * a mail attachment that renders itself the moment a message is opened is the thing the flag exists to
- * prevent.
+ * The safe/unsafe flag (§3.4) gates the rendering of anything nobody has vouched for — wherever it
+ * appears *without having been asked for*. A mail attachment that renders itself the moment a message
+ * is opened is the thing the flag exists to prevent, and embedded, quoted or listed, an unsafe file is
+ * still described rather than drawn. A picture opened in its own pane is the exception, because
+ * opening it is the asking; see `previewable`.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
@@ -63,7 +64,27 @@ const kind = computed<"image" | "pdf" | "other">(() => {
  */
 const pending = computed(() => blob.value === undefined && failure.value === undefined);
 const unsafe = computed(() => blob.value?.safety === "unsafe");
-const previewable = computed(() => (blob.value !== undefined && !unsafe.value) || revealed.value);
+
+/**
+ * Opening a picture *is* asking for it.
+ *
+ * The flag exists to stop a mail attachment from rendering itself the moment a message is opened, and
+ * that is what it still does: embedded, quoted, listed in a folder, an unsafe file is described rather
+ * than drawn. But a file container the reader has navigated to, on its own, in a pane of its own, has
+ * already been asked for — and answering that with a panel saying "show it anyway" is one click
+ * between a person and a photograph they chose to look at, every single time.
+ *
+ * **Images only.** A picture goes through the browser's own image decoder, which is the one renderer in
+ * this product that faces the internet everywhere else too. A PDF still waits to be asked, because
+ * opening it means running a document format's interpreter over bytes nobody has vouched for.
+ */
+const openedByHand = computed(() => props.ctx.mode === "full" && kind.value === "image");
+const previewable = computed(
+    () =>
+        (blob.value !== undefined && !unsafe.value) ||
+        revealed.value ||
+        (blob.value !== undefined && openedByHand.value)
+);
 
 /**
  * The shape of the space a picture is going to take, so the page does not jump when it arrives.
@@ -101,6 +122,25 @@ const downloadUrl = computed(() =>
  */
 const objectUrl = ref<string>();
 const imageUrl = computed(() => objectUrl.value ?? "");
+
+/**
+ * "I have looked at this and it is fine", which is what the flag has always been waiting for (§7.2).
+ * It travels with the *bytes*, so vouching for a picture here clears it everywhere those exact bytes
+ * appear — which is the intended meaning, and why it takes `edit` on this container.
+ */
+const canVouch = computed(() => props.ctx.mode === "full" && props.ctx.permission.value !== "view");
+
+async function markSafe(): Promise<void> {
+    const current = config.value;
+    if (!current) {
+        return;
+    }
+    try {
+        blob.value = await props.ctx.blobs.setSafety(current.blobId, props.ctx.containerId, "safe");
+    } catch (error) {
+        props.ctx.ui.toast(error instanceof Error ? error.message : "That did not go through", { kind: "error" });
+    }
+}
 
 function releaseObjectUrl(): void {
     if (objectUrl.value) {
@@ -252,13 +292,32 @@ async function upload(file: File): Promise<void> {
                     It arrived from somewhere nobody has vouched for. It claims to be
                     {{ config.contentType }}, {{ formatSize(config.size) }}.
                 </p>
+                <!-- The download is the same control as everywhere else in this view. Downloading a
+                     file nobody has vouched for is what a reader does *instead* of opening it here,
+                     so making it look like the lesser of the two buttons had it backwards. -->
                 <div class="note-file-unsafe-actions">
                     <button type="button" data-testid="file-reveal" @click="revealed = true">Show it anyway</button>
-                    <a :href="downloadUrl" :download="config.filename" data-testid="file-unsafe-download">Download</a>
+                    <a
+                        class="note-file-action"
+                        :href="downloadUrl"
+                        :download="config.filename"
+                        data-testid="file-unsafe-download"
+                    >
+                        Download
+                    </a>
                 </div>
             </div>
 
             <div v-else class="note-file-viewer" data-testid="file-viewer">
+                <!-- Shown, and said. A picture opened by hand is not hidden behind a click (see
+                     `previewable`), but "nobody has vouched for this" is still true and still worth a
+                     line — with the one action that changes it. -->
+                <p v-if="unsafe && !revealed" class="note-file-caution" data-testid="file-caution">
+                    <span>This file has not been marked safe.</span>
+                    <button v-if="canVouch" type="button" data-testid="file-mark-safe" @click="markSafe">
+                        Mark it safe
+                    </button>
+                </p>
                 <img
                     v-if="kind === 'image' && imageUrl"
                     class="note-file-image"

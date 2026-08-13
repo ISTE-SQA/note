@@ -18,3 +18,6 @@ playwright-report
 
 # playwright
 .playwright
+
+# Worktrees an agent session made, which are checkouts of this repo rather than part of it.
+/.claude/worktrees/

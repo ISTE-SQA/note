@@ -115,6 +115,8 @@ services:
             echo '$$wgGroupPermissions["*"]["read"] = true;'
             echo '$$wgGroupPermissions["*"]["edit"] = false;'
             echo '$$wgEnableAPI = true;'
+            # Files, so a seeded page can embed one and the mirror has a `[[File:…]]` to fetch.
+            echo '$$wgEnableUploads = true;'
           } >> LocalSettings.php
           mv LocalSettings.php /var/www/data/LocalSettings.php
         fi

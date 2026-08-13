@@ -28,11 +28,58 @@
  * - a table with a header row, alignment and a caption, which is where the default output is worst;
  * - `<nowiki>`, `<pre>` and a code block, none of which may be parsed as markup;
  * - a redirect, which must resolve rather than mirror as a one-line page;
- * - templates and categories, which core emits and which must degrade quietly.
+ * - templates and categories, which core emits and which must degrade quietly;
+ * - a `[[File:…]]`, which must arrive as a file container embedded in the page rather than as a link.
  */
 import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const CONTAINER = process.env.SEED_WIKI_CONTAINER ?? "note-test-mediawiki-1";
+const HERE = dirname(fileURLToPath(import.meta.url));
+
+/** Runs a command in the wiki container, with optional bytes on stdin. Resolves with its stdout. */
+function run(argv, stdin) {
+    return new Promise((resolve, reject) => {
+        const child = spawn("docker", ["exec", "-i", CONTAINER, ...argv], { stdio: ["pipe", "pipe", "pipe"] });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (chunk) => (stdout += chunk));
+        child.stderr.on("data", (chunk) => (stderr += chunk));
+        child.on("error", reject);
+        child.on("close", (code) =>
+            code === 0 ? resolve(stdout) : reject(new Error(`${argv.join(" ")} exited ${code}: ${stderr.trim()}`))
+        );
+        child.stdin.end(stdin ?? "");
+    });
+}
+
+/**
+ * The one picture, so the mirror has a `[[File:…]]` to turn into a file container.
+ *
+ * Uploads are off in a default MediaWiki, and this turns them on the same way the compose file does
+ * on a first boot — appended to `LocalSettings.php`, which is idempotent because the check is for the
+ * line already being there. `importImages.php` then does the upload as the maintenance user, for the
+ * same reason `edit.php` writes the pages: the wiki has no account Note is allowed to log in as.
+ */
+async function upload(name, path) {
+    await run([
+        "bash",
+        "-c",
+        'grep -q wgEnableUploads /var/www/data/LocalSettings.php || echo "\\$wgEnableUploads = true;" >> /var/www/data/LocalSettings.php'
+    ]);
+    await run(["bash", "-c", `mkdir -p /tmp/seed && cat > /tmp/seed/${name}`], await readFile(path));
+    await run([
+        "php",
+        "maintenance/run.php",
+        "importImages",
+        "--user=Admin",
+        "--comment=seeded by scripts/seed-wiki.mjs",
+        "--overwrite",
+        "/tmp/seed"
+    ]);
+}
 
 /** One page written through `maintenance/edit.php`, with its text on stdin. */
 function edit(title, text) {
@@ -122,6 +169,8 @@ ago may be a moment stale here.
 ### Hylimo
 # Paginate
 
+[[File:Export-pipeline.png|thumb|right|400px|One pass, end to end: nothing restarts between stages.]]
+
 == Comparison ==
 
 {| class="wikitable"
@@ -210,6 +259,11 @@ An escaped table pipe in prose: a | b, and an apostrophe's apostrophe.
 };
 
 async function main() {
+    // Before the pages, so that the first mirror pass over `Export pipeline` finds the picture it
+    // embeds rather than a red link it would have to be re-run to resolve.
+    await upload("Export-pipeline.png", join(HERE, "fixtures", "export-pipeline.png"));
+    console.log("uploaded: Export-pipeline.png");
+
     let written = 0;
     for (const [title, text] of Object.entries(pages)) {
         await edit(title, text);

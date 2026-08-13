@@ -758,11 +758,14 @@ now, which is the autolink form markdown defines.
 **Threads and messages are draggable** (ADR 0012), through `dataTransfer` and the shell's window-level
 listener, so a mail can be embedded in a document or dropped on the agent.
 
-**`scripts/seed-mail.mjs`** puts seven deliberately awkward mails into GreenMail — newsletter, invoice
+**`scripts/seed-mail.mjs`** puts eight deliberately awkward mails into GreenMail — newsletter, invoice
 with a PDF, inline `cid:` images, tracking pixel, a hostile mail carrying a script tag and a
-`javascript:` link, a plain-text mail, and a three-deep quoted thread. Remember `docs/STATUS.md`'s own
-warning: mirrored mail in this database breaks three search integration tests, so delete the account
-before `npm run check`.
+`javascript:` link, a plain-text mail, a three-deep quoted thread, and a mail whose pictures are
+**all** remote (a wide photograph, a portrait beside text, a CSS background, a slow one and a tracking
+pixel, each labelled) so that "nothing is fetched until somebody asks" can be seen rather than
+assumed. `SEED_MAIL_ONLY=remote` sends that one alone instead of all of them again. Remember
+`docs/STATUS.md`'s own warning: mirrored mail in this database breaks three search integration tests,
+so delete the account before `npm run check`.
 
 **The plugin services had no `--watch`**, so every service edit needed the whole dev stack restarted
 before it took effect. Both use `tsx watch` now.
@@ -1245,6 +1248,14 @@ not a plugin one, and the same is true of every table in the product.
 `typecheck:plugins` and `sync-plugins.ts`, so `npm run build:plugins && npm run plugins:sync` installs
 it from 4310 like the others. A running instance that was up before the merge does not have it —
 `plugins:sync` is what tells the server the type exists.
+
+**Test data**: `node scripts/seed-drawings.mjs` puts a "Drawing samples" directory into a running
+instance — a diagram, a canvas holding one container twice (embedded and as a reference), a canvas
+with a picture whose bytes are a blob, and a document that embeds the diagram. It is the only seed
+script that writes through the platform's own `sync` socket rather than an external system, because a
+drawing has no upstream to mirror: sign in, subscribe, import the snapshot, write elements, send the
+update. Elements have fixed ids and `version` 1, so a second run rewrites the same scene and loses
+nothing that was moved by hand.
 
 ## Not started, in the order PLAN.md wants them
 

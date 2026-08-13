@@ -15,7 +15,8 @@
  * - an invoice, whose meaning is in the alignment of its columns;
  * - a mail carrying its own images inline as `cid:` parts, which must render with nothing fetched;
  * - a mail with remote images and a tracking pixel, which must render with nothing fetched *and* say
- *   so, until somebody asks;
+ *   so, until somebody asks — four pictures, a CSS background and a pixel, each labelled with what it
+ *   would have been, so that loading them is visibly a different mail;
  * - a hostile mail — script tags, an `onclick`, a `javascript:` link, a CSS background pointing at a
  *   tracker — which must render as inert text and pixels;
  * - a plain-text mail, which has no HTML and must not pretend to;
@@ -154,7 +155,65 @@ const hostile = `
 </div>
 `;
 
+/**
+ * Nothing but remote images, which is the case worth having on its own.
+ *
+ * The newsletter above has a remote hero *and* an inline logo, so it always shows something and a
+ * reader that quietly fetched everything would look almost right. Here every picture is on somebody
+ * else's server — a wide photograph, a small portrait, a background, and a pixel that is only a pixel —
+ * so the mail as it first opens must be **empty of images and say so**. Each one is labelled with what
+ * it would be, so that pressing "Load images" is visibly a different mail from the one that arrived.
+ *
+ * The hosts are real and reachable on purpose: a blocked image that could never have loaded proves
+ * only half of the rule. `deelay.me` holds a response open for two seconds, which is long enough to
+ * see that the fetch happens on the server rather than in the page.
+ */
+const remoteImages = `
+<div style="font-family:Helvetica,Arial,sans-serif;max-width:620px;color:#20303f">
+  <h2 style="margin:0 0 4px">Photographs from the weekend</h2>
+  <p style="margin:0 0 16px;color:#6b7c8f;font-size:13px">
+    Four images, none of them attached. Until you say otherwise, this mail should show four outlines
+    and no pictures — and the sender should learn nothing about whether it was opened.
+  </p>
+
+  <p style="margin:0 0 6px;font-size:13px;color:#6b7c8f">1. A wide photograph, 600×240:</p>
+  <img src="https://picsum.photos/id/1039/600/240" width="600" height="240"
+       alt="A waterfall, from a remote host" style="display:block;margin-bottom:18px">
+
+  <p style="margin:0 0 6px;font-size:13px;color:#6b7c8f">2. A portrait beside text, the shape a signature takes:</p>
+  <table cellpadding="0" cellspacing="0" style="margin-bottom:18px">
+    <tr>
+      <td style="padding-right:12px">
+        <img src="https://picsum.photos/id/1005/96/96" width="96" height="96" alt="A portrait, from a remote host">
+      </td>
+      <td style="font-size:14px;line-height:1.5">
+        The one beside this text is small, and a mail client that collapses a blocked image to nothing
+        breaks the line it sits on.
+      </td>
+    </tr>
+  </table>
+
+  <p style="margin:0 0 6px;font-size:13px;color:#6b7c8f">3. A CSS background, which is a fetch with no <code>&lt;img&gt;</code> to block:</p>
+  <div style="background:url('https://picsum.photos/id/1043/600/120') center/cover;height:120px;margin-bottom:18px;border:1px dashed #b4c2d0"></div>
+
+  <p style="margin:0 0 6px;font-size:13px;color:#6b7c8f">4. A slow one, so it is obvious who is fetching:</p>
+  <img src="https://deelay.me/2000/https://picsum.photos/id/1050/400/160" width="400" height="160"
+       alt="A delayed photograph, from a remote host" style="display:block;margin-bottom:18px">
+
+  <p style="font-size:13px;color:#6b7c8f;margin:0">
+    There is also a tracking pixel below this line. It is the whole reason for the rule.
+  </p>
+</div>
+<img src="https://deelay.me/1/https://picsum.photos/id/1/1/1" width="1" height="1" alt="">
+`;
+
 const messages = [
+    {
+        subject: "Photographs from the weekend (remote images, none loaded)",
+        html: remoteImages,
+        text: "Four photographs, all of them on somebody else's server. Nothing should be fetched until you ask.",
+        messageId: id("remote-images")
+    },
     {
         subject: "Quokka Weekly — three things happened this week",
         html: newsletter,
@@ -239,7 +298,15 @@ const thread = [
 
 async function main() {
     let sent = 0;
-    for (const message of [...messages, ...thread]) {
+    // `SEED_MAIL_ONLY=remote` sends the one mail whose subject contains that word. Without it every
+    // run adds all ten to the mailbox again, which is fine the first time and tiresome when the thing
+    // being looked at is a single message.
+    const only = process.env.SEED_MAIL_ONLY?.toLowerCase();
+    const wanted = [...messages, ...thread].filter((message) => !only || message.subject.toLowerCase().includes(only));
+    if (wanted.length === 0) {
+        throw new Error(`no seeded mail has "${process.env.SEED_MAIL_ONLY}" in its subject`);
+    }
+    for (const message of wanted) {
         await transport.sendMail({
             from: '"Bob Fischer" <bob@note.test>',
             to: TO,

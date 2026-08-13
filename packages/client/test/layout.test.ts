@@ -12,9 +12,11 @@ import {
     openTab,
     paneShowing,
     promoteTab,
+    rootColumns,
     rootOf,
     setSizes,
     splitPane,
+    splitRoot,
     tabCount,
     type SplitDirection
 } from "@/lib/layout-tree";
@@ -477,6 +479,118 @@ describe("splitPane", () => {
         const split = splitPane(layout, "pane-nowhere", "right", tabFor(layout, tabIds[0]));
         expect(leaves(split.layout)).toHaveLength(1);
         expect(tabCount(split.layout)).toBe(1);
+    });
+});
+
+describe("splitRoot", () => {
+    /** What the agent's button makes: a blank chat tab, in a column of its own. */
+    function chat(): LayoutTab {
+        return { id: "tab-agent", containerId: null, kind: "chat", preview: false };
+    }
+
+    /** A child's share of its parent, as a fraction — sizes are weights renormalised to 100. */
+    function shareOf(layout: Layout, paneId: string): number {
+        const pane = layout.nodes.find((node) => node.id === paneId)!;
+        const siblings = childrenOf(layout, pane.parentId!);
+        return pane.size / siblings.reduce((sum, node) => sum + node.size, 0);
+    }
+
+    it("wraps a single pane in a row and takes the share it asked for", () => {
+        const { layout } = withTabs(2);
+        const split = splitRoot(layout, "right", chat(), { share: 0.3 });
+        const result = valid(split.layout);
+
+        const root = rootOf(result)!;
+        expect(root.direction).toBe("row");
+        expect(childrenOf(result, root.id).map((child) => child.id)).toEqual(["pane-root", split.paneId]);
+        expect(shareOf(result, split.paneId)).toBeCloseTo(0.3, 5);
+        // Both tabs stayed where they were; the column is the only new thing.
+        expect(containersIn(result, "pane-root")).toEqual([container(0), container(1)]);
+    });
+
+    it("appends a column to a row instead of dividing one of its panes", () => {
+        const { layout, tabIds } = withTabs(3);
+        const beside = splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[2]));
+        const split = splitRoot(beside.layout, "right", chat(), { share: 0.25 });
+        const result = valid(split.layout);
+
+        const root = rootOf(result)!;
+        // Three columns in one row — the agent is beside *both*, not inside either.
+        expect(childrenOf(result, root.id).map((child) => child.id)).toEqual([
+            "pane-root",
+            beside.paneId,
+            split.paneId
+        ]);
+        expect(shareOf(result, split.paneId)).toBeCloseTo(0.25, 5);
+        // And the two that were there keep their proportions relative to each other.
+        expect(shareOf(result, "pane-root")).toBeCloseTo(shareOf(result, beside.paneId), 5);
+    });
+
+    it("spans the full height of a layout that is split top to bottom", () => {
+        const { layout, tabIds } = withTabs(2);
+        const below = splitPane(layout, "pane-root", "down", tabFor(layout, tabIds[1]));
+        const split = splitRoot(below.layout, "right", chat(), { share: 0.4 });
+        const result = valid(split.layout);
+
+        const root = rootOf(result)!;
+        expect(root.direction).toBe("row");
+        // The stack of two becomes one side of the new root, so the column is as tall as both.
+        const columns = childrenOf(result, root.id);
+        expect(columns).toHaveLength(2);
+        expect(columns[1].id).toBe(split.paneId);
+        expect(columns[0].direction).toBe("column");
+        expect(shareOf(result, split.paneId)).toBeCloseTo(0.4, 5);
+    });
+
+    it("takes the focus when asked, and leaves it alone otherwise", () => {
+        const { layout } = withTabs(1);
+        expect(valid(splitRoot(layout, "right", chat()).layout).activeNodeId).toBe("pane-root");
+
+        const focused = splitRoot(layout, "right", chat(), { focus: true });
+        expect(valid(focused.layout).activeNodeId).toBe(focused.paneId);
+    });
+
+    it("is not where the next document opens, even while it has the focus", () => {
+        const { layout } = withTabs(1);
+        const split = splitRoot(layout, "right", chat(), { focus: true });
+        // Typing in the agent focuses its pane, as typing in any pane does. Opening a container from
+        // the sidebar afterwards must still fill the pane being read, not replace the conversation.
+        const opened = openTab(split.layout, container(7));
+
+        expect(opened.paneId).toBe("pane-root");
+        expect(containersIn(valid(opened.layout), "pane-root")).toEqual([container(0), container(7)]);
+    });
+
+    it("is where a document opens when it is the only pane there is", () => {
+        // The narrow-window fallback: one pane, the agent among its tabs. Everything goes here.
+        const { layout } = withTabs(1);
+        const withAgent = chatTab(layout);
+        const opened = openTab(withAgent.layout, container(7));
+
+        expect(opened.paneId).toBe("pane-root");
+        expect(leaves(valid(opened.layout))).toHaveLength(1);
+    });
+
+    it("counts the columns a new one would have to share the window with", () => {
+        const { layout, tabIds } = withTabs(3);
+        expect(rootColumns(layout)).toBe(1);
+
+        const beside = splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[1]));
+        expect(rootColumns(beside.layout)).toBe(2);
+
+        // A pane divided top to bottom is still one column: it takes one column's worth of width.
+        const below = splitPane(beside.layout, "pane-root", "down", tabFor(beside.layout, tabIds[2]));
+        expect(rootColumns(below.layout)).toBe(2);
+    });
+
+    it("collapses back to what was there when the column is closed", () => {
+        const { layout } = withTabs(1);
+        const split = splitRoot(layout, "right", chat(), { share: 0.3 });
+        const closed = valid(closeTab(split.layout, split.paneId, "tab-agent"));
+
+        // No leftover split, no empty pane: the layout is exactly what it was before.
+        expect(leaves(closed)).toHaveLength(1);
+        expect(rootOf(closed)!.id).toBe("pane-root");
     });
 });
 

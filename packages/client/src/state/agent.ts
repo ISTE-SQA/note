@@ -1,7 +1,17 @@
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import { api, authStatus } from "@/state/auth";
-import { activateTab, agentTab, ensureViewGroupsLoaded, openBlankTab, setTabContainer } from "@/state/layout";
+import { rootColumns, tabCount } from "@/lib/layout-tree";
+import {
+    activateTab,
+    activeLayout,
+    agentTab,
+    ensureViewGroupsLoaded,
+    openBlankTab,
+    openBlankTabAside,
+    setTabContainer
+} from "@/state/layout";
+import { paneAreaWidth } from "@/state/shell";
 import type { AgentEvent, AgentModel, Chat, ChatNode, ChatStep, ChatSummary } from "@note/protocol";
 import { useLocalStorage, type RemovableRef } from "@vueuse/core";
 import { computed, nextTick, ref, shallowRef, triggerRef, type ComputedRef, type Ref } from "vue";
@@ -477,6 +487,41 @@ async function askAgain(): Promise<void> {
 }
 
 /**
+ * Where a *new* agent tab goes: a column of its own at the right-hand edge of the layout, beside
+ * everything that is open, so that asking about what you are reading does not cover it up.
+ *
+ * A tab in the pane that is already there is the fallback, and only that — the window is too narrow
+ * to hold both, and a conversation squeezed into 300 pixels beside a document squeezed into 300 more
+ * is worse than either of them alone. The numbers are the point at which that becomes true:
+ * {@link agentColumnMin} is where the composer stops being a place to write a paragraph, and
+ * {@link paneMinWidth} is what the panes already open have to keep for the split to be an
+ * improvement rather than a squeeze.
+ */
+const agentColumnShare = 0.32;
+const agentColumnMin = 380;
+const agentColumnMax = 560;
+const paneMinWidth = 420;
+
+/** The fraction of the window a new agent column should take, or `undefined` if it does not fit. */
+function agentColumn(): number | undefined {
+    const layout = activeLayout.value;
+    const width = paneAreaWidth.value;
+    if (!layout || width === 0 || tabCount(layout) === 0) {
+        // Nothing is open yet, so there is nothing to open *beside*: the pane that is there is
+        // showing the start page, and halving it would leave a blank page next to the conversation.
+        return undefined;
+    }
+    const column = Math.min(agentColumnMax, Math.max(agentColumnMin, width * agentColumnShare));
+    return width - column >= rootColumns(layout) * paneMinWidth ? column / width : undefined;
+}
+
+/** Makes the agent's tab, in its own column when the window can afford one. */
+async function openAgentTab(): Promise<string | undefined> {
+    const share = agentColumn();
+    return share === undefined ? openBlankTab("chat") : openBlankTabAside("chat", { share });
+}
+
+/**
  * Opens the agent: its tab if the group has one, the conversation it was last in if not, and a draft
  * if there is no such conversation. The corner button and the double-tap-Shift binding both land here.
  */
@@ -502,7 +547,7 @@ export async function openAgent(): Promise<void> {
             lastChatId.value = null;
         }
     }
-    await openBlankTab("chat");
+    await openAgentTab();
 }
 
 /** Puts a conversation in the agent's tab, making that tab if the group has not got one. */
@@ -514,7 +559,7 @@ async function openChatTab(containerId: string): Promise<void> {
         activateTab(open.paneId, open.tabId);
         return;
     }
-    const tabId = await openBlankTab("chat");
+    const tabId = await openAgentTab();
     if (tabId) {
         setTabContainer(tabId, containerId);
     }
@@ -540,7 +585,7 @@ export async function newChat(): Promise<void> {
         await askAgain();
         return;
     }
-    await openBlankTab("chat");
+    await openAgentTab();
 }
 
 /**

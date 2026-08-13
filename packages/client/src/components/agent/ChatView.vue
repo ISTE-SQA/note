@@ -128,7 +128,14 @@ defineExpose({ focusComposer });
     <div class="flex h-full min-h-0 flex-col" data-testid="chat-view">
         <div v-if="!empty" ref="viewport" class="min-h-0 flex-1">
             <ScrollArea class="h-full" @scroll.capture="onScroll">
-                <div class="mx-auto flex w-full max-w-3xl flex-col gap-4 p-3">
+                <!--
+                    `pt-9` is the strip the toolbar floats in (`ChatContainerView` draws it absolute,
+                    top right, over this). In a wide pane it lands in the margin beside the reading
+                    column and nothing notices; in the agent's own column there is no margin, and the
+                    first message was underneath the new-chat button. An embed has no toolbar and so
+                    reserves nothing.
+                -->
+                <div class="mx-auto flex w-full max-w-3xl flex-col gap-4 p-3" :class="readonly ? '' : 'pt-9'">
                     <template v-if="session.loading.value && session.turns.value.length === 0">
                         <Skeleton class="h-8 w-2/3 self-end" />
                         <Skeleton class="h-24 w-full" />

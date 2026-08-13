@@ -6,10 +6,11 @@ import SettingsDialog from "@/components/settings/SettingsDialog.vue";
 import ContainerTree from "@/components/sidebar/ContainerTree.vue";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { connection } from "@/lib/connection";
-import { activeGroup, ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
+import { activeGroup, agentVisible, ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
 import { ensurePluginsLoaded } from "@/state/plugins";
 import { openAgent } from "@/state/agent";
 import {
+    paneAreaWidth,
     resizeSidebar,
     sidebarCollapseAt,
     sidebarMaxWidth,
@@ -18,7 +19,8 @@ import {
     toggleSidebar
 } from "@/state/shell";
 import { Sparkles } from "@lucide/vue";
-import { computed, onBeforeUnmount, onMounted, watch } from "vue";
+import { useElementSize } from "@vueuse/core";
+import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch, watchEffect } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { findTab, leaves } from "@/lib/layout-tree";
 
@@ -87,6 +89,15 @@ async function openDeepLink(): Promise<void> {
 }
 
 watch(() => route.params.id, openDeepLink);
+
+/**
+ * How much room the panes have, published for whoever has to decide whether another one fits — which
+ * is the agent, deciding between a column of its own and a tab in the pane that is already there.
+ * Measured rather than derived from the window: the rail is a fixed strip but the sidebar is dragged.
+ */
+const paneArea = useTemplateRef<HTMLElement>("paneArea");
+const { width } = useElementSize(paneArea);
+watchEffect(() => (paneAreaWidth.value = Math.round(width.value)));
 </script>
 
 <template>
@@ -132,10 +143,16 @@ watch(() => route.params.id, openDeepLink);
 
                 It used to be a tile in the rail, which put the door to a conversation as far from the
                 conversation as the window allows — top left, in a column of unrelated global things.
-                Floating in the corner it is beside what it summons. What it summons is a **tab**
-                (§8.1): the agent is a thing you look at, so it goes where the things you look at go,
-                and the split panel it used to open is gone along with the header and the resize
-                handle it needed to be a room of its own.
+                Floating in the corner it is beside what it summons. What it summons is a **column**
+                (§8.1, §6.3): a pane of its own at the right-hand edge of the layout, full height and
+                beside everything that is open, because a question about what you are reading should
+                not cover up what you are reading. It is still an ordinary tab in an ordinary pane —
+                movable, splittable, closable like any other — and in a window too narrow to hold both
+                it is a tab in the pane that is already there, which is `state/agent.ts`'s decision.
+
+                The button hides while the agent is the tab on screen. It floats over the bottom right
+                corner of the pane area, which is now the agent's own composer, and a door drawn on
+                top of the room it opens is in the way. Double-tap Shift still reaches it.
             -->
             <!--
                 `--note-inset-bottom-end` is what that button costs everyone else. It floats over the
@@ -143,12 +160,17 @@ watch(() => route.params.id, openDeepLink);
                 it — which for a plugin means a button that cannot be clicked, and the first one was
                 the chat composer's Send. The variable is inherited through every shadow root, so a
                 plugin reserves the corner by padding with it instead of by knowing where the button
-                is or how big it happens to be today.
+                is or how big it happens to be today; it goes to zero when the button is not there,
+                and the corner is a plugin's again.
             -->
-            <div class="relative flex min-h-0 min-w-0 flex-1" style="--note-inset-bottom-end: 4.5rem">
+            <div
+                ref="paneArea"
+                class="relative flex min-h-0 min-w-0 flex-1"
+                :style="{ '--note-inset-bottom-end': agentVisible ? '0px' : '4.5rem' }"
+            >
                 <LayoutRoot class="min-h-0 min-w-0 flex-1" />
 
-                <Tooltip>
+                <Tooltip v-if="!agentVisible">
                     <TooltipTrigger as-child>
                         <button
                             type="button"

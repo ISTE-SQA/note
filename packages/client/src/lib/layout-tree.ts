@@ -142,7 +142,7 @@ export function openTab(layout: Layout, containerId: string, options: OpenTabOpt
     // Normalised first so that there is certainly a pane to open into, whatever was handed in.
     const base = normalize(layout);
     const draft = draftOf(base);
-    const pane = options.paneId ? leafIn(draft, options.paneId) : activePaneIn(draft);
+    const pane = options.paneId ? leafIn(draft, options.paneId) : targetPaneIn(draft);
     if (!pane) {
         return { layout: base, tabId: "", paneId: base.activeNodeId ?? "" };
     }
@@ -211,7 +211,7 @@ export function openBlankTab(
 ): OpenResult {
     const base = normalize(layout);
     const draft = draftOf(base);
-    const pane = options.paneId ? leafIn(draft, options.paneId) : activePaneIn(draft);
+    const pane = options.paneId ? leafIn(draft, options.paneId) : targetPaneIn(draft);
     if (!pane) {
         return { layout: base, tabId: "", paneId: base.activeNodeId ?? "" };
     }
@@ -409,6 +409,90 @@ export function splitPane(layout: Layout, paneId: string, direction: SplitDirect
 
     draft.activeNodeId = created.id;
     return { layout: finish(draft), paneId: created.id };
+}
+
+/**
+ * Puts `tab` in a pane of its own at the **edge of the whole layout** — a full-height column beside
+ * everything that is open, rather than a division of one pane.
+ *
+ * This is what the agent's button asks for (§8.1). {@link splitPane} could not answer it: it halves
+ * the pane it is given, so an agent summoned while the window is already a row of two would land
+ * inside one of them, half as tall as the thing it is being asked about and stacked in a corner.
+ *
+ * `share` is the fraction of the layout the new column takes, and the rest keep their proportions
+ * among themselves — a row of three panes stays a row of three panes, all a little narrower.
+ */
+export function splitRoot(
+    layout: Layout,
+    direction: SplitDirection,
+    tab: LayoutTab,
+    options: { share?: number; focus?: boolean } = {}
+): SplitResult {
+    const base = normalize(layout);
+    const draft = draftOf(base);
+    const root = draft.nodes.find((node) => node.parentId === null);
+    if (!root) {
+        return { layout: base, paneId: "" };
+    }
+    detachTab(draft, tab.id);
+
+    const axis = direction === "left" || direction === "right" ? "row" : "column";
+    const before = direction === "left" || direction === "up";
+    const share = Math.min(0.9, Math.max(0.1, options.share ?? 0.5));
+    const created: LayoutNode = {
+        id: nextNodeId(),
+        parentId: root.id,
+        direction: null,
+        size: 50,
+        tabs: [{ ...tab, preview: false }],
+        activeTabId: tab.id
+    };
+
+    if (root.direction === axis) {
+        // Already divided this way: one more column at the end of the row. Sizes are relative
+        // weights, so asking for a *fraction of the whole* means solving for the weight that
+        // produces it once `repair()` has renormalised the row.
+        const siblings = draft.nodes.filter((node) => node.parentId === root.id);
+        const total = siblings.reduce((sum, node) => sum + node.size, 0);
+        created.size = (total * share) / (1 - share);
+        const first = siblings[0];
+        draft.nodes.splice(before && first ? draft.nodes.indexOf(first) : draft.nodes.length, 0, created);
+    } else {
+        // A single pane, or divided the other way: everything that is there becomes one side of a new
+        // root, and the column goes beside all of it.
+        const split: LayoutNode = {
+            id: nextNodeId(),
+            parentId: null,
+            direction: axis,
+            size: root.size,
+            tabs: [],
+            activeTabId: null
+        };
+        const index = draft.nodes.indexOf(root);
+        root.parentId = split.id;
+        root.size = (1 - share) * 100;
+        created.parentId = split.id;
+        created.size = share * 100;
+        draft.nodes.splice(index, 0, split);
+        draft.nodes.splice(before ? index + 1 : draft.nodes.length, 0, created);
+    }
+
+    // Focus is "where the next tab opens", and a column opened *beside* your work must not become
+    // that: clicking a document in the sidebar afterwards should still fill the pane you were
+    // reading in, not replace the conversation you just opened.
+    if (options.focus === true) {
+        draft.activeNodeId = created.id;
+    }
+    return { layout: finish(draft), paneId: created.id };
+}
+
+/**
+ * How many full-height columns the layout is divided into — what a new one would have to share the
+ * window with, and therefore whether there is room for it at all.
+ */
+export function rootColumns(layout: Layout): number {
+    const root = rootOf(layout);
+    return root && root.direction === "row" ? childrenOf(layout, root.id).length : 1;
 }
 
 /** Writes the sizes a splitter drag produced. Anything that does not line up is ignored, not guessed. */
@@ -624,6 +708,30 @@ function leafIn(draft: Draft, paneId: string): LayoutNode | undefined {
 function activePaneIn(draft: Draft): LayoutNode | undefined {
     const named = draft.activeNodeId ? leafIn(draft, draft.activeNodeId) : undefined;
     return named ?? draft.nodes.find((node) => node.direction === null);
+}
+
+/** True while this pane is showing the agent — its own tab, not a chat that merely sits in one. */
+function showsAgent(pane: LayoutNode): boolean {
+    return pane.tabs.some((tab) => tab.id === pane.activeTabId && tab.kind === "chat");
+}
+
+/**
+ * Where an open that named no pane lands: the focused one, **except the agent's**.
+ *
+ * The agent's column is a place for the agent. Typing in its composer focuses its pane, as typing in
+ * any pane does — and without this, the next document opened from the sidebar, the palette or a link
+ * would replace the conversation you opened it to ask about. Explicit opens are unaffected: a drop, a
+ * pane's own "+" and a split all name their pane and mean it.
+ *
+ * If the agent's is the only pane there is, it is the answer after all — one pane is where everything
+ * goes, which is exactly what the narrow-window fallback in `state/agent.ts` produces.
+ */
+function targetPaneIn(draft: Draft): LayoutNode | undefined {
+    const pane = activePaneIn(draft);
+    if (!pane || !showsAgent(pane)) {
+        return pane;
+    }
+    return draft.nodes.find((node) => node.direction === null && !showsAgent(node)) ?? pane;
 }
 
 function findTabIn(draft: Draft, tabId: string): { pane: LayoutNode; tab: LayoutTab } | undefined {

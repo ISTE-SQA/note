@@ -1,4 +1,5 @@
 import { useLocalStorage, type RemovableRef } from "@vueuse/core";
+import { ref, type Ref } from "vue";
 
 /**
  * The shell chrome the side rail owns (Note.md §6.1).
@@ -61,3 +62,15 @@ export function resizeSidebar(width: number): void {
  * business and none of it is the shell's: what opening the agent means lives in `state/agent.ts`, and
  * how wide it is is however wide its pane is.
  */
+
+/**
+ * How wide the pane area is, in pixels — the window minus the rail and the sidebar, written by
+ * `ShellView` as it is resized.
+ *
+ * It is here rather than measured where it is needed because the thing that needs it is not a
+ * component: opening the agent asks whether the window can afford another column (`state/agent.ts`),
+ * and that question is asked from a keyboard shortcut and a button alike, neither of which is holding
+ * an element. Zero until the shell has laid out once, which reads as "no room" — the right answer
+ * before anything is on screen.
+ */
+export const paneAreaWidth: Ref<number> = ref(0);

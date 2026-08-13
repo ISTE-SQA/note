@@ -397,6 +397,32 @@ export async function openBlankTab(
     return opened;
 }
 
+/**
+ * The same, in a **new column of its own** at the right-hand edge of the layout — the agent's own
+ * pane (§8.1). Whether there is room for one is the caller's decision, because only the caller knows
+ * how wide the thing it is opening has to be; `share` is how much of the window it takes.
+ */
+export async function openBlankTabAside(
+    kind: tree.BlankKind,
+    options: { share?: number } = {}
+): Promise<string | undefined> {
+    if (!activeGroup.value) {
+        await ensureViewGroupsLoaded();
+    }
+    if (!activeGroup.value) {
+        return undefined;
+    }
+    const tabId = tree.nextTabId();
+    mutate(activeId.value, (layout) => {
+        const tab = { id: tabId, containerId: null, kind, preview: false };
+        // Focused, so the caret lands in what was just opened — a conversation you have to click into
+        // is not one you were given. What that used to cost is gone: `openTab` no longer treats the
+        // agent's pane as "here", so the next document still opens in the pane you were reading.
+        return tree.splitRoot(layout, "right", tab, { ...options, focus: true }).layout;
+    });
+    return tabId;
+}
+
 /** Points a tab at a container, or empties it again. The agent's tab, in both directions (§8.1). */
 export function setTabContainer(tabId: string, containerId: string | null): void {
     mutate(activeId.value, (layout) => tree.setTabContainer(layout, tabId, containerId));
@@ -409,6 +435,19 @@ export const agentTab: ComputedRef<{ paneId: string; tabId: string; containerId:
         const found = layout ? tree.findAgentTab(layout) : undefined;
         return found ? { paneId: found.pane.id, tabId: found.tab.id, containerId: found.tab.containerId } : undefined;
     });
+
+/**
+ * Whether the agent is actually on screen — its tab exists *and* is the one its pane is showing.
+ *
+ * The shell hides the floating button while this is true. The button is a door, and a door drawn on
+ * top of the room it opens is in the way: it floats over the bottom right corner of the pane area,
+ * which once the agent has a column of its own is the agent's own composer.
+ */
+export const agentVisible: ComputedRef<boolean> = computed(() => {
+    const layout = activeLayout.value;
+    const found = layout ? tree.findAgentTab(layout) : undefined;
+    return found !== undefined && found.pane.activeTabId === found.tab.id;
+});
 
 export function closeTab(paneId: string, tabId: string): void {
     mutate(activeId.value, (layout) => tree.closeTab(layout, paneId, tabId));

@@ -1073,7 +1073,18 @@
     max-block-size: 12rem;
 }
 
+/*
+ * A composer is a box, so its text starts at the left edge of it.
+ *
+ * The reading measure above — 56rem, centred — is what makes a document the same column wherever it is
+ * read, and it is exactly wrong here: in a pane wider than that it puts a two-word reply in the middle
+ * of the box with a hand's width of nothing either side. The small inset that remains is a margin, not
+ * a measure: text pressed against a border is harder to read than text with a little air in front of
+ * it.
+ */
 .cm-note-host.note-composer .cm-content {
-    padding: 0.4rem 0.5rem;
+    max-width: none;
+    margin-inline: 0;
+    padding: 0.45rem 0.65rem;
     min-block-size: 1.5rem;
 }

@@ -691,11 +691,7 @@
     background: var(--background);
 }
 
-/* And the same for what is being written: a box you type into is not a page either. */
-.chat-editor .cm-note-host .cm-content {
-    margin-inline: 0;
-    max-width: 100%;
-}
+/* "A box you type into is not a page" now lives with the editor, in `note-composer`. */
 
 .chat-send {
     display: flex;

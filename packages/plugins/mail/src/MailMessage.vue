@@ -24,11 +24,15 @@ const info = computed(() => readMessage(props.ctx.container.value));
 
 <template>
     <div class="mail-single" :data-mode="ctx.mode" data-slot="mail-message">
-        <!-- Only when this mail is the page: every host that embeds it has already drawn a header
-             with the subject in it. -->
-        <h1 v-if="ctx.mode === 'full'" class="mail-subject">{{ ctx.container.value.title }}</h1>
+        <!-- The mail scrolls; the box you answer it in does not. Reading a long message and then
+             hunting for the reply box at the bottom of it is the one thing a mail client is for. -->
+        <div class="mail-scroll">
+            <!-- Only when this mail is the page: every host that embeds it has already drawn a header
+                 with the subject in it. -->
+            <h1 v-if="ctx.mode === 'full'" class="mail-subject">{{ ctx.container.value.title }}</h1>
 
-        <MailEntry :ctx="ctx" :container="ctx.container.value" :info="info" :open="true" detailed />
+            <MailEntry :ctx="ctx" :container="ctx.container.value" :info="info" :open="true" detailed />
+        </div>
 
         <MailComposer :ctx="ctx" :container="ctx.container.value" :info="info" :subject="ctx.container.value.title" />
     </div>

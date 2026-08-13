@@ -30,14 +30,19 @@ import { computed, nextTick, onMounted, ref, shallowRef, watch } from "vue";
 const props = withDefaults(
     defineProps<{
         ctx: ContainerContext;
-        /** The room container. Its own id when this *is* the room's view; a chosen one in the rail. */
-        roomId: string;
+        /**
+         * The room to show. Absent when this component *is* the room's own view: the shell mounts a
+         * container type's component with `ctx` and nothing else, so the room is `ctx.containerId`.
+         * The rail passes one because there it is showing a room other than the container it is.
+         */
+        roomId?: string;
         /** The room's own strip: its name, its topic and "check now". */
         showHeader?: boolean;
     }>(),
     // Spelled out, and load-bearing: Vue casts an *absent* boolean prop to `false`, so leaving this
-    // implicit is how the header went missing everywhere the rail draws a conversation.
-    { showHeader: true }
+    // implicit is how the header went missing everywhere the rail draws a conversation. `roomId` has
+    // no default worth writing here — the answer is `ctx.containerId`, which is a prop away.
+    { showHeader: true, roomId: undefined }
 );
 
 interface Entry {
@@ -73,8 +78,11 @@ const reachedStart = ref(false);
 const shown = ref(PAGE);
 
 /** Which message's thread is open beside the transcript. View state: it survives a pane being split. */
-const threadOf = props.ctx.view.ref<string | undefined>(`thread:${props.roomId}`, undefined);
+const threadOf = props.ctx.view.ref<string | undefined>(`thread:${props.roomId ?? props.ctx.containerId}`, undefined);
 const log = ref<HTMLElement>();
+
+/** The room this is showing — the one handed down, or the container this view belongs to. */
+const roomId = computed(() => props.roomId ?? props.ctx.containerId);
 
 const info = computed(() => (room.value ? readRoom(room.value) : undefined));
 const avatars = computed(() => readAvatars(server.value));
@@ -131,7 +139,7 @@ async function readMessages(): Promise<Stored[]> {
     const rows: Stored[] = [];
     let after: string | undefined;
     for (let page = 0; page < 12; page += 1) {
-        const answer = await props.ctx.containers.children(props.roomId, { limit: 200, after });
+        const answer = await props.ctx.containers.children(roomId.value, { limit: 200, after });
         for (const child of answer.items) {
             if (child.type === "rocketchat-message") {
                 rows.push({ container: child, info: readMessage(child) });
@@ -179,25 +187,18 @@ function visible(rows: Stored[], count: number): Stored[] {
 /**
  * Opening a room, and every reload after that.
  *
- * The order matters: the room, then its first page of history if it has never had one, then the
- * messages, their text and the faces — and only then is any of it on screen. Loading in this order is
- * the whole of the "no flicker" story.
+ * **Nothing here talks to RocketChat.** What is on screen comes from the platform's own copy — the
+ * room row, its messages, their text — so opening a conversation costs what reading our database
+ * costs, and a chat server that is slow, unreachable or asleep cannot make this pane slow. Fetching
+ * is `opened()`'s job, after the transcript is up.
+ *
+ * The order still matters within that: the messages, their text and the faces are all in hand before
+ * any of them is drawn, which is the whole of the "no flicker" story.
  */
-async function load(options: { keepShown?: boolean; fetch?: boolean } = {}): Promise<void> {
+async function load(options: { keepShown?: boolean } = {}): Promise<void> {
     failure.value = "";
     try {
-        let container = await props.ctx.containers.get(props.roomId);
-        if (options.fetch && !readRoom(container).lastSync) {
-            // Never mirrored: adding the account did not read this room's messages, and opening it is
-            // the request that does. The service bounds it to one page.
-            //
-            // Only when this load *is* an opening. The mirror creates a container per message, each of
-            // which arrives here as a change and reloads this view — and a reload that asked for
-            // history again while the first page was still landing fetched the same page over and
-            // over, which is how one channel came to hold three copies of itself.
-            await pull();
-            container = await props.ctx.containers.get(props.roomId);
-        }
+        const container = await props.ctx.containers.get(roomId.value);
         reachedStart.value = readRoom(container).reachedStart;
 
         const [rows, owner] = await Promise.all([readMessages(), findServer(container)]);
@@ -235,7 +236,7 @@ async function findServer(from: Container): Promise<Container | undefined> {
 
 /** Asks the service for one more page of this room's past. Returns whether the room began there. */
 async function pull(): Promise<boolean> {
-    const answer = (await props.ctx.rpc({ containerId: props.roomId, action: "history" })) as {
+    const answer = (await props.ctx.rpc({ containerId: roomId.value, action: "history" })) as {
         reachedStart?: boolean;
     };
     return answer?.reachedStart === true;
@@ -248,13 +249,14 @@ async function pull(): Promise<boolean> {
  * so the distance to the end is the thing that has not changed. Scroll position measured from the top
  * would move by exactly the height of what just arrived, which is the classic version of this bug.
  */
-async function showOlder(): Promise<void> {
+async function showOlder(): Promise<boolean> {
     if (paging.value || loading.value || !hasOlder.value) {
-        return;
+        return false;
     }
     paging.value = true;
     const element = log.value;
     const fromBottom = element ? element.scrollHeight - element.scrollTop : 0;
+    const before = shown.value;
     try {
         if (shown.value >= channel.value.length) {
             reachedStart.value = await pull();
@@ -268,10 +270,12 @@ async function showOlder(): Promise<void> {
         }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
+        // A page that could not be fetched is not a page that will arrive if asked again immediately.
+        return false;
     } finally {
         paging.value = false;
     }
-    await fillTheView();
+    return shown.value > before;
 }
 
 /**
@@ -282,14 +286,24 @@ async function showOlder(): Promise<void> {
  * because this is a scroll and not a button.
  */
 async function fillTheView(): Promise<void> {
-    const element = log.value;
-    if (!element || !hasOlder.value || paging.value) {
-        return;
+    // Bounded, and it stops the moment a round adds nothing.
+    //
+    // This used to be `showOlder()` calling `fillTheView()` calling `showOlder()`, with no floor under
+    // it: a room whose history could not be fetched — an empty one, a request that failed — never
+    // reached its start, never gained a message, and asked again as fast as the browser could send it.
+    // Four hundred requests a second, of which the visible symptom is "chat is slow".
+    for (let round = 0; round < 20; round += 1) {
+        const element = log.value;
+        if (!element || !hasOlder.value || paging.value) {
+            return;
+        }
+        if (element.scrollHeight > element.clientHeight + NEAR_TOP) {
+            return;
+        }
+        if (!(await showOlder())) {
+            return;
+        }
     }
-    if (element.scrollHeight > element.clientHeight + NEAR_TOP) {
-        return;
-    }
-    await showOlder();
 }
 
 function onScroll(): void {
@@ -310,7 +324,7 @@ async function openThread(container: Container): Promise<void> {
 async function refresh(): Promise<void> {
     refreshing.value = true;
     try {
-        await props.ctx.rpc({ containerId: props.roomId, action: "refresh" });
+        await props.ctx.rpc({ containerId: roomId.value, action: "refresh" });
         await load({ keepShown: true });
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
@@ -340,10 +354,29 @@ async function stickToBottom(force = false): Promise<void> {
     }
 }
 
-/** Opening this room: fetch its first page if it has never had one, then start at the newest. */
+/**
+ * Opening this room: what we have, immediately — then, if this room has never been read, what the
+ * server has.
+ *
+ * Adding an account mirrors no messages (see `mirror.ts`), so the first opening of a room is the
+ * request that fetches it. That request goes over the internet to somebody else's server, and it used
+ * to be *in front of* the first paint: opening a channel meant waiting on RocketChat before seeing a
+ * single line, including the lines already sitting in our own database. Now the mirror's copy is drawn
+ * first and the fetch lands underneath it.
+ */
 async function opened(): Promise<void> {
-    await load({ fetch: true });
+    await load();
     await stickToBottom(true);
+    if (room.value && !readRoom(room.value).lastSync) {
+        try {
+            await pull();
+        } catch (error) {
+            failure.value = error instanceof Error ? error.message : String(error);
+            return;
+        }
+        await load({ keepShown: true });
+        await stickToBottom(true);
+    }
     await fillTheView();
 }
 
@@ -351,15 +384,12 @@ watch(
     () => transcript.value.at(-1)?.container.id,
     () => void stickToBottom()
 );
-watch(
-    () => props.roomId,
-    () => {
-        loading.value = true;
-        messages.value = [];
-        bodies.value = new Map();
-        void opened();
-    }
-);
+watch(roomId, () => {
+    loading.value = true;
+    messages.value = [];
+    bodies.value = new Map();
+    void opened();
+});
 
 onMounted(() => {
     void opened();
@@ -374,7 +404,7 @@ onMounted(() => {
      */
     let pending: ReturnType<typeof setTimeout> | undefined;
     const stop = props.ctx.containers.onChanged((event) => {
-        if (event.parentId !== props.roomId && event.containerId !== props.roomId) {
+        if (event.parentId !== roomId.value && event.containerId !== roomId.value) {
             return;
         }
         clearTimeout(pending);

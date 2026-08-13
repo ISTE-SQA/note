@@ -233,9 +233,12 @@ onMounted(() => void readMyAddress());
                 Carrying {{ forwarded.length }} {{ forwarded.length === 1 ? "attachment" : "attachments" }}.
             </p>
 
-            <!-- The product's own editor, unbound: a draft belongs to whoever is writing it. -->
+            <!-- The product's own editor, unbound: a draft belongs to whoever is writing it.
+                 `note-composer` is the editor's class for "this is a box, not a page" — it drops the
+                 40vh of scroll room a document reserves under its last line, and the reading measure
+                 that would otherwise centre a reply in the middle of a wide pane. -->
             <div class="mail-compose-editor">
-                <NoteEditor v-model="draft" :placeholder="placeholder" />
+                <NoteEditor v-model="draft" class="note-composer" :placeholder="placeholder" />
             </div>
             <div class="mail-compose-actions">
                 <button class="mail-button" type="button" :disabled="sending" @click="send">

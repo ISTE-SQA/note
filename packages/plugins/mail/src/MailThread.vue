@@ -95,27 +95,30 @@ onMounted(() => {
             somebody's document — the header around it already names the conversation, and a heading
             underneath repeating it is the same words twice.
         -->
-        <h1 v-if="ctx.mode === 'full'" class="mail-subject">{{ ctx.container.value.title }}</h1>
+        <!-- The conversation scrolls; the box you answer it in does not. -->
+        <div class="mail-scroll">
+            <h1 v-if="ctx.mode === 'full'" class="mail-subject">{{ ctx.container.value.title }}</h1>
 
-        <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
-        <p v-else-if="loading" class="mail-note">Loading…</p>
-        <p v-else-if="entries.length === 0" class="mail-note">This thread has no messages yet.</p>
+            <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
+            <p v-else-if="loading" class="mail-note">Loading…</p>
+            <p v-else-if="entries.length === 0" class="mail-note">This thread has no messages yet.</p>
 
-        <!--
-            The same mail as `MailMessage.vue` draws, several times over: a conversation is a stack of
-            messages, not a stack of boxes. Unopened ones are a line each.
-        -->
-        <MailEntry
-            v-for="entry in entries"
-            :key="entry.container.id"
-            :ctx="ctx"
-            :container="entry.container"
-            :info="entry.info"
-            :open="entry.open"
-            collapsible
-            detailed
-            @toggle="toggle(entry)"
-        />
+            <!--
+                The same mail as `MailMessage.vue` draws, several times over: a conversation is a stack
+                of messages, not a stack of boxes. Unopened ones are a line each.
+            -->
+            <MailEntry
+                v-for="entry in entries"
+                :key="entry.container.id"
+                :ctx="ctx"
+                :container="entry.container"
+                :info="entry.info"
+                :open="entry.open"
+                collapsible
+                detailed
+                @toggle="toggle(entry)"
+            />
+        </div>
 
         <!--
             Answering the *last* message, because that is the state of the conversation: a reply to the

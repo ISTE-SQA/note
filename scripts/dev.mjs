@@ -24,6 +24,7 @@ const processes = [
     { name: "render", color: "[35m", command: "npm", args: ["run", "dev:render"] },
     { name: "directory", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-directory", "dev"] },
     { name: "document", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-document", "dev"] },
+    { name: "drawing", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-excalidraw", "dev"] },
     { name: "file", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-file", "dev"] },
     { name: "probe", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-probe", "dev"] },
     { name: "table", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-table", "dev"] },

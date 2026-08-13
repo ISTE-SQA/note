@@ -1257,6 +1257,41 @@ drawing has no upstream to mirror: sign in, subscribe, import the snapshot, writ
 update. Elements have fixed ids and `version` 1, so a second run rewrites the same scene and loses
 nothing that was moved by hand.
 
+### A round of what using it actually feels like (2026-08-13, after the merge)
+
+Seven things, all found by somebody looking at the product rather than by a test:
+
+- **The theme is two settings, not three.** "Match the system" is a first guess, not a preference, so it
+  is taken once on a first visit and written down as light or dark; `lib/theme.ts` owns the one
+  instance of it, the rail has the toggle back above settings, and the settings dialog offers the same
+  two. There is no `auto` left in the product.
+- **A drawing has no colour of its own.** A new canvas is `transparent`, so the pane's own surface shows
+  through and follows the theme — Excalidraw's white default is right in one theme and a lamp in the
+  other. A colour picked in the menu is still stored and still wins.
+- **An embed with a caption was one caption too tall.** `.note-embedded` was 100% of its box _plus_ the
+  strip above it, so every embed in a fixed box — a container on a drawing's canvas — scrolled by
+  exactly that much. It is a flex column now.
+- **A drawing quoted in a page had margins down both sides**, because the _picture_ was height-capped
+  while the frame stayed full width. The frame is capped instead, from the scene's own proportions, and
+  the picture fills it.
+- **Selecting a container on a canvas showed its URL.** Excalidraw's link popup is hidden for links that
+  are containers (`:has(> a[href*="/c/"])`) and the plugin floats the shell's own reference badge over
+  the element instead — the same badge as everywhere else, with the same one click.
+- **The two composers are one control.** The mail reply box never had `note-composer`, so it was a fixed
+  slab that grew without a ceiling and centred its text in the middle of a wide pane; the measure and
+  the 40vh of scroll room are now dropped in the editor's own composer mode, for every composer. Both
+  boxes stand on the floor of their pane rather than at the end of its scroller.
+- **Opening a chat room from the sidebar was a request storm.** `Conversation.vue` takes `roomId` as a
+  prop and the shell mounts a type's component with `ctx` alone, so it was `undefined`: every history
+  request 400'd, and `showOlder`/`fillTheView` called each other with no floor under them — **18,784
+  requests in thirty seconds**, whose only symptom is "chat is slow". The room is `ctx.containerId`, the
+  loop stops when a round adds nothing, and the first fetch from RocketChat now happens _after_ the
+  mirrored transcript is on screen. A room opens in ~40 ms from our own database, with one RPC only when
+  it has never been read.
+- **A picture opened by hand is shown even when nobody has vouched for it** (Note.md §7.2, changed
+  today), with a line saying so and a button that marks it safe. Everywhere it was not asked for —
+  embedded, quoted, listed — the flag still holds, and a PDF still waits.
+
 ## Not started, in the order PLAN.md wants them
 
 M8's Hylimo half · M9 calendar and literature (the wiki item is done, above) · M10 workflows and the

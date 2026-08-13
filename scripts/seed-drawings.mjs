@@ -43,6 +43,12 @@ const EMAIL = process.env.SEED_NOTE_EMAIL ?? "admin@note.local";
 const PASSWORD = process.env.SEED_NOTE_PASSWORD ?? "admin";
 const HERE = dirname(fileURLToPath(import.meta.url));
 
+/**
+ * The canvas colour: none of its own. A drawing with no colour picked shows the pane it is in, so it
+ * is the same surface as the rest of the product and follows the theme — see `DrawingView.vue`.
+ */
+const TRANSPARENT = "transparent";
+
 /** The directory everything below is created in, so one deletion undoes the whole run. */
 const HOME = "Drawing samples";
 
@@ -427,7 +433,7 @@ async function main() {
                     align: "left"
                 })
             ],
-            "#fdf8f3"
+            TRANSPARENT
         )
     );
     made.push(sketch);
@@ -483,7 +489,7 @@ async function main() {
                     }
                 )
             ],
-            "#ffffff"
+            TRANSPARENT
         )
     );
     made.push(embeds);
@@ -511,7 +517,7 @@ async function main() {
                     }
                 )
             ],
-            "#ffffff"
+            TRANSPARENT
         )(doc);
     });
     made.push(photo);

@@ -3,13 +3,13 @@
 // sources while its own module body runs, and a bundler is free to order this plugin's code after it.
 import "./react/fonts.js";
 import { bindScene, type SceneBinding } from "./binding.js";
-import { containerFromLink, embedSkeleton, referenceSkeleton } from "./embeds.js";
+import { containerFromLink, containerOf, embedSkeleton, referenceSkeleton } from "./embeds.js";
 import { SceneFiles } from "./files.js";
 import { bindPresence, type PresenceBinding } from "./presence.js";
 import { isEmpty, readBackground, readElements, readFiles } from "./scene.js";
 import type { EditorHandle } from "./react/editor.js";
 import type { ContainerContext } from "@note/plugin-api";
-import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
+import type { AppState, ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
 import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, permissionAtLeast } from "@note/protocol";
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
@@ -40,12 +40,21 @@ const camera = props.ctx.view.ref<{ scrollX: number; scrollY: number; zoom: numb
 
 const editable = computed(() => permissionAtLeast(props.ctx.permission.value, "edit") && props.ctx.mode === "full");
 
+/** As much of an element as the badge needs: where it is, and whether it points at a container. */
+type SelectableElement = { id: string; x: number; y: number; link?: string | null; customData?: unknown };
+
+/** The selected container's badge: which container, and where over the canvas it sits. */
+const badge = ref<{ containerId: string; left: number; top: number }>();
+const badgeHost = useTemplateRef<HTMLDivElement>("badgeHost");
+
 let editor: EditorHandle | undefined;
 let scene: SceneBinding | undefined;
 let presence: PresenceBinding | undefined;
 let api: ExcalidrawImperativeAPI | undefined;
 let stopSelection: (() => void) | undefined;
 let stopCamera: (() => void) | undefined;
+let disposeBadge: (() => void) | undefined;
+let badgeFor: string | undefined;
 
 onMounted(() => void open());
 
@@ -66,7 +75,11 @@ async function open(): Promise<void> {
         const initialData: ExcalidrawInitialDataState = {
             elements,
             appState: {
-                ...(background ? { viewBackgroundColor: background } : {}),
+                // No colour of its own until somebody picks one: a transparent canvas lets the pane's
+                // own surface through, so a drawing is the same colour as the product around it and
+                // follows the theme without storing a decision nobody made. Excalidraw's default is
+                // white, which is right in one theme and a lamp in the other.
+                viewBackgroundColor: background ?? "transparent",
                 ...(camera.value ? { scrollX: camera.value.scrollX, scrollY: camera.value.scrollY } : {}),
                 ...(camera.value ? ({ zoom: { value: camera.value.zoom } } as never) : {})
             },
@@ -127,13 +140,62 @@ function start(ready: ExcalidrawImperativeAPI, handle: Awaited<ReturnType<Contai
         void files.hydrate();
     }
 
-    stopSelection = ready.onChange((_elements, appState) => {
+    stopSelection = ready.onChange((elements, appState) => {
         presence?.selection(Object.keys(appState.selectedElementIds));
+        showBadge(elements, appState);
     });
     stopCamera = ready.onScrollChange((scrollX, scrollY, zoom) => {
         camera.value = { scrollX, scrollY, zoom: zoom.value };
+        if (api) {
+            showBadge(api.getSceneElementsIncludingDeleted(), api.getAppState());
+        }
     });
 }
+
+/**
+ * The badge over a selected container — an embed or a reference.
+ *
+ * Excalidraw's own answer here is the link popup, which shows the URL: for a container that is
+ * `…/c/019ff…`, which tells a reader nothing and offers to let them edit it. What belongs there is the
+ * thing the rest of the product uses to name a container — the shell's reference badge, with its icon,
+ * its title and its one click — so this positions an element over the selection and asks the shell to
+ * mount exactly that (`mode: "reference"`). The popup underneath is hidden in `theme.css`.
+ */
+function showBadge(elements: readonly SelectableElement[], state: AppState): void {
+    const chosen = elements.filter((element) => state.selectedElementIds[element.id]);
+    const only = chosen.length === 1 ? chosen[0] : undefined;
+    const containerId = only ? containerOf(only) : undefined;
+    if (!only || !containerId || state.editingTextElement) {
+        badge.value = undefined;
+        return;
+    }
+    // Scene coordinates to this component's own box, which is the canvas's box: what Excalidraw's
+    // `sceneCoordsToViewportCoords` does, minus the page offsets we do not want here.
+    badge.value = {
+        containerId,
+        left: (only.x + state.scrollX) * state.zoom.value,
+        top: (only.y + state.scrollY) * state.zoom.value
+    };
+}
+
+/**
+ * Mounts the shell's badge into the floating element, and re-mounts it when the selection moves to a
+ * different container. Moving the *same* one only moves the box, which is a style change.
+ */
+watch([badge, badgeHost], async ([current, host]) => {
+    if (!current || !host) {
+        disposeBadge?.();
+        disposeBadge = undefined;
+        badgeFor = undefined;
+        return;
+    }
+    if (badgeFor === current.containerId) {
+        return;
+    }
+    disposeBadge?.();
+    badgeFor = current.containerId;
+    disposeBadge = await props.ctx.ui.embed(current.containerId, host, { mode: "reference", readonly: true });
+});
 
 watch(
     () => props.ctx.platform.theme.value,
@@ -147,6 +209,10 @@ watch(
 
 /** Everything tied to one running editor. The editor itself outlives it — see {@link start}. */
 function release(): void {
+    badge.value = undefined;
+    disposeBadge?.();
+    disposeBadge = undefined;
+    badgeFor = undefined;
     stopSelection?.();
     stopCamera?.();
     presence?.destroy();
@@ -242,5 +308,13 @@ async function place(containerId: string, event: DragEvent, requested: "embed" |
         </div>
         <div v-else-if="loading" class="note-drawing-loading">Opening the canvas…</div>
         <div ref="host" class="note-drawing-canvas"></div>
+        <!-- What a selected container is called, above it. Positioned by the canvas's own arithmetic;
+             the badge itself is the shell's, mounted into this element. -->
+        <div
+            v-if="badge"
+            ref="badgeHost"
+            class="note-drawing-badge"
+            :style="{ left: `${badge.left}px`, top: `${badge.top}px` }"
+        ></div>
     </div>
 </template>

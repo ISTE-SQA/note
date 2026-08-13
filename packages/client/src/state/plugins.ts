@@ -540,6 +540,17 @@ embedSheet.replaceSync(`
     .note-embedded-root, .note-embedded { block-size: 100%; min-inline-size: 0; }
 
     /*
+     * The caption is part of the card's height, not extra height on top of it.
+     *
+     * Where the host gives the embed a box of its own — a drawing's canvas, a pane — the container
+     * inside used to be told "100% of the card" *below* a caption strip, so the card was always taller
+     * than its box by exactly the height of that strip, and the whole thing scrolled by the same
+     * amount. A column with the body as the flexible part is the same layout without the arithmetic.
+     */
+    .note-embedded { display: flex; flex-direction: column; min-block-size: 0; }
+    .note-embedded > [data-slot="container-host"] { flex: 1 1 auto; min-block-size: 0; }
+
+    /*
      * A reference: the container as a badge inside a sentence (§7.1). Sized in \`em\` throughout so it
      * rides the text it sits in rather than a fixed size chosen against one font — and \`inline-flex\`
      * on the host too, because the badge is a word in a line, not a block that happens to be short.

@@ -3,22 +3,20 @@ import ComingLater from "@/components/settings/ComingLater.vue";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { bindings, formatKeys, shellOwnerId, type Keybinding } from "@/lib/keybindings";
-import { useColorMode } from "@vueuse/core";
+import { colorMode } from "@/lib/theme";
 
 /**
  * General settings. Theme and the keyboard shortcuts, which is everything §6.4 promises here that
  * exists yet.
  *
- * `useColorMode` with the shell's storage key is the same source the header toggle writes, which is
- * the same class `lib/theme.ts` observes and hands to plugins — one preference, three readers, no
- * copy of it here.
+ * The theme is `lib/theme.ts`'s single preference — the same one the rail's toggle flips and the same
+ * class the plugin runtime hands out. Two of them, no "match the system": see the note there.
  */
-const mode = useColorMode({ storageKey: "note.theme" });
 
-/** The select hands back reka's `AcceptableValue`; only the three modes offered are accepted. */
+/** The select hands back reka's `AcceptableValue`; only the two modes offered are accepted. */
 function setMode(value: unknown): void {
-    if (value === "light" || value === "dark" || value === "auto") {
-        mode.value = value;
+    if (value === "light" || value === "dark") {
+        colorMode.value = value;
     }
 }
 
@@ -36,19 +34,19 @@ function ownerLabel(binding: Keybinding): string {
     <div class="flex flex-col gap-6">
         <section class="flex flex-col gap-2">
             <Label for="settings-theme">Theme</Label>
-            <Select :model-value="mode" @update:model-value="setMode($event)">
+            <Select :model-value="colorMode" @update:model-value="setMode($event)">
                 <SelectTrigger id="settings-theme" class="w-56">
                     <SelectValue placeholder="Theme" />
                 </SelectTrigger>
                 <SelectContent>
                     <SelectItem value="light">Light</SelectItem>
                     <SelectItem value="dark">Dark</SelectItem>
-                    <SelectItem value="auto">Match the system</SelectItem>
                 </SelectContent>
             </Select>
             <p class="text-xs text-muted-foreground">
-                Applies immediately and is remembered in this browser. Plugins see the resolved theme, so their views
-                follow it too.
+                Applies immediately and is remembered in this browser — the rail's toggle is the same setting. A first
+                visit takes the system's answer and then keeps it. Plugins see the resolved theme, so their views follow
+                it too.
             </p>
         </section>
 

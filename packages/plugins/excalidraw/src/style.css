@@ -18,6 +18,18 @@
     inline-size: 100%;
 }
 
+/*
+ * The badge naming a selected container, floated over the element it belongs to. It sits *above* the
+ * element's top-left corner and does not take the pointer except on itself, so selecting a shape and
+ * then dragging it is not interrupted by a label appearing under the cursor.
+ */
+.note-drawing-badge {
+    position: absolute;
+    z-index: 5;
+    transform: translateY(calc(-100% - 0.4rem));
+    max-inline-size: 22rem;
+}
+
 .note-drawing-loading,
 .note-drawing-failure {
     position: absolute;
@@ -48,6 +60,11 @@
     justify-content: center;
 }
 
+/*
+ * The frame is what is capped — its `max-inline-size` is set from the scene's own proportions when the
+ * picture is drawn (`DrawingPreview.vue`). The picture then fills it exactly, so a drawing quoted in a
+ * page has no band of background down either side.
+ */
 .note-drawing-frame {
     inline-size: 100%;
     display: flex;
@@ -59,9 +76,8 @@
  * up to fill a page is a picture of a sketch, not a sketch.
  */
 .note-drawing-frame svg {
-    max-inline-size: 100%;
+    inline-size: 100%;
     block-size: auto;
-    max-block-size: 32rem;
 }
 
 .note-drawing-note {

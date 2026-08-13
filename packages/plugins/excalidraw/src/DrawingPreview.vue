@@ -26,6 +26,9 @@ import { onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 
 const props = defineProps<{ ctx: ContainerContext }>();
 
+/** How tall a quoted drawing may get. Matched in `style.css`, which caps the picture itself too. */
+const MAX_BLOCK_SIZE = "32rem";
+
 const frame = useTemplateRef<HTMLDivElement>("frame");
 const ready = ref(false);
 const empty = ref(false);
@@ -58,11 +61,14 @@ async function draw(): Promise<void> {
         const files = await loadFiles(ctx, handle.doc);
         const { exportToSvg } = await import("@excalidraw/excalidraw");
         const background = readBackground(handle.doc);
+        // "transparent" is what a drawing that never chose a colour stores, and painting it would put
+        // a white rectangle in the middle of a dark page.
+        const painted = background !== undefined && background !== "transparent";
         const svg = await exportToSvg({
             elements: elements as unknown as OrderedExcalidrawElement[],
             appState: {
-                exportBackground: background !== undefined,
-                ...(background ? { viewBackgroundColor: background } : {}),
+                exportBackground: painted,
+                ...(painted ? { viewBackgroundColor: background } : {}),
                 // The same inversion the editor uses for a dark theme, so a drawing made in the light
                 // one does not glare out of a dark page.
                 exportWithDarkMode: ctx.platform.theme.value === "dark",
@@ -75,6 +81,7 @@ async function draw(): Promise<void> {
         // Sized by the box it is in rather than by the scene: `exportToSvg` stamps the drawing's own
         // pixel size on the root, which in a narrow column is a picture with its right-hand side cut
         // off. The `viewBox` it also stamps is what makes it scale instead.
+        const natural = { width: Number(svg.getAttribute("width")), height: Number(svg.getAttribute("height")) };
         svg.removeAttribute("width");
         svg.removeAttribute("height");
         svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
@@ -83,6 +90,18 @@ async function draw(): Promise<void> {
         if (!host || mine !== generation) {
             return;
         }
+        /*
+         * The frame is capped, not the picture.
+         *
+         * A tall drawing has to stop growing somewhere, and capping the *height* of an image that
+         * keeps its aspect ratio leaves a band of page either side of it — margins that look like a
+         * mistake, because they are one. Capping the frame instead means the picture always fills the
+         * box it is given: as wide as the column, its own size, or whatever width the height limit
+         * allows, whichever is smallest.
+         */
+        const ratio = natural.width > 0 && natural.height > 0 ? natural.width / natural.height : 0;
+        host.style.maxInlineSize =
+            ratio > 0 ? `min(100%, ${Math.round(natural.width)}px, calc(${MAX_BLOCK_SIZE} * ${ratio}))` : "100%";
         host.replaceChildren(svg);
         empty.value = false;
         ready.value = true;

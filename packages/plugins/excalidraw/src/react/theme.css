@@ -143,6 +143,19 @@
     border-radius: var(--radius);
 }
 
+/*
+ * The link popup, for links that are containers.
+ *
+ * Excalidraw shows a selected element's link as what it is — a URL, with an edit and a remove button.
+ * For a container that URL is `…/c/<uuid>`, which names nothing a person recognises. The plugin draws
+ * the product's own reference badge over the element instead (`DrawingView.vue`), so this hides the
+ * one underneath it — and only for our links: a link somebody typed onto a shape is still theirs to
+ * see and edit.
+ */
+.excalidraw.excalidraw .excalidraw-hyperlinkContainer:has(> a[href*="/c/"]) {
+    display: none;
+}
+
 /* The hint Excalidraw shows over an embed on hover ("click to interact"), in the product's chrome. */
 .excalidraw.excalidraw .excalidraw__embeddable-hint {
     font-family: inherit;

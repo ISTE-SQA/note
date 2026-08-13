@@ -1,3 +1,4 @@
+import { useColorMode } from "@vueuse/core";
 import { computed, ref, type ComputedRef } from "vue";
 
 /**
@@ -15,3 +16,33 @@ new MutationObserver(() => {
 }).observe(document.documentElement, { attributeFilter: ["class"] });
 
 export const theme: ComputedRef<"light" | "dark"> = computed(() => (dark.value ? "dark" : "light"));
+
+/**
+ * The preference itself — **light or dark, and nothing else**.
+ *
+ * There used to be a third setting, "match the system", and it was a worse answer than it sounds. A
+ * person who has looked at this window and decided has decided; a preference that silently flips at
+ * sunset because the operating system has an opinion is a surprise, not a service. What the system
+ * says is still honoured where it is genuinely useful — on a first visit, where there is nothing else
+ * to go on — and then it is written down as one of the two, so the toggle always has something
+ * definite to flip and the settings dialog never shows a state you did not choose.
+ *
+ * One instance, exported: `useColorMode` called twice in one tab is two refs over one key that only
+ * agree by accident.
+ */
+const systemPrefersDark = typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
+
+export const colorMode = useColorMode({
+    storageKey: "note.theme",
+    initialValue: systemPrefersDark ? "dark" : "light"
+});
+
+// A browser that stored "auto" before the setting went away still has it. Resolve it once, to the
+// thing it was already showing.
+if (colorMode.value === "auto") {
+    colorMode.value = systemPrefersDark ? "dark" : "light";
+}
+
+export function toggleTheme(): void {
+    colorMode.value = colorMode.value === "dark" ? "light" : "dark";
+}

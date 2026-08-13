@@ -8,10 +8,8 @@ import SearchPalette from "@/components/search/SearchPalette.vue";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { installShellBindings } from "@/lib/shell-bindings";
-import { useColorMode } from "@vueuse/core";
+import { theme } from "@/lib/theme";
 import { onBeforeUnmount, onMounted } from "vue";
-
-const mode = useColorMode({ storageKey: "note.theme" });
 
 /**
  * The global keybinding layer is installed here rather than in the shell view, because the shortcuts
@@ -36,7 +34,7 @@ onBeforeUnmount(() => {
     -->
     <TooltipProvider :delay-duration="300">
         <RouterView />
-        <Toaster :theme="mode === 'auto' ? 'system' : mode" rich-colors />
+        <Toaster :theme="theme" rich-colors />
         <ConfirmDialog />
         <ContainerPickerDialog />
         <ConfigureContainerDialog />

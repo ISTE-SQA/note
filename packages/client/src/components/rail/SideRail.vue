@@ -5,12 +5,13 @@ import { ensureIcons } from "@/components/sidebar/icons";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { theme, toggleTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { createViewGroup, ensureViewGroupsLoaded, openGroups, savedGroups } from "@/state/layout";
 import { centreOpen, ensureNotificationsLoaded, unreadCount } from "@/state/notifications";
 import { openSettings } from "@/state/settings";
 import { sidebarVisible, toggleSidebar } from "@/state/shell";
-import { Bell, Plus, Settings } from "@lucide/vue";
+import { Bell, Moon, Plus, Settings, Sun } from "@lucide/vue";
 import { computed, onMounted } from "vue";
 
 /**
@@ -152,6 +153,27 @@ function toggleNotifications(): void {
             <TooltipContent side="right">
                 {{ unreadCount > 0 ? `Notifications (${badgeLabel})` : "Notifications" }}
             </TooltipContent>
+        </Tooltip>
+
+        <!--
+            The theme, one tap away, because it is the one setting people change by time of day rather
+            than by decision. It shows where it is going, not where it is — a moon means "make it
+            dark", which is what a person reaching for it wants to read.
+        -->
+        <Tooltip>
+            <TooltipTrigger as-child>
+                <button
+                    type="button"
+                    :class="railButton"
+                    :aria-label="theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'"
+                    data-testid="rail-theme"
+                    @click="toggleTheme()"
+                >
+                    <Sun v-if="theme === 'dark'" class="size-5" />
+                    <Moon v-else class="size-5" />
+                </button>
+            </TooltipTrigger>
+            <TooltipContent side="right">{{ theme === "dark" ? "Light theme" : "Dark theme" }}</TooltipContent>
         </Tooltip>
 
         <!--

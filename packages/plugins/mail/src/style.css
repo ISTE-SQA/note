@@ -98,15 +98,65 @@
 }
 
 /*
- * With a thread open the list stops being elastic: a reader that grows as the window does, above a
- * list that reflows under it, makes the row you were reading move. Fixed at 24rem, which is under the
- * 44rem container query above — so the rows are in their stacked three-line form here by construction,
- * not by a second decision.
+ * With a conversation open the list stops being elastic: a reader that grows as the window does, above
+ * a list that reflows under it, makes the row you were reading move. Its width is set by the component
+ * — 24rem to begin with, and whatever the separator has been dragged to after that.
  */
 .mail-pane[data-split] > .mail-list {
-    flex: 0 0 24rem;
-    border-right: 1px solid var(--border);
     padding-right: 0.75rem;
+}
+
+/*
+ * The separator between the list and what is being read, which is also the handle that moves it.
+ *
+ * **The shell's `.note-resizer`, restated.** A stylesheet is adopted per shadow root, so the rule that
+ * dresses the sidebar's edge and the border between two panes (`client/src/index.css`) does not reach
+ * in here — and a third appearance for the same gesture on the same screen is exactly what a reader
+ * notices. Same hairline, same hit strip either side of it, same brand highlight under the pointer and
+ * solid while it is dragged. If that rule changes, this one changes with it, as the scrollbar above
+ * already has to.
+ */
+.mail-splitter {
+    position: relative;
+    flex: none;
+    align-self: stretch;
+    width: 1px;
+    background: var(--border);
+    cursor: col-resize;
+    touch-action: none;
+}
+
+/* The hit area: wider than the line, and above the columns either side of it. */
+.mail-splitter::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -4px;
+    z-index: 20;
+}
+
+.mail-splitter::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -1px;
+    background: var(--brand, currentColor);
+    opacity: 0;
+    transition: opacity 150ms;
+    pointer-events: none;
+}
+
+.mail-splitter:hover::after {
+    opacity: 0.7;
+}
+
+.mail-splitter:focus-visible::after,
+.mail-splitter[data-dragging]::after {
+    opacity: 1;
+}
+
+.mail-splitter:focus-visible {
+    outline: none;
 }
 
 .mail-reader {
@@ -439,62 +489,106 @@
     color: var(--destructive);
 }
 
-/* --- a thread ---------------------------------------------------------------------------------- */
+/* --- a mail, and a conversation of them --------------------------------------------------------- */
 
-.mail-thread-subject,
-.mail-single-subject {
+.mail-subject {
     margin: 0;
     font-size: 1.125rem;
     font-weight: 600;
     line-height: 1.4;
 }
 
-.mail-message {
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    overflow: hidden;
-}
-
-.mail-message-head {
-    display: grid;
-    /* The avatar gets a column of its own so the sender, the recipients and the time keep theirs. */
-    grid-template-columns: auto minmax(6rem, 14rem) 1fr auto;
-    gap: 0.75rem;
-    align-items: center;
-    width: 100%;
-    padding: 0.55rem 0.75rem;
-    border: 0;
-    background: var(--muted);
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-}
-
 /*
- * The avatar carries `grid-area: avatar` for the list, whose grid names its areas. This header's grid
- * does not, so the named area resolved to nothing and the badge was auto-placed — into the last
- * column, at the far right, beside the time. Here it flows in source order, which puts it first.
+ * One message: a header and a body, and **no box**.
+ *
+ * A thread used to draw each of its messages as a bordered card with a grey bar on top, while a mail
+ * read on its own was a heading and some text — two components, two looks, for one thing. A stack of
+ * framed rectangles reads as a list of objects rather than as a conversation, and the frames were what
+ * invited each message to scroll inside itself. So the frame is a hairline between messages, which is
+ * what every mail client draws, and a lone mail is the same view with one of them in it.
  */
-.mail-message-head .mail-avatar {
+.mail-entry {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.75rem 0;
+}
+
+.mail-entry + .mail-entry {
+    border-top: 1px solid var(--border);
+}
+
+/* The first one carries no padding of its own: the view above it already set the page's inset. */
+.mail-entry:first-of-type {
+    padding-top: 0;
+}
+
+.mail-entry-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.15rem 0.75rem;
+    align-items: start;
+    cursor: grab;
+}
+
+/* Collapsed rows are clickable, and say so; an open message's header is a handle and nothing else. */
+.mail-entry[data-open] .mail-entry-head[role="button"],
+.mail-entry-head[role="button"] {
+    cursor: pointer;
+    border-radius: calc(var(--radius) - 2px);
+    padding: 0.25rem 0.4rem;
+    margin: -0.25rem -0.4rem;
+}
+
+.mail-entry-head[role="button"]:hover {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+.mail-entry-head[role="button"]:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -1px;
+}
+
+/* The badge carries the list's `grid-area: avatar`, which names nothing in this grid and would
+   auto-place it in the last column, beside the time. */
+.mail-entry-head .mail-avatar {
     grid-area: auto;
 }
 
-.mail-message-from {
+.mail-entry-who {
+    min-width: 0;
+}
+
+.mail-entry-from {
+    margin: 0;
     font-weight: 600;
 }
 
-.mail-message-to,
-.mail-message-when {
+.mail-entry-address {
     color: var(--muted-foreground);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
+    font-weight: 400;
+}
+
+.mail-entry-line {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
+.mail-entry-when {
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    white-space: nowrap;
+}
+
+/* No padding: the entry sets the rhythm, and a body indented from its own header reads as a quote. */
 .mail-body {
-    padding: 0.75rem;
+    padding: 0;
 }
 
 /* --- the message, as it was sent ---------------------------------------------------------------- */
@@ -613,55 +707,4 @@
 .mail-compose-actions {
     display: flex;
     gap: 0.5rem;
-}
-
-/* --- one message on its own -------------------------------------------------------------------- */
-
-/*
- * The header of a lone mail, which is now the shape most mail is read in. Same three parts as a
- * message header inside a thread — face, who, when — laid out as a block rather than a row because
- * there is no thread above it competing for the space, and because this one carries the recipients.
- */
-.mail-single-head {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 0.15rem 0.75rem;
-    align-items: start;
-    margin: 0;
-    cursor: grab;
-}
-
-/* As in the thread's header: the badge carries the list's `grid-area: avatar`, which names nothing in
-   this grid and would auto-place it in the last column, beside the time. */
-.mail-single-head .mail-avatar {
-    grid-area: auto;
-}
-
-.mail-single-who {
-    min-width: 0;
-}
-
-.mail-single-from {
-    margin: 0;
-    font-weight: 600;
-}
-
-.mail-single-address,
-.mail-single-when,
-.mail-single-recipients {
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
-    margin: 0;
-}
-
-.mail-single-address {
-    font-weight: 400;
-}
-
-.mail-single-when {
-    white-space: nowrap;
-}
-
-.mail-single .mail-body {
-    padding: 0.75rem 0 0;
 }

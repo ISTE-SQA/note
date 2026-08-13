@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import MailBody from "./MailBody.vue";
 import MailComposer from "./MailComposer.vue";
-import { avatarColours, initialsOf } from "./avatar";
-import { readMessage, senderLabel, whenLabel, type MessageInfo } from "./config";
-import { startMailDrag } from "./drag";
+import MailEntry from "./MailEntry.vue";
+import { readMessage, type MessageInfo } from "./config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, onMounted, ref, shallowRef } from "vue";
@@ -97,41 +95,27 @@ onMounted(() => {
             somebody's document — the header around it already names the conversation, and a heading
             underneath repeating it is the same words twice.
         -->
-        <h1 v-if="ctx.mode === 'full'" class="mail-thread-subject">{{ ctx.container.value.title }}</h1>
+        <h1 v-if="ctx.mode === 'full'" class="mail-subject">{{ ctx.container.value.title }}</h1>
 
         <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
         <p v-else-if="loading" class="mail-note">Loading…</p>
         <p v-else-if="entries.length === 0" class="mail-note">This thread has no messages yet.</p>
 
         <!--
-            Draggable, like every other card in the platform (ADR 0012): a mail can be dropped into a
-            document as an embed, onto a directory to file it, or into the agent's chat to ask about
-            it. The header is the handle rather than the whole article, so that selecting text inside
-            a message body is still selecting text.
+            The same mail as `MailMessage.vue` draws, several times over: a conversation is a stack of
+            messages, not a stack of boxes. Unopened ones are a line each.
         -->
-        <article v-for="entry in entries" :key="entry.container.id" class="mail-message">
-            <button
-                class="mail-message-head"
-                type="button"
-                draggable="true"
-                @click="toggle(entry)"
-                @dragstart="startMailDrag($event, entry.container.id, entry.container.title)"
-            >
-                <span
-                    class="mail-avatar"
-                    aria-hidden="true"
-                    :style="{
-                        background: avatarColours(entry.info).background,
-                        color: avatarColours(entry.info).foreground
-                    }"
-                    >{{ initialsOf(entry.info) }}</span
-                >
-                <span class="mail-message-from">{{ senderLabel(entry.info) }}</span>
-                <span class="mail-message-to">to {{ entry.info.to.join(", ") || "—" }}</span>
-                <span class="mail-message-when" :title="entry.info.date">{{ whenLabel(entry.info.date) }}</span>
-            </button>
-            <MailBody v-if="entry.open" :ctx="ctx" :container="entry.container" :info="entry.info" />
-        </article>
+        <MailEntry
+            v-for="entry in entries"
+            :key="entry.container.id"
+            :ctx="ctx"
+            :container="entry.container"
+            :info="entry.info"
+            :open="entry.open"
+            collapsible
+            detailed
+            @toggle="toggle(entry)"
+        />
 
         <!--
             Answering the *last* message, because that is the state of the conversation: a reply to the

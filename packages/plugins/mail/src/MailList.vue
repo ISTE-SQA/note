@@ -63,6 +63,8 @@ const filter = props.ctx.view.ref("filter", "");
 const selected = props.ctx.view.ref<string | undefined>("selected", undefined);
 /** The list's scroll offset. Written as it scrolls, applied once the rows are on screen. */
 const scrollTop = props.ctx.view.ref("scrollTop", 0);
+/** How wide the list is with a conversation open beside it, in pixels — dragged by the separator. */
+const listWidth = props.ctx.view.ref("listWidth", 384);
 const listEl = ref<HTMLElement>();
 
 /** How many missing previews are worth reading bodies for. Beyond this the rows stay bare. */
@@ -317,6 +319,56 @@ onBeforeUnmount(() => {
     disposeReader = undefined;
 });
 
+/**
+ * The separator between the list and what is being read, as a handle.
+ *
+ * A fixed 24rem was a guess about a pane whose width this component cannot know: a mail column that is
+ * right on a laptop is a third of a wide monitor. Dragging it is the ordinary way to say so, and where
+ * it is left is view state (`ctx.view`) like everything else here, so it survives the pane being split
+ * and the tab being carried elsewhere.
+ *
+ * Pointer events with capture rather than mouse events: capture is what keeps the drag alive when the
+ * pointer leaves the 5px strip it started on, which at any real speed is immediately, and it is the
+ * one mechanism that works for a touch drag as well.
+ */
+const MIN_LIST = 256;
+const MIN_READER = 320;
+const STEP = 24;
+
+function clampWidth(px: number): number {
+    const room = paneWidth.value || px + MIN_READER;
+    return Math.max(MIN_LIST, Math.min(px, room - MIN_READER));
+}
+
+const dragging = ref(false);
+
+function startResize(event: PointerEvent): void {
+    const handle = event.currentTarget as HTMLElement;
+    const startX = event.clientX;
+    const startWidth = listEl.value?.getBoundingClientRect().width ?? listWidth.value;
+    handle.setPointerCapture(event.pointerId);
+    dragging.value = true;
+
+    const move = (moved: PointerEvent): void => {
+        listWidth.value = clampWidth(startWidth + (moved.clientX - startX));
+    };
+    const stop = (): void => {
+        dragging.value = false;
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", stop);
+        handle.removeEventListener("pointercancel", stop);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", stop);
+    handle.addEventListener("pointercancel", stop);
+    event.preventDefault();
+}
+
+/** The keyboard half of the same control: a separator nobody can reach with a key is not a control. */
+function nudge(by: number): void {
+    listWidth.value = clampWidth(listWidth.value + by);
+}
+
 const checkedLabel = computed(() =>
     checkedAt.value
         ? new Date(checkedAt.value).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
@@ -348,7 +400,12 @@ onMounted(() => {
 
 <template>
     <div ref="paneEl" class="mail-pane" :data-split="reading ? '' : undefined" data-slot="mail-list">
-        <div ref="listEl" class="mail-list" @scroll.passive="onScroll">
+        <div
+            ref="listEl"
+            class="mail-list"
+            :style="reading ? { flex: `0 0 ${listWidth}px` } : undefined"
+            @scroll.passive="onScroll"
+        >
             <header class="mail-list-head">
                 <input
                     v-model="filter"
@@ -424,6 +481,21 @@ onMounted(() => {
                 </li>
             </ul>
         </div>
+
+        <!-- The border between the two columns, and the handle that moves it. -->
+        <div
+            v-if="reading"
+            class="mail-splitter"
+            :data-dragging="dragging || undefined"
+            role="separator"
+            aria-orientation="vertical"
+            :aria-valuenow="Math.round(listWidth)"
+            aria-label="Resize the message list"
+            tabindex="0"
+            @pointerdown="startResize"
+            @keydown.left.prevent="nudge(-STEP)"
+            @keydown.right.prevent="nudge(STEP)"
+        ></div>
 
         <!--
             The reader. Present only when a thread is selected *and* the pane has room, so narrowing

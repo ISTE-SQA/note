@@ -1,0 +1,96 @@
+<script setup lang="ts">
+import MailBody from "./MailBody.vue";
+import { avatarColours, initialsOf } from "./avatar";
+import { senderLabel, whenLabel, type MessageInfo } from "./config";
+import { startMailDrag } from "./drag";
+import type { ContainerContext } from "@note/plugin-api";
+import type { Container } from "@note/protocol";
+import { computed } from "vue";
+
+/**
+ * **One mail on the page** — the whole of how a message looks, wherever it is read.
+ *
+ * There used to be two of these. A mail on its own was a heading, a line of who-and-when and the body;
+ * a mail inside a thread was a bordered card with a grey bar across the top of it. They drifted apart
+ * because they were written for different jobs, and the boxed one lost: a conversation drawn as a
+ * stack of framed rectangles reads as a list of *objects* rather than as a sequence of messages, and
+ * the frames are what invited each of them to scroll inside itself.
+ *
+ * So a thread is now what it says it is — the same mail, several times, one under another, separated
+ * by a hairline. That is the shape every mail client converges on, and it means there is one component
+ * to change when a mail should look different.
+ *
+ * `collapsible` is the only thing a thread adds. An unopened message is a single line — who, the first
+ * words, when — because a conversation you have to scroll to the end of before you can read it is one
+ * nobody reads.
+ */
+const props = defineProps<{
+    ctx: ContainerContext;
+    container: Container;
+    info: MessageInfo;
+    /** Whether the body is shown. Always true for a mail read on its own. */
+    open: boolean;
+    /** Whether clicking the header opens and closes it — a thread's messages do, a lone mail does not. */
+    collapsible?: boolean;
+    /** Recipients under the sender. Off for a collapsed row, which has one line to say everything in. */
+    detailed?: boolean;
+}>();
+
+const emit = defineEmits<{ toggle: [] }>();
+
+const colours = computed(() => avatarColours(props.info));
+
+function onHeaderClick(): void {
+    if (props.collapsible) {
+        emit("toggle");
+    }
+}
+</script>
+
+<template>
+    <article class="mail-entry" :data-open="open || undefined">
+        <!--
+            The header is the drag handle rather than the whole article (ADR 0012), so that selecting
+            text inside a message body is still selecting text. It is a `div` and not a `button` even
+            when it opens the message: a header carrying an address, recipients and a date is not a
+            label, and putting a paragraph of structured text inside a button is how you get a control
+            no screen reader can read out sensibly. The role is set only when it does something.
+        -->
+        <div
+            class="mail-entry-head"
+            draggable="true"
+            :role="collapsible ? 'button' : undefined"
+            :tabindex="collapsible ? 0 : undefined"
+            :aria-expanded="collapsible ? open : undefined"
+            @click="onHeaderClick"
+            @keydown.enter.prevent="onHeaderClick"
+            @keydown.space.prevent="onHeaderClick"
+            @dragstart="startMailDrag($event, container.id, container.title)"
+        >
+            <span
+                class="mail-avatar"
+                aria-hidden="true"
+                :style="{ background: colours.background, color: colours.foreground }"
+                >{{ initialsOf(info) }}</span
+            >
+
+            <div class="mail-entry-who">
+                <p class="mail-entry-from">
+                    {{ senderLabel(info) }}
+                    <span v-if="info.from && info.fromName" class="mail-entry-address">&lt;{{ info.from }}&gt;</span>
+                </p>
+                <template v-if="open && detailed">
+                    <p v-if="info.to.length > 0" class="mail-entry-line">to {{ info.to.join(", ") }}</p>
+                    <p v-if="info.cc.length > 0" class="mail-entry-line">cc {{ info.cc.join(", ") }}</p>
+                </template>
+                <!-- Closed: the opening words, which is what tells you whether this is the message you
+                     were looking for without opening every one of them. -->
+                <p v-else-if="!open" class="mail-entry-line mail-entry-preview">{{ info.preview }}</p>
+            </div>
+
+            <span class="mail-entry-when" :title="info.date">{{ whenLabel(info.date) }}</span>
+        </div>
+
+        <MailBody v-if="open" :ctx="ctx" :container="container" :info="info" />
+    </article>
+</template>

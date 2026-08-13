@@ -29,9 +29,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
  * ## Why `allow-same-origin` is in that list and is not a hole in it
  *
  * An iframe cannot tell its host how tall its content is; the host has to measure it, and measuring
- * needs access to the document. The alternative was a fixed-height box with a "Show more" that opened
- * it to 85vh — which is what was here, and which showed a three-line mail followed by half a screen of
- * empty white. A reading pane that is mostly padding is a worse product than one that is measured.
+ * needs access to the document. The alternative is a box of some guessed height with the mail scrolling
+ * inside it — which is what was here, and which is two scrollbars for one page of text and half a
+ * screen of white under a three-line message. A mail is part of the page it is read on.
  *
  * The pairing that is dangerous is `allow-scripts` **with** `allow-same-origin`: a document that can
  * both run code and reach its host's origin can take its own sandbox off. Without `allow-scripts` there
@@ -55,7 +55,6 @@ const frame = ref<HTMLIFrameElement>();
 const blocked = ref<string[]>([]);
 const loadingImages = ref(false);
 const imageFailure = ref("");
-const expanded = ref(false);
 /** The cleaned body, before images are put back. Kept so loading them is a substitution, not a reparse. */
 const cleaned = ref("");
 /** The body actually in the frame — with images when they have been fetched. */
@@ -63,29 +62,23 @@ const shown = ref("");
 /** The measured height of the document in the frame, in pixels. Zero until it has been measured once. */
 const contentHeight = ref(0);
 
-/**
- * How tall a message may be before it is cut off and offered a "Show more".
- *
- * A number rather than a fraction of the viewport, because the thing this has to fit inside is a
- * message card in a thread, not the window: three long mails that each claim 70% of the screen make a
- * conversation you cannot skim. Anything shorter than this is drawn whole and has no button at all.
- */
-const COLLAPSED_MAX = 640;
-
 const dark = computed(() => props.ctx.platform.theme.value === "dark");
 
-/** Taller than the cap, and currently cut off — the only state in which "Show more" means anything. */
-const overflowing = computed(() => contentHeight.value > COLLAPSED_MAX);
+/**
+ * The frame is exactly as tall as the mail, and never has a scrollbar of its own.
+ *
+ * It was capped, with a "Show more" under it, which is what a mail client does when it cannot measure
+ * a message — and this one can. What the cap actually bought was a *second* scrollbar inside the one
+ * the reader was already using: the mail scrolled in its box, the box scrolled in the pane, and the
+ * wheel moved whichever the pointer happened to be over. A message is part of the page it is read on.
+ *
+ * Long mail is dealt with where it should be: a conversation collapses the messages you are not
+ * reading (`MailEntry.vue`), so the page is as long as what you asked to see.
+ */
+const frameHeight = computed(() => (contentHeight.value > 0 ? `${contentHeight.value}px` : "4rem"));
 
-const frameHeight = computed(() => {
-    if (contentHeight.value === 0) {
-        // Not measured yet — a browser that refused the measurement, or the first frame before load.
-        // A sensible box rather than a collapsed one, so a mail is never a 0px strip.
-        return "28rem";
-    }
-    const height = expanded.value ? contentHeight.value : Math.min(contentHeight.value, COLLAPSED_MAX);
-    return `${height}px`;
-});
+/** What a frame gets when its document cannot be reached at all, so the mail is at least readable. */
+const UNMEASURABLE_HEIGHT = 384;
 
 /**
  * The reader's own colours, read off the shadow root so the frame's floor matches the page around it.
@@ -144,8 +137,10 @@ function onFrameLoad(): void {
     observer?.disconnect();
     const document = frame.value?.contentDocument;
     if (!document) {
-        // No measurement is possible; `frameHeight` keeps its fallback and the mail scrolls in a box,
-        // which is what every version of this before the measurement did.
+        // No measurement is possible — a browser that refuses `contentDocument` on a sandboxed frame.
+        // Falls back to what every version of this did before it was measured: a box of a plausible
+        // size, with the mail scrolling inside it.
+        contentHeight.value = UNMEASURABLE_HEIGHT;
         return;
     }
     measure();
@@ -163,7 +158,6 @@ function parse(): void {
     // A fresh body is a fresh measurement: keeping the old one leaves a long mail's height around a
     // short one until the observer catches up, which reads as a box that shrinks after it is drawn.
     contentHeight.value = 0;
-    expanded.value = false;
     draw();
     void resolveStored();
 }
@@ -303,16 +297,5 @@ watch(dark, draw);
             :style="{ height: frameHeight }"
             @load="onFrameLoad"
         ></iframe>
-
-        <!-- Only when there is something more to show. A button that opens a box to the same size it
-             already had is the empty half-screen this replaced. -->
-        <button
-            v-if="overflowing"
-            class="mail-button mail-button-quiet mail-html-more"
-            type="button"
-            @click="expanded = !expanded"
-        >
-            {{ expanded ? "Show less" : "Show more" }}
-        </button>
     </div>
 </template>

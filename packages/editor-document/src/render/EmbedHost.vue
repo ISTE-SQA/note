@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { EmbedRenderer } from "../editor/widgets";
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import type { EmbedMode } from "@note/editor-model";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
 /**
  * An embedded container inside rendered (non-editable) markdown.
@@ -15,7 +16,20 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
  * when it knows one (see `RenderOptions.embedLabel`); when it does not, "Embedded container" says the
  * true and useful part.
  */
-const props = defineProps<{ containerId: string; render?: EmbedRenderer; label?: string }>();
+const props = defineProps<{ containerId: string; mode?: EmbedMode; render?: EmbedRenderer; label?: string }>();
+
+/**
+ * `{mode=link}` is a **reference**: a badge naming the container, in the sentence that names it —
+ * not a window onto it (§7.1). It has to be honoured here as well as in the editor, where
+ * `live-preview` already refuses to give a link-mode embed the block treatment. Rendered markdown
+ * did not, so every reference the agent wrote came out as a full-width card with a chip alone
+ * inside it, and one written mid-sentence broke the line in two.
+ *
+ * The mode goes onto the wrapper as `data-note-mode` — the same attribute `astToHtml` writes and
+ * `htmlToMarkdown` reads — so copying a reference out of rendered markdown pastes back as one
+ * rather than silently upgrading to a full embed.
+ */
+const reference = computed(() => props.mode === "link");
 
 const host = ref<HTMLDivElement>();
 const failed = ref(false);
@@ -38,7 +52,10 @@ onMounted(async () => {
         // `readonly` because *this* renderer is the read-only one: rendered markdown is a reading
         // surface, and a container mounted inside it is being read too. The editor's widget passes
         // no such flag, which is what keeps a table editable in place in a document (§7.1).
-        dispose = await props.render(props.containerId, host.value, { mode: "embed", readonly: true });
+        dispose = await props.render(props.containerId, host.value, {
+            mode: reference.value ? "reference" : "embed",
+            readonly: true
+        });
         chrome.value = host.value.dataset.noteEmbedChrome;
     } catch {
         failed.value = true;
@@ -49,9 +66,14 @@ onBeforeUnmount(() => dispose?.());
 </script>
 
 <template>
-    <div class="note-embed" :data-note-embed="containerId" :data-note-embed-chrome="chrome">
+    <div
+        class="note-embed"
+        :data-note-embed="containerId"
+        :data-note-mode="reference ? 'link' : 'embed'"
+        :data-note-embed-chrome="chrome"
+    >
         <div v-if="render && !failed" ref="host" class="note-embed-host"></div>
         <span v-else-if="failed" class="note-embed-failed">This container could not be loaded.</span>
-        <span v-else class="note-embed-unmounted">{{ label ?? "Embedded container" }}</span>
+        <span v-else class="note-embed-unmounted">{{ label ?? (reference ? "Reference" : "Embedded container") }}</span>
     </div>
 </template>

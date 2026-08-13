@@ -129,6 +129,11 @@ function step(delta: number): void {
  * renderer offers (`EmbedRenderer`): it hands out an element and expects a disposer back.
  */
 const embed: EmbedRenderer = async (containerId, element) => {
+    // No card, whatever the mode asked for. `EmbedHost` frames what it mounts because an embed is a
+    // window onto another container — but every embed in a chat is a chip, and a border around a chip
+    // is a second border around the one the chip already draws. Said the way the host listens for it
+    // (`data-note-embed-chrome`, read back after this resolves), which is also how a plugin says it.
+    element.dataset.noteEmbedChrome = "none";
     const app = createApp(EmbedChip, { containerId });
     app.mount(element);
     return () => app.unmount();
@@ -245,6 +250,7 @@ const embed: EmbedRenderer = async (containerId, element) => {
                     v-if="entry.kind === 'thinking'"
                     :step="entry"
                     :streaming="turn.streaming && index === thinkingSteps.length - 1 && !answer"
+                    :first="index === 0"
                     :last="!working && index === thinkingSteps.length - 1"
                 />
                 <ToolStep
@@ -256,7 +262,7 @@ const embed: EmbedRenderer = async (containerId, element) => {
             </template>
             <StepRow v-if="working" :first="thinkingSteps.length === 0" :last="true">
                 <template #icon><LoaderCircle class="animate-spin" /></template>
-                <p class="py-1 text-xs text-muted-foreground">Working…</p>
+                <p class="px-1.5 py-1 text-xs text-muted-foreground">Working…</p>
             </StepRow>
         </div>
 

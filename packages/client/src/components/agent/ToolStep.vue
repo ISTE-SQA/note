@@ -67,16 +67,19 @@ const subject = computed(() => {
 </script>
 
 <template>
-    <StepRow :first="first" :last="last">
+    <StepRow :first="first" :last="last" :expanded="open">
         <template #icon>
             <LoaderCircle v-if="step.state === 'running'" class="animate-spin" />
             <CircleAlert v-else-if="step.state === 'error'" class="text-destructive" />
             <component :is="icon" v-else />
         </template>
 
+        <!-- Label, then what it ran on, then the outcome and the chevron against the right edge. The
+             control belongs at the end of the row: leading it, it indents every label away from the
+             rail and competes with the icon for the eye. -->
         <button
             type="button"
-            class="flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/60"
+            class="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
             :aria-expanded="open"
             :disabled="step.state === 'running'"
             data-testid="agent-tool-step"
@@ -84,17 +87,18 @@ const subject = computed(() => {
             :data-state="step.state"
             @click="open = !open"
         >
+            <span class="shrink-0 font-medium text-foreground/80">{{ label }}</span>
+            <span v-if="subject" class="min-w-0 flex-1 truncate">{{ subject }}</span>
+            <span v-else class="flex-1" />
+            <span v-if="step.summary" class="shrink-0 pl-2">{{ step.summary }}</span>
+            <span v-if="step.seconds" class="shrink-0 tabular-nums opacity-60">{{ step.seconds }}s</span>
             <ChevronRight
-                class="size-3 shrink-0 transition-transform"
+                class="size-3.5 shrink-0 transition-transform"
                 :class="[open && 'rotate-90', step.state === 'running' && 'opacity-0']"
             />
-            <span class="font-medium text-foreground/80">{{ label }}</span>
-            <span v-if="subject" class="min-w-0 truncate">{{ subject }}</span>
-            <span v-if="step.summary" class="ml-auto shrink-0 pl-2">{{ step.summary }}</span>
-            <span v-if="step.seconds" class="shrink-0 tabular-nums opacity-60">{{ step.seconds }}s</span>
         </button>
 
-        <ScrollArea v-if="open" class="mt-0.5 mb-1 max-h-64 rounded-md bg-muted/50">
+        <ScrollArea v-if="open" class="mb-1 max-h-64 rounded-md bg-muted/50">
             <pre class="p-2 text-[0.6875rem] leading-relaxed whitespace-pre-wrap text-muted-foreground">{{
                 step.detail || "No output."
             }}</pre>

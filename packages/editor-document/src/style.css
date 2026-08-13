@@ -708,6 +708,25 @@
     margin: 0.5rem 0;
 }
 
+/*
+ * A reference (`{mode=link}`) is a badge, not a window: the host mounts a chip naming the container
+ * and nothing of the container itself, so a card around it is a frame around a frame — and a
+ * reference written mid-sentence has to stay *in* the sentence. The editor never gets this wrong
+ * because `live-preview` refuses a link-mode embed the block treatment; rendered markdown drew the
+ * card on everything, which is what made every chip the agent wrote a full-width empty box.
+ */
+.note-embed[data-note-mode="link"] {
+    display: inline;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    overflow: visible;
+}
+
+.note-embed[data-note-mode="link"] > .note-embed-host {
+    display: inline;
+}
+
 .cm-note-embed-unmounted,
 .cm-note-embed-failed,
 .note-embed-unmounted,

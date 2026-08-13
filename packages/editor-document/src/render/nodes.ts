@@ -68,6 +68,7 @@ function renderBlock(block: Block, options: RenderOptions, key: number): VNode {
             return h(EmbedHost, {
                 key,
                 containerId: block.ref.containerId,
+                mode: block.ref.mode,
                 render: options.embed,
                 label: options.embedLabel?.(block.ref.containerId)
             });
@@ -106,6 +107,7 @@ function renderInline(inline: Inline, options: RenderOptions, key: number): VNod
             return h(EmbedHost, {
                 key,
                 containerId: inline.ref.containerId,
+                mode: inline.ref.mode,
                 render: options.embed,
                 label: options.embedLabel?.(inline.ref.containerId)
             });

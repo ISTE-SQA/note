@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { adminApi, adminEmail, adminPassword, resetLayout, testsRoot, testsRootId } from "./fixtures.js";
+import { adminApi, adminEmail, adminPassword, expandRow, resetLayout, testsRoot, testsRootId } from "./fixtures.js";
 
 /**
  * Milestone 2's acceptance criteria, in a real browser against a real plugin origin:
@@ -61,7 +61,7 @@ function row(page: Page, title: string) {
 
 /** Opens the suite's fixture directory, one chevron above everything this file makes. */
 async function openFixtures(page: Page, expected: string): Promise<void> {
-    await row(page, testsRoot).getByRole("button").first().click();
+    await expandRow(page, testsRoot);
     await expect(row(page, expected)).toBeVisible();
 }
 

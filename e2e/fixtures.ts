@@ -1,4 +1,4 @@
-import { expect, request as playwrightRequest, type APIRequestContext } from "@playwright/test";
+import { expect, request as playwrightRequest, type APIRequestContext, type Page } from "@playwright/test";
 
 /**
  * What every spec in this directory needs before it can assert anything: an admin API context, and a
@@ -123,5 +123,22 @@ export async function resetLayout({ api, token }: Admin): Promise<void> {
     const listed = await api.get("/api/view-groups", { headers: authorized(token) });
     for (const group of (await listed.json()) as { id: string }[]) {
         await api.delete(`/api/view-groups/${group.id}`, { headers: authorized(token) });
+    }
+}
+
+/**
+ * Opens a directory in the sidebar, and leaves it open when it already is.
+ *
+ * Idempotent because the tree opens itself now: the sidebar follows the tab in front, so a fixture
+ * directory that holds what a restored layout is showing is *already* expanded by the time a test
+ * gets to it — and a test that clicks the chevron regardless closes it and then waits for a row that
+ * has just been hidden. `aria-expanded` is what a `treeitem` publishes for exactly this question.
+ */
+export async function expandRow(page: Page, title: string): Promise<void> {
+    const item = page.getByRole("treeitem", { name: title, exact: true }).first();
+    await expect(item).toBeVisible();
+    if ((await item.getAttribute("aria-expanded")) !== "true") {
+        await item.locator("[data-slot=container-row]").first().getByRole("button").first().click();
+        await expect(item).toHaveAttribute("aria-expanded", "true");
     }
 }

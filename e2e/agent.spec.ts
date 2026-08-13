@@ -4,6 +4,7 @@ import {
     adminEmail,
     adminPassword,
     createContainer,
+    expandRow,
     resetLayout,
     testsRoot,
     testsRootId,
@@ -114,9 +115,7 @@ test.describe("the agent", () => {
 
         // A chat is a container: it is in the sidebar, in the `Chats` directory a panel-started chat
         // lands in, under the name of its first prompt.
-        const chats = page.getByRole("treeitem", { name: "Chats" });
-        await expect(chats).toBeVisible();
-        await chats.locator("[data-slot=container-row]").first().click();
+        await expandRow(page, "Chats");
         await expect(page.getByRole("treeitem", { name: `find ${needle}` })).toBeVisible();
 
         // And the transcript comes back over HTTP rather than out of this tab's memory.
@@ -236,7 +235,7 @@ test.describe("the agent", () => {
         await openAgent(page);
 
         // The fixture directory has to be open for its rows to be draggable.
-        await row(page, testsRoot).getByRole("button").first().click();
+        await expandRow(page, testsRoot);
         await expect(row(page, target)).toBeVisible();
 
         await row(page, target).dragTo(composer(page));

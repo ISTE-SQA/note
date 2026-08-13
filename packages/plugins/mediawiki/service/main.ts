@@ -61,7 +61,10 @@ const service = definePluginService({
         const container = await client.getContainer(event.containerId).catch(() => undefined);
         if (container?.type === "mediawiki-site") {
             mirror ??= new WikiMirror({ client, logger });
-            await mirror.syncSite(container.id);
+            // Not `syncSite`: every pass writes `lastCheckedAt` back to the site, which arrives here
+            // as an update and started the next pass, which wrote again. The mirror decides whether
+            // the change was one of ours.
+            await mirror.syncIfSettingsChanged(container);
         }
     }
 });

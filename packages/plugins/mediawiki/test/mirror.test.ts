@@ -205,6 +205,79 @@ describe("the wiki mirror", () => {
         });
     });
 
+    it("fetches nothing on a second pass when the only stub that moved is a redirect it knows", async () => {
+        // A redirect has no container to carry a revision id, so "has it changed?" had no answer and
+        // was read as yes — every pass fetched it, every pass wrote the site, and the write came back
+        // as an update event that started the next pass. The wiki saw 38 requests a second.
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([
+            { title: "Note (software)", pageId: 2, revisionId: 2, wikitext: "The platform." },
+            { title: "Wiki", pageId: 6, revisionId: 6, wikitext: "#REDIRECT [[Note (software)]]" }
+        ]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        await mirror.syncSite(site.id);
+        await mirror.syncSite(site.id);
+
+        expect(wiki.fetched).toEqual([["Note (software)", "Wiki"]]);
+        expect(platform.containers.get(site.id)!.config).toMatchObject({
+            redirects: { Wiki: "Note (software)" },
+            redirectRevisions: { 6: 6 }
+        });
+    });
+
+    it("re-reads a redirect that was edited, and forgets it once it is a page again", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const pages = [
+            { title: "Note (software)", pageId: 2, revisionId: 2, wikitext: "The platform." },
+            { title: "Wiki", pageId: 6, revisionId: 6, wikitext: "#REDIRECT [[Note (software)]]" }
+        ];
+        const wiki = fakeWiki(pages);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        pages[1] = { title: "Wiki", pageId: 6, revisionId: 11, wikitext: "== What a wiki is ==" };
+        await mirror.syncSite(site.id);
+
+        expect(wiki.fetched[1]).toEqual(["Wiki"]);
+        const mirrored = [...platform.containers.values()].filter((c) => c.type === "mediawiki-page");
+        expect(mirrored.map((p) => p.title).sort()).toEqual(["Note (software)", "Wiki"]);
+        // The signpost is gone from both maps, so nothing sends [[Wiki]] anywhere but to the page.
+        expect(platform.containers.get(site.id)!.config).toMatchObject({ redirects: {}, redirectRevisions: {} });
+    });
+
+    it("does not mirror again because its own bookkeeping write came back as a change", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([{ title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        // What the service does on every container-updated event for a site — including the update
+        // the pass above caused by writing `lastCheckedAt`.
+        await mirror.syncIfSettingsChanged(platform.containers.get(site.id)!);
+
+        expect(wiki.listCalls).toBe(1);
+    });
+
+    it("mirrors again when the site is pointed at another wiki", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([{ title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        const moved = await platform.client.updateContainer(site.id, {
+            config: { ...platform.containers.get(site.id)!.config, url: "http://other.test" }
+        });
+        await mirror.syncIfSettingsChanged(moved);
+
+        expect(wiki.listCalls).toBe(2);
+    });
+
     it("bounds what it asks for by the site's page limit", async () => {
         const platform = fakePlatform();
         const site = platform.make({

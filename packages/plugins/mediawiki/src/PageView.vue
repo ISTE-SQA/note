@@ -59,6 +59,8 @@ function open(containerId: string): void {
     props.ctx.ui.open(containerId);
 }
 
+let unsubscribe: (() => void) | undefined;
+
 async function load(): Promise<void> {
     failure.value = "";
     try {
@@ -67,11 +69,13 @@ async function load(): Promise<void> {
         const text = handle.doc.getText(CONTENT);
         source.value = text.toString();
         // The mirror rewrites this document on every change upstream; subscribing is how a page open
-        // on screen updates without anybody pressing anything.
-        const stop = handle.doc.subscribe(() => {
+        // on screen updates without anybody pressing anything. "Check now" loads again, so drop the
+        // previous subscription rather than ending up with one per press.
+        unsubscribe?.();
+        unsubscribe = handle.doc.subscribe(() => {
             source.value = text.toString();
         });
-        props.ctx.onDispose(stop);
+        props.ctx.onDispose(() => unsubscribe?.());
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {

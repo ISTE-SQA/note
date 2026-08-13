@@ -37,6 +37,24 @@ function numberAt(container: Container, key: string): number | undefined {
     return typeof value === "number" ? value : undefined;
 }
 
+function recordAt(config: Record<string, unknown>, key: string): Record<string, unknown> {
+    const value = config[key];
+    return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+/**
+ * The settings a pass actually depends on, as one string.
+ *
+ * Every pass writes `lastCheckedAt` back to the site, and that write is an update event like any
+ * other — so a service that re-mirrors on "the site changed" re-mirrors because it just mirrored,
+ * forever. Comparing this instead means the event only does something when the *connection* changed.
+ * A password lives in secrets and is not in here: changing one waits for the next scheduled pass,
+ * which is a five-minute delay on a rare action, and is worth not reopening the loop for.
+ */
+function fingerprint(config: Record<string, unknown>): string {
+    return JSON.stringify([config.url, config.username, config.namespace, config.pages]);
+}
+
 /** `#REDIRECT [[X]]` — matched here rather than parsed, because the service has no need of the AST. */
 const REDIRECT = /^\s*#\s*redirect\s*\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/i;
 
@@ -50,8 +68,24 @@ export interface MirrorDeps {
 export class WikiMirror {
     /** One pass per site at a time; see the mail mirror, where the overlapping-pass bug was found. */
     private readonly running = new Map<string, Promise<void>>();
+    /** What each site was last mirrored with, so our own bookkeeping write is not read as a change. */
+    private readonly mirroredWith = new Map<string, string>();
 
     constructor(private readonly deps: MirrorDeps) {}
+
+    /**
+     * Mirror because the site container changed — but only if what changed matters.
+     *
+     * A site is mirrored when it appears and when it is pointed somewhere new. It is *not* mirrored
+     * because a pass wrote `lastCheckedAt` on it, which is an update event indistinguishable from any
+     * other and was, before this, enough to start the next pass.
+     */
+    async syncIfSettingsChanged(site: Container): Promise<void> {
+        if (this.mirroredWith.get(site.id) === fingerprint(configOf(site))) {
+            return;
+        }
+        await this.syncSite(site.id);
+    }
 
     async syncAll(): Promise<void> {
         for await (const site of this.deps.client.iterateByType("mediawiki-site")) {
@@ -76,11 +110,13 @@ export class WikiMirror {
     private async readSite(siteId: string): Promise<void> {
         const site = await this.deps.client.getContainer(siteId);
         const secrets = await this.deps.client.getSecrets(siteId);
-        const settings = readSettings(configOf(site), secrets);
+        const config = configOf(site);
+        const settings = readSettings(config, secrets);
         if (!settings.url) {
             this.deps.logger.warn(`${site.title} is not configured yet; skipping`);
             return;
         }
+        this.mirroredWith.set(siteId, fingerprint(config));
 
         const source = this.deps.connect?.(settings) ?? new MediaWikiSource(settings);
         try {
@@ -94,8 +130,17 @@ export class WikiMirror {
                 }
             }
 
+            // What revision each known redirect was last read at. A redirect deliberately never
+            // becomes a container, so the containers cannot answer "has this one moved?" — and a
+            // question with no answer read as "yes, every time", which is what made a pass always
+            // find something to fetch and always write.
+            const seenRedirects = recordAt(configOf(site), "redirectRevisions");
+
             // The update check: only what moved, or what was never here.
             const stale = stubs.filter((stub) => {
+                if (seenRedirects[String(stub.pageId)] === stub.revisionId) {
+                    return false;
+                }
                 const container = existing.get(stub.pageId);
                 return !container || numberAt(container, "revisionId") !== stub.revisionId;
             });
@@ -106,7 +151,15 @@ export class WikiMirror {
             this.deps.logger.info(`${site.title}: fetching ${stale.length} of ${stubs.length} pages`);
 
             const fetched = await source.fetchPages(stale.map((stub) => stub.title));
-            const redirects: Record<string, string> = {};
+            const redirects: Record<string, string> = {
+                ...(recordAt(configOf(site), "redirects") as Record<string, string>)
+            };
+            const redirectRevisions: Record<string, number> = {};
+            for (const [pageId, revisionId] of Object.entries(seenRedirects)) {
+                if (typeof revisionId === "number") {
+                    redirectRevisions[pageId] = revisionId;
+                }
+            }
             let written = 0;
 
             for (const page of fetched) {
@@ -116,8 +169,13 @@ export class WikiMirror {
                     // whose whole content is the name of another row; recording where it points lets
                     // the renderer resolve links through it instead.
                     redirects[page.title] = redirect[1].trim();
+                    redirectRevisions[String(page.pageId)] = page.revisionId;
                     continue;
                 }
+                // A redirect that was turned into a real page stops being a signpost, and leaving the
+                // old entry would send links to wherever it used to point.
+                delete redirects[page.title];
+                delete redirectRevisions[String(page.pageId)];
                 try {
                     await this.storePage(existing.get(page.pageId), siteId, page);
                     written += 1;
@@ -129,14 +187,17 @@ export class WikiMirror {
             // Pages that vanished upstream are deliberately left alone. Deleting them would take an
             // ACL, a URL and anything embedding them with it, silently — and a mirror being one-way
             // (non-negotiable 3) is about content, not about destroying containers behind the user.
-            await this.deps.client.updateContainer(siteId, {
-                config: {
-                    ...configOf(site),
-                    redirects: { ...((configOf(site).redirects as Record<string, string>) ?? {}), ...redirects },
-                    lastCheckedAt: new Date().toISOString(),
-                    pageCount: stubs.length
-                }
-            });
+            const config = {
+                ...configOf(site),
+                redirects,
+                redirectRevisions,
+                lastCheckedAt: new Date().toISOString(),
+                pageCount: stubs.length
+            };
+            await this.deps.client.updateContainer(siteId, { config });
+            // The write above is itself an update event, and the next pass must not read our own
+            // bookkeeping as a reason to run again.
+            this.mirroredWith.set(siteId, fingerprint(config));
             this.deps.logger.info(`${site.title}: ${written} pages written`);
         } finally {
             await source.close();

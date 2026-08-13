@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import DropLine from "@/components/DropLine.vue";
-import { activeDrag, beginDrag, endDrag, isContainerDrag } from "@/state/drag";
+import { activeDrag, beginDrag, cancelSpring, endDrag, isContainerDrag, springLoaded } from "@/state/drag";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { logger } from "@/lib/logger";
@@ -115,6 +115,7 @@ function onDragEnd(): void {
 function clearIndicator(): void {
     dropTarget.value = undefined;
     dropAtEnd.value = false;
+    cancelSpring();
 }
 
 /**
@@ -151,6 +152,18 @@ function onDragOverTab(event: DragEvent, tab: LayoutTab): void {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     dropAtEnd.value = false;
     dropTarget.value = { tabId: tab.id, after: rect.width > 0 && event.clientX - rect.left > rect.width / 2 };
+
+    /*
+     * Resting on a tab brings it forward, so a drop can land *inside* what it shows.
+     *
+     * A tab strip is a row of doors to places that are not on screen, and dragging something into one
+     * of them — a container into a document, a room into a chat — otherwise means dropping what you
+     * are holding, clicking the tab, and picking it up again. It is the same rule as the sidebar's
+     * rows and the rail's groups: hovering is not a click, so it takes a beat.
+     */
+    if (tab.id !== props.pane.activeTabId) {
+        springLoaded(`tab:${tab.id}`, () => activateTab(props.pane.id, tab.id));
+    }
 }
 
 /** The empty run after the last tab: a drop there appends, which is also the whole-strip fallback. */
@@ -159,6 +172,8 @@ function onDragOverStrip(event: DragEvent): void {
     if (!payload) {
         return;
     }
+    // The run past the last tab is not a tab: nothing there springs open.
+    cancelSpring();
     event.preventDefault();
     if (event.dataTransfer) {
         event.dataTransfer.dropEffect = effectFor(payload);

@@ -58,7 +58,7 @@ import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vu
 import { configureExisting, creatableTypes, createInto } from "./create";
 import { resolveIcon } from "./icons";
 import { clearRenameRequest, pointerLeftRecently, renameRequestId, type DropPosition } from "./state";
-import { activeDrag, beginDrag, dragPayload, endDrag } from "@/state/drag";
+import { activeDrag, beginDrag, cancelSpring, dragPayload, endDrag, springLoaded } from "@/state/drag";
 import { carriesExternalFiles, uploadFilesInto } from "./uploads";
 
 /**
@@ -448,6 +448,7 @@ function onDragOver(event: DragEvent): void {
             return;
         }
         event.preventDefault();
+        springOpen();
         if (event.dataTransfer) {
             // `copy`, not `move`: the file stays on the desktop. A file drag arrives with
             // `effectAllowed: "all"`, so `copy` is in it — but a drop target whose `dropEffect` is
@@ -460,6 +461,7 @@ function onDragOver(event: DragEvent): void {
 
     const position = positionFor(event);
     dropPosition.value = position;
+    springOpen();
     if (!position) {
         return;
     }
@@ -474,9 +476,25 @@ function onDragOver(event: DragEvent): void {
     }
 }
 
+/**
+ * Resting a drag on a closed row opens it (`springLoaded`).
+ *
+ * Which is the only way to reach a directory that is three levels down while holding something: the
+ * alternative is to drop what you are carrying, open the tree, and pick it up again. The row does not
+ * *select* — hovering is not a click — it only reveals what is inside, and moving away before the
+ * timer is up cancels it.
+ */
+function springOpen(): void {
+    if (!expandable.value || isOpen.value) {
+        return;
+    }
+    springLoaded(`row:${props.container.id}`, toggle);
+}
+
 function onDragLeave(): void {
     dropPosition.value = undefined;
     droppingFiles.value = false;
+    cancelSpring(`row:${props.container.id}`);
 }
 
 async function onDrop(event: DragEvent): Promise<void> {

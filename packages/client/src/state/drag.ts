@@ -108,3 +108,86 @@ export function dragPayload(event: DragEvent): ContainerDrag | undefined {
 export function isContainerDrag(event: DragEvent): boolean {
     return event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE) === true;
 }
+
+// --- hovering with something in your hand ---------------------------------------------------------
+
+/**
+ * **Spring-loaded targets.** Resting a drag over something closed opens it.
+ *
+ * This is what makes dragging across the whole product possible at all. Everything in Note nests — a
+ * container into a directory three levels down, a tab into a view group that is not on screen, a
+ * message into a room in a folder — and without this the only way to reach a target is to drop
+ * whatever you are holding, open the place, and pick it up again. Every file manager worth using has
+ * had this since the 1990s, and the rule is always the same: hovering is not a click, so it takes a
+ * beat, and leaving cancels it.
+ *
+ * One timer for the whole window rather than one per row: only one thing can be hovered at a time, and
+ * a shared timer means moving from a row to its neighbour restarts the wait instead of leaving a
+ * fuse burning behind you. `dragend`/`drop` clear it through {@link endDrag}.
+ *
+ * @param key    identifies what is being hovered — a row id, a tab id. Re-arming with the same key
+ *               keeps the existing timer running, which is what makes a steady hover count.
+ * @param action what to do once the pointer has stayed there long enough.
+ * @param delay  how long "long enough" is. The default is chosen to sit above an accidental pass and
+ *               below a wait anybody notices.
+ */
+const SPRING_DELAY_MS = 550;
+
+let springKey: string | undefined;
+let springTimer: ReturnType<typeof setTimeout> | undefined;
+
+export function springLoaded(key: string, action: () => void, delay = SPRING_DELAY_MS): void {
+    if (springKey === key) {
+        return;
+    }
+    cancelSpring();
+    springKey = key;
+    springTimer = setTimeout(() => {
+        springKey = undefined;
+        springTimer = undefined;
+        // Only if the drag is still going. A timer that outlives its drag would open a directory
+        // seconds after the drop that was headed somewhere else entirely.
+        if (dragging.value) {
+            action();
+        }
+    }, delay);
+}
+
+/** Leaving the target, or the drag ending. Safe to call for a key that was never armed. */
+export function cancelSpring(key?: string): void {
+    if (key !== undefined && springKey !== key) {
+        return;
+    }
+    clearTimeout(springTimer);
+    springTimer = undefined;
+    springKey = undefined;
+}
+
+/**
+ * Whether a drag is in flight, including one that started outside this window.
+ *
+ * `activeDrag` is not enough on its own — it is empty for a foreign drag — and the targets that spring
+ * open need to know only that something is being carried.
+ */
+export const dragging = ref(false);
+
+if (typeof window !== "undefined") {
+    window.addEventListener("dragstart", () => (dragging.value = true), true);
+    // A drag from the desktop — a file — never fires `dragstart` in this window, and files are exactly
+    // the case where reaching a directory three levels down matters most.
+    window.addEventListener(
+        "dragover",
+        () => {
+            dragging.value = true;
+        },
+        { capture: true, passive: true }
+    );
+    window.addEventListener("dragend", () => {
+        dragging.value = false;
+        cancelSpring();
+    });
+    window.addEventListener("drop", () => {
+        dragging.value = false;
+        cancelSpring();
+    });
+}

@@ -46,6 +46,19 @@ export interface ContainerSearchHit {
 export interface ContainerApi {
     get(id: string): Promise<Container>;
     children(id: string, options?: { after?: string; limit?: number }): Promise<ContainerPage>;
+    /**
+     * The markdown a container holds, read once — as opposed to {@link PluginContext.document}, which
+     * opens it live over the socket.
+     *
+     * For text this plugin is not going to edit and nobody else is going to type into: a mirrored
+     * message, a rendered preview, a quotation. A transcript that opened a live document per message
+     * would hold one subscription per line of a conversation, all of them waiting for an edit that can
+     * only ever arrive from the mirror that wrote them.
+     *
+     * Empty for a container whose content is not markdown — the platform knows one CRDT layout and
+     * says nothing about the others rather than guessing.
+     */
+    content(id: string): Promise<string>;
     create(
         request: Pick<CreateContainerRequest, "type" | "parentId"> & Partial<CreateContainerRequest>
     ): Promise<Container>;

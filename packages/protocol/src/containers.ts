@@ -330,6 +330,24 @@ export const writeContentResponseSchema = z.object({
 
 export type WriteContentResponse = z.infer<typeof writeContentResponseSchema>;
 
+/**
+ * The markdown *source* of a container, read back from the server's own copy of the document.
+ *
+ * The counterpart of the write above, and not the same thing as `/text`: that one is the §5 plain-text
+ * projection, with the syntax taken out for search and for the agent. This is what was written, marks
+ * and all, which is what a renderer needs.
+ *
+ * It exists for readers of documents nobody is editing — a mirrored chat transcript, above all. Those
+ * could open every message as a live CRDT document over the socket, and a room with fifty messages in
+ * it would then hold fifty subscriptions to text that changes when somebody else's server says so and
+ * never otherwise. One cheap read each is the honest shape for a mirror.
+ */
+export const readContentResponseSchema = z.object({
+    text: z.string()
+});
+
+export type ReadContentResponse = z.infer<typeof readContentResponseSchema>;
+
 // --- secrets (ADR 0010) ------------------------------------------------------------------------------
 
 /**

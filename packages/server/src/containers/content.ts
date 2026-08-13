@@ -59,6 +59,23 @@ export class ContentWriter {
     }
 
     /**
+     * The markdown a container holds, for a reader that is not going to edit it.
+     *
+     * `view`, not `edit`: reading somebody's mirrored chat message is reading, and the guard is the
+     * same one every other read goes through (CLAUDE.md §4.2). A type whose content is not markdown
+     * answers with nothing rather than with a mangled projection of a layout this does not know —
+     * there is no honest string to return for a spreadsheet.
+     */
+    async read(actor: Actor, containerId: string, type: string): Promise<string> {
+        await this.deps.acl.requireActor(actor, containerId, "view");
+        if (!(await this.writable(type))) {
+            return "";
+        }
+        const doc = await this.deps.crdt.document(containerId, "content");
+        return doc.getText("content").toString();
+    }
+
+    /**
      * The write itself, without the permission check — for callers that have already made one and
      * know the type, which is the agent's tools and nothing else. Kept separate so that "who may do
      * this" and "what it does" do not have to be answered in the same place twice.

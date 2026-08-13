@@ -311,6 +311,61 @@ describe("content written by a service", () => {
         expect(text.json().text).toContain("one o'clock");
     });
 
+    /**
+     * The markdown back out, marks and all — what a mirror's reader draws from. `/text` is the §5
+     * projection with the syntax taken out, which is right for search and wrong for rendering.
+     */
+    it("reads the markdown back for a viewer, unlike the plain-text projection", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+
+        const message = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(token),
+            payload: { type: "acct-message", parentId: accountId, title: "Formatting" }
+        });
+        const messageId = message.json().id as string;
+        await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${messageId}/content`,
+            headers: auth(token),
+            payload: { text: "**bold** and `code`", mode: "replace" }
+        });
+
+        const content = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${messageId}/content`,
+            headers: auth(owner.token)
+        });
+        expect(content.statusCode).toBe(200);
+        expect(content.json().text).toBe("**bold** and `code`");
+
+        const text = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${messageId}/text`,
+            headers: auth(owner.token)
+        });
+        expect(text.json().text).toBe("bold and code");
+    });
+
+    it("tells a stranger nothing about a container's markdown", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+        const message = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(token),
+            payload: { type: "acct-message", parentId: accountId, title: "Private" }
+        });
+        const refused = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${message.json().id}/content`,
+            headers: auth(stranger.token)
+        });
+        expect(refused.statusCode).toBe(404);
+    });
+
     it("refuses a type whose content is not markdown", async () => {
         const { accountId } = await makeAccount();
         const token = await serviceToken();

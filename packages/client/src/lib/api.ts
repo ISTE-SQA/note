@@ -27,6 +27,7 @@ import type {
     PermissionLevel,
     Plugin,
     PluginRuntime,
+    ReadContentResponse,
     SearchQuery,
     SearchResponse,
     SetActiveNodeRequest,
@@ -298,6 +299,20 @@ export class ApiClient {
         }
         const suffix = query.size > 0 ? `?${query.toString()}` : "";
         return this.request<ContainerPage>(`/api/containers/${encodeURIComponent(id)}/children${suffix}`);
+    }
+
+    /**
+     * A container's markdown source, without opening its CRDT document.
+     *
+     * For readers of text nobody is editing — a mirrored chat transcript is the case this was added
+     * for. A live document per message would be fifty sockets for a room, all of them waiting for an
+     * edit that can only arrive from the mirror.
+     */
+    async getContent(id: string): Promise<string> {
+        const answer = await this.request<ReadContentResponse>(
+            `/api/containers/${encodeURIComponent(id)}/content`
+        );
+        return answer.text;
     }
 
     async createContainer(request: CreateContainerInput): Promise<Container> {

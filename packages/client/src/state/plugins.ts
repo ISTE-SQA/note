@@ -391,6 +391,7 @@ function stylesheet(url: string): Promise<CSSStyleSheet> {
 const containerApi: ContainerApi = {
     get: (id) => api.getContainer(id),
     children: (id, options) => api.listChildren(id, options ?? {}),
+    content: (id) => api.getContent(id),
     create: (request) => api.createContainer(request),
     update: (id, patch) => api.updateContainer(id, patch),
     move: (id, request) => api.moveContainer(id, request),

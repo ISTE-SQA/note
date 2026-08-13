@@ -10,6 +10,7 @@ import {
     embedCheckSchema,
     idSchema,
     moveContainerRequestSchema,
+    readContentResponseSchema,
     secretStatusSchema,
     secretValuesSchema,
     setAclRequestSchema,
@@ -280,6 +281,30 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 request.body.mode
             );
             return { written };
+        }
+    );
+
+    /**
+     * The markdown back out again, for a reader that will not edit it.
+     *
+     * The alternative is the CRDT socket, and for a mirrored transcript that is the wrong instrument:
+     * a chat room with fifty messages would open fifty live documents to read text that only ever
+     * changes when somebody else's server says it did. `/text` is not the same thing — that is the §5
+     * plain-text projection, with the marks stripped out.
+     */
+    routes.get(
+        "/api/containers/:id/content",
+        {
+            preHandler: app.requireUserOrService,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                response: { 200: readContentResponseSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            const row = await containers.row(request.params.id);
+            return { text: await app.contentWriter.read(actorOf(request), request.params.id, row.type) };
         }
     );
 

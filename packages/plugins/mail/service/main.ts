@@ -26,15 +26,21 @@ const logger: Logger = {
 };
 
 const baseUrl = process.env.NOTE_URL ?? "http://127.0.0.1:8080";
-const token = process.env.NOTE_SERVICE_TOKEN ?? "";
+/**
+ * `MAIL_SERVICE_TOKEN` first, because one `.env` carries a token per service and they are all
+ * different: a shared `NOTE_SERVICE_TOKEN` is only meaningful to a process that is the only service
+ * in its environment, which is the deployed shape (one container each) rather than the development
+ * one (one `.env`, several services).
+ */
+const token = process.env.MAIL_SERVICE_TOKEN ?? process.env.NOTE_SERVICE_TOKEN ?? "";
 const port = Number(process.env.MAIL_SERVICE_PORT ?? 4311);
 /** How often every account is re-read. IMAP IDLE would be better and is carried forward. */
 const pollMs = Number(process.env.MAIL_POLL_MS ?? 60_000);
 
 if (!token) {
     logger.error(
-        "NOTE_SERVICE_TOKEN is not set. Issue one with `npm run -w @note/server plugin:token -- dev.note.mail` " +
-            "and put it in .env as MAIL_SERVICE_TOKEN."
+        "MAIL_SERVICE_TOKEN is not set. Issue one with `npm run plugin:token dev.note.mail` and put it " +
+            "in .env as MAIL_SERVICE_TOKEN."
     );
     process.exit(1);
 }

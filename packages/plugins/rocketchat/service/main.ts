@@ -23,15 +23,16 @@ const logger: Logger = {
 };
 
 const baseUrl = process.env.NOTE_URL ?? "http://127.0.0.1:8080";
-const token = process.env.NOTE_SERVICE_TOKEN ?? "";
+/** Per-service rather than shared; see the same line in the mail service for why. */
+const token = process.env.ROCKETCHAT_SERVICE_TOKEN ?? process.env.NOTE_SERVICE_TOKEN ?? "";
 const port = Number(process.env.ROCKETCHAT_SERVICE_PORT ?? 4312);
 /** How often every server is re-read. Realtime DDP would replace this; see `rocketchat.ts`. */
 const pollMs = Number(process.env.ROCKETCHAT_POLL_MS ?? 30_000);
 
 if (!token) {
     logger.error(
-        "NOTE_SERVICE_TOKEN is not set. Issue one with `npm run plugin:token dev.note.rocketchat` and " +
-            "put it in .env as ROCKETCHAT_SERVICE_TOKEN."
+        "ROCKETCHAT_SERVICE_TOKEN is not set. Issue one with `npm run plugin:token dev.note.rocketchat` " +
+            "and put it in .env as ROCKETCHAT_SERVICE_TOKEN."
     );
     process.exit(1);
 }

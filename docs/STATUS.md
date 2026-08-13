@@ -658,6 +658,36 @@ And the shell's floating agent button sits over the bottom-right corner of every
 composer's Send button could not be clicked at all — the shell exposes `--note-inset-bottom-end` for
 that corner now, inherited through every shadow root.
 
+### The agent gets a column, and two things M7 got wrong
+
+**The agent opens beside your work, not on top of it.** Pressing the button makes a pane of its own at
+the right-hand edge of the layout — full height, beside everything that is open — instead of a tab in
+whatever pane happened to be focused. `splitRoot()` in `lib/layout-tree.ts` is the new operation:
+`splitPane()` halves the pane it is given, so an agent summoned into a window that was already a row
+of two landed inside one of them. A tab in the pane that is there is the **fallback**, for a window
+too narrow to hold both — `state/agent.ts` decides, from the measured pane area (`paneAreaWidth`, kept
+by `ShellView`), a 380px minimum for the column and 420px that every pane already open has to keep.
+The column does not take the focus: "where the next tab opens" stays where you were reading.
+
+**The button hides while the agent is on screen**, because it floats over exactly the corner the
+agent's own composer is in, and `--note-inset-bottom-end` goes to zero with it — the corner belongs to
+a plugin again. The same collision one level in: the new-chat and recent-chats controls are absolutely
+positioned over the transcript, which is invisible in a wide pane (they sit in the margin beside the
+reading column) and lands on top of the first message in a 380px one. The transcript reserves that
+strip now.
+
+**A chat upload could not become a File.** `rocketchat-message` declared `contains: ["file"]` and the
+file plugin did not name it back, so the mirror was refused by exactly the mutual-naming rule this
+milestone introduced — every RocketChat attachment failed, silently apart from a log line, and the
+pass stopped there. Mail was right because mail is where the rule was written. It took a real upload
+in a real channel to find; both unit suites use fake platforms with no ACL in them.
+
+**Neither plugin service could read its own token.** They read `NOTE_SERVICE_TOKEN` while `.env` (and
+`dev.mjs`'s message) said `MAIL_SERVICE_TOKEN`, and `tsx service/main.ts` loaded no env file at all —
+so `npm run dev` printed "exited with code 1; continuing without it" for both, every time, and mail
+and chat quietly did not work. They take `<PLUGIN>_SERVICE_TOKEN` first now and load the repo `.env`
+themselves. One `.env` carries a token per service, so a shared name could never have worked.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |
@@ -693,6 +723,13 @@ servers, plus browser passes recorded above.
 
 - `.env` exists locally with `SEED_ADMIN_PASSWORD` set; it is gitignored. The seeded account is
   `admin@note.local`. `PLUGIN_BOOTSTRAP_URLS` installs the first-party plugins at boot.
+- **The development instance has two accounts in it**, at the top level of `admin@note.local`'s tree,
+  pointed at `infra/docker-compose.test.yaml`: _Alice (GreenMail)_ (IMAP `127.0.0.1:3143`, SMTP 3025,
+  login `alice` — the login GreenMail declared, **not** the address, which it would try to create a
+  second user for) and _RocketChat (dev)_ (`http://127.0.0.1:3000`, `admin`/`adminpass`). Both hold a
+  few mails and channels' worth of test data. Bring the targets up before `npm run dev`, or the two
+  services log a connection failure per poll. **Delete both before `npm run check`**: three search
+  integration tests assert exact result sets against this database and mirrored mail fails them.
 - Plugins must be built (`npm run build:plugins`) before they can be installed; Playwright does this
   itself, `npm run dev` runs a watch build per plugin.
 - The integration tests write to whatever `DATABASE_URL` points at, namespacing rows and deleting them
@@ -735,9 +772,13 @@ servers, plus browser passes recorded above.
   therefore calls `removeAllContentTypeParsers()` in its own encapsulated scope; a catch-all `*`
   parser is not enough, because `text/plain` and `application/json` already have one. The symptom is
   a zero-byte upload that the client believes succeeded.
-- **The dev Vite proxy masks a dead API server**: with the server down, `/api/...` falls through to the
-  SPA fallback and returns `index.html` with a 200, which surfaces as `items is not iterable` in
-  `loadRoots`. Harmless, dev-only, and worth recognising rather than debugging twice.
+- **A dead API server is a 502 on every `/api` call**, from Vite's proxy rather than from anything of
+  ours — `packages/client/vite.config.ts` forwards `/api` to `127.0.0.1:8080` and reports that it
+  could not connect. The stack looks healthy while it happens: `npm run dev`'s tree is intact, Vite is
+  serving, and the `tsx watch` supervisor for `@note/server` is still there **with no child process**,
+  which is what a watcher that lost its process looks like (a burst of saves racing the old process
+  off the port is the usual cause, and the watcher then waits for the next change, which may never
+  come). `ss -ltnp | grep 8080` is the check; `touch packages/server/src/index.ts` is the fix.
 - Integration suites point `REDIS_URL` at a closed port so jobs run in-process and `jobs.idle()` is
   exact. A suite that uses the real Redis leaves jobs in the dev instance's queues for a real worker to
   pick up later — which is how a stale export job was found being retried against a stopped API.

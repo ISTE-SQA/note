@@ -24,10 +24,13 @@ export const manifest = {
             // an embed needs a container to point at. Nothing is gained by allowing `file` inside
             // `file` — a file has no children.
             //
-            // A mail message is the third: an attachment is a file, stored locally and flagged
-            // `unsafe` (§7.6), and it belongs inside the mail it arrived with. The mail plugin
-            // declares the other half of that rule; both have to agree.
-            creatableIn: ["directory", "document", "mail-message"],
+            // A mail message and a chat message are the third and fourth: an attachment is a file,
+            // stored locally and flagged `unsafe` (§7.6, §7.7), and it belongs inside the message it
+            // arrived with. Those plugins declare the other half of the rule and **both halves have
+            // to be here** — a service may only create a child where two manifests name each other
+            // (ADR 0010), so a message type listing `file` on its own gets a refusal at mirror time
+            // and nothing but a log line to say why.
+            creatableIn: ["directory", "document", "mail-message", "rocketchat-message"],
             contains: [],
             referencable: true,
             // A copy of a file would be a second row pointing at the same bytes in object storage,

@@ -17,6 +17,13 @@ import type { RenderMode } from "@note/protocol";
  * saying the title again was the same fact twice, in two typefaces, the lower one doing nothing.
  */
 defineProps<{ containerId: string; mode: RenderMode }>();
+
+/**
+ * No drop target of its own, deliberately. The only part of this component `ChatView` does not already
+ * cover is the toolbar strip, and that strip lies inside the pane's split band (`EditorPane`'s
+ * `splitBand`, 8% of the height against a toolbar around 36px tall) — so a drag there is the pane's
+ * "split upwards", and a handler here would never see one.
+ */
 </script>
 
 <template>

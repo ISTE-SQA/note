@@ -4,7 +4,7 @@ import ChatComposer from "@/components/agent/ChatComposer.vue";
 import ChatMessage from "@/components/agent/ChatMessage.vue";
 import { openContainer } from "@/components/search/navigate";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { activeDrag, dragPayload, endDrag, isContainerDrag } from "@/state/drag";
+import { useChatDropTarget } from "@/components/agent/chat-drop";
 import { Skeleton } from "@/components/ui/skeleton";
 import { agentContext } from "@/lib/agent-context";
 import { agentRequests, chatSession } from "@/state/agent";
@@ -49,34 +49,11 @@ const atBottom = ref(true);
  * an embed in one would say something different the next time it was read, and a move would take a
  * container out of somebody's tree as a side effect of asking a question about it.
  */
-const dropping = ref(false);
-
-function onDragOver(event: DragEvent): void {
-    if (props.readonly || !isContainerDrag(event) || !activeDrag.value?.containerId) {
-        return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = "link";
-    }
-    dropping.value = true;
-}
-
-function onDrop(event: DragEvent): void {
-    dropping.value = false;
-    if (props.readonly) {
-        return;
-    }
-    const containerId = dragPayload(event)?.containerId;
-    if (!containerId) {
-        return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    endDrag();
+function insertReference(containerId: string): void {
     composer.value?.insertReference(containerId);
 }
+
+const { dropping, onDragOver, onDragLeave, onDrop } = useChatDropTarget(insertReference, () => props.readonly === true);
 
 onMounted(() => {
     void session.value.load().then(() => scrollToEnd());
@@ -173,7 +150,7 @@ defineExpose({ focusComposer });
         data-testid="chat-view"
         :data-dropping="dropping || undefined"
         @dragover="onDragOver"
-        @dragleave="dropping = false"
+        @dragleave="onDragLeave"
         @drop="onDrop"
     >
         <div v-if="!empty" ref="viewport" class="min-h-0 flex-1">

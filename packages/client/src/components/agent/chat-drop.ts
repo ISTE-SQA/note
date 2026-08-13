@@ -1,8 +1,9 @@
-import { activeDrag, dragPayload, endDrag } from "@/state/drag";
+import { activeDrag, dragPayload, endDrag, isContainerDrag } from "@/state/drag";
 import { encodeEmbed } from "@note/editor-model";
 import { CONTAINER_DRAG_TYPE } from "@note/protocol";
 import { EditorView } from "@codemirror/view";
 import type { Extension } from "@codemirror/state";
+import { ref, type Ref } from "vue";
 
 /**
  * Dropping a container into something you are **saying**: the agent's composer, and by the same rule
@@ -60,4 +61,69 @@ export function chatDrop(): Extension {
             return true;
         }
     });
+}
+
+/**
+ * The **whole page** of a chat as one drop target, for the surfaces the composer's own handler cannot
+ * reach.
+ *
+ * Dropping a container on a conversation means "let us talk about this", and the only place a question
+ * can go is the composer — so where on the page the pointer happens to be says nothing about intent.
+ * `ChatView` already worked on that basis, and it covers only the part of the page it draws: a saved
+ * conversation's toolbar strip (drawn by `ChatContainerView` *above* it) and the whole of a draft
+ * (`DraftChat`, which has no `ChatView` at all) were dead. The draft is the worst of the three,
+ * because a new chat is exactly when somebody has something in hand to ask about, and the only live
+ * target on that screen was the box itself.
+ *
+ * Every element that uses this stops the event, so nesting two of them — the container view around the
+ * chat view — resolves to whichever is innermost rather than inserting the reference twice.
+ *
+ * `insert` is a getter rather than the composer, because the composer a draft renders is replaced the
+ * moment the first message creates the conversation.
+ */
+export function useChatDropTarget(
+    insert: (containerId: string) => void,
+    disabled?: () => boolean
+): {
+    dropping: Ref<boolean>;
+    onDragOver: (event: DragEvent) => void;
+    onDragLeave: () => void;
+    onDrop: (event: DragEvent) => void;
+} {
+    const dropping = ref(false);
+
+    return {
+        dropping,
+        onDragOver(event: DragEvent): void {
+            // A drag carrying no container — a start page, or the agent before its first message —
+            // has nothing to reference, and claiming it would only deaden the pane's own handling.
+            if (disabled?.() || !isContainerDrag(event) || !activeDrag.value?.containerId) {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.dataTransfer) {
+                // `link` in both senses: the badge under the pointer, and what this leaves behind.
+                event.dataTransfer.dropEffect = "link";
+            }
+            dropping.value = true;
+        },
+        onDragLeave(): void {
+            dropping.value = false;
+        },
+        onDrop(event: DragEvent): void {
+            dropping.value = false;
+            if (disabled?.()) {
+                return;
+            }
+            const containerId = dragPayload(event)?.containerId;
+            if (!containerId) {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            endDrag();
+            insert(containerId);
+        }
+    };
 }

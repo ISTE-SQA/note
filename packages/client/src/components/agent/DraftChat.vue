@@ -2,6 +2,7 @@
 import ChatBlurb from "@/components/agent/ChatBlurb.vue";
 import ChatComposer from "@/components/agent/ChatComposer.vue";
 import ChatToolbar from "@/components/agent/ChatToolbar.vue";
+import { useChatDropTarget } from "@/components/agent/chat-drop";
 import { agentContext } from "@/lib/agent-context";
 import { agentRequests, chatSession, draftChatPending, startDraftChat } from "@/state/agent";
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
@@ -66,11 +67,27 @@ async function send(text: string): Promise<void> {
     session.send(text, { context: agentContext({ without: containerId }) });
 }
 
+/**
+ * A container dropped anywhere on this screen becomes a reference in the box — the same rule a saved
+ * conversation follows, and it matters more here: a draft is exactly when somebody has something in
+ * hand to ask about, and until now the only live target on the page was the box itself.
+ */
+const { dropping, onDragOver, onDragLeave, onDrop } = useChatDropTarget((containerId) =>
+    composer.value?.insertReference(containerId)
+);
+
 defineExpose({ focusComposer });
 </script>
 
 <template>
-    <div class="relative flex h-full min-h-0 flex-col bg-background" data-testid="chat-draft">
+    <div
+        class="relative flex h-full min-h-0 flex-col bg-background"
+        data-testid="chat-draft"
+        :data-dropping="dropping || undefined"
+        @dragover="onDragOver"
+        @dragleave="onDragLeave"
+        @drop="onDrop"
+    >
         <ChatToolbar />
 
         <!-- Vertically centred, the way an empty chat is everywhere else: the box is the whole

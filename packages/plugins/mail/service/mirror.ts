@@ -8,8 +8,16 @@ import { previewOf } from "../src/preview.js";
 import { readSettings, type MailMessage, type MailProvider } from "./provider.js";
 
 /**
- * Mirroring a mailbox into the tree (§7.6): account → folder → thread → message, all of them
- * containers created through the platform's API like anything else.
+ * Mirroring a mailbox into the tree (§7.6): account → folder → message, with a thread in the middle
+ * only once there is a conversation to hold — all of them containers created through the platform's
+ * API like anything else.
+ *
+ * **A mail on its own is a mail, not a thread of one.** Every message used to get a thread container
+ * wrapped around it the moment it arrived, which put a level in the tree that contained exactly one
+ * thing, forever, for the overwhelming majority of mail — a receipt, a newsletter, a notification. A
+ * conversation is something that *happens* to a mail, and it happens when somebody replies: at that
+ * point {@link MailMirror.promote} builds the thread and moves the original into it, and from then on
+ * the shape is the one it always was.
  *
  * **The containers are the state.** This service keeps nothing across a restart — no cursor file, no
  * database — because the platform already holds the answer to every question it needs: which folders
@@ -39,6 +47,22 @@ export interface MailMessageConfig {
      * exists: drawing a list must not cost one body fetch per row.
      */
     preview: string;
+    /**
+     * Which conversation this message belongs to — the same key the thread container carries.
+     *
+     * Written on every message and *needed* on the ones that sit directly in a folder: that is how a
+     * reply arriving later finds the mail it answers, so that the two can be promoted into a thread
+     * rather than listed as two unrelated mails with similar subjects.
+     */
+    threadKey: string;
+    /**
+     * Set once somebody has asked for this message's remote images (`main.ts`, `loadImages`).
+     *
+     * The record of a decision, not a cache: the images themselves are file containers of the message
+     * by then. It is here so that the answer outlives the reading — a client that asks again every
+     * time you open a mail has not remembered anything.
+     */
+    imagesLoaded?: boolean;
     /**
      * The blob holding the sender's own HTML, when they sent any. Absent for a plain-text mail.
      *
@@ -160,11 +184,12 @@ export class MailMirror {
         }
     }
 
-    private async syncFolder(provider: MailProvider, folder: Container, recent: number): Promise<void> {
-        const path = textAt(folder, "path");
+    private async syncFolder(provider: MailProvider, provided: Container, recent: number): Promise<void> {
+        const path = textAt(provided, "path");
         if (!path) {
             return;
         }
+        const folder = await this.collapseSingles(provided);
         const lastUid = numberAt(folder, "lastUid");
         const uidValidity = numberAt(folder, "uidValidity");
         // The cursor is only offered when both halves are known. A mark stored before this plugin
@@ -191,13 +216,20 @@ export class MailMirror {
             return;
         }
 
-        // The threads that already exist in this folder, by key. Loaded once per pass rather than
-        // per message: a folder with fifty threads would otherwise be fifty listings.
+        // What is already in this folder, by conversation key: the threads, and the mails that are
+        // still on their own. Loaded once per pass rather than per message — a folder with fifty
+        // conversations in it would otherwise be fifty listings.
         const threads = new Map<string, Container>();
+        const singles = new Map<string, Container>();
         for await (const child of this.deps.client.iterateChildren(folder.id)) {
             const key = textAt(child, "threadKey");
-            if (key) {
+            if (!key) {
+                continue;
+            }
+            if (child.type === "mail-thread") {
                 threads.set(key, child);
+            } else if (child.type === "mail-message") {
+                singles.set(key, child);
             }
         }
 
@@ -210,19 +242,27 @@ export class MailMirror {
         for (const message of messages) {
             try {
                 const key = threadKeyOf(message);
-                let thread = threads.get(key);
-                if (!thread) {
-                    thread = await this.deps.client.createContainer({
-                        type: "mail-thread",
-                        parentId: folder.id,
-                        // The subject of the message that started it. A later "Re:" does not rename
-                        // the thread, which is why this is only set at creation.
-                        title: message.subject,
-                        config: { threadKey: key }
-                    });
-                    threads.set(key, thread);
+                const thread = threads.get(key);
+                if (thread) {
+                    await this.storeIntoThread(thread, message);
+                } else {
+                    const lone = singles.get(key);
+                    if (!lone) {
+                        // Nothing of this conversation here yet: the mail goes straight into the
+                        // folder, and stays there unless somebody answers it.
+                        singles.set(key, await this.createMessage(folder, message, key));
+                    } else if (textAt(lone, "messageId") === message.messageId) {
+                        // The same mail again — a re-read window, or a pass that died partway. Its
+                        // attachments are finished; nothing else is touched.
+                        await this.storeAttachments(lone, message);
+                    } else {
+                        // The reply that turns a mail into a conversation.
+                        const promoted = await this.promote(folder, lone, key);
+                        threads.set(key, promoted);
+                        singles.delete(key);
+                        await this.createMessage(promoted, message);
+                    }
                 }
-                await this.storeMessage(thread, message);
                 highest = Math.max(highest, message.uid);
             } catch (error) {
                 // A message that cannot be stored — a body the platform refuses, an attachment over
@@ -241,7 +281,7 @@ export class MailMirror {
     }
 
     /**
-     * One message: the container, its body, and its attachments.
+     * A message arriving in a conversation that already has a thread.
      *
      * **Resumable, not skippable.** Existence is checked by `messageId` — a mirror runs again after
      * every restart, and a mail that appeared twice would appear twice for good — but finding the
@@ -250,19 +290,37 @@ export class MailMirror {
      * permanently, since the next pass sees the message and leaves. So each piece is checked for
      * itself, and anything already there is left alone.
      */
-    private async storeMessage(thread: Container, message: MailMessage): Promise<void> {
-        let existing: Container | undefined;
+    private async storeIntoThread(thread: Container, message: MailMessage): Promise<void> {
         for await (const child of this.deps.client.iterateChildren(thread.id)) {
             if (textAt(child, "messageId") === message.messageId) {
-                existing = child;
-                break;
+                await this.storeAttachments(child, message);
+                return;
             }
         }
-        if (existing) {
-            await this.storeAttachments(existing, message);
-            return;
-        }
+        await this.createMessage(thread, message);
+    }
 
+    /**
+     * A mail turning into a conversation: the thread it should have been in, with it moved inside.
+     *
+     * The thread takes the **first** message's subject, not the reply's, for the same reason it always
+     * did — a later "Re:" does not rename a conversation — and the mail is moved rather than copied so
+     * that everything already pointing at it keeps pointing at it: an embed in somebody's notes, a
+     * search hit, a link in a chat.
+     */
+    private async promote(folder: Container, lone: Container, key: string): Promise<Container> {
+        const thread = await this.deps.client.createContainer({
+            type: "mail-thread",
+            parentId: folder.id,
+            title: lone.title,
+            config: { threadKey: key }
+        });
+        await this.deps.client.moveContainer(lone.id, { parentId: thread.id });
+        return thread;
+    }
+
+    /** One message: the container, its body, its HTML and its attachments. */
+    private async createMessage(parent: Container, message: MailMessage, threadKey?: string): Promise<Container> {
         const config: MailMessageConfig = {
             uid: message.uid,
             messageId: message.messageId,
@@ -273,12 +331,13 @@ export class MailMirror {
             date: message.date,
             seen: message.seen,
             hasAttachments: message.attachments.length > 0,
-            preview: previewOf(message.markdown)
+            preview: previewOf(message.markdown),
+            threadKey: threadKey ?? threadKeyOf(message)
         };
 
         const container = await this.deps.client.createContainer({
             type: "mail-message",
-            parentId: thread.id,
+            parentId: parent.id,
             title: message.subject,
             config: config as unknown as Record<string, unknown>
         });
@@ -289,6 +348,59 @@ export class MailMirror {
         await this.deps.client.writeContent(container.id, message.markdown, "replace");
         await this.storeHtml(container, message);
         await this.storeAttachments(container, message);
+        return container;
+    }
+
+    /**
+     * The one-time repair of folders mirrored before a lone mail was allowed to be a lone mail.
+     *
+     * Every message in them has a thread container of its own, and most of those threads will never
+     * hold a second message. Left alone they would stay that way for ever — the promotion path above
+     * only ever *adds* a level — so each folder walks its threads once, unwraps the ones holding a
+     * single message, and records that it has done so. The flag is what keeps this from being a
+     * listing per thread on every poll for the rest of the folder's life.
+     *
+     * A failure leaves the flag unset and the folder as it was, so the next pass tries again; nothing
+     * downstream depends on the shape being uniform, because both shapes are ones the reader draws.
+     */
+    private async collapseSingles(folder: Container): Promise<Container> {
+        if (configOf(folder).singlesCollapsed === true) {
+            return folder;
+        }
+        try {
+            const threads: Container[] = [];
+            for await (const child of this.deps.client.iterateChildren(folder.id)) {
+                if (child.type === "mail-thread") {
+                    threads.push(child);
+                }
+            }
+            for (const thread of threads) {
+                const messages: Container[] = [];
+                for await (const child of this.deps.client.iterateChildren(thread.id)) {
+                    if (child.type === "mail-message") {
+                        messages.push(child);
+                    }
+                }
+                const only = messages.length === 1 ? messages[0] : undefined;
+                if (!only) {
+                    continue;
+                }
+                await this.deps.client.moveContainer(only.id, { parentId: folder.id });
+                // The key moves with it: without one, the reply that arrives tomorrow cannot find
+                // this mail, and the conversation starts again as a second entry in the folder.
+                await this.deps.client.updateContainer(only.id, {
+                    config: { ...configOf(only), threadKey: textAt(thread, "threadKey") ?? textAt(only, "messageId") }
+                });
+                await this.deps.client.deleteContainer(thread.id);
+            }
+            await this.deps.client.updateContainer(folder.id, {
+                config: { ...configOf(folder), singlesCollapsed: true }
+            });
+            return await this.deps.client.getContainer(folder.id);
+        } catch (error) {
+            this.deps.logger.warn(`could not collapse the single-message threads of ${folder.title}`, error);
+            return folder;
+        }
     }
 
     /**

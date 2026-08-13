@@ -9,11 +9,16 @@ import { CONTENT } from "@note/editor-document";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
- * A folder, as the searchable list §7.6 asks for: one row per thread, newest activity first.
+ * A folder, as the searchable list §7.6 asks for: one row per conversation, newest activity first.
  *
- * A thread's row is drawn from its **children's** `config` — sender, date, preview, whether anything
- * is unread — which is why the mirror writes those (`mirror.ts`). Reading the bodies to draw a list
- * would mean opening every mail in the folder to show you that they exist.
+ * A row is a mail or a thread, because that is what a folder holds (`mirror.ts`): a message nobody has
+ * replied to sits in the folder as itself, and becomes a thread when somebody does. The row looks the
+ * same either way — one line of who, what and when — and the only difference the reader sees is the
+ * count badge, which is the honest one: it appears exactly when there is more than one message.
+ *
+ * A row is drawn from `config` — sender, date, preview, whether anything is unread — which is why the
+ * mirror writes those. Reading the bodies to draw a list would mean opening every mail in the folder
+ * to show you that they exist.
  *
  * The one exception is a message mirrored before previews existed, whose `config.preview` is empty.
  * Those bodies *are* read, once, for the rows actually on screen and no more (see {@link backfill}) —
@@ -23,7 +28,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 const props = defineProps<{ ctx: ContainerContext }>();
 
 interface Row {
-    thread: Container;
+    /** The container this row opens: a `mail-thread`, or a `mail-message` that is still on its own. */
+    container: Container;
     subject: string;
     from: string;
     info: MessageInfo | undefined;
@@ -61,14 +67,42 @@ const shown = computed(() => {
     );
 });
 
-/** One thread's row, from its messages. A thread with none is still listed — it is still a thread. */
-async function describe(thread: Container): Promise<Row> {
-    const page = await props.ctx.containers.children(thread.id, { limit: 200 });
-    const messages = page.items.map(readMessage);
-    const last = messages.at(-1);
-    const lastContainer = page.items.at(-1);
+/** A row for one child of the folder, whichever of the two shapes it is. */
+async function describe(child: Container): Promise<Row> {
+    return child.type === "mail-message" ? describeMessage(child) : await describeThread(child);
+}
+
+/**
+ * A mail on its own. Everything the row needs is already in this container's own `config`, so unlike a
+ * thread it costs **no** request at all — which is most of the folder, and most of the reason a folder
+ * of a hundred mails now draws in one listing rather than a hundred and one.
+ */
+function describeMessage(container: Container): Row {
+    const info = readMessage(container);
     return {
-        thread,
+        container,
+        subject: container.title,
+        from: senderLabel(info),
+        info,
+        preview: info.preview,
+        when: whenLabel(info.date),
+        fullWhen: info.date ? new Date(info.date).toLocaleString() : "",
+        at: Date.parse(info.date) || 0,
+        unread: !info.seen,
+        count: 1,
+        lastMessageId: container.id
+    };
+}
+
+/** A conversation, summarised by its most recent message. A thread with none is still listed. */
+async function describeThread(thread: Container): Promise<Row> {
+    const page = await props.ctx.containers.children(thread.id, { limit: 200 });
+    const items = page.items.filter((child) => child.type === "mail-message");
+    const messages = items.map(readMessage);
+    const last = messages.at(-1);
+    const lastContainer = items.at(-1);
+    return {
+        container: thread,
         subject: thread.title,
         from: last ? senderLabel(last) : "",
         info: last,
@@ -87,7 +121,11 @@ async function load(): Promise<void> {
     failure.value = "";
     try {
         const page = await props.ctx.containers.children(props.ctx.containerId, { limit: 200 });
-        const described = await Promise.all(page.items.map((thread) => describe(thread)));
+        const described = await Promise.all(
+            page.items
+                .filter((child) => child.type === "mail-thread" || child.type === "mail-message")
+                .map((child) => describe(child))
+        );
         // Newest conversation first, which is what every mail client does and what the tree cannot
         // do: the sidebar orders by sort key, and a thread's position there is where it was created.
         rows.value = described.sort((left, right) => right.at - left.at);
@@ -122,7 +160,7 @@ async function backfill(): Promise<void> {
                 // Replaced rather than mutated: `rows` is a `shallowRef`, so the row objects are not
                 // reactive and only the array identity changing redraws the list.
                 rows.value = rows.value.map((current) =>
-                    current.thread.id === row.thread.id ? { ...current, preview } : current
+                    current.container.id === row.container.id ? { ...current, preview } : current
                 );
             }
         } catch {
@@ -178,13 +216,15 @@ const readerEl = ref<HTMLElement>();
 
 const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
 const reading = computed(() => (canSplit.value ? selected.value : undefined));
+/** The row being read, for the reader's header — which is the only caption that conversation gets. */
+const readingRow = computed(() => rows.value.find((row) => row.container.id === reading.value));
 
 function openThread(row: Row): void {
     if (canSplit.value) {
-        selected.value = row.thread.id;
+        selected.value = row.container.id;
         return;
     }
-    props.ctx.ui.open(row.thread.id);
+    props.ctx.ui.open(row.container.id);
 }
 
 function closeReader(): void {
@@ -220,10 +260,11 @@ async function mountReader(containerId: string | undefined): Promise<void> {
     if (!element || mine !== readerGeneration) {
         return;
     }
-    // `embed` rather than `full`: the shell draws its caption card around an embed, which is where
-    // the subject of the thread being read is written. Asking for `full` here got the subject three
-    // times over — this header, the caption, and the thread's own heading.
-    const dispose = await props.ctx.ui.embed(containerId, element, { mode: "embed" });
+    // `embed`, and without the shell's caption: this reader draws one header of its own, with the
+    // subject in the same strip as the close and open-in-a-tab controls. Two strips — ours with the
+    // buttons, the shell's with the subject directly under it — was two bars of chrome above every
+    // mail, saying between them what one line says.
+    const dispose = await props.ctx.ui.embed(containerId, element, { mode: "embed", chrome: "none" });
     if (mine === readerGeneration) {
         disposeReader = dispose;
     } else {
@@ -313,16 +354,16 @@ onMounted(() => {
             <p v-else-if="shown.length === 0" class="mail-note">No thread matches “{{ filter }}”.</p>
 
             <ul v-else class="mail-rows">
-                <li v-for="row in shown" :key="row.thread.id">
+                <li v-for="row in shown" :key="row.container.id">
                     <button
                         class="mail-row"
                         type="button"
                         draggable="true"
                         :data-unread="row.unread || undefined"
-                        :data-selected="row.thread.id === reading || undefined"
-                        :aria-current="row.thread.id === reading ? 'true' : undefined"
+                        :data-selected="row.container.id === reading || undefined"
+                        :aria-current="row.container.id === reading ? 'true' : undefined"
                         @click="openThread(row)"
-                        @dragstart="startMailDrag($event, row.thread.id, row.subject)"
+                        @dragstart="startMailDrag($event, row.container.id, row.subject)"
                     >
                         <span
                             v-if="row.info"
@@ -355,9 +396,15 @@ onMounted(() => {
             columns into one.
         -->
         <section v-if="reading" class="mail-reader" aria-label="Selected conversation">
-            <!-- Controls only: the embed's own caption says which conversation this is. -->
+            <!--
+                One strip: what is being read, and the two things you can do to it. The embed below is
+                mounted with `chrome: "none"` precisely so that this is the only caption on screen.
+            -->
             <header class="mail-reader-head">
-                <span class="mail-reader-spacer"></span>
+                <span class="mail-reader-subject" :title="readingRow?.subject">{{ readingRow?.subject }}</span>
+                <span v-if="(readingRow?.count ?? 0) > 1" class="mail-reader-count">
+                    {{ readingRow?.count }} messages
+                </span>
                 <button
                     class="mail-icon-button"
                     type="button"

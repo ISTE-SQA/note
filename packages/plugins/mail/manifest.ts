@@ -95,7 +95,12 @@ export const manifest = {
             // Real containment — a folder belongs to an account or to another folder — with `offered`
             // off, because folders arrive from the server rather than from a menu.
             creatableIn: ["mail-account", "mail-folder"],
-            contains: ["mail-folder", "mail-thread"],
+            // A folder holds **mail**, and only some of that mail is a conversation: a message nobody
+            // has replied to sits here as itself and is wrapped in a thread the day somebody does
+            // (`mirror.ts`). Both are named here because this list is enforced — the platform refused
+            // the move that promotes a mail out of its thread until it was, which is the check doing
+            // exactly what it is for.
+            contains: ["mail-folder", "mail-thread", "mail-message"],
             offered: false,
             // Not structural: opening a folder shows its messages (§7.6). It has children *and* a view.
             structural: false,
@@ -116,7 +121,7 @@ export const manifest = {
             type: "mail-message",
             name: "Mail message",
             icon: "mail",
-            creatableIn: ["mail-thread"],
+            creatableIn: ["mail-thread", "mail-folder"],
             // Attachments, as File containers flagged unsafe (§7.6).
             contains: ["file"],
             offered: false,

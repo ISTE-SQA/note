@@ -1184,7 +1184,8 @@ over the shared database, not a search bug. Not chased down here.
 
 ### Milestone 8 — Excalidraw (§7.4, D14)
 
-Built on a branch (`excalidraw`), which is why it lands before M9's calendar item. `packages/plugins/excalidraw`
+Built on a branch and merged into `main` on 2026-08-13, which is why it lands before M9's calendar
+item. `packages/plugins/excalidraw`
 is one container type, `excalidraw`, declaring `excalidraw@1` — a Loro map keyed by element id, each
 key holding one serialised Excalidraw element. The reasoning is in
 [ADR 0015](adr/0015-a-drawing-is-an-id-keyed-map-of-elements.md); what follows is what exists and what
@@ -1240,20 +1241,10 @@ come from excalidraw.com and a plugin may not reach another origin. A drawing's 
 search index**: the server projects `document@1` only, and `toText` is browser code — a platform gap,
 not a plugin one, and the same is true of every table in the product.
 
-**To run it before this branch merges**, from the worktree, against a development instance whose
-server is already up:
-
-```
-npm run -w @note/plugin-excalidraw build
-PLUGIN_ORIGIN_PORT=4320 node scripts/serve-plugins.mjs &
-PLUGIN_ORIGIN_URL=http://127.0.0.1:4320 npm run plugins:sync
-```
-
-It was installed that way for the browser passes above and **uninstalled again afterwards**, so the
-shared development instance is exactly as it was — a plugin whose origin is a dead port logs a load
-failure on every page. After the merge it is an ordinary first-party plugin: it is in
-`build:plugins`, `typecheck:plugins` and `sync-plugins.ts`, so a plain `npm run plugins:sync`
-installs it from 4310 like the others.
+**To run it**, nothing special: it is an ordinary first-party plugin, listed in `build:plugins`,
+`typecheck:plugins` and `sync-plugins.ts`, so `npm run build:plugins && npm run plugins:sync` installs
+it from 4310 like the others. A running instance that was up before the merge does not have it —
+`plugins:sync` is what tells the server the type exists.
 
 ## Not started, in the order PLAN.md wants them
 

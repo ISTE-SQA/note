@@ -1156,6 +1156,16 @@ servers, plus browser passes recorded above.
   few mails and channels' worth of test data. Bring the targets up before `npm run dev`, or the two
   services log a connection failure per poll. **Delete both before `npm run check`**: three search
   integration tests assert exact result sets against this database and mirrored mail fails them.
+- **The development RocketChat has five accounts now**, put there by `node scripts/seed-chat.mjs`:
+  `admin`/`adminpass` and `nik`, `anna`, `ben`, `chris`, all on `notepass`. `nik` exists so one person
+  can hold a conversation with themselves from a second browser; there is already a direct message
+  between the two. The script is re-runnable and adds nothing the second time.
+- **One end-to-end test fails on main and did so before this session's work**: _the agent › references
+  a container dropped into a prompt, and never embeds it_. The drop lands and the badge appears; what
+  never arrives is the message after pressing Enter, and the page snapshot at the failure has no agent
+  panel in it at all but does have a tab named after the dropped container. It reproduces as far back
+  as `e00d978`, so it is older than the editor work above and not the auto-reveal that broke the other
+  two (fixed by `expandRow` in `e2e/fixtures.ts`).
 - Plugins must be built (`npm run build:plugins`) before they can be installed; Playwright does this
   itself, `npm run dev` runs a watch build per plugin.
 - The integration tests write to whatever `DATABASE_URL` points at, namespacing rows and deleting them

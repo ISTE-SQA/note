@@ -9,9 +9,10 @@ import { computed, ref, useTemplateRef } from "vue";
  * pull it to. A closed panel that could only be reopened from the rail would make the gesture one-way,
  * and a one-way gesture is one people stop using.
  *
- * The hit area is wider than the line — a one-pixel target is a target nobody hits — and it is drawn
- * as a box that overlaps both sides rather than by thickening the border, so the layout does not shift
- * by four pixels the moment this component decides to be grabbable.
+ * What it looks like is not decided here: `.note-resizer` in `index.css` is the one description of a
+ * divider you can pull, shared with the border between two panes and restated inside the mail plugin.
+ * This component owns the *behaviour* — the arithmetic, the collapse threshold, the click-to-toggle —
+ * and nothing else.
  *
  * Both of the shell's panels use it: the hierarchical sidebar on the left and the agent on the right.
  * `side` is which side of this divider the panel is on, and it is the only thing that differs — the
@@ -128,7 +129,7 @@ function grow(delta: number): number {
         :aria-valuemin="0"
         :aria-valuemax="max"
         tabindex="0"
-        class="group relative w-px shrink-0 cursor-col-resize bg-border focus-visible:outline-none"
+        class="note-resizer"
         :data-testid="testid"
         :data-dragging="dragging || undefined"
         @pointerdown="onPointerDown"
@@ -136,14 +137,5 @@ function grow(delta: number): number {
         @pointerup="onPointerUp"
         @pointercancel="onPointerUp"
         @keydown="onKeydown"
-    >
-        <!-- The part that is actually grabbable, and the line that lights up while it is. Both are
-             absolutely positioned so neither takes part in the layout: the column stays one pixel
-             wide whatever this is doing. -->
-        <span class="absolute inset-y-0 -left-1 -right-1 z-20" />
-        <span
-            class="pointer-events-none absolute inset-y-0 -left-px -right-px bg-brand opacity-0 transition-opacity duration-150 group-hover:opacity-70 group-focus-visible:opacity-100"
-            :class="dragging && 'opacity-100'"
-        />
-    </div>
+    />
 </template>

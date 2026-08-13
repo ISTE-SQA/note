@@ -239,6 +239,85 @@
 }
 
 /**
+ * **Every divider you can pull looks the same**, and this is where that is decided.
+ *
+ * There are three of them and they had three appearances: the sidebar's and the agent panel's edge
+ * (`PanelResizer`), the border between two panes (reka's `SplitterResizeHandle`, dressed by shadcn),
+ * and the one inside the mail plugin. A hairline in one, a hairline with a grip in another, a
+ * different highlight in the third — three answers to "can I drag this?", which is a question the
+ * chrome should answer once.
+ *
+ * The look: a **one-pixel line** in `--border` that does not move the layout, a **hit strip** wider
+ * than the line either side of it, because a one-pixel target is a target nobody hits, and a
+ * **highlight** in the brand colour that fades in under the pointer and goes solid while it is being
+ * dragged or focused. Everything is drawn in pseudo-elements so the column stays one pixel wide
+ * whatever the divider is doing.
+ *
+ * It stops at the shadow boundary like every stylesheet of ours, so the mail plugin restates it — the
+ * same arrangement the scrollbar below has, and the same obligation to keep the two in step.
+ */
+.note-resizer {
+    position: relative;
+    flex: none;
+    align-self: stretch;
+    inline-size: 1px;
+    background: var(--border);
+    cursor: col-resize;
+}
+
+/* The hit area. Above the panes either side, so a drag that strays a few pixels is still a drag. */
+.note-resizer::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -4px;
+    z-index: 20;
+}
+
+.note-resizer::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -1px;
+    background: var(--brand);
+    opacity: 0;
+    transition: opacity 150ms;
+    pointer-events: none;
+}
+
+.note-resizer:hover::after {
+    opacity: 0.7;
+}
+
+/* Dragging or focused: solid. `data-state` is reka's; `data-dragging` is `PanelResizer`'s. */
+.note-resizer:focus-visible::after,
+.note-resizer[data-dragging]::after,
+.note-resizer[data-state="drag"]::after {
+    opacity: 1;
+}
+
+.note-resizer:focus-visible {
+    outline: none;
+}
+
+/* A divider between stacked panes is the same thing turned through ninety degrees. */
+.note-resizer[data-orientation="vertical"] {
+    inline-size: auto;
+    block-size: 1px;
+    cursor: row-resize;
+}
+
+.note-resizer[data-orientation="vertical"]::before {
+    inset-block: -4px;
+    inset-inline: 0;
+}
+
+.note-resizer[data-orientation="vertical"]::after {
+    inset-block: -1px;
+    inset-inline: 0;
+}
+
+/**
  * The fallback scrollbar, for the scrollers reka's `ScrollArea` does not own.
  *
  * `ScrollArea` is the rule (CLAUDE.md §3) and it draws its own bar, but it cannot be the rule

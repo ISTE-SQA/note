@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import EditorPane from "@/components/layout/EditorPane.vue";
-import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import PaneResizer from "@/components/layout/PaneResizer.vue";
+import { ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { childrenOf } from "@/lib/layout-tree";
 import { setSizes } from "@/state/layout";
 import type { Layout, LayoutNode as LayoutNodeDocument } from "@note/protocol";
@@ -49,7 +50,7 @@ function onLayoutChanged(sizes: number[]): void {
         @layout="onLayoutChanged"
     >
         <template v-for="(child, index) in children" :key="child.id">
-            <ResizableHandle v-if="index > 0" />
+            <PaneResizer v-if="index > 0" />
             <ResizablePanel :id="child.id" :order="index" :default-size="percentages[index]" :min-size="10">
                 <LayoutNode :layout="layout" :node="child" />
             </ResizablePanel>

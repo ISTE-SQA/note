@@ -8,7 +8,13 @@ import { defineConfig, devices } from "@playwright/test";
  * Postgres must be up (`docker compose -f infra/docker-compose.yaml up -d`) and migrated. The suite
  * seeds its own accounts through the API, so it never depends on a particular database state.
  */
-const clientUrl = "http://127.0.0.1:4242";
+/**
+ * Where the client is. `CLIENT_URL` overrides it, and pairs with the `CLIENT_PORT` that
+ * `packages/client/vite.config.ts` reads: two checkouts of this repo on one machine cannot both own
+ * 4242, and a suite that quietly tested the *other* one would pass or fail for reasons that have
+ * nothing to do with the working tree it was started from.
+ */
+const clientUrl = process.env.CLIENT_URL ?? "http://127.0.0.1:4242";
 
 /**
  * The servers below get `.env` from their own npm scripts (`--env-file-if-exists`), but this process

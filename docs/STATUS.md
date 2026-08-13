@@ -972,6 +972,59 @@ text.
 still **no e2e test** for chat, for the reason the rest of M7 has none: the suite needs
 `docker-compose.test.yaml` up, and running it attaches to whatever dev stack is on 4242.
 
+### The chat opens instead of loading, and stops flickering while it does
+
+Six things were wrong when the client above was used rather than demonstrated, and one of them was
+architectural.
+
+**A room is opened, not mirrored in advance.** Adding an account used to take a window of _every_
+room's messages on connect — a hundred rooms of somebody's real RocketChat, years deep, none of which
+anybody had asked to see. Now the mirror stores the rooms and nothing in them; `lastSync`'s absence
+means "never opened", the browser asks for a page with the new `history` action when it first draws
+the room, and only from then on does the poll keep it up to date. Scrolling to the top asks for the
+page above through `fetchBefore` (`latest=<oldest we have>`, `inclusive=false`), and a page that
+comes back short sets `reachedStart`, which is how the browser knows to stop asking. `recent` is now
+"messages per page" and defaults to 50.
+
+**Two writers on one room is one too many.** The poll and a reader scrolling both read "what is
+stored", decide what is missing and create it, so overlapping them stored the same page twice — a
+channel of 140 messages arrived as 290. Everything that writes about one server now goes through a
+promise chain keyed by the server (`ChatMirror.serialize`), and the browser only asks for history
+when it is _opening_ a room, never on the reload that each mirrored message triggers. Those reloads
+are also coalesced, because a page of history arrives as forty separate change events.
+
+**Nothing is drawn until all of it can be** (the user's "rather take a bit more time loading"). The
+conversation now reads the room, its server, its messages and every message's text _before_ the first
+paint, and the faces are drawn as initials with the photograph laid over them rather than swapped in
+afterwards. Reading fifty messages needed a way to read a document without opening it live, so the
+platform grew one: `GET /api/containers/:id/content` returns the markdown source — the counterpart of
+the write that was already there, and not the same thing as `/text`, which is the §5 projection with
+the marks stripped out. It is `ctx.containers.content(id)` for plugins. A transcript that opened a
+live CRDT document per message held one socket per line of a conversation nobody is editing.
+
+**The scroll is a scroll**, with no button in it: reaching the top _is_ the request, and if a page
+does not fill the pane another is fetched, because there is nothing to pull on otherwise.
+
+**Three pieces of chrome were this plugin's own inventions** and are now the platform's: the splitter
+is `.note-resizer` restated (as mail already does), the scrollbars are the shell's restated (likewise),
+and the unread count is a quiet number rather than a filled pill on every row. Message text is
+left-aligned at any width — `editor-document` centres its markdown in a 56rem measure, which is right
+for a page and wrong for a line of speech.
+
+**Reactions are drawn, not typed.** `:thumbsup:` printed as a character is a hollow box on a machine
+with no colour emoji font, which is this one; the dozen people actually press are Lucide line icons
+now, and anything else falls back to its own name.
+
+**A PNG export is a picture of the content, not of the paper it sits on.** The render service
+screenshotted the whole page — a viewport-tall white sheet with a paragraph at the top — so an
+exported note arriving in a chat was a white rectangle. It photographs `.note-export-page` instead:
+the probe went from 2480×3200 mostly white to 1472×552 of note. This changes every PNG export, not
+only the chat's.
+
+**Test data**: the seeded uploads are now a chart and a screen mock drawn by the script rather than
+four coloured stripes, and `#backlog` holds 140 messages so that scrolling up through history has
+something to do.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |
@@ -1138,8 +1191,9 @@ The numbering changed on 2026-08-13: mail and RocketChat were pulled forward int
 and the agent's remaining server-side work — workflows, memory between chats, turn durability — went
 the other way into M10. Milestones 0–6 kept their numbers; only the unstarted ones moved.
 
-Owed from M7: **RocketChat polls rather than holding a realtime DDP socket**; neither mirror **pages
-backwards**, so history older than the first pass stays on the server; mail **does not convert embeds
+Owed from M7: **RocketChat polls rather than holding a realtime DDP socket**; the **mail** mirror
+still does not **page backwards**, so mail older than its first pass stays on the server (RocketChat
+does now — scrolling up fetches the page above); mail **does not convert embeds
 to attachments** when sending (D13); the `mail.received` and `rocketchat.message` triggers fire into
 nothing until M10's runner exists; and there is **no e2e test** for either, because both need
 `docker-compose.test.yaml` up — the coverage is 11 unit tests over the two mirrors against fake
@@ -1159,7 +1213,14 @@ servers, plus browser passes recorded above.
 - **The development RocketChat has five accounts now**, put there by `node scripts/seed-chat.mjs`:
   `admin`/`adminpass` and `nik`, `anna`, `ben`, `chris`, all on `notepass`. `nik` exists so one person
   can hold a conversation with themselves from a second browser; there is already a direct message
-  between the two. The script is re-runnable and adds nothing the second time.
+  between the two. The script is re-runnable and adds nothing the second time. `#backlog` is 140
+  messages deep on purpose — it is the only room where scrolling back through history does anything.
+- **Two checkouts cannot both own 4242.** Another session's worktree had the client on it while this
+  one worked, which is worth knowing because everything still looks fine: the plugin assets (4310),
+  the API (8080) and the database are shared, so the browser shows _their_ shell serving _your_
+  plugin, and a change to `packages/client` appears not to take. `CLIENT_PORT` moves the dev client
+  and `CLIENT_URL` moves what Playwright tests; the render service is not so lucky — `PUBLIC_ORIGIN`
+  points it at 4242, so an export fails while nothing is listening there.
 - **One end-to-end test fails on main and did so before this session's work**: _the agent › references
   a container dropped into a prompt, and never embeds it_. The drop lands and the badge appears; what
   never arrives is the message after pressing Enter, and the page snapshot at the failure has no agent

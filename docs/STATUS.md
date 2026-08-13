@@ -854,6 +854,29 @@ option ADR 0013 records and does not take: mount every live tab once and `<Telep
 that owns it. View state would still be right afterwards, because instances are torn down for reasons
 a teleport cannot prevent.
 
+### One mail, and one divider you can pull
+
+**A thread and a single mail were two different-looking things**, and the boxed one was worse: each
+message in a conversation was a bordered card with a grey bar on top, which reads as a list of objects
+rather than as a sequence of messages — and the frames were what invited each message to scroll inside
+itself. `MailEntry.vue` is now the whole of how a mail looks; a thread draws several of them separated
+by a hairline, collapsed to one line each until they are opened, and a lone mail is the same view with
+one in it.
+
+**The reading frame is exactly as tall as the mail.** It was capped with a "Show more" under it, which
+is what a client does when it cannot measure a message — and this one can. What the cap actually bought
+was a second scrollbar inside the one the reader was already using. Long conversations are dealt with
+where they should be: the messages you are not reading are collapsed.
+
+**The folder's separator is draggable**, and where it is left is view state (ADR 0013), so it survives
+a split. That made three resizers on one screen with three appearances — the sidebar/agent edge
+(`PanelResizer`), the border between panes (shadcn's `ResizableHandle`), and this one. There is now one
+description of a divider you can pull: **`.note-resizer`** in `client/src/index.css` — a one-pixel line
+in `--border`, a hit strip either side of it, and a `--brand` highlight that fades in under the pointer
+and goes solid while it is dragged or focused. `PanelResizer` wears it, `PaneResizer` (a wrapper of
+reka's handle, because `ui/` is CLI-owned) wears it, and the mail plugin restates it inside its shadow
+root exactly as it restates the scrollbar.
+
 ## Deviations from the spec
 
 | What                                                                                                                      | Why                                                                                                                                                                                                                                       |

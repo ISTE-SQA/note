@@ -81,7 +81,14 @@ export default defineConfig(
     {
         // The CLI entry points, the dev runner and the suite's global setup are the places where
         // stdout is the interface — a setup step has no logger and nobody to tell but the terminal.
-        files: ["packages/server/src/cli/**/*.ts", "scripts/**/*.mjs", "e2e/global-setup.ts"],
+        // A plugin *service* is a standalone process too: it has no pino, no shell logger and no
+        // terminal but its own.
+        files: [
+            "packages/server/src/cli/**/*.ts",
+            "packages/plugins/*/service/**/*.ts",
+            "scripts/**/*.mjs",
+            "e2e/global-setup.ts"
+        ],
         rules: {
             "no-console": "off"
         }

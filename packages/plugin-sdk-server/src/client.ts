@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import type {
     ApiError,
+    Blob as BlobRecord,
+    BlobSafety,
     Container,
     ContainerPage,
     CreateContainerRequest,
@@ -10,6 +13,7 @@ import type {
     SecretValues,
     SetSecretsRequest,
     UpdateContainerRequest,
+    UploadTicket,
     WriteContentRequest,
     WriteContentResponse
 } from "@note/protocol";
@@ -81,6 +85,10 @@ interface RequestSpec {
     idempotent?: boolean;
     query?: Record<string, string | number | boolean | undefined>;
     signal?: AbortSignal;
+    /** Bytes sent as-is, for the one route that takes a file rather than JSON. */
+    rawBody?: Uint8Array;
+    /** Content type for {@link rawBody}. Ignored for a JSON body, which is always `application/json`. */
+    contentType?: string;
 }
 
 export class PluginServiceClient {
@@ -147,6 +155,35 @@ export class PluginServiceClient {
         let after: string | undefined;
         do {
             const page: ContainerPage = await this.listChildren(id, { ...options, after });
+            yield* page.items;
+            after = page.nextCursor ?? undefined;
+        } while (after);
+    }
+
+    /**
+     * Every container of one of this service's own types, across the whole instance.
+     *
+     * What a stateless service reconciles from after a restart: events say what changed while it was
+     * connected, and this says what is there. Paged like everything else; {@link iterateByType} is the
+     * form that hides the cursor.
+     */
+    async listByType(
+        type: string,
+        options: { after?: string; limit?: number; signal?: AbortSignal } = {}
+    ): Promise<ContainerPage> {
+        return this.request<ContainerPage>("/api/containers/by-type", {
+            query: { type, after: options.after, limit: options.limit },
+            signal: options.signal
+        });
+    }
+
+    async *iterateByType(
+        type: string,
+        options: { limit?: number; signal?: AbortSignal } = {}
+    ): AsyncGenerator<Container> {
+        let after: string | undefined;
+        do {
+            const page: ContainerPage = await this.listByType(type, { ...options, after });
             yield* page.items;
             after = page.nextCursor ?? undefined;
         } while (after);
@@ -222,6 +259,49 @@ export class PluginServiceClient {
             signal
         });
         return response.secrets;
+    }
+
+    /**
+     * Stores bytes against a container: a mail attachment, a mirrored file.
+     *
+     * Two steps, the same two a browser takes (ADR 0005/0007): claim the upload with the digest, then
+     * send the bytes — unless the instance already has them, in which case the first step is the whole
+     * upload and nothing crosses the wire twice. A service must pass `safety: "unsafe"` for anything a
+     * person did not choose, which is everything a mirror produces (§3.4).
+     */
+    async uploadBlob(
+        containerId: string,
+        bytes: Uint8Array,
+        options: { contentType?: string; role?: string; safety?: BlobSafety; signal?: AbortSignal } = {}
+    ): Promise<BlobRecord> {
+        const digest = createHash("sha256").update(bytes).digest("hex");
+        const ticket = await this.request<UploadTicket>("/api/blobs", {
+            method: "POST",
+            body: {
+                containerId,
+                sha256: digest,
+                size: bytes.byteLength,
+                contentType: options.contentType ?? "application/octet-stream",
+                role: options.role ?? "content",
+                safety: options.safety ?? "unsafe"
+            },
+            signal: options.signal
+        });
+        if (ticket.blob.status === "ready") {
+            return ticket.blob;
+        }
+        return this.request<BlobRecord>(
+            `/api/blobs/${encodeURIComponent(ticket.blob.id)}/content?containerId=${encodeURIComponent(containerId)}`,
+            {
+                method: "PUT",
+                rawBody: bytes,
+                contentType: options.contentType ?? "application/octet-stream",
+                // The digest is checked as the bytes are written, so a repeat that arrives after a
+                // timeout is either identical or refused. Nothing is duplicated either way.
+                idempotent: true,
+                signal: options.signal
+            }
+        );
     }
 
     /** Stores or replaces credentials — for a token the service obtained itself, such as a refresh token. */
@@ -337,6 +417,8 @@ export class PluginServiceClient {
         };
         if (spec.body !== undefined) {
             headers["content-type"] = "application/json";
+        } else if (spec.rawBody) {
+            headers["content-type"] = spec.contentType ?? "application/octet-stream";
         }
         if (idempotencyKey) {
             headers["idempotency-key"] = idempotencyKey;
@@ -350,7 +432,13 @@ export class PluginServiceClient {
             method,
             headers,
             signal,
-            ...(spec.body !== undefined && { body: JSON.stringify(spec.body) })
+            ...(spec.body !== undefined
+                ? { body: JSON.stringify(spec.body) }
+                : spec.rawBody
+                  ? // A fresh view per attempt: a retried request must not send a stream somebody has
+                    // already read.
+                    { body: spec.rawBody.slice() as unknown as BodyInit }
+                  : {})
         });
     }
 

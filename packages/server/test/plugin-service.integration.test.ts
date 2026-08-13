@@ -52,7 +52,13 @@ const mailManifest = {
     backend: { baseUrl: "http://127.0.0.1:1/service", events: ["container.changed"] },
     containerTypes: [
         { type: "stest-account", name: "Account", icon: "inbox", creatableIn: ["directory"] },
-        { type: "stest-message", name: "Message", icon: "mail", creatableIn: ["stest-account"] }
+        {
+            type: "stest-message",
+            name: "Message",
+            icon: "mail",
+            creatableIn: ["stest-account"],
+            contains: ["stest-note"]
+        }
     ]
 };
 
@@ -63,7 +69,13 @@ const widgetManifest = {
     icon: "box",
     // Creatable anywhere, and declared by a *different* plugin: the mail service may see one sitting in
     // its own account container and still not be allowed to touch or create it.
-    containerTypes: [{ type: "stest-widget", name: "Widget", icon: "box", creatableIn: ["*"] }]
+    containerTypes: [
+        { type: "stest-widget", name: "Widget", icon: "box", creatableIn: ["*"] },
+        // The other arrangement (ADR 0010): this one names `stest-message` explicitly, and the mail
+        // fixture's message names it back. That pair — and only that pair — the mail service may
+        // create and read, the way the real mail plugin handles an attachment.
+        { type: "stest-note", name: "Note", icon: "file", creatableIn: ["stest-message"] }
+    ]
 };
 
 async function createUser(user: { id: string; email: string }, role: "admin" | "member"): Promise<void> {
@@ -298,6 +310,28 @@ describe("a service creating containers", () => {
     it("refuses a parent it cannot see, as a 404", async () => {
         const response = await createAsService({ type: "stest-account", parentId: rootId, title: "Sneaky" });
         expect(response.statusCode).toBe(404);
+    });
+
+    it("creates another plugin's type inside its own, when both manifests name each other", async () => {
+        const message = await createAsService({ type: "stest-message", parentId: accountId, title: "With a note" });
+        const note = await createAsService({ type: "stest-note", parentId: message.json().id, title: "Attached" });
+        expect(note.statusCode).toBe(201);
+
+        // And can read back what it just made — the half that, missing, makes a mirror create the
+        // same attachment on every pass because it cannot see the one it stored last time.
+        const read = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${note.json().id}`,
+            headers: auth(serviceToken)
+        });
+        expect(read.statusCode).toBe(200);
+
+        const listed = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${message.json().id}/children`,
+            headers: auth(serviceToken)
+        });
+        expect(listed.json().items.map((item: { id: string }) => item.id)).toEqual([note.json().id]);
     });
 
     it("refuses a container type its manifest does not declare", async () => {

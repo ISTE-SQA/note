@@ -1,0 +1,266 @@
+/**
+ * The mail plugin's styles, adopted into the shadow root the shell mounts each instance in (§2.4).
+ *
+ * Every colour is a platform design token inherited through the boundary, so mail follows the theme
+ * without knowing what the theme is. Nothing here is a global selector for the reason the isolation
+ * exists: these rules and the shell's must never be able to reach each other.
+ */
+
+.mail-list,
+.mail-thread,
+.mail-single {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow-y: auto;
+    padding: 1rem 1.25rem 2rem;
+    gap: 0.75rem;
+    color: var(--foreground);
+    font-size: 0.875rem;
+}
+
+/* --- the folder list --------------------------------------------------------------------------- */
+
+.mail-list-head {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+}
+
+.mail-filter {
+    flex: 1;
+    min-width: 0;
+    height: 2rem;
+    padding: 0 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+    background: var(--background);
+    color: inherit;
+    font: inherit;
+}
+
+.mail-filter:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -1px;
+}
+
+.mail-button {
+    height: 2rem;
+    padding: 0 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+    font: inherit;
+    cursor: pointer;
+}
+
+.mail-button:hover:not(:disabled) {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+.mail-button:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.mail-button-quiet {
+    background: transparent;
+    border-color: transparent;
+}
+
+.mail-rows {
+    display: flex;
+    flex-direction: column;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.mail-row {
+    display: grid;
+    /* Sender, subject, count, date: the subject takes whatever the other three leave. */
+    grid-template-columns: minmax(6rem, 12rem) 1fr auto auto;
+    gap: 0.75rem;
+    align-items: baseline;
+    width: 100%;
+    padding: 0.5rem 0.6rem;
+    border: 0;
+    border-radius: calc(var(--radius) - 2px);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.mail-row:hover {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+.mail-row-from,
+.mail-row-subject {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mail-row[data-unread] .mail-row-from,
+.mail-row[data-unread] .mail-row-subject {
+    font-weight: 600;
+}
+
+.mail-row-count {
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: var(--muted);
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+}
+
+.mail-row-when {
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.mail-note {
+    margin: 0;
+    padding: 0.5rem 0.1rem;
+    color: var(--muted-foreground);
+}
+
+.mail-note-bad {
+    color: var(--destructive);
+}
+
+/* --- a thread ---------------------------------------------------------------------------------- */
+
+.mail-thread-subject,
+.mail-single-subject {
+    margin: 0;
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.mail-message {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+
+.mail-message-head {
+    display: grid;
+    grid-template-columns: minmax(6rem, 14rem) 1fr auto;
+    gap: 0.75rem;
+    align-items: baseline;
+    width: 100%;
+    padding: 0.55rem 0.75rem;
+    border: 0;
+    background: var(--muted);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.mail-message-from {
+    font-weight: 600;
+}
+
+.mail-message-to,
+.mail-message-when {
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mail-body {
+    padding: 0.75rem;
+}
+
+.mail-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0.75rem 0 0;
+    border-top: 1px solid var(--border);
+}
+
+.mail-attachment {
+    padding: 0.25rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--background);
+    color: inherit;
+    font: inherit;
+    font-size: 0.8125rem;
+    cursor: pointer;
+}
+
+.mail-attachment:hover {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+/* --- the composer ------------------------------------------------------------------------------ */
+
+.mail-compose {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    align-items: flex-start;
+    padding-top: 0.25rem;
+}
+
+.mail-compose-head {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+}
+
+.mail-compose-subject {
+    color: var(--foreground);
+}
+
+.mail-compose-editor {
+    width: 100%;
+    min-height: 8rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+
+.mail-compose-actions {
+    display: flex;
+    gap: 0.5rem;
+}
+
+/* --- one message on its own -------------------------------------------------------------------- */
+
+.mail-single-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: baseline;
+    margin: 0;
+}
+
+.mail-single-from {
+    font-weight: 600;
+}
+
+.mail-single-address,
+.mail-single-when,
+.mail-single-recipients {
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    margin: 0;
+}

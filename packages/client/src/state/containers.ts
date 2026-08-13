@@ -313,6 +313,48 @@ export async function create(parentId: string, type: string, title: string): Pro
 }
 
 /**
+ * Creates a container that had to be **configured** first — a mail account, a chat server (ADR 0010).
+ *
+ * Separate from {@link create} because the two differ in everything except the word: this one arrives
+ * with a title the user chose and a configuration they filled in, and it must not start an inline
+ * rename afterwards. Credentials among the answers are split out and encrypted by the server; nothing
+ * here knows which those are, which is deliberate.
+ */
+export async function createConfigured(
+    parentId: string,
+    type: string,
+    title: string,
+    config: Record<string, unknown>
+): Promise<Container | undefined> {
+    try {
+        const created = await api.createContainer({ parentId, type, title, config });
+        cache(created);
+        expanded.add(parentId);
+        await loadChildren(parentId, true);
+        return created;
+    } catch (error) {
+        report("Could not create that container", error);
+        return undefined;
+    }
+}
+
+/** Rewrites a configured container's answers — the same split happens on the way in. */
+export async function reconfigure(
+    id: string,
+    title: string,
+    config: Record<string, unknown>
+): Promise<Container | undefined> {
+    try {
+        const updated = await api.updateContainer(id, { title, config });
+        cache(updated);
+        return updated;
+    } catch (error) {
+        report("Could not save that configuration", error);
+        return undefined;
+    }
+}
+
+/**
  * Duplicates a container into another one — what pasting something that was copied does. Shallow:
  * see the server's `ContainerService.copy`, which is where the rule and its reasons live.
  */

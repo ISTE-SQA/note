@@ -64,6 +64,13 @@
       "when": 1786579713456,
       "tag": "0008_container_secrets",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1786582078291,
+      "tag": "0009_manifest_key_order",
+      "breakpoints": true
     }
   ]
 }

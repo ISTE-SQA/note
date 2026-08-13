@@ -82,9 +82,9 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const owned = options.db ? undefined : createDatabase(config);
     const db = options.db ?? owned!.db;
 
-    const acl = new AclService(db);
     const crdt = new CrdtService(db, server.log);
     const containerTypes = new ContainerTypeRegistry(db, server.log);
+    const acl = new AclService(db, containerTypes);
     const secretStore = new SecretStore(db, config);
     const containerService = new ContainerService(db, acl, containerTypes, server.log, secretStore);
     // What a copied container's content is: the source's documents, exported whole and imported into

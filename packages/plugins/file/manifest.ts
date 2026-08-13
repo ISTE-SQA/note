@@ -19,11 +19,15 @@ export const manifest = {
             type: "file",
             name: "File",
             icon: "paperclip",
-            // The same two parents as a document. A directory is the obvious home for a file; a
-            // document is the other one, because dropping a PDF into a page and getting an embed of
-            // it is the gesture §6.2 asks for, and an embed needs a container to point at. Nothing is
-            // gained by allowing `file` inside `file` — a file has no children.
-            creatableIn: ["directory", "document"],
+            // A directory is the obvious home for a file; a document is the second one, because
+            // dropping a PDF into a page and getting an embed of it is the gesture §6.2 asks for, and
+            // an embed needs a container to point at. Nothing is gained by allowing `file` inside
+            // `file` — a file has no children.
+            //
+            // A mail message is the third: an attachment is a file, stored locally and flagged
+            // `unsafe` (§7.6), and it belongs inside the mail it arrived with. The mail plugin
+            // declares the other half of that rule; both have to agree.
+            creatableIn: ["directory", "document", "mail-message"],
             contains: [],
             referencable: true,
             // A copy of a file would be a second row pointing at the same bytes in object storage,

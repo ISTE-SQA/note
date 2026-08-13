@@ -7,6 +7,7 @@ import {
     customType,
     index,
     integer,
+    json,
     jsonb,
     pgEnum,
     pgTable,
@@ -587,8 +588,19 @@ export const plugins = pgTable(
         /** Base URL the manifest was fetched from, without a trailing slash. */
         url: text("url").notNull(),
         version: text("version").notNull(),
-        /** The whole validated manifest, so nothing needs re-fetching to answer a question about it. */
-        manifest: jsonb("manifest").notNull(),
+        /**
+         * The whole validated manifest, so nothing needs re-fetching to answer a question about it.
+         *
+         * `json`, not `jsonb`, and that is the one interesting thing about this column. `jsonb`
+         * normalises: it drops key order and stores keys shortest-first. A manifest carries JSON
+         * Schemas — for plugin settings, and since ADR 0010 for a container type's configuration —
+         * and a form generated from one is drawn in the order its properties are declared. Through
+         * `jsonb`, a mail account asked for its host, its port, how many messages to mirror, and only
+         * then for the address and password, because those key names happen to be longer.
+         *
+         * Nothing queries inside this column, so `jsonb`'s indexing bought nothing to trade away.
+         */
+        manifest: json("manifest").notNull(),
         /** A disabled plugin serves no assets, contributes no container types and cannot authenticate. */
         enabled: boolean("enabled").notNull().default(true),
         settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
+import ConfigureContainerDialog from "@/components/ConfigureContainerDialog.vue";
 import ContainerPickerDialog from "@/components/ContainerPickerDialog.vue";
 import NotificationCentre from "@/components/notifications/NotificationCentre.vue";
 import PluginTooltip from "@/components/PluginTooltip.vue";
@@ -38,6 +39,7 @@ onBeforeUnmount(() => {
         <Toaster :theme="mode === 'auto' ? 'system' : mode" rich-colors />
         <ConfirmDialog />
         <ContainerPickerDialog />
+        <ConfigureContainerDialog />
         <!-- The tooltip a plugin asks for. It is not reka's, because what it labels is inside a shadow
              root: there is no trigger element out here to wrap. -->
         <PluginTooltip />

@@ -1,0 +1,154 @@
+import { definePluginService, serveRpc, type Logger } from "@note/plugin-sdk-server";
+import type { PluginRpcEnvelope } from "@note/protocol";
+import { ImapMailProvider } from "./imap.js";
+import { MailMirror } from "./mirror.js";
+import { readSettings } from "./provider.js";
+
+/**
+ * The mail plugin's backend service (D9) — the first one in this repository, and the reason
+ * `@note/plugin-sdk-server` exists.
+ *
+ * It holds two things and no more: open IMAP connections, and the poll timer. Everything durable —
+ * which accounts exist, what has been mirrored, how far each folder was read — lives in the platform
+ * as containers, so this process can be killed at any moment and started again with no state to
+ * recover. It has no database credential and no object-storage credential, because there is nothing
+ * here for one to open.
+ */
+
+const level = process.env.LOG_LEVEL ?? "info";
+const quiet = level === "silent";
+
+const logger: Logger = {
+    debug: (message, meta) => !quiet && level === "debug" && console.log(`[mail] ${message}`, meta ?? ""),
+    info: (message, meta) => !quiet && console.log(`[mail] ${message}`, meta ?? ""),
+    warn: (message, meta) => !quiet && console.warn(`[mail] ${message}`, meta ?? ""),
+    error: (message, meta) => !quiet && console.error(`[mail] ${message}`, meta ?? "")
+};
+
+const baseUrl = process.env.NOTE_URL ?? "http://127.0.0.1:8080";
+const token = process.env.NOTE_SERVICE_TOKEN ?? "";
+const port = Number(process.env.MAIL_SERVICE_PORT ?? 4311);
+/** How often every account is re-read. IMAP IDLE would be better and is carried forward. */
+const pollMs = Number(process.env.MAIL_POLL_MS ?? 60_000);
+
+if (!token) {
+    logger.error(
+        "NOTE_SERVICE_TOKEN is not set. Issue one with `npm run -w @note/server plugin:token -- dev.note.mail` " +
+            "and put it in .env as MAIL_SERVICE_TOKEN."
+    );
+    process.exit(1);
+}
+
+/** One mirror for the process: it holds the per-account lock that keeps two passes from overlapping. */
+let mirror: MailMirror | undefined;
+
+const service = definePluginService({
+    baseUrl,
+    token,
+    pluginId: "dev.note.mail",
+    logger,
+    onReady: async (identity, client) => {
+        // Runs on every successful handshake, reconnects included — which is the point: a service that
+        // was disconnected missed events, so it reconciles from what is in the tree rather than
+        // assuming it is up to date.
+        logger.info(`connected to the platform as ${identity.pluginId}`);
+        mirror ??= new MailMirror({ client, logger });
+        await mirror.syncAll();
+    },
+    onContainerChanged: async (event, client) => {
+        // An account that was just created or reconfigured is worth reading immediately: the person
+        // who typed the password is watching the sidebar for a folder to appear.
+        if (event.change !== "created" && event.change !== "updated") {
+            return;
+        }
+        const container = await client.getContainer(event.containerId).catch(() => undefined);
+        if (container?.type === "mail-account") {
+            mirror ??= new MailMirror({ client, logger });
+            await mirror.syncAccount(container.id);
+        }
+    }
+});
+
+const identity = await service.start();
+logger.info(`mirroring ${identity.containerTypes.join(", ")}`);
+
+/**
+ * The inbound half (ADR 0010): what the platform forwards when somebody presses Send.
+ *
+ * Sending is a **platform action**, not something the agent can reach: there is no send tool and no
+ * capability that wraps this, so the only path to it starts at a button a person pressed (§8, §7.6).
+ */
+const rpc = serveRpc({
+    token,
+    port,
+    logger,
+    handlers: {
+        /** Sends a new mail, or a reply when the envelope names the message it answers. */
+        send: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as {
+                to?: string[];
+                cc?: string[];
+                subject?: string;
+                markdown?: string;
+                inReplyTo?: string;
+                references?: string[];
+            };
+            // The container the action is *about* is the account, and the platform has already
+            // checked that this user may edit it. Resolving the settings here rather than trusting
+            // anything in the payload is what stops a crafted call from sending through somebody
+            // else's server.
+            const account = await service.client.getContainer(envelope.containerId);
+            if (account.type !== "mail-account") {
+                throw new Error("send must be called on a mail account");
+            }
+            const secrets = await service.client.getSecrets(account.id);
+            const settings = readSettings((account.config as Record<string, unknown>) ?? {}, secrets);
+            const provider = new ImapMailProvider(settings);
+            try {
+                await provider.send({
+                    to: payload.to ?? [],
+                    cc: payload.cc ?? [],
+                    subject: payload.subject ?? "",
+                    markdown: payload.markdown ?? "",
+                    inReplyTo: payload.inReplyTo,
+                    references: payload.references
+                });
+            } finally {
+                await provider.close();
+            }
+            logger.info(`sent a message from ${account.title}`);
+            return { sent: true };
+        },
+
+        /** "Check for new mail now", from the folder view's refresh button. */
+        refresh: async (envelope: PluginRpcEnvelope) => {
+            const container = await service.client.getContainer(envelope.containerId);
+            // A folder's account is what actually gets read: IMAP connections are per account, and
+            // one folder's worth of work is not worth a second connection.
+            const accountId = container.type === "mail-account" ? container.id : (container.parentId ?? "");
+            if (accountId) {
+                mirror ??= new MailMirror({ client: service.client, logger });
+                await mirror.syncAccount(accountId);
+            }
+            return { refreshed: true };
+        }
+    }
+});
+
+await rpc.listening;
+logger.info(`listening for platform calls on ${port}`);
+
+const timer = setInterval(() => {
+    mirror ??= new MailMirror({ client: service.client, logger });
+    void mirror.syncAll().catch((error: unknown) => {
+        logger.warn("a scheduled mirror pass failed", error);
+    });
+}, pollMs);
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, () => {
+        clearInterval(timer);
+        void rpc.close();
+        service.stop();
+    });
+}

@@ -44,7 +44,8 @@ function blockToText(block: Block): string {
     }
 }
 
-function inlinesToText(inlines: readonly Inline[]): string {
+/** The words of a run of inline nodes, with the markup dropped. Shared with `sections.ts`. */
+export function inlinesToText(inlines: readonly Inline[]): string {
     let text = "";
     for (const inline of inlines) {
         switch (inline.kind) {

@@ -2,6 +2,7 @@ import pino from "pino";
 import { loadConfig } from "../config.js";
 import { createDatabase } from "../db/index.js";
 import { PluginRegistry } from "../plugins/registry.js";
+import { RedisBus } from "../ws/bus.js";
 
 /**
  * Points every installed plugin at the build that is on disk now, and installs any first-party
@@ -29,10 +30,22 @@ import { PluginRegistry } from "../plugins/registry.js";
  * It is deliberately not automatic. A server that re-read manifests on boot would be a server that
  * trusts a plugin origin on boot, and the difference between development and production would be a
  * thing to remember rather than a thing to run.
+ *
+ * ## Telling the server
+ *
+ * This writes to the database from a process of its own, so a *running* server learns nothing from
+ * it — and one thing it caches is the container-type map, which is deliberately not on a timer
+ * (`ContainerTypeRegistry`: a stale entry there would let a disabled plugin keep accepting new
+ * containers). Installing a new plugin and then being told "Unknown container type" until the server
+ * is restarted is the shape that bug takes.
+ *
+ * So the last thing this does is publish the same `plugin.changed` message the server publishes when
+ * an admin installs something through the API, on the same bus. Every instance drops its cache and
+ * every open browser reloads the affected plugin, exactly as if the install had come through a route.
  */
 
 /** The first-party plugins, and where `scripts/serve-plugins.mjs` puts them. */
-const firstParty = ["directory", "document", "file", "probe", "table"];
+const firstParty = ["directory", "document", "file", "mail", "probe", "table"];
 
 async function main(): Promise<void> {
     const config = loadConfig();
@@ -72,9 +85,36 @@ async function main(): Promise<void> {
         }
     }
 
+    await announce(config, log);
     await close();
     if (failed) {
         process.exitCode = 1;
+    }
+}
+
+/**
+ * Publishes one `plugin.changed`, which every running instance turns into "drop the container-type
+ * cache and tell the browsers".
+ *
+ * Best-effort by design: with no Redis, `RedisBus.connect` hands back the local bus, publishing goes
+ * nowhere, and a single-instance development setup is exactly where a restart is cheapest. Saying so
+ * is better than pretending it worked.
+ */
+async function announce(config: ReturnType<typeof loadConfig>, log: pino.Logger): Promise<void> {
+    const bus = await RedisBus.connect(config, log, "plugins-sync");
+    try {
+        bus.publish("plugin.changed", {
+            channel: "system",
+            type: "pluginChanged",
+            pluginId: "*",
+            change: "upgraded",
+            registryVersion: Math.floor(Date.now() / 1000)
+        });
+        // The publish is fire-and-forget on a socket that is about to be closed; a beat is enough for
+        // it to leave, and it is the difference between the message arriving and not.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+    } finally {
+        await bus.close();
     }
 }
 

@@ -42,11 +42,17 @@ function prefix(name, color, chunk) {
     }
 }
 
-for (const { name, color, command, args } of processes) {
+for (const { name, color, command, args, optional } of processes) {
     const child = spawn(command, args, { cwd: root, stdio: ["ignore", "pipe", "pipe"], shell: false });
     child.stdout.on("data", (chunk) => prefix(name, color, chunk));
     child.stderr.on("data", (chunk) => prefix(name, color, chunk));
     child.on("exit", (code) => {
+        if (optional && !shuttingDown) {
+            // A service that is not configured yet must not stop everything else: the rest of the
+            // stack is perfectly usable without mail, and the message it printed says what to do.
+            process.stdout.write(`${color}[${name}]${reset} exited with code ${code}; continuing without it\n`);
+            return;
+        }
         if (!shuttingDown) {
             // One process dying leaves a half-broken stack that looks like a code bug. Take the
             // whole thing down instead, loudly.

@@ -10,7 +10,7 @@ import type {
 } from "@note/protocol";
 import { and, asc, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
-import type { Actor } from "../auth/principal.js";
+import type { Actor, ServiceActor } from "../auth/principal.js";
 import type { Database, Queryable } from "../db/index.js";
 import { containers, type ContainerRow } from "../db/schema.js";
 import { badRequest, conflict, notFound } from "../http/errors.js";
@@ -170,7 +170,8 @@ export class ContainerService {
         const permissions = await this.acl.resolveActorChildren(
             actor,
             parentPermission,
-            page.map((row) => row.id)
+            page.map((row) => row.id),
+            parentId
         );
 
         // A child the user cannot read is omitted entirely rather than shown as a placeholder: the
@@ -180,6 +181,43 @@ export class ContainerService {
 
         return {
             items: visible.map((row) => toDto(row, permissions.get(row.id)!, childCounts.get(row.id) ?? false)),
+            nextCursor: rows.length > options.limit ? (page[page.length - 1]?.id ?? null) : null
+        };
+    }
+
+    /**
+     * Every live container of one type, for the **service** that owns that type (ADR 0010).
+     *
+     * A plugin service is stateless by construction and has to be able to answer "what exists" after
+     * a restart; events only tell it what changed while it was listening. Ordered by id — which is a
+     * UUIDv7, so it is creation order — rather than by sibling position, because this crosses parents
+     * and there is no one level to be ordered within.
+     *
+     * There is no user form of this on purpose. Listing by type across the whole instance is what
+     * search does, with the ACL applied per hit; a service's authority is its type list instead, and
+     * mixing the two rules in one method is how one of them gets forgotten.
+     */
+    async listByType(
+        actor: ServiceActor,
+        type: string,
+        options: { after?: string | undefined; limit: number }
+    ): Promise<ContainerPage> {
+        this.acl.requireServiceType(actor.service, type);
+        const conditions = [eq(containers.type, type), isNull(containers.deletedAt)];
+        if (options.after) {
+            conditions.push(sql`${containers.id} > ${options.after}`);
+        }
+        const rows = await this.db
+            .select()
+            .from(containers)
+            .where(and(...conditions))
+            .orderBy(asc(containers.id))
+            .limit(options.limit + 1);
+
+        const page = rows.slice(0, options.limit);
+        const childCounts = await this.childCounts(page.map((row) => row.id));
+        return {
+            items: page.map((row) => toDto(row, "edit", childCounts.get(row.id) ?? false)),
             nextCursor: rows.length > options.limit ? (page[page.length - 1]?.id ?? null) : null
         };
     }
@@ -198,8 +236,14 @@ export class ContainerService {
             throw conflict("Cannot create inside a deleted container");
         }
         const descriptor = await this.types.assertCreatableIn(request.type, parent.type);
-        if (typeof actor !== "string") {
-            this.acl.requireServiceType(actor.service, descriptor.type);
+        if (typeof actor !== "string" && !actor.service.containerTypes.includes(descriptor.type)) {
+            // A type the service does not declare is allowed inside a container that *is* one of its
+            // types — a mail attachment is a `file` in a `mail-message` — and nowhere else. See
+            // `AclService.resolveService`, where the same rule governs reading it afterwards; without
+            // both halves a service could create a child and then not be able to fill it.
+            if (!(await this.acl.serviceMayReachInside(actor.service, parent.id, descriptor.type))) {
+                this.acl.requireServiceType(actor.service, descriptor.type);
+            }
         }
         const linkTargetId = await this.linkTarget(actor, request, descriptor.type);
 

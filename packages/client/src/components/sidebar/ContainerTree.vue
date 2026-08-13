@@ -280,7 +280,6 @@ async function onDrop(event: DragEvent): Promise<void> {
                             <ContextMenuItem
                                 v-for="descriptor in types"
                                 :key="descriptor.type"
-                                :disabled="descriptor.requiresConfiguration"
                                 @select="createAtTopLevel(descriptor)"
                             >
                                 <component :is="resolveIcon(descriptor.icon)" class="size-4 text-muted-foreground" />

@@ -5,6 +5,7 @@ import type { Actor, ServicePrincipal } from "../auth/principal.js";
 import type { Database } from "../db/index.js";
 import { aclGrants, containers } from "../db/schema.js";
 import { forbidden, notFound } from "../http/errors.js";
+import type { ContainerTypeRegistry } from "./registry.js";
 
 /**
  * Access control (Note.md §3.5). Everything that reads or writes a container goes through
@@ -26,7 +27,16 @@ import { forbidden, notFound } from "../http/errors.js";
  * be granted it like anyone else, and that grant is visible in the sharing dialog.
  */
 export class AclService {
-    constructor(private readonly db: Database) {}
+    constructor(
+        private readonly db: Database,
+        /**
+         * Consulted for one question only: whether two container types name each other explicitly,
+         * which is what lets a plugin service reach an agreed-upon child of its own container (see
+         * {@link resolveService}). Optional so that every test constructing an ACL service without one
+         * keeps the *narrower* rule.
+         */
+        private readonly types?: ContainerTypeRegistry
+    ) {}
 
     /**
      * The user's effective permission, or undefined if they have none. A soft-deleted container
@@ -156,20 +166,79 @@ export class AclService {
      * container's contents is by construction the thing that maintains them — or undefined. Callers
      * treat undefined as 404, exactly like {@link require} does, so a service cannot probe for the
      * existence of container ids outside its types.
+     *
+     * ## The one exception: a child two manifests agreed on
+     *
+     * A service also reaches a container inside one of its own, when **both** type manifests name each
+     * other explicitly: the parent's `contains` lists the child's type, and the child's `creatableIn`
+     * lists the parent's. Mail is what forced it and is the shape it is for — an attachment is a
+     * `file` inside a `mail-message` (§7.6), the file plugin owns `file`, and without this the mail
+     * service can mirror a message and not the thing stapled to it.
+     *
+     * **Explicitly** is the whole safeguard, and it is why a wildcard does not count. A type that says
+     * `creatableIn: ["*"]` is saying "I go anywhere", which is not the same sentence as "a mail
+     * service may read me": it happens to be *placeable* inside a mail message and its author never
+     * considered mail at all. Two authors naming each other is a decision; a wildcard meeting a
+     * wildcard is a coincidence, and access control built on coincidences is how a plugin ends up
+     * reading something nobody meant it to.
+     *
+     * One level rather than the whole subtree, for the same reason: a document embedded three levels
+     * down inside a mirrored something is not the mirror's business, and "its own children, named in
+     * both manifests" is a rule that can be checked in one query and held in the head.
      */
     async resolveService(service: ServicePrincipal, containerId: string): Promise<PermissionLevel | undefined> {
         if (service.containerTypes.length === 0) {
             return undefined;
         }
         const [row] = await this.db
-            .select({ type: containers.type })
+            .select({ type: containers.type, parentId: containers.parentId })
             .from(containers)
             .where(eq(containers.id, containerId))
             .limit(1);
-        if (!row || !service.containerTypes.includes(row.type)) {
+        if (!row) {
             return undefined;
         }
-        return "edit";
+        if (service.containerTypes.includes(row.type)) {
+            return "edit";
+        }
+        return (await this.serviceMayReachInside(service, row.parentId, row.type)) ? "edit" : undefined;
+    }
+
+    /**
+     * Whether `childType` inside this parent is the agreed-upon arrangement described in
+     * {@link resolveService}: the parent is one of the service's own types, and the two manifests name
+     * each other without a wildcard.
+     *
+     * Answers false when no type registry was injected, which is the safe direction: a deployment
+     * without one has the narrower rule, not the wider one.
+     */
+    async serviceMayReachInside(
+        service: ServicePrincipal,
+        parentId: string | null,
+        childType: string
+    ): Promise<boolean> {
+        if (!parentId || !this.types) {
+            return false;
+        }
+        const [parent] = await this.db
+            .select({ type: containers.type })
+            .from(containers)
+            .where(eq(containers.id, parentId))
+            .limit(1);
+        if (!parent || !service.containerTypes.includes(parent.type)) {
+            return false;
+        }
+        return this.typesNameEachOther(parent.type, childType);
+    }
+
+    /** Both halves of the containment rule, stated as types rather than as wildcards. */
+    private async typesNameEachOther(parentType: string, childType: string): Promise<boolean> {
+        const map = await this.types!.ready();
+        const parent = map.get(parentType);
+        const child = map.get(childType);
+        return parent !== undefined && child !== undefined
+            ? parent.contains.includes(childType) && child.creatableIn.includes(parentType)
+            : false;
     }
 
     /** The guard form of {@link resolveService}, for handlers acting on behalf of a service. */
@@ -183,25 +252,36 @@ export class AclService {
 
     /**
      * The service form of {@link resolveChildren}. A service has nothing to inherit — its authority is
-     * its type list, not its position in the tree — so a child is visible exactly when its own type is
+     * its type list, not its position in the tree — so a child is visible when its own type is
      * declared. A mail account holding something other than messages simply does not show it, the same
      * way a user's listing omits a sibling they cannot read.
+     *
+     * The exception from {@link resolveService} applies here too, and has to: a child both manifests
+     * agreed on is visible in the listing as well as by id. Without this half the rule is worse than
+     * useless — the mail service could create an attachment and then not see it, so every pass
+     * created another one, which is exactly the bug that produced a mail with three identical files
+     * stapled to it.
      */
     async resolveServiceChildren(
         service: ServicePrincipal,
-        childIds: readonly string[]
+        childIds: readonly string[],
+        parentId?: string
     ): Promise<Map<string, PermissionLevel>> {
         const result = new Map<string, PermissionLevel>();
         if (childIds.length === 0 || service.containerTypes.length === 0) {
             return result;
         }
         const rows = await this.db
-            .select({ id: containers.id })
+            .select({ id: containers.id, type: containers.type })
             .from(containers)
-            .where(and(inArray(containers.id, [...childIds]), inArray(containers.type, service.containerTypes)));
+            .where(inArray(containers.id, [...childIds]));
 
         for (const row of rows) {
-            result.set(row.id, "edit");
+            if (service.containerTypes.includes(row.type)) {
+                result.set(row.id, "edit");
+            } else if (parentId && (await this.serviceMayReachInside(service, parentId, row.type))) {
+                result.set(row.id, "edit");
+            }
         }
         return result;
     }
@@ -237,11 +317,12 @@ export class AclService {
     async resolveActorChildren(
         actor: Actor,
         parentPermission: PermissionLevel,
-        childIds: readonly string[]
+        childIds: readonly string[],
+        parentId?: string
     ): Promise<Map<string, PermissionLevel>> {
         return typeof actor === "string"
             ? this.resolveChildren(actor, parentPermission, childIds)
-            : this.resolveServiceChildren(actor.service, childIds);
+            : this.resolveServiceChildren(actor.service, childIds, parentId);
     }
 
     // --- grant management -------------------------------------------------------------------------

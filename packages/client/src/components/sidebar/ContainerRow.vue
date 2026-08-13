@@ -14,7 +14,7 @@ import { vTooltip } from "@/state/tooltip";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ContainerTypeDescriptor } from "@/lib/api";
-import { canContain, isCopyable, isReferencable, isStructural } from "@/state/container-types";
+import { canContain, describeType, isCopyable, isReferencable, isStructural } from "@/state/container-types";
 import {
     canPaste,
     canPasteLink,
@@ -42,9 +42,20 @@ import {
 import { openContainer } from "@/components/search/navigate";
 import { wouldCreateCycle } from "@note/container-model";
 import { permissionAtLeast, type Container } from "@note/protocol";
-import { ChevronRight, ClipboardPaste, Copy, Link2, Loader2, Pencil, Plus, Scissors, Trash2 } from "@lucide/vue";
+import {
+    ChevronRight,
+    ClipboardPaste,
+    Copy,
+    Link2,
+    Loader2,
+    Pencil,
+    Plus,
+    Scissors,
+    Settings2,
+    Trash2
+} from "@lucide/vue";
 import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vue";
-import { creatableTypes, createInto } from "./create";
+import { configureExisting, creatableTypes, createInto } from "./create";
 import { resolveIcon } from "./icons";
 import {
     clearRenameRequest,
@@ -239,6 +250,19 @@ function onCloseAutoFocus(event: Event): void {
         event.preventDefault();
         keepFocusOnClose.value = false;
     }
+}
+
+/**
+ * Whether this row's type is one that was configured into existence (ADR 0010), and can therefore be
+ * reconfigured. A link is excluded because a link has no configuration of its own — it has the
+ * target's, and the target is where that question belongs.
+ */
+const configurable = computed(
+    () => linkTo.value === null && describeType(props.container.type)?.requiresConfiguration === true
+);
+
+async function configureFromMenu(): Promise<void> {
+    await configureExisting(props.container);
 }
 
 async function createChild(descriptor: ContainerTypeDescriptor): Promise<void> {
@@ -681,7 +705,6 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         <ContextMenuItem
                             v-for="descriptor in types"
                             :key="descriptor.type"
-                            :disabled="descriptor.requiresConfiguration"
                             @select="createChild(descriptor)"
                         >
                             <component :is="resolveIcon(descriptor.icon)" class="size-4 text-muted-foreground" />
@@ -713,6 +736,12 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                 <ContextMenuItem :disabled="!canEdit || linkTo !== null" @select="renameFromMenu">
                     <Pencil class="size-4 text-muted-foreground" />
                     Rename
+                </ContextMenuItem>
+                <!-- Only for a type that had to be configured to exist: a mail account, a chat server.
+                     Everything else has nothing to ask. -->
+                <ContextMenuItem v-if="configurable" :disabled="!canEdit" @select="configureFromMenu">
+                    <Settings2 class="size-4 text-muted-foreground" />
+                    Configure…
                 </ContextMenuItem>
                 <ContextMenuItem variant="destructive" :disabled="!canEdit" @select="deleteSelf">
                     <Trash2 class="size-4" />

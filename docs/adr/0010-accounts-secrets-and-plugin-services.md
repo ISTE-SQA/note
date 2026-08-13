@@ -98,6 +98,14 @@ The alternative was a second credential to generate, distribute and rotate, for 
 cost is that an attacker holding both the database and the key can impersonate the platform to that
 one plugin's service, which is a strictly smaller prize than what holding both already gives them.
 
+**A service reaches one kind of container it does not own**: a child of its own, when both type
+manifests name each other explicitly — the parent's `contains` lists the child's type and the child's
+`creatableIn` lists the parent's. A mail attachment is a `file` inside a `mail-message`, and the file
+plugin owns `file`, so without this the mail service can mirror a message and not the thing stapled to
+it. A wildcard on either side does not count: `creatableIn: ["*"]` means "I go anywhere", which is not
+the same sentence as "a mail service may read me". Two authors naming each other is a decision; two
+wildcards meeting is a coincidence.
+
 ## Consequences
 
 **Easy now.** Any future integration — calendar, wiki, literature — inherits accounts, a credential

@@ -258,6 +258,70 @@ test.describe("the document editor", () => {
     });
 
     /**
+     * A document's headings become containers (ADR 0011), nested by level, reachable from the tree.
+     *
+     * The two things worth pinning are the ones that were wrong first: the outline is nested by
+     * **heading level** rather than by document order, and a document that had no children before
+     * has to start drawing a chevron when the projection gives it one — the sidebar learns that from
+     * a `containerChanged` frame for a level it has never listed.
+     */
+    test("turns a document's headings into containers in the tree", async ({ page }) => {
+        const title = `Sections ${Date.now()}`;
+        await signIn(page);
+        await createDocument(page, title);
+
+        await type(
+            page,
+            "# Overview\nintro\n## Background\nwhy\n## Method\nhow\n### Details\nfine print\n# Results\nwhat\n"
+        );
+
+        // The projection settles a beat after the typing stops, and the document then has children.
+        const chevron = row(page, title).getByRole("button").first();
+        await expect(chevron).toBeVisible({ timeout: 20_000 });
+        await chevron.click();
+
+        // Two `#` headings, so neither is the document's title: both are top-level sections.
+        await expect(row(page, "Overview")).toBeVisible({ timeout: 20_000 });
+        await expect(row(page, "Results")).toBeVisible();
+
+        await row(page, "Overview").getByRole("button").first().click();
+        await expect(row(page, "Background")).toBeVisible();
+        await row(page, "Method").getByRole("button").first().click();
+        // `### Details` sits under `## Method`, which is where its level puts it and not where the
+        // order would.
+        await expect(row(page, "Details")).toBeVisible();
+
+        // Opening one shows the slice of the document under that heading, and nothing above it.
+        await row(page, "Method").click();
+        const section = shown(page).getByTestId("section-view").first();
+        await expect(section).toBeVisible({ timeout: 15_000 });
+        await expect(section).toContainText("how");
+        await expect(section).toContainText("fine print");
+        await expect(section).not.toContainText("intro");
+        await expect(section).not.toContainText("what");
+    });
+
+    /**
+     * The exception at the top (ADR 0011): a leading heading that is the only one of its level is the
+     * document's *name*, not a section of it, so it makes no row.
+     */
+    test("makes no section for a heading that is the document's own title", async ({ page }) => {
+        const title = `Titled ${Date.now()}`;
+        await signIn(page);
+        await createDocument(page, title);
+
+        await type(page, "# The only heading\n\nsome prose\n\n## Inner\n\nmore\n");
+
+        const chevron = row(page, title).getByRole("button").first();
+        await expect(chevron).toBeVisible({ timeout: 20_000 });
+        await chevron.click();
+
+        // `Inner` is promoted to the top level; there is no row repeating the document's own name.
+        await expect(row(page, "Inner")).toBeVisible({ timeout: 20_000 });
+        await expect(row(page, "The only heading")).toHaveCount(0);
+    });
+
+    /**
      * The cell the caret is in is *filled*, not outlined.
      *
      * Asserted on the computed style rather than by eye because the failure this guards against is

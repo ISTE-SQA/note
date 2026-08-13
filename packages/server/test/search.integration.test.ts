@@ -269,6 +269,10 @@ describe("querying", () => {
         folder = await newContainer("directory", "Project folder");
         nested = await newContainer("document", "Nested", folder);
         await writeDocument(nested, 413, `${nonce} deeply nested prose`);
+        // Indexed explicitly, because whether it is indexed decides an assertion below and the
+        // background sweep would otherwise decide it — reaching this row at some point during the
+        // run, so the wordless subtree query returned one hit or two depending on the timing.
+        await app.server.searchService.index(folder);
     });
 
     it("finds every document containing the word", async () => {
@@ -308,8 +312,12 @@ describe("querying", () => {
     it("answers a filter with no words at all, newest first", async () => {
         // The start page's pills are a question on their own — "everything in this folder" — and there
         // is nothing to type for it. Ranking has nothing to rank by here, so it falls back to recency.
+        // The folder itself is in the answer, and belongs there: the subtree filter is "this
+        // container plus everything under it" (see the test above), and a title is indexed for every
+        // type, so a directory is findable by name like anything else. Newest first, so the document
+        // made inside it comes before it.
         const { hits } = await search(owner.token, `container=${folder}`);
-        expect(idsOf(hits)).toEqual([nested]);
+        expect(idsOf(hits)).toEqual([nested, folder]);
 
         const typed = await search(owner.token, `q=&container=${rootId}&type=document`);
         expect(idsOf(typed.hits)).toEqual(expect.arrayContaining([fox, silver, nested]));

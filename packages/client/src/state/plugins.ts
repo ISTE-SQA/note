@@ -777,6 +777,19 @@ const ui: UiApi = {
     tooltip: (element, label, options) => attachTooltip(element, label, options)
 };
 
+/**
+ * The shell's own embed mounter, for **core views** — the chat and a document's sections, which are
+ * rendered in this bundle rather than by a plugin and so never receive a `PluginContext`.
+ *
+ * It is `ui.embed` and not a copy of it deliberately. Everything that makes an embed safe lives in
+ * there — the shadow root, the adopted stylesheets, the theme mirror, and the loop guard that stops a
+ * document mounting itself — and a second implementation would be a second place for all four to be
+ * got wrong.
+ */
+export function embedRenderer(): UiApi["embed"] {
+    return ui.embed;
+}
+
 function createPluginLogger(pluginId: string): PluginLogger {
     const prefix = `[${pluginId}]`;
     return {

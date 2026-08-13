@@ -123,6 +123,33 @@ const builtIn: ContainerTypeDescriptor[] = [
         structural: false
     },
     {
+        type: "document.section",
+        pluginId: "note.core",
+        label: "Section",
+        icon: "heading",
+        /**
+         * Never placed by a person (ADR 0011). A section exists because a heading was typed and stops
+         * existing when that heading is deleted, so there is nothing for a "New…" menu, a paste or the
+         * agent to do here — `DocumentProjection` is the only writer. `creatableIn: []` is how a type
+         * says that, and it is checked by `assertCreatableIn` like every other placement.
+         */
+        creatableIn: [],
+        // What a section holds is what is written under its heading, which is anything a document
+        // holds — a table, a file, another document.
+        contains: ["*"],
+        offered: false,
+        // Pointing at a part of a page is the common half of "see the deployment notes".
+        referencable: true,
+        // A section's content is its document's. A copy would be a row naming a range of somebody
+        // else's text, which is a link with the word "copy" on it.
+        copyable: false,
+        requiresConfiguration: false,
+        secrets: [],
+        // Not structural: a section has something to show — the slice of the document under its
+        // heading — so clicking one opens it rather than merely expanding it.
+        structural: false
+    },
+    {
         type: "link",
         pluginId: "note.core",
         label: "Link",

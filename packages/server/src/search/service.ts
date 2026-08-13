@@ -24,6 +24,8 @@ const fileType = "file";
 const chatType = "chat";
 /** A second name for something indexed elsewhere; see {@link SearchService.index}. */
 const linkType = "link";
+/** A range of a document, whose words the document itself already carries (ADR 0011). */
+const sectionType = "document.section";
 /** The `blob_reference` role holding a file container's own bytes, as opposed to a thumbnail. */
 const contentRole = "content";
 
@@ -287,13 +289,18 @@ export class SearchService {
             .where(eq(containers.id, containerId))
             .limit(1);
 
-        if (!row || row.deletedAt || row.type === linkType) {
+        if (!row || row.deletedAt || row.type === linkType || row.type === sectionType) {
             // A container in the trash is not findable. It is not gone either, so the row comes back
             // the moment it is restored and reindexed rather than being some third state in here.
             //
             // A **link** is never findable: it has no title and no content of its own, and the thing
             // it points at is indexed under its own name. Two hits for one container, one of which
             // opens the same view, is a worse result list.
+            //
+            // A **section** (ADR 0011) is out for exactly the same reason, one level in: its words
+            // are its document's words, so indexing it would answer every search about a page with
+            // the page *and* the heading the phrase happened to fall under. The document is the
+            // findable thing; the outline is how you move around inside it once you are there.
             await this.db.delete(searchDocuments).where(eq(searchDocuments.containerId, containerId));
             return;
         }
@@ -395,7 +402,15 @@ export class SearchService {
             select c.id as id
             from ${containers} c
             left join ${searchDocuments} sd on sd.container_id = c.id
-            where c.deleted_at is null and (sd.container_id is null or sd.updated_at < c.updated_at)
+            where c.deleted_at is null
+              -- The types the indexer refuses (see index()). Without this they are permanently
+              -- stale: they have no row, they never get one, and being the newest thing in the
+              -- instance they come back at the front of every sweep — twenty slots per run spent
+              -- re-deciding not to index them, and the genuinely stale rows behind them never
+              -- reached. It went unnoticed while a link was the only such type, because links are
+              -- rare; sections are not, and one document with an outline starves the sweep outright.
+              and c.type not in (${linkType}, ${sectionType})
+              and (sd.container_id is null or sd.updated_at < c.updated_at)
             -- Most recently changed first: the rename somebody is waiting to find is newer than the
             -- backlog of containers that predate the index.
             order by c.updated_at desc

@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { LoroDoc } from "loro-crdt";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -388,5 +388,177 @@ describe("GET /api/containers/:id/can-embed", () => {
             headers: auth(stranger.token)
         });
         expect(response.statusCode).toBe(404);
+    });
+});
+
+/**
+ * Sections (ADR 0011). One container per heading, nested by heading level, reconciled on every settle.
+ *
+ * The point of every test here is **identity**: a section is only worth being a container because
+ * embeds, links and open tabs point at its id, so the assertions are mostly "this is still the same
+ * row after the document changed under it".
+ */
+describe("section derivation", () => {
+    async function sectionsOf(parentId: string) {
+        return db
+            .select({ id: containers.id, title: containers.title, config: containers.config })
+            .from(containers)
+            .where(and(eq(containers.parentId, parentId), eq(containers.type, "document.section")))
+            .orderBy(containers.sortKey, containers.id);
+    }
+
+    async function titlesOf(parentId: string): Promise<string[]> {
+        return (await sectionsOf(parentId)).map((row) => row.title);
+    }
+
+    it("makes one container per heading, nested by level", async () => {
+        const doc = await newContainer("document", "Doc");
+        await edit(doc, documentPeer(501), "# One\na\n## Inner\nb\n# Two\nc\n");
+
+        const top = await sectionsOf(doc);
+        expect(top.map((row) => row.title)).toEqual(["One", "Two"]);
+        expect(await titlesOf(top[0]!.id)).toEqual(["Inner"]);
+        // The path is what lets a reader find the range again in a freshly parsed outline.
+        expect(top[0]!.config).toEqual({ path: [0] });
+        expect((await sectionsOf(top[0]!.id))[0]!.config).toEqual({ path: [0, 0] });
+    });
+
+    it("makes no section for a leading heading that is the document's title", async () => {
+        const doc = await newContainer("document", "Doc");
+        await edit(doc, documentPeer(502), "# Report\nintro\n## First\na\n## Second\nb\n");
+        // ADR 0011's exception: the sections are the two `##`, not one "Report" holding both.
+        expect(await titlesOf(doc)).toEqual(["First", "Second"]);
+    });
+
+    it("keeps a section's id when its heading is renamed", async () => {
+        const doc = await newContainer("document", "Doc");
+        const peer = documentPeer(503);
+        await edit(doc, peer, "# A\nbody\n# B\nbody\n");
+        const before = await sectionsOf(doc);
+
+        await edit(doc, peer, "# A renamed\nbody\n# B\nbody\n");
+        const after = await sectionsOf(doc);
+        expect(after.map((row) => row.title)).toEqual(["A renamed", "B"]);
+        // Matched by position, so the row — and every embed pointing at it — survives the rename.
+        expect(after.map((row) => row.id)).toEqual(before.map((row) => row.id));
+    });
+
+    it("keeps a section's id when its heading moves", async () => {
+        const doc = await newContainer("document", "Doc");
+        const peer = documentPeer(504);
+        await edit(doc, peer, "# A\nbody\n# B\nbody\n# C\nbody\n");
+        const before = await sectionsOf(doc);
+        const idOfC = before[2]!.id;
+
+        await edit(doc, peer, "# C\nbody\n# A\nbody\n# B\nbody\n");
+        const after = await sectionsOf(doc);
+        expect(after.map((row) => row.title)).toEqual(["C", "A", "B"]);
+        // Matched by name, so moving a section is a move rather than a delete and an insert.
+        expect(after[0]!.id).toBe(idOfC);
+        expect(after[0]!.config).toEqual({ path: [0] });
+    });
+
+    it("keeps the sections around an inserted one", async () => {
+        const doc = await newContainer("document", "Doc");
+        const peer = documentPeer(505);
+        await edit(doc, peer, "# A\nbody\n# C\nbody\n");
+        const before = await sectionsOf(doc);
+
+        await edit(doc, peer, "# A\nbody\n# B\nbody\n# C\nbody\n");
+        const after = await sectionsOf(doc);
+        expect(after.map((row) => row.title)).toEqual(["A", "B", "C"]);
+        expect(after[0]!.id).toBe(before[0]!.id);
+        expect(after[2]!.id).toBe(before[1]!.id);
+    });
+
+    it("removes a section, and everything under it, when its heading goes", async () => {
+        const doc = await newContainer("document", "Doc");
+        const peer = documentPeer(506);
+        await edit(doc, peer, "# A\n## Deep\nbody\n# B\nbody\n# C\nbody\n");
+        const before = await sectionsOf(doc);
+        const deep = (await sectionsOf(before[0]!.id))[0]!;
+
+        await edit(doc, peer, "# B\nbody\n# C\nbody\n");
+        expect(await titlesOf(doc)).toEqual(["B", "C"]);
+        // The subtree is walked explicitly: `parent_id` carries no foreign key, so a child of a
+        // deleted section would otherwise be left pointing at an id that no longer exists.
+        const [orphan] = await db.select().from(containers).where(eq(containers.id, deep.id));
+        expect(orphan).toBeUndefined();
+    });
+
+    it("rescues content a person put under a heading that was deleted", async () => {
+        // Losing a table because a line of markdown changed would be silent data loss caused by
+        // something unrelated. It comes out to where the section was instead.
+        const doc = await newContainer("document", "Doc");
+        const peer = documentPeer(512);
+        await edit(doc, peer, "# A\nbody\n# B\nbody\n# C\nbody\n");
+        const [a] = await sectionsOf(doc);
+
+        const table = await newContainer("table", "A table");
+        await db.update(containers).set({ parentId: a!.id }).where(eq(containers.id, table));
+
+        await edit(doc, peer, "# B\nbody\n# C\nbody\n");
+        const [survivor] = await db.select().from(containers).where(eq(containers.id, table));
+        expect(survivor?.parentId).toBe(doc);
+        expect(survivor?.deletedAt).toBeNull();
+    });
+
+    it("re-nests a section when its heading level changes", async () => {
+        const doc = await newContainer("document", "Doc");
+        const peer = documentPeer(507);
+        await edit(doc, peer, "# A\nbody\n# B\nbody\n# C\nbody\n");
+        await edit(doc, peer, "# A\nbody\n## B\nbody\n# C\nbody\n");
+
+        // `B` is now inside `A`, so it is no longer a child of the document.
+        const top = await sectionsOf(doc);
+        expect(top.map((row) => row.title)).toEqual(["A", "C"]);
+        expect(await titlesOf(top[0]!.id)).toEqual(["B"]);
+    });
+
+    /**
+     * The title exception is not a one-off at creation: it applies on every settle, so editing a
+     * document down to a single top-level heading *removes* the section that heading had, and adding
+     * a second one brings it back. Both directions were mistakes in the first draft of these tests,
+     * which is a fair sign they will be mistakes in reading the code later.
+     */
+    it("drops a section when its heading becomes the document's only top-level one", async () => {
+        const doc = await newContainer("document", "Doc");
+        const peer = documentPeer(510);
+        await edit(doc, peer, "# A\nbody\n# B\nbody\n");
+        expect(await titlesOf(doc)).toEqual(["A", "B"]);
+
+        // `# A` is now the first content and the only heading at its level: it is the title.
+        await edit(doc, peer, "# A\nbody\n");
+        expect(await titlesOf(doc)).toEqual([]);
+    });
+
+    it("promotes the subsections of a heading that becomes the title", async () => {
+        const doc = await newContainer("document", "Doc");
+        const peer = documentPeer(511);
+        await edit(doc, peer, "# A\n## Inner\nbody\n# B\nbody\n");
+        const [a] = await sectionsOf(doc);
+        expect(await titlesOf(a!.id)).toEqual(["Inner"]);
+
+        await edit(doc, peer, "# A\n## Inner\nbody\n");
+        // `A` is the title now, so `Inner` is a child of the document rather than of a section.
+        expect(await titlesOf(doc)).toEqual(["Inner"]);
+    });
+
+    it("leaves a document with no headings with no sections", async () => {
+        const doc = await newContainer("document", "Doc");
+        await edit(doc, documentPeer(508), "just prose\n");
+        expect(await titlesOf(doc)).toEqual([]);
+    });
+
+    it("does not disturb the containers a document already holds", async () => {
+        // A table created by `/table` is a child of the document too, and is not a section.
+        const doc = await newContainer("document", "Doc");
+        const table = await newContainer("table", "A table");
+        await db.update(containers).set({ parentId: doc }).where(eq(containers.id, table));
+
+        await edit(doc, documentPeer(509), "# One\nbody\n# Two\nbody\n");
+        expect(await titlesOf(doc)).toEqual(["One", "Two"]);
+        const [survivor] = await db.select().from(containers).where(eq(containers.id, table));
+        expect(survivor?.parentId).toBe(doc);
     });
 });

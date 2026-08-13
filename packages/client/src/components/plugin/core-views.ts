@@ -4,11 +4,15 @@ import { defineAsyncComponent, type Component } from "vue";
 /**
  * Container types the **platform itself** renders, as opposed to the ones a plugin provides.
  *
- * There is exactly one so far, and it should stay that way: the agent's `chat` (Note.md §8), which is
- * a core feature rather than a plugin because its tools are the platform's own API and its authority
- * is the user's whole ACL — the one thing no plugin may ever be handed (§2.4). Everything else that
- * looks like a candidate for this list is a plugin, and the way to prove it is that the directory,
- * document and file types all are.
+ * There are two, and the bar for a third is high. The agent's `chat` (Note.md §8) is a core feature
+ * rather than a plugin because its tools are the platform's own API and its authority is the user's
+ * whole ACL — the one thing no plugin may ever be handed (§2.4). A `document.section` (ADR 0011) is
+ * core because the platform *derives* the rows itself, in `DocumentProjection`, with no browser: a
+ * type whose containers the server creates cannot depend on a plugin being installed to be readable,
+ * or uninstalling the document plugin would take a third of somebody's tree with it.
+ *
+ * Everything else that looks like a candidate is a plugin, and the way to prove it is that the
+ * directory, document and file types all are.
  *
  * A core view is mounted **without a shadow root**. The isolation exists to protect the shell from
  * third-party CSS and third-party CSS from the shell; code that ships in this bundle is neither, and
@@ -16,7 +20,8 @@ import { defineAsyncComponent, type Component } from "vue";
  */
 const views: Record<string, () => Component> = {
     // Lazy, because the panel is not open on every session and the markdown renderer is not free.
-    chat: () => defineAsyncComponent(() => import("@/components/agent/ChatContainerView.vue"))
+    chat: () => defineAsyncComponent(() => import("@/components/agent/ChatContainerView.vue")),
+    "document.section": () => defineAsyncComponent(() => import("@/components/section/SectionView.vue"))
 };
 
 const cache = new Map<string, Component>();

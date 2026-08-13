@@ -465,6 +465,16 @@ function reconcile(event: ContainerChanged): void {
         case "restored":
             if (event.parentId && loadedChildren.has(event.parentId)) {
                 void loadChildren(event.parentId, true);
+            } else if (event.parentId) {
+                // The level is not open, so there is nothing to refetch — but the parent has just
+                // gained its first child and must start drawing a chevron. Only a row that *has*
+                // something in it draws one (§6.2), and `hasChildren` is otherwise answered by a
+                // listing this row has never asked for.
+                //
+                // The case that made this visible is a document's sections (ADR 0011): they are
+                // created by the server as you type, into a row nobody has expanded, so without this
+                // a document grew an outline that could not be reached from the tree at all.
+                markHasChildren(event.parentId);
             }
             break;
         case "moved": {
@@ -568,6 +578,19 @@ function cache(container: Container): void {
         return;
     }
     containersById.set(container.id, container);
+}
+
+/**
+ * Notes that a container has something in it, without fetching what.
+ *
+ * The chevron is the only thing that changes, and the listing behind it is lazy on purpose — a
+ * document that grew a section should offer to be opened, not open itself.
+ */
+function markHasChildren(id: string): void {
+    const container = containersById.get(id);
+    if (container && !container.hasChildren) {
+        containersById.set(id, { ...container, hasChildren: true });
+    }
 }
 
 /** Drops a container and everything beneath it, and unlinks it from its parent. */

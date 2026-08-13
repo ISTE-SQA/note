@@ -1,5 +1,13 @@
-import { deriveTitle, findEmbeds, toPlainText, type EmbedMode } from "@note/editor-model";
-import { eq, inArray, sql } from "drizzle-orm";
+import { betweenMany } from "@note/container-model";
+import {
+    deriveTitle,
+    documentSections,
+    findEmbeds,
+    toPlainText,
+    type DocumentSection,
+    type EmbedMode
+} from "@note/editor-model";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Actor } from "../auth/principal.js";
 import type { CrdtService } from "../crdt/service.js";
@@ -8,7 +16,7 @@ import { containerReferences, containers } from "../db/schema.js";
 import type { Logger } from "../logger.js";
 import type { AclService } from "./acl.js";
 import type { ContainerTypeRegistry } from "./registry.js";
-import type { ContainerService } from "./service.js";
+import type { ContainerChangeEvent, ContainerService } from "./service.js";
 
 /**
  * What the server derives from a container's CRDT document without a browser in the loop (Note.md D2):
@@ -35,6 +43,11 @@ const contentContainer = "content";
  * set of titles the server considers unclaimed — see {@link DocumentProjection.applyDerivedTitle}.
  */
 const untitled = "Untitled";
+/** The core type one heading of a markdown document becomes (ADR 0011). */
+const sectionType = "document.section";
+
+/** The transaction handle Drizzle hands a callback — spelled out so the recursion below can take one. */
+type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 export class DocumentProjection {
     constructor(
@@ -127,7 +140,9 @@ export class DocumentProjection {
                 id: containers.id,
                 type: containers.type,
                 title: containers.title,
-                parentId: containers.parentId
+                parentId: containers.parentId,
+                rootId: containers.rootId,
+                ownerId: containers.ownerId
             })
             .from(containers)
             .where(eq(containers.id, containerId))
@@ -140,6 +155,7 @@ export class DocumentProjection {
         const source = await this.source(containerId);
         await this.applyDerivedTitle(row, source);
         await this.reconcileReferences(containerId, source);
+        await this.reconcileSections(row, source);
     }
 
     // --- internals ---------------------------------------------------------------------------------
@@ -255,5 +271,211 @@ export class DocumentProjection {
                 await tx.insert(containerReferences).values(added);
             }
         });
+    }
+
+    /**
+     * Brings the document's `document.section` children into line with its headings (ADR 0011).
+     *
+     * A section is a container with no content of its own: it names the range of this document that
+     * runs from its heading to the next heading at that level or above. What is stored is therefore
+     * only its identity and its place — the row, its parent, its order among siblings, and the path
+     * that lets a reader find the range again in a freshly parsed outline.
+     *
+     * ## Why rows are matched rather than replaced
+     *
+     * Deleting the lot and reinserting would be a page of code shorter and would throw away the only
+     * thing that makes a section worth being a container: its id. Every embed of a section, every link
+     * to one, every backlink and every open tab points at that id, and a document survives a great
+     * many keystroke bursts. So sections are reconciled, in two passes, and the order of the passes is
+     * the decision:
+     *
+     * 1. **By heading text.** A section that kept its name is the same section, wherever it moved to.
+     * 2. **By position**, for whatever is left. A section that kept its place is the same section,
+     *    whatever it was renamed to.
+     *
+     * A heading renamed *and* moved in one settle matches neither and is a new row; the old one is
+     * deleted, and anything pointing at it breaks. That is written down in ADR 0011 as an accepted
+     * loss — it is one keystroke burst, and the alternative is writing ids into the user's markdown.
+     */
+    private async reconcileSections(
+        document: { id: string; rootId: string; ownerId: string },
+        source: string
+    ): Promise<void> {
+        const changed: ContainerChangeEvent[] = [];
+        await this.db.transaction(async (tx) => {
+            await this.reconcileSectionLevel(tx, document, document.id, documentSections(source), [], changed);
+        });
+        // Emitted after the transaction commits, so a sidebar that reacts by re-reading the level
+        // cannot read it mid-rewrite and draw a document with half its sections.
+        for (const event of changed) {
+            this.containers.emit(event);
+        }
+    }
+
+    private async reconcileSectionLevel(
+        tx: Transaction,
+        document: { id: string; rootId: string; ownerId: string },
+        parentId: string,
+        wanted: readonly DocumentSection[],
+        path: readonly number[],
+        changed: ContainerChangeEvent[]
+    ): Promise<void> {
+        const existing = await tx
+            .select({ id: containers.id, title: containers.title, config: containers.config })
+            .from(containers)
+            .where(
+                and(eq(containers.parentId, parentId), eq(containers.type, sectionType), isNull(containers.deletedAt))
+            )
+            .orderBy(containers.sortKey, containers.id);
+
+        const paired = new Map<number, (typeof existing)[number]>();
+        const taken = new Set<string>();
+
+        // Pass one: by name, so a section that was moved keeps its id.
+        for (const [index, section] of wanted.entries()) {
+            const match = existing.find((row) => !taken.has(row.id) && row.title === section.title);
+            if (match) {
+                paired.set(index, match);
+                taken.add(match.id);
+            }
+        }
+        // Pass two: by position, so a section that was renamed keeps its id. The unpaired rows are
+        // walked in their own order against the unpaired slots in theirs, which is what makes a
+        // rename in place a rename rather than a delete and an insert.
+        const spare = existing.filter((row) => !taken.has(row.id));
+        for (const [index] of wanted.entries()) {
+            if (paired.has(index)) {
+                continue;
+            }
+            const match = spare.shift();
+            if (match) {
+                paired.set(index, match);
+                taken.add(match.id);
+            }
+        }
+
+        // Keys for the whole level at once: the order is the document's, so it is rewritten wholesale
+        // rather than nudged, and two sections can never end up sharing a key.
+        const keys = wanted.length > 0 ? betweenMany(null, null, wanted.length) : [];
+
+        for (const [index, section] of wanted.entries()) {
+            const childPath = [...path, index];
+            const match = paired.get(index);
+            const config = { path: childPath };
+
+            if (match) {
+                const current = match.config as { path?: number[] } | null;
+                if (match.title !== section.title || current?.path?.join() !== childPath.join()) {
+                    await tx
+                        .update(containers)
+                        .set({ title: section.title, config, sortKey: keys[index]!, updatedAt: new Date() })
+                        .where(eq(containers.id, match.id));
+                    changed.push({ containerId: match.id, parentId, change: "updated" });
+                } else {
+                    // Order alone can still have moved, and it is not worth an event: nothing about
+                    // the row a reader sees has changed except where it sits, which the next read of
+                    // the level gets right anyway.
+                    await tx.update(containers).set({ sortKey: keys[index]! }).where(eq(containers.id, match.id));
+                }
+            }
+
+            const id = match?.id ?? uuidv7();
+            if (!match) {
+                await tx.insert(containers).values({
+                    id,
+                    type: sectionType,
+                    pluginId: "note.core",
+                    parentId,
+                    rootId: document.rootId,
+                    sortKey: keys[index]!,
+                    title: section.title,
+                    icon: "heading",
+                    // The document's owner, not a system account: a section is part of somebody's
+                    // page, and the ACL that governs it is the one it inherits from that page.
+                    ownerId: document.ownerId,
+                    config
+                });
+                changed.push({ containerId: id, parentId, change: "created" });
+            }
+
+            await this.reconcileSectionLevel(tx, document, id, section.children, childPath, changed);
+        }
+
+        // Whatever nothing matched is a heading that is gone from the document.
+        const dead = existing.filter((row) => !taken.has(row.id));
+        if (dead.length > 0) {
+            await this.removeSections(
+                tx,
+                dead.map((row) => row.id),
+                parentId,
+                changed
+            );
+        }
+    }
+
+    /**
+     * Deletes sections whose headings are gone, along with the sections under them.
+     *
+     * Hard deleted rather than trashed: a section is not a thing a person put anywhere, so a person
+     * cannot want it back, and a trash filling up with headings somebody rewrote is noise.
+     *
+     * **The subtree is walked explicitly.** `container.parent_id` carries no foreign key — it is
+     * denormalised from the tree CRDT, which is what makes a move one row update — so nothing cascades
+     * and a child of a deleted row would simply be left pointing at an id that no longer exists,
+     * invisible in the tree and undeletable through it.
+     *
+     * Anything under a dead section that is **not** a section is *rescued*, not deleted. A section may
+     * hold anything a document holds, so a table or an uploaded file can be sitting under a heading;
+     * deleting the heading is an edit to the prose, and losing a table because a line of markdown
+     * changed would be the worst kind of data loss — silent, and caused by something unrelated. It is
+     * reparented to where the dead section was, which is where it would have been had the heading
+     * never existed.
+     */
+    private async removeSections(
+        tx: Transaction,
+        ids: readonly string[],
+        rescueTo: string,
+        changed: ContainerChangeEvent[]
+    ): Promise<void> {
+        const doomed: { id: string; parentId: string | null }[] = [];
+        let frontier = [...ids];
+
+        while (frontier.length > 0) {
+            const children = await tx
+                .select({ id: containers.id, type: containers.type, parentId: containers.parentId })
+                .from(containers)
+                .where(inArray(containers.parentId, frontier));
+
+            for (const id of frontier) {
+                doomed.push({ id, parentId: null });
+            }
+            // Only sections keep descending. Everything else is somebody's content and comes out.
+            const rescued = children.filter((row) => row.type !== sectionType);
+            if (rescued.length > 0) {
+                await tx
+                    .update(containers)
+                    .set({ parentId: rescueTo, updatedAt: new Date() })
+                    .where(
+                        inArray(
+                            containers.id,
+                            rescued.map((row) => row.id)
+                        )
+                    );
+                for (const row of rescued) {
+                    changed.push({ containerId: row.id, parentId: rescueTo, change: "moved" });
+                }
+            }
+            frontier = children.filter((row) => row.type === sectionType).map((row) => row.id);
+        }
+
+        await tx.delete(containers).where(
+            inArray(
+                containers.id,
+                doomed.map((row) => row.id)
+            )
+        );
+        for (const row of doomed) {
+            changed.push({ containerId: row.id, parentId: rescueTo, change: "deleted" });
+        }
     }
 }

@@ -1,4 +1,3 @@
-import type { Block } from "./ast.js";
 import { toAst } from "./ast.js";
 import { inlinesToText } from "./text.js";
 

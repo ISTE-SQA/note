@@ -28,6 +28,13 @@ export interface MailAttachment {
     filename: string;
     contentType: string;
     content: Uint8Array;
+    /**
+     * The `Content-ID` of a part the body refers to with `cid:`, when it has one — a logo in a
+     * signature, the images of a newsletter. Kept because without it the reader has bytes and markup
+     * that name each other and no way to tell which is which, and every inline image in every mail
+     * draws as a broken one.
+     */
+    cid?: string;
 }
 
 export interface MailMessage {
@@ -45,6 +52,14 @@ export interface MailMessage {
     date: string;
     /** The body as markdown — see `imap.ts` for why the conversion happens this far down. */
     markdown: string;
+    /**
+     * The body as the sender wrote it, when they wrote HTML. Kept **beside** the markdown, never
+     * instead of it: the markdown is what the platform stores, indexes and lets the agent read, and
+     * this is what the reader draws so that a mail looks like the mail that was sent (§7.6).
+     *
+     * Undefined for a plain-text mail, which has nothing more faithful than the text it already is.
+     */
+    html: string | undefined;
     attachments: MailAttachment[];
     seen: boolean;
 }
@@ -60,17 +75,39 @@ export interface OutgoingMail {
     references?: string[] | undefined;
 }
 
+/**
+ * Where the mirror got to in a folder, and what that position is worth.
+ *
+ * A uid means nothing on its own. IMAP promises that uids ascend and are never reused **for as long
+ * as `UIDVALIDITY` stays the same**, and a server is entitled to change it whenever the mailbox is
+ * rebuilt, restored from backup, or — as the development GreenMail does — restarted. When it changes,
+ * every uid the mirror has starts again from 1, so "give me everything after 7" asks for mail that
+ * does not exist yet and the mirror goes quiet: not an error, no warning, simply no new mail, for
+ * ever.
+ */
+export interface FolderCursor {
+    uid: number;
+    uidValidity: number;
+}
+
+export interface FolderRead {
+    messages: MailMessage[];
+    /** What the server says now. Stored with the mark, and compared against it on the next pass. */
+    uidValidity: number;
+}
+
 export interface MailProvider {
     listFolders(): Promise<MailFolder[]>;
     /**
      * The most recent messages in a folder, oldest first.
      *
-     * `sinceUid` is the mirror's high-water mark: on a folder that has been seen before, only what
-     * arrived after it. On a folder that has not, the newest `limit` and no more — **never the whole
-     * folder**, which is the risk register's line about melting the upstream server, and the reason
-     * this takes a limit at all rather than a date range.
+     * `cursor` is the mirror's high-water mark **and** the uid validity it was taken under. On a
+     * folder that has been seen before under the same validity, only what arrived after it. On a
+     * folder that has not — or one whose validity has changed underneath us — the newest `limit` and
+     * no more; **never the whole folder**, which is the risk register's line about melting the
+     * upstream server, and the reason this takes a limit at all rather than a date range.
      */
-    fetchRecent(path: string, limit: number, sinceUid?: number): Promise<MailMessage[]>;
+    fetchRecent(path: string, limit: number, cursor?: FolderCursor): Promise<FolderRead>;
     send(message: OutgoingMail): Promise<void>;
     close(): Promise<void>;
 }

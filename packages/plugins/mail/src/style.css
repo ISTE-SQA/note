@@ -407,6 +407,77 @@
     padding: 0.75rem;
 }
 
+/* --- the message, as it was sent ---------------------------------------------------------------- */
+
+.mail-form-switch {
+    display: inline-flex;
+    margin-bottom: 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+.mail-switch-option {
+    padding: 0.2rem 0.7rem;
+    border: 0;
+    background: transparent;
+    color: var(--muted-foreground);
+    font: inherit;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+
+.mail-switch-option[data-active] {
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+}
+
+.mail-html {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+/*
+ * The frame has a height because it cannot measure itself: reporting content height needs a script
+ * inside the document, which is the one thing the sandbox exists to forbid. So a mail scrolls in its
+ * own box, and "Show more" is how a long one gets the page.
+ */
+.mail-html-frame {
+    width: 100%;
+    height: 28rem;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+    background: var(--background);
+}
+
+.mail-html[data-expanded] .mail-html-frame {
+    height: 85vh;
+}
+
+.mail-html-more {
+    align-self: flex-start;
+    font-size: 0.75rem;
+}
+
+.mail-html-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+    background: var(--muted);
+}
+
+.mail-html-bar-text {
+    flex: 1;
+    min-width: 12rem;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+}
+
 .mail-attachments {
     display: flex;
     flex-wrap: wrap;

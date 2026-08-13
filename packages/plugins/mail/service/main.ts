@@ -37,6 +37,11 @@ const port = Number(process.env.MAIL_SERVICE_PORT ?? 4311);
 /** How often every account is re-read. IMAP IDLE would be better and is carried forward. */
 const pollMs = Number(process.env.MAIL_POLL_MS ?? 60_000);
 
+/** Bounds on fetching a message's remote images, so one click cannot become an unbounded crawl. */
+const MAX_IMAGES = 40;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const IMAGE_TIMEOUT_MS = 10_000;
+
 if (!token) {
     logger.error(
         "MAIL_SERVICE_TOKEN is not set. Issue one with `npm run plugin:token dev.note.mail` and put it " +
@@ -124,6 +129,62 @@ const rpc = serveRpc({
             }
             logger.info(`sent a message from ${account.title}`);
             return { sent: true };
+        },
+
+        /**
+         * The remote images of one message, fetched **here** because the browser must not (D4).
+         *
+         * A remote image in a mail is a read receipt: requesting it tells the sender that the mail was
+         * opened, when, and from which address. The reader holds them back until a person asks, and
+         * this is what "asking" does — the fetch happens from the server, so what the far end learns
+         * is that some server somewhere pulled an image, with no cookie, no referrer and no user
+         * agent's worth of fingerprint.
+         *
+         * What comes back is blob ids, not bytes: the image is stored against the message like every
+         * other byte in this product, marked unsafe like anything nobody chose to receive, and the
+         * reader inlines it from there.
+         */
+        loadImages: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as { urls?: string[] };
+            const container = await service.client.getContainer(envelope.containerId);
+            if (container.type !== "mail-message") {
+                throw new Error("loadImages must be called on a mail message");
+            }
+            // Bounded on purpose: a mail with two hundred tracking pixels must not become two hundred
+            // outbound requests because somebody clicked once.
+            const urls = (payload.urls ?? []).filter((url) => /^https?:\/\//i.test(url)).slice(0, MAX_IMAGES);
+            const images: { url: string; blobId: string }[] = [];
+
+            for (const url of urls) {
+                try {
+                    const response = await fetch(url, {
+                        redirect: "follow",
+                        // Nothing that identifies the reader. A mail client that sends its user agent
+                        // and a referrer here has told the sender most of what the pixel was for.
+                        headers: { accept: "image/*" },
+                        referrer: "",
+                        signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS)
+                    });
+                    const type = response.headers.get("content-type") ?? "application/octet-stream";
+                    if (!response.ok || !type.startsWith("image/")) {
+                        continue;
+                    }
+                    const bytes = new Uint8Array(await response.arrayBuffer());
+                    if (bytes.byteLength > MAX_IMAGE_BYTES) {
+                        continue;
+                    }
+                    const blob = await service.client.uploadBlob(container.id, bytes, {
+                        contentType: type,
+                        safety: "unsafe"
+                    });
+                    images.push({ url, blobId: blob.id });
+                } catch (error) {
+                    // One image that will not load is one image that will not load. The rest of the
+                    // mail is worth showing, and a dead URL in a mail from 2019 is the normal case.
+                    logger.warn(`could not fetch a remote image for ${container.id}`, error);
+                }
+            }
+            return { images };
         },
 
         /** "Check for new mail now", from the folder view's refresh button. */

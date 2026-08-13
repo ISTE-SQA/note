@@ -39,6 +39,14 @@ export interface MailMessageConfig {
      * exists: drawing a list must not cost one body fetch per row.
      */
     preview: string;
+    /**
+     * The blob holding the sender's own HTML, when they sent any. Absent for a plain-text mail.
+     *
+     * A blob rather than a field because a mail's HTML is routinely tens of kilobytes of table layout
+     * — `config` is read every time a container is listed, and a folder listing must not carry a
+     * megabyte of markup nobody is looking at.
+     */
+    htmlBlobId?: string;
 }
 
 function configOf(container: Container): Record<string, unknown> {
@@ -158,7 +166,27 @@ export class MailMirror {
             return;
         }
         const lastUid = numberAt(folder, "lastUid");
-        const messages = await provider.fetchRecent(path, recent, lastUid);
+        const uidValidity = numberAt(folder, "uidValidity");
+        // The cursor is only offered when both halves are known. A mark stored before this plugin
+        // recorded validity cannot be trusted against a server that may have been rebuilt since, and
+        // re-reading one window of a folder is the cheap side of that doubt.
+        const cursor = lastUid !== undefined && uidValidity !== undefined ? { uid: lastUid, uidValidity } : undefined;
+        const read = await provider.fetchRecent(path, recent, cursor);
+        const messages = read.messages;
+
+        // Written even when the folder yielded nothing, so that the *next* pass has a cursor and does
+        // not re-read the window every minute. This is also what repairs a folder whose server was
+        // rebuilt: the validity changes, the mark is ignored once, and the new one is stored here.
+        // Re-read afterwards so that the mark written at the end of this pass is merged into the
+        // config that now carries the new validity, rather than over the top of it.
+        let current = folder;
+        if (read.uidValidity !== uidValidity) {
+            await this.deps.client.updateContainer(folder.id, {
+                config: { ...configOf(folder), uidValidity: read.uidValidity }
+            });
+            current = await this.deps.client.getContainer(folder.id);
+        }
+
         if (messages.length === 0) {
             return;
         }
@@ -173,7 +201,12 @@ export class MailMirror {
             }
         }
 
-        let highest = lastUid ?? 0;
+        // Where the mark starts from — and **zero when the validity changed**, because the uids in
+        // hand are from a mailbox that began counting again. Comparing them against the old mark
+        // would leave it stuck above every uid the server now has, so the folder would re-read its
+        // whole window on every pass for ever and never advance.
+        const baseline = read.uidValidity === uidValidity ? (lastUid ?? 0) : 0;
+        let highest = baseline;
         for (const message of messages) {
             try {
                 const key = threadKeyOf(message);
@@ -200,9 +233,9 @@ export class MailMirror {
             }
         }
 
-        if (highest > (lastUid ?? 0)) {
-            await this.deps.client.updateContainer(folder.id, {
-                config: { ...configOf(folder), lastUid: highest }
+        if (highest > baseline) {
+            await this.deps.client.updateContainer(current.id, {
+                config: { ...configOf(current), lastUid: highest }
             });
         }
     }
@@ -254,7 +287,36 @@ export class MailMirror {
         // document as a full peer (ADR 0010). This is why a mirrored mail is searchable the moment it
         // lands and readable by the agent without this plugin running.
         await this.deps.client.writeContent(container.id, message.markdown, "replace");
+        await this.storeHtml(container, message);
         await this.storeAttachments(container, message);
+    }
+
+    /**
+     * The sender's own HTML, kept beside the markdown so the reader can draw the mail as it was sent.
+     *
+     * Marked **unsafe**, like an attachment and for the same reason (§3.4): nobody here chose to
+     * receive it, and it is a document written by a stranger. What that flag buys is at the other end
+     * — the reader will not load anything remote out of it until a person says to.
+     *
+     * A failure is logged and swallowed rather than raised. The markdown is already stored by this
+     * point, so a mail whose HTML could not be kept is a mail that reads as text — worse, but not
+     * worth failing the pass for and re-fetching the whole message next time.
+     */
+    private async storeHtml(container: Container, message: MailMessage): Promise<void> {
+        if (!message.html) {
+            return;
+        }
+        try {
+            const blob = await this.deps.client.uploadBlob(container.id, new TextEncoder().encode(message.html), {
+                contentType: "text/html; charset=utf-8",
+                safety: "unsafe"
+            });
+            await this.deps.client.updateContainer(container.id, {
+                config: { ...configOf(container), htmlBlobId: blob.id }
+            });
+        } catch (error) {
+            this.deps.logger.warn(`could not store the HTML of message ${message.uid}`, error);
+        }
     }
 
     /** The attachments of one message, as File containers (§7.6). Anything already stored is skipped. */
@@ -287,7 +349,9 @@ export class MailMirror {
                     blobId: blob.id,
                     filename: attachment.filename,
                     contentType: attachment.contentType,
-                    size: attachment.content.byteLength
+                    size: attachment.content.byteLength,
+                    // What the body's `cid:` references point at. Only inline parts have one.
+                    ...(attachment.cid ? { cid: attachment.cid } : {})
                 }
             });
         }

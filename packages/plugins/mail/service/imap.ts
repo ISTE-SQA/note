@@ -4,6 +4,8 @@ import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
 import { createTransport } from "nodemailer";
 import TurndownService from "turndown";
 import type {
+    FolderCursor,
+    FolderRead,
     MailAccountSettings,
     MailAddress,
     MailAttachment,
@@ -58,7 +60,10 @@ function attachmentsOf(parsed: ParsedMail): MailAttachment[] {
         .map((attachment, index) => ({
             filename: attachment.filename ?? `attachment-${index + 1}`,
             contentType: attachment.contentType ?? "application/octet-stream",
-            content: new Uint8Array(attachment.content)
+            content: new Uint8Array(attachment.content),
+            // mailparser hands the id over without its angle brackets, which is also how `cid:` names
+            // it in the markup. Normalised anyway, because not every client agrees.
+            cid: attachment.cid ? attachment.cid.replace(/^<|>$/g, "") : undefined
         }));
 }
 
@@ -108,14 +113,25 @@ export class ImapMailProvider implements MailProvider {
         }));
     }
 
-    async fetchRecent(path: string, limit: number, sinceUid?: number): Promise<MailMessage[]> {
+    async fetchRecent(path: string, limit: number, cursor?: FolderCursor): Promise<FolderRead> {
         const client = await this.connected();
         const lock = await client.getMailboxLock(path);
         try {
             const mailbox = client.mailbox;
-            if (!mailbox || mailbox.exists === 0) {
-                return [];
+            if (!mailbox) {
+                return { messages: [], uidValidity: cursor?.uidValidity ?? 0 };
             }
+            // `uidValidity` is a 32-bit unsigned integer that imapflow hands over as a BigInt.
+            const uidValidity = Number(mailbox.uidValidity ?? 0);
+            if (mailbox.exists === 0) {
+                return { messages: [], uidValidity };
+            }
+
+            // The mark is only usable if it was taken under the validity the server still reports.
+            // When it was not, this folder is treated as one seen for the first time: the alternative
+            // is asking for uids beyond the end of a mailbox that started counting again, which
+            // returns nothing, for ever, without ever looking like a failure.
+            const sinceUid = cursor && cursor.uidValidity === uidValidity ? cursor.uid : undefined;
 
             // Two shapes of range, one rule: never ask for the whole folder. Following on from a
             // known uid asks for what is new; a first visit asks for a window at the end.
@@ -144,13 +160,20 @@ export class ImapMailProvider implements MailProvider {
                     cc: addressesOf(parsed.cc),
                     date: (parsed.date ?? new Date()).toISOString(),
                     markdown: bodyOf(parsed),
+                    // Kept whole, unparsed and unsanitised. Everything that makes it safe to look at
+                    // happens where it is looked at (`html.ts`), because that is the only place that
+                    // knows what "safe" means for the surface it is being drawn on.
+                    html: typeof parsed.html === "string" ? parsed.html : undefined,
                     attachments: attachmentsOf(parsed),
                     seen: message.flags?.has("\\Seen") ?? false
                 });
             }
             // Oldest first: the mirror creates containers in this order, and a thread reads in the
             // order it happened.
-            return messages.sort((left, right) => left.uid - right.uid).slice(-limit);
+            return {
+                messages: messages.sort((left, right) => left.uid - right.uid).slice(-limit),
+                uidValidity
+            };
         } finally {
             lock.release();
         }

@@ -107,19 +107,31 @@ function message(uid: number, subject: string, extra: Partial<MailMessage> = {})
     };
 }
 
-/** A mailbox with one folder, recording what was asked of it. */
-function fakeProvider(messages: MailMessage[]) {
+/**
+ * A mailbox with one folder, recording what was asked of it.
+ *
+ * `uidValidity` is mutable so a test can do what a real server does when it is rebuilt: change it,
+ * and start the uids again from 1.
+ */
+function fakeProvider(messages: MailMessage[], uidValidity = 1) {
     const asked: (number | undefined)[] = [];
+    const state = { messages, uidValidity };
     const provider: MailProvider = {
         listFolders: async () => [{ path: "INBOX", name: "INBOX", noSelect: false }],
-        fetchRecent: async (_path, limit, sinceUid) => {
+        fetchRecent: async (_path, limit, cursor) => {
+            // The provider's own rule, mirrored from `imap.ts`: a mark taken under a different
+            // validity is not a mark at all.
+            const sinceUid = cursor && cursor.uidValidity === state.uidValidity ? cursor.uid : undefined;
             asked.push(sinceUid);
-            return messages.filter((entry) => !sinceUid || entry.uid > sinceUid).slice(-limit);
+            return {
+                messages: state.messages.filter((entry) => !sinceUid || entry.uid > sinceUid).slice(-limit),
+                uidValidity: state.uidValidity
+            };
         },
         send: async () => undefined,
         close: async () => undefined
     };
-    return { provider, asked };
+    return { provider, asked, state };
 }
 
 function mirrorFor(platform: ReturnType<typeof fakePlatform>, provider: MailProvider): MailMirror {
@@ -184,6 +196,40 @@ describe("mirroring a mailbox", () => {
 
         expect(asked).toEqual([undefined, 2]);
         expect(platform.containers.size).toBe(afterFirst);
+    });
+
+    it("starts again when the server says the uids it had are no longer valid", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, asked, state } = fakeProvider([message(1, "One"), message(2, "Two")]);
+        const mirror = mirrorFor(platform, provider);
+
+        await mirror.syncAccount(account.id);
+
+        // The mailbox is rebuilt underneath us: new validity, and uids counting from 1 again. This is
+        // what a restarted GreenMail does, and what a restored Exchange mailbox does.
+        // Different mails, so different `Message-ID`s: reusing them would be a mailbox restored from
+        // backup, where the mirror is *right* to recognise them and store nothing twice.
+        state.uidValidity = 2;
+        state.messages = [
+            message(1, "Three", { messageId: "<three@note.test>" }),
+            message(2, "Four", { messageId: "<four@note.test>" })
+        ];
+        await mirror.syncAccount(account.id);
+
+        // The second pass asked from the beginning rather than from a mark that no longer means
+        // anything — without this the mirror goes silent for ever and looks like an empty mailbox.
+        expect(asked).toEqual([undefined, undefined]);
+        const subjects = [...platform.containers.values()]
+            .filter((container) => container.type === "mail-message")
+            .map((container) => container.title)
+            .sort();
+        expect(subjects).toEqual(["Four", "One", "Three", "Two"]);
+
+        // And the new mark is stored under the new validity, so the *third* pass is incremental
+        // again rather than re-reading the window every minute.
+        await mirror.syncAccount(account.id);
+        expect(asked).toEqual([undefined, undefined, 2]);
     });
 
     it("stores an attachment once, and finishes one a failed pass left behind", async () => {

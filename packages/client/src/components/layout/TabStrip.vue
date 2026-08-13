@@ -168,9 +168,9 @@ function onDragOverStrip(event: DragEvent): void {
 }
 
 /**
- * Which side of a tab the insertion line goes on, if it belongs to this tab at all. A drop past the
- * last tab appends, and the line for it sits after that tab rather than out beyond the `+` button,
- * which is where the empty run actually starts.
+ * Which side of a tab the insertion line goes on, if it belongs to this tab at all. A drop anywhere
+ * past the last tab appends, and the line for it is drawn against that tab rather than out in the
+ * empty run where the pointer actually is.
  */
 function lineFor(tab: LayoutTab): "start" | "end" | undefined {
     if (dropTarget.value?.tabId === tab.id) {
@@ -240,11 +240,15 @@ function onDrop(event: DragEvent): void {
         @dragleave="clearIndicator"
         @drop="onDrop"
     >
-        <ScrollArea class="min-w-0 flex-1">
+        <!-- No `flex-1`: as a flex item the scroller is as wide as the tabs and no wider, so the `+`
+             follows the last tab while there is room, and is pushed to the pane's edge — with the
+             scrolling stopping short of it — only once there are more tabs than fit. -->
+        <ScrollArea class="min-w-0">
             <!-- Tabs are pills in a row, not panels wedged into a bar: the pane below already has an
                  edge of its own, and a second set of dividers above it only makes the window busier.
                  `w-max` so the strip scrolls rather than squeezing the tabs, `min-w-full` so the run
-                 past the last tab still stretches across the pane and can be dropped on. -->
+                 past the last tab still stretches across the pane and can be dropped on. Nothing else
+                 lives in the row, so scrolling ends where the tabs do. -->
             <div class="flex w-max min-w-full items-center gap-1 p-1.5">
                 <div
                     v-for="tab in tabs"
@@ -290,26 +294,25 @@ function onDrop(event: DragEvent): void {
                         <X class="size-3.5" />
                     </button>
                 </div>
-
-                <Tooltip>
-                    <TooltipTrigger as-child>
-                        <button
-                            type="button"
-                            class="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                            aria-label="New tab"
-                            data-testid="layout-tab-new"
-                            @click="newTab"
-                        >
-                            <Plus class="size-4" />
-                        </button>
-                    </TooltipTrigger>
-                    <TooltipContent>New tab</TooltipContent>
-                </Tooltip>
-
-                <!-- The run past the last tab, wide enough to be a target of its own. -->
-                <div class="min-w-8 flex-1 self-stretch" @dragover.stop="onDragOverStrip" @drop.stop="onDrop" />
             </div>
             <ScrollBar orientation="horizontal" />
         </ScrollArea>
+
+        <!-- The `+` is not a tab and does not scroll with them: it sits outside the scroller, so the
+             tabs run out where it begins rather than passing behind it. -->
+        <Tooltip>
+            <TooltipTrigger as-child>
+                <button
+                    type="button"
+                    class="mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    aria-label="New tab"
+                    data-testid="layout-tab-new"
+                    @click="newTab"
+                >
+                    <Plus class="size-4" />
+                </button>
+            </TooltipTrigger>
+            <TooltipContent>New tab</TooltipContent>
+        </Tooltip>
     </div>
 </template>

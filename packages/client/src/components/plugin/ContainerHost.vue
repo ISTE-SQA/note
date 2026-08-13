@@ -347,9 +347,18 @@ watch(theme, () => {
 
 <template>
     <div class="relative h-full min-h-0" data-slot="container-host">
-        <!-- The shadow host stays in the tree while a failure is shown: `attachShadow` may only be
-             called once per element, and re-creating the element would throw away the retry. -->
-        <div v-show="!failure && registration" ref="host" class="h-full" />
+        <!--
+            The shadow host stays in the tree while a failure is shown: `attachShadow` may only be
+            called once per element, and re-creating the element would throw away the retry.
+
+            `isolate` is what keeps a plugin's own layering *inside* the plugin. A shadow root hides
+            styles, not stacking: a `z-index` written in there competes with the shell's, because
+            neither the host nor the root makes a stacking context on its own. RocketChat's sticky
+            search bar (`z-index: 1`) therefore painted over the pane's split overlay — a hint drawn
+            by the shell, on top of everything, ending up underneath the plugin it was drawn over.
+            One line here answers it for every plugin rather than one z-index at a time.
+        -->
+        <div v-show="!failure && registration" ref="host" class="isolate h-full" />
 
         <div v-if="problem" class="flex h-full items-start justify-center overflow-hidden p-6">
             <div class="w-full max-w-lg rounded-lg border border-destructive/40 bg-card p-4 text-card-foreground">

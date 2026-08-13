@@ -279,10 +279,15 @@ watch(dark, draw);
     <div class="mail-html">
         <div v-if="blocked.length > 0" class="mail-html-bar">
             <span class="mail-html-bar-text">
-                {{ blocked.length }} remote {{ blocked.length === 1 ? "image is" : "images are" }} not loaded. Loading
-                them tells the sender you opened this.
+                {{ blocked.length }} remote {{ blocked.length === 1 ? "image" : "images" }} not loaded
             </span>
-            <button class="mail-button" type="button" :disabled="loadingImages" @click="loadImages">
+            <button
+                class="mail-button"
+                type="button"
+                :disabled="loadingImages"
+                title="Loading them tells the sender you opened this."
+                @click="loadImages"
+            >
                 {{ loadingImages ? "Loading…" : "Load images" }}
             </button>
         </div>

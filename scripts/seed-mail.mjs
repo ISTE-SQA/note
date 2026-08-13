@@ -164,9 +164,9 @@ const hostile = `
  * so the mail as it first opens must be **empty of images and say so**. Each one is labelled with what
  * it would be, so that pressing "Load images" is visibly a different mail from the one that arrived.
  *
- * The hosts are real and reachable on purpose: a blocked image that could never have loaded proves
- * only half of the rule. `deelay.me` holds a response open for two seconds, which is long enough to
- * see that the fetch happens on the server rather than in the page.
+ * Every URL is real and reachable on purpose: a blocked image that could never have loaded proves only
+ * half of the rule, and a mail whose pictures stay outlines after you ask for them looks exactly like
+ * a mail that is broken.
  */
 const remoteImages = `
 <div style="font-family:Helvetica,Arial,sans-serif;max-width:620px;color:#20303f">
@@ -196,15 +196,15 @@ const remoteImages = `
   <p style="margin:0 0 6px;font-size:13px;color:#6b7c8f">3. A CSS background, which is a fetch with no <code>&lt;img&gt;</code> to block:</p>
   <div style="background:url('https://picsum.photos/id/1043/600/120') center/cover;height:120px;margin-bottom:18px;border:1px dashed #b4c2d0"></div>
 
-  <p style="margin:0 0 6px;font-size:13px;color:#6b7c8f">4. A slow one, so it is obvious who is fetching:</p>
-  <img src="https://deelay.me/2000/https://picsum.photos/id/1050/400/160" width="400" height="160"
-       alt="A delayed photograph, from a remote host" style="display:block;margin-bottom:18px">
+  <p style="margin:0 0 6px;font-size:13px;color:#6b7c8f">4. A third one, so the bar counts past two:</p>
+  <img src="https://picsum.photos/id/1050/400/160" width="400" height="160"
+       alt="A harbour, from a remote host" style="display:block;margin-bottom:18px">
 
   <p style="font-size:13px;color:#6b7c8f;margin:0">
     There is also a tracking pixel below this line. It is the whole reason for the rule.
   </p>
 </div>
-<img src="https://deelay.me/1/https://picsum.photos/id/1/1/1" width="1" height="1" alt="">
+<img src="https://picsum.photos/id/1/1/1?pixel=weekend" width="1" height="1" alt="">
 `;
 
 const messages = [

@@ -2,7 +2,8 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**Current milestone:** M0–M5 complete. M6 (the AI agent) is next.
+**Current milestone:** M0–M5 complete. M6 (the AI agent) is next. M7 (mail, RocketChat) is done, and
+M9's MediaWiki item was taken out of order on a branch — see below.
 
 ## Done
 
@@ -892,10 +893,58 @@ root exactly as it restates the scrollbar.
 | `connect-src` names the object store's origin (D4)                                                                        | A presigned upload `PUT` is by construction on the bucket's origin. One named origin, and an unsigned request to it is refused by the bucket, so it is no exfiltration channel. Downloads needed nothing: a 302 target is not re-checked. |
 | The search text configuration is `simple`, not a language stemmer                                                         | The corpus is mixed German and English (§7.6, §7.8); a stemmer for the wrong language mangles more than it helps.                                                                                                                         |
 
+### Milestone 9 — MediaWiki (§7.8), taken out of order
+
+Built on a branch (`worktree-mediawiki`) while the mail work was in flight, so it is the M9 wiki item
+finished ahead of the calendar item that PLAN.md puts before it. **Read-only, by design and not by
+omission**: there is no edit action, no write RPC, no mutating capability, and `WikiSource` — the
+interface everything above the API talks through — has no method that writes. The wiki stays the place
+where wiki pages are written.
+
+- `packages/plugins/mediawiki`: two container types. `mediawiki-site` is the account (URL, optional
+  credential, namespace, page bound; `requiresConfiguration`, structural); `mediawiki-page` is a
+  mirrored page declared `document@1`, holding the **wikitext** as its content.
+- **The custom renderer is the feature** (§7.8: "the default output is unusable"). `src/wikitext.ts`
+  parses core wikitext to an AST — headings, the apostrophe emphasis rules including overlap, internal
+  and piped and section links, external links, nested `*`/`#` lists, definition lists, tables with
+  caption/alignment/spans, `<nowiki>`, `<pre>` in both forms, `<code>`, rules, categories, redirects,
+  and the inline HTML core allows (`<b>`, `<strong>`, `<i>`, `<em>`, `<br>`; every other tag is
+  dropped and its text kept). Templates are dropped quietly rather than printed. The AST is drawn by
+  `WikiPage.vue` as ordinary document markup — `<h3>`, `<ul>`, `<table>` — so §7.8's "copy-paste into
+  documents works" holds, and `toPlainText()` flattens the same AST for `toText()`, which is what the
+  agent and the search index get. Parsing is pure and has no DOM in it, which is why it can be tested
+  as a function.
+- **The update check is a revision-id comparison.** One `generator=allpages` request returns every
+  page's current `revid` with no text; only pages whose id moved are fetched, 50 titles at a time. A
+  pass over an unchanged wiki is one HTTP request and no writes. Poll is 5 minutes, not chat's 30
+  seconds — a wiki page is edited a few times a year.
+- Redirects are **recorded, not mirrored**: a page whose whole content is `#REDIRECT [[X]]` becomes an
+  entry in the site's `redirects` config, and link resolution follows it, so `[[Wiki]]` opens
+  `Note (software)` the way it does upstream. A page renamed on the wiki renames its container rather
+  than growing a second one.
+- A link to a page the mirror does not have renders muted and unclickable rather than as a wiki's
+  inviting red link — in here there is nothing to write and nothing to open.
+- `infra/docker-compose.test.yaml` gains a **MediaWiki 1.43 on `127.0.0.1:8082`**, SQLite-backed, which
+  installs itself on first boot (the image lands on the setup wizard otherwise, same trap as
+  RocketChat) and allows anonymous read only. `node scripts/seed-wiki.mjs` writes five fixture pages
+  through `maintenance/edit.php`, each exercising one thing the renderer has to get right.
+- Tests: 48 unit tests — 40 over the parser and `toText`, 8 over the mirror against a fake wiki
+  (including that a second pass fetches nothing, that only the page whose revision moved is
+  re-fetched, and that a redirect is recorded rather than stored).
+
+**Owed:** it has **not been run inside the shell** — no plugin install, no `plugins:sync`, no service
+token, no container created through the UI. The renderer was verified in a browser against the real
+dev wiki through a throwaway Vite harness (five pages, no console errors, no horizontal overflow) and
+the API client was run against the live wiki on 8082, but the platform wiring is only as good as the
+build and the typecheck. **`npm run test:e2e` was deliberately not run**: `playwright.config.ts` sets
+`reuseExistingServer`, so it would have attached to the _other_ session's dev servers on 8080/4242 and
+its `globalSetup` would have deleted the shared `Tests` directory out from under it. Run the full
+`npm run check`, and a browser pass through the shell, when this branch merges.
+
 ## Not started, in the order PLAN.md wants them
 
-M8 diagrams · M9 calendar/wiki/literature · M10 workflows and the agent's server side · M11
-deployment/desktop.
+M8 diagrams · M9 calendar and literature (the wiki item is done, above) · M10 workflows and the
+agent's server side · M11 deployment/desktop.
 
 The numbering changed on 2026-08-13: mail and RocketChat were pulled forward into a new M7 (now done),
 and the agent's remaining server-side work — workflows, memory between chats, turn durability — went

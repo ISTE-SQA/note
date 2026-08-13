@@ -12,7 +12,7 @@
     ],
     "scripts": {
         "build": "tsc -b tsconfig.build.json && npm run build:plugins && npm run -w @note/client build",
-        "build:plugins": "npm run -w @note/plugin-directory build && npm run -w @note/plugin-document build && npm run -w @note/plugin-file build && npm run -w @note/plugin-mail build && npm run -w @note/plugin-probe build && npm run -w @note/plugin-rocketchat build && npm run -w @note/plugin-table build",
+        "build:plugins": "npm run -w @note/plugin-directory build && npm run -w @note/plugin-document build && npm run -w @note/plugin-file build && npm run -w @note/plugin-mail build && npm run -w @note/plugin-mediawiki build && npm run -w @note/plugin-probe build && npm run -w @note/plugin-rocketchat build && npm run -w @note/plugin-table build",
         "watch": "tsc -b tsconfig.build.json --watch",
         "dev": "node scripts/dev.mjs",
         "dev:server": "npm run -w @note/server dev",
@@ -35,7 +35,7 @@
         "db:reset": "npm run -w @note/server db:reset --",
         "test:e2e": "playwright test",
         "check": "npm run build && npm run lint:check && npm run format:check && npm test && npm run test:e2e",
-        "typecheck:plugins": "npm run -w @note/plugin-directory typecheck && npm run -w @note/plugin-document typecheck && npm run -w @note/plugin-file typecheck && npm run -w @note/plugin-mail typecheck && npm run -w @note/plugin-probe typecheck && npm run -w @note/plugin-rocketchat typecheck && npm run -w @note/plugin-table typecheck"
+        "typecheck:plugins": "npm run -w @note/plugin-directory typecheck && npm run -w @note/plugin-document typecheck && npm run -w @note/plugin-file typecheck && npm run -w @note/plugin-mail typecheck && npm run -w @note/plugin-mediawiki typecheck && npm run -w @note/plugin-probe typecheck && npm run -w @note/plugin-rocketchat typecheck && npm run -w @note/plugin-table typecheck"
     },
     "prettier": {
         "tabWidth": 4,

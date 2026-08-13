@@ -82,5 +82,49 @@ services:
     # Same as GreenMail: nothing in the image can make an HTTP request, so readiness is the harness's
     # job. RocketChat takes a minute or so on a cold volume — `npm run test:integration` waits.
 
+  # The internal wiki Note mirrors (§7.8). SQLite rather than the MySQL the image expects, because a
+  # test wiki has one reader and no load, and it saves a second container and a second volume.
+  #
+  # The image ships no LocalSettings.php and no installer step — a bare `up` lands on the setup wizard,
+  # same trap as RocketChat. So the first boot runs the CLI installer itself and parks the result in the
+  # data volume; every later boot finds it there and goes straight to Apache. `down -v` starts over.
+  mediawiki:
+    image: mediawiki:1.43
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8082:80"
+    volumes:
+      - mediawiki-data:/var/www/data
+    command:
+      - bash
+      - -c
+      - |
+        set -e
+        if [ ! -f /var/www/data/LocalSettings.php ]; then
+          echo "installing MediaWiki (first boot)"
+          php maintenance/run.php install \
+            --dbtype=sqlite --dbpath=/var/www/data \
+            --server=http://localhost:8082 --scriptpath="" \
+            --lang=en --pass=notewikipass \
+            "Note Test Wiki" admin
+          # Anonymous read is what the plugin uses: the mirror authenticates as nobody and only ever
+          # calls action=query. Writing stays behind a login nothing in Note has.
+          # `$$` because compose expands `$` first — `$wgGroupPermissions` reaches bash as the empty
+          # string otherwise, and the wiki dies on a PHP parse error instead of starting.
+          {
+            echo '$$wgGroupPermissions["*"]["read"] = true;'
+            echo '$$wgGroupPermissions["*"]["edit"] = false;'
+            echo '$$wgEnableAPI = true;'
+          } >> LocalSettings.php
+          mv LocalSettings.php /var/www/data/LocalSettings.php
+        fi
+        # Copied, not symlinked: under mod_php a symlink out of the docroot reads as absent
+        # (file_exists() is false on it while the target itself is readable), so MediaWiki decides it
+        # is uninstalled and every request lands on the setup wizard. The volume stays canonical.
+        cp /var/www/data/LocalSettings.php /var/www/html/LocalSettings.php
+        chown -R www-data:www-data /var/www/data
+        exec apache2-foreground
+
 volumes:
   mongo-data:
+  mediawiki-data:

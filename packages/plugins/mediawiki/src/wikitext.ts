@@ -1,0 +1,681 @@
+/**
+ * A parser for core wikitext (§7.8).
+ *
+ * §7.8 asks for a **custom renderer** because MediaWiki's own output is unusable here: it is a full
+ * page — skin, navigation, edit links, `mw-` classes and a stylesheet that expects to own the
+ * document — and Note needs a *fragment* that reads like one of its own documents, inside a shadow
+ * root, next to a document's own text. Asking the API for parsed HTML and scrubbing it is the same
+ * job done twice and badly; asking for the wikitext and rendering it ourselves is the job done once.
+ *
+ * So this file turns wikitext into an AST, and `WikiPage.vue` turns that AST into Vue. Nothing here
+ * touches the DOM or imports Vue, which is what lets it be tested as a function and reused by
+ * `toText()` for the agent and the search index.
+ *
+ * **Core only, on purpose.** §7.8 puts exotic extensions explicitly out of scope. Templates and
+ * anything else unrecognised degrade quietly — dropped, never printed as raw braces — because a
+ * mirrored page with `{{Infobox}}` across the top of it is worse than one without.
+ */
+
+export interface TextRun {
+    kind: "text";
+    text: string;
+    bold?: boolean;
+    italic?: boolean;
+}
+
+/** `[[Target]]`, `[[Target|label]]`, `[[Target#Section|label]]`. */
+export interface InternalLink {
+    kind: "link";
+    target: string;
+    section?: string;
+    label: Inline[];
+}
+
+/** `[https://x label]`, `[https://x]`, or a URL sitting bare in the text. */
+export interface ExternalLink {
+    kind: "external";
+    href: string;
+    label: string;
+}
+
+export interface CodeSpan {
+    kind: "code";
+    text: string;
+}
+
+/** `<nowiki>` — text that reached here already decided not to be markup. */
+export interface NowikiSpan {
+    kind: "nowiki";
+    text: string;
+}
+
+/** `<br>`, the one piece of inline HTML that is structure rather than emphasis. */
+export interface LineBreak {
+    kind: "break";
+}
+
+export type Inline = TextRun | InternalLink | ExternalLink | CodeSpan | NowikiSpan | LineBreak;
+
+export interface ListItem {
+    content: Inline[];
+    /** A nested list under this item, from a deeper `*`/`#` prefix. */
+    child?: ListBlock;
+}
+
+export interface ListBlock {
+    kind: "list";
+    ordered: boolean;
+    items: ListItem[];
+}
+
+export interface DefinitionItem {
+    /** `; term` — absent when a `:` line stands on its own. */
+    term?: Inline[];
+    /** `: details`, of which there may be several under one term. */
+    details: Inline[][];
+}
+
+export interface TableCell {
+    header: boolean;
+    content: Inline[];
+    align?: "left" | "center" | "right";
+    colspan?: number;
+    rowspan?: number;
+}
+
+export type Block =
+    | { kind: "heading"; level: number; content: Inline[] }
+    | { kind: "paragraph"; content: Inline[] }
+    | ListBlock
+    | { kind: "definitions"; items: DefinitionItem[] }
+    | { kind: "pre"; text: string }
+    | { kind: "quote"; content: Inline[] }
+    | { kind: "rule" }
+    | { kind: "table"; caption?: Inline[]; rows: TableCell[][] };
+
+export interface WikiPageAst {
+    blocks: Block[];
+    /** `[[Category:X]]`, hoisted out of the prose and shown as chips at the foot of the page. */
+    categories: string[];
+    /** Set when the whole page is `#REDIRECT [[X]]`; the mirror follows these rather than storing them. */
+    redirectTo?: string;
+}
+
+const REDIRECT = /^\s*#\s*redirect\s*\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/i;
+
+/**
+ * Removes what core wikitext emits but §7.8 does not ask us to understand.
+ *
+ * Templates nest, so this loops from the inside out rather than running one non-greedy regex, which
+ * would stop at the first `}}` and leave the outer braces stranded in the text.
+ */
+function stripTemplates(text: string): string {
+    let out = text;
+    for (let pass = 0; pass < 8; pass += 1) {
+        const next = out.replace(/\{\{[^{}]*\}\}/g, "");
+        if (next === out) {
+            break;
+        }
+        out = next;
+    }
+    // Whatever is still unbalanced after eight passes is malformed; drop the braces, keep the words.
+    return out.replace(/\{\{|\}\}/g, "");
+}
+
+/** Pulls `[[Category:X]]` out of the text and returns it separately. Categories are page metadata. */
+function extractCategories(text: string): { text: string; categories: string[] } {
+    const categories: string[] = [];
+    const stripped = text.replace(/\[\[\s*Category\s*:\s*([^\]|]+)(?:\|[^\]]*)?\]\]\s*/gi, (_match, name: string) => {
+        categories.push(name.trim());
+        return "";
+    });
+    return { text: stripped, categories };
+}
+
+/** `align="right" colspan="2"` on a table cell or row. Only the attributes that change the layout. */
+function parseCellAttributes(raw: string): Pick<TableCell, "align" | "colspan" | "rowspan"> {
+    const attrs: Pick<TableCell, "align" | "colspan" | "rowspan"> = {};
+    const align = /\balign\s*=\s*"?(left|center|right)"?/i.exec(raw);
+    if (align) {
+        attrs.align = align[1].toLowerCase() as "left" | "center" | "right";
+    }
+    const colspan = /\bcolspan\s*=\s*"?(\d+)"?/i.exec(raw);
+    if (colspan) {
+        attrs.colspan = Number(colspan[1]);
+    }
+    const rowspan = /\browspan\s*=\s*"?(\d+)"?/i.exec(raw);
+    if (rowspan) {
+        attrs.rowspan = Number(rowspan[1]);
+    }
+    return attrs;
+}
+
+/**
+ * Splits a cell's `attributes | content` on the single pipe that separates them.
+ *
+ * The pipe only counts when what precedes it looks like attributes — `align="right" | x`. A cell that
+ * is prose containing a pipe (`a | b`) has no `=` before it and is left whole, which is the case that
+ * makes a naive `split("|")` mangle real tables.
+ */
+function splitCell(raw: string): { attributes: string; content: string } {
+    const pipe = raw.indexOf("|");
+    if (pipe === -1) {
+        return { attributes: "", content: raw };
+    }
+    const head = raw.slice(0, pipe);
+    if (!/=/.test(head) || /\[|\]/.test(head)) {
+        return { attributes: "", content: raw };
+    }
+    return { attributes: head, content: raw.slice(pipe + 1) };
+}
+
+const TOKEN_SOURCE =
+    /(<nowiki>[\s\S]*?<\/nowiki>)|(<code>[\s\S]*?<\/code>)|(\[\[[^\]]*\]\])|(\[(?:https?:|mailto:)[^\]]*\])|((?:https?:\/\/)[^\s<>[\]"']+)|('{2,})|(<\/?(?:b|strong|i|em)\s*>)|(<br\s*\/?>)|(<\/?[a-zA-Z][^>]*>)/;
+
+/**
+ * Wikitext's apostrophe rules, which are the ones people get wrong.
+ *
+ * Five apostrophes is bold *and* italic, three is bold, two is italic, and each is a toggle rather
+ * than a delimiter — so an unclosed `'''` styles the rest of the line instead of printing itself.
+ * Emphasis is carried as flags on text runs rather than as nested nodes: wikitext lets the two
+ * overlap (`'''a''b'''c''`), which is not a tree, and flags represent it exactly where nesting cannot.
+ */
+function parseInline(text: string): Inline[] {
+    const out: Inline[] = [];
+    let bold = false;
+    let italic = false;
+    let cursor = 0;
+
+    const pushText = (value: string): void => {
+        if (!value) {
+            return;
+        }
+        const previous = out[out.length - 1];
+        if (previous?.kind === "text" && !!previous.bold === bold && !!previous.italic === italic) {
+            previous.text += value;
+            return;
+        }
+        const run: TextRun = { kind: "text", text: value };
+        if (bold) {
+            run.bold = true;
+        }
+        if (italic) {
+            run.italic = true;
+        }
+        out.push(run);
+    };
+
+    // A fresh regex per call, not a shared one: this function recurses into a link's label, and a
+    // module-level `/g` regex would have the inner call move the outer call's `lastIndex` out from
+    // under it — which does not fail, it re-scans forever and eats the heap.
+    const token = new RegExp(TOKEN_SOURCE, "g");
+    let match: RegExpExecArray | null;
+    while ((match = token.exec(text)) !== null) {
+        pushText(text.slice(cursor, match.index));
+        cursor = match.index + match[0].length;
+
+        const [, nowiki, code, internal, external, bare, quotes, emphasisTag, lineBreak, otherTag] = match;
+        if (nowiki !== undefined) {
+            out.push({ kind: "nowiki", text: nowiki.slice(8, -9) });
+        } else if (code !== undefined) {
+            out.push({ kind: "code", text: code.slice(6, -7) });
+        } else if (internal !== undefined) {
+            const body = internal.slice(2, -2);
+            const pipe = body.indexOf("|");
+            const targetPart = pipe === -1 ? body : body.slice(0, pipe);
+            const labelPart = pipe === -1 ? "" : body.slice(pipe + 1);
+            const hash = targetPart.indexOf("#");
+            const target = (hash === -1 ? targetPart : targetPart.slice(0, hash)).trim();
+            const section = hash === -1 ? undefined : targetPart.slice(hash + 1).trim();
+            // `[[#Section|label]]` — a link within this page — has no target of its own.
+            const label = labelPart.trim() || targetPart.replace(/^#/, "").trim();
+            const link: InternalLink = { kind: "link", target, label: parseInline(label) };
+            if (section) {
+                link.section = section;
+            }
+            out.push(link);
+        } else if (external !== undefined) {
+            const body = external.slice(1, -1);
+            const space = body.search(/\s/);
+            const href = space === -1 ? body : body.slice(0, space);
+            const label =
+                space === -1
+                    ? ""
+                    : body
+                          .slice(space + 1)
+                          .replace(/\s+/g, " ")
+                          .trim();
+            out.push({ kind: "external", href, label: label || href });
+        } else if (bare !== undefined) {
+            out.push({ kind: "external", href: bare, label: bare });
+        } else if (quotes !== undefined) {
+            const run = quotes.length;
+            // A run of four is an apostrophe followed by bold, which is how `''''x''''` is read.
+            if (run === 4) {
+                pushText("'");
+            }
+            if (run >= 5) {
+                bold = !bold;
+                italic = !italic;
+                // Anything past five is literal apostrophes.
+                pushText("'".repeat(run - 5));
+            } else if (run === 3 || run === 4) {
+                bold = !bold;
+            } else {
+                italic = !italic;
+            }
+        } else if (emphasisTag !== undefined) {
+            // Core wikitext allows a little inline HTML, and real wikis use it — MediaWiki's own
+            // default main page opens with `<strong>`. Set explicitly rather than toggled, because
+            // unlike apostrophes these say which end they are.
+            const closing = emphasisTag[1] === "/";
+            if (/b|strong/.test(emphasisTag.replace("/", "").slice(1, -1))) {
+                bold = !closing;
+            } else {
+                italic = !closing;
+            }
+        } else if (lineBreak !== undefined) {
+            out.push({ kind: "break" });
+        } else if (otherTag !== undefined) {
+            // Any other tag is dropped and its content kept. Printing it would put `<div>` in the
+            // middle of a sentence; obeying it would mean rendering somebody else's HTML, which the
+            // renderer exists to avoid.
+        }
+    }
+    pushText(text.slice(cursor));
+    return out;
+}
+
+/** `*`, `#` and the nesting depth of a list line, or undefined when the line is not one. */
+function listPrefix(line: string): string | undefined {
+    const match = /^([*#]+)\s?/.exec(line);
+    return match ? match[1] : undefined;
+}
+
+/**
+ * Builds nested lists from MediaWiki's prefix strings.
+ *
+ * Depth is the length of the prefix and kind is its last character, so `*#` is an ordered list inside
+ * a bulleted one. Consumes lines until the prefixes stop, and returns where it stopped.
+ */
+function parseList(lines: string[], start: number, depth: number): { block: ListBlock; next: number } {
+    const prefix = listPrefix(lines[start].trim()) ?? "*";
+    const block: ListBlock = { kind: "list", ordered: prefix[depth] === "#", items: [] };
+    let index = start;
+
+    while (index < lines.length) {
+        const current = listPrefix(lines[index].trim());
+        if (current === undefined || current.length <= depth) {
+            break;
+        }
+        if (current.length > depth + 1) {
+            // Deeper than the next level: a nested list hanging off the item just added. A list that
+            // opens at `**` with no `*` above it gets an empty item to hang from, which is what
+            // MediaWiki draws too.
+            const item = block.items[block.items.length - 1] ?? { content: [] as Inline[] };
+            if (block.items.length === 0) {
+                block.items.push(item);
+            }
+            const nested = parseList(lines, index, depth + 1);
+            item.child = nested.block;
+            // A nested pass that consumed nothing would leave `index` where it was and spin here.
+            index = Math.max(nested.next, index + 1);
+            continue;
+        }
+        if (current[depth] !== prefix[depth]) {
+            // The kind changed at this depth (`*` to `#`): a new list, not a new item.
+            break;
+        }
+        block.items.push({ content: parseInline(lines[index].trim().slice(current.length).trim()) });
+        index += 1;
+    }
+    return { block, next: index };
+}
+
+/** `{| ... |}` — the case §7.8 cares about most, because it is where the default output is worst. */
+function parseTable(lines: string[], start: number): { block: Block; next: number } {
+    const rows: TableCell[][] = [];
+    let caption: Inline[] | undefined;
+    let current: TableCell[] | undefined;
+    let index = start + 1;
+
+    const commit = (): void => {
+        if (current && current.length > 0) {
+            rows.push(current);
+        }
+        current = undefined;
+    };
+
+    const addCells = (raw: string, header: boolean, separator: string): void => {
+        current ??= [];
+        for (const piece of raw.split(separator)) {
+            const { attributes, content } = splitCell(piece);
+            current.push({ header, content: parseInline(content.trim()), ...parseCellAttributes(attributes) });
+        }
+    };
+
+    while (index < lines.length) {
+        const line = lines[index].trim();
+        if (line.startsWith("|}")) {
+            index += 1;
+            break;
+        }
+        if (line.startsWith("|+")) {
+            caption = parseInline(line.slice(2).trim());
+        } else if (line.startsWith("|-")) {
+            commit();
+            current = [];
+        } else if (line.startsWith("!")) {
+            addCells(line.slice(1), true, "!!");
+        } else if (line.startsWith("|")) {
+            addCells(line.slice(1), false, "||");
+        } else if (line.length > 0 && current && current.length > 0) {
+            // A cell's text continued onto the next line.
+            const cell = current[current.length - 1];
+            cell.content = [...cell.content, { kind: "text", text: " " }, ...parseInline(line)];
+        }
+        index += 1;
+    }
+    commit();
+    return { block: { kind: "table", caption, rows }, next: index };
+}
+
+/** Wikitext in, AST out. Pure — no DOM, no Vue, no network. */
+export function parseWikitext(source: string): WikiPageAst {
+    const redirect = REDIRECT.exec(source);
+    if (redirect) {
+        return { blocks: [], categories: [], redirectTo: redirect[1].trim() };
+    }
+
+    const extracted = extractCategories(stripTemplates(source));
+    const lines = extracted.text.replace(/\r\n?/g, "\n").split("\n");
+    const blocks: Block[] = [];
+    let paragraph: string[] = [];
+
+    const flush = (): void => {
+        if (paragraph.length === 0) {
+            return;
+        }
+        const text = paragraph.join(" ").trim();
+        paragraph = [];
+        if (text) {
+            blocks.push({ kind: "paragraph", content: parseInline(text) });
+        }
+    };
+
+    let index = 0;
+    while (index < lines.length) {
+        const line = lines[index];
+        const trimmed = line.trim();
+
+        if (trimmed.length === 0) {
+            flush();
+            index += 1;
+            continue;
+        }
+
+        // `<pre>` and the leading-space form both mean "this is not markup, keep the spacing".
+        if (/^<pre>/.test(trimmed)) {
+            flush();
+            const body: string[] = [];
+            let scan = index;
+            const first = trimmed.replace(/^<pre>/, "");
+            if (/<\/pre>/.test(first)) {
+                body.push(first.replace(/<\/pre>.*$/, ""));
+                scan += 1;
+            } else {
+                if (first) {
+                    body.push(first);
+                }
+                scan += 1;
+                while (scan < lines.length && !/<\/pre>/.test(lines[scan])) {
+                    body.push(lines[scan]);
+                    scan += 1;
+                }
+                if (scan < lines.length) {
+                    const tail = lines[scan].replace(/<\/pre>.*$/, "");
+                    if (tail) {
+                        body.push(tail);
+                    }
+                    scan += 1;
+                }
+            }
+            blocks.push({ kind: "pre", text: body.join("\n").replace(/^\n+|\n+$/g, "") });
+            index = scan;
+            continue;
+        }
+
+        if (/^ \S/.test(line) && !line.startsWith("  ")) {
+            flush();
+            const body: string[] = [];
+            let scan = index;
+            while (scan < lines.length && /^ /.test(lines[scan]) && lines[scan].trim().length > 0) {
+                body.push(lines[scan].slice(1));
+                scan += 1;
+            }
+            blocks.push({ kind: "pre", text: body.join("\n") });
+            index = scan;
+            continue;
+        }
+
+        const heading = /^(={1,6})\s*(.*?)\s*\1$/.exec(trimmed);
+        if (heading) {
+            flush();
+            blocks.push({ kind: "heading", level: heading[1].length, content: parseInline(heading[2]) });
+            index += 1;
+            continue;
+        }
+
+        if (/^-{4,}$/.test(trimmed)) {
+            flush();
+            blocks.push({ kind: "rule" });
+            index += 1;
+            continue;
+        }
+
+        if (trimmed.startsWith("{|")) {
+            flush();
+            const table = parseTable(lines, index);
+            blocks.push(table.block);
+            index = table.next;
+            continue;
+        }
+
+        if (listPrefix(trimmed) !== undefined) {
+            flush();
+            const list = parseList(lines, index, 0);
+            blocks.push(list.block);
+            index = list.next;
+            continue;
+        }
+
+        if (/^[;:]/.test(trimmed)) {
+            flush();
+            const items: DefinitionItem[] = [];
+            let scan = index;
+            while (scan < lines.length && /^[;:]/.test(lines[scan].trim())) {
+                const entry = lines[scan].trim();
+                const body = entry.slice(1).trim();
+                if (entry.startsWith(";")) {
+                    // `; term : details` on one line is the compact form of two lines.
+                    const split = body.indexOf(":");
+                    if (split === -1) {
+                        items.push({ term: parseInline(body), details: [] });
+                    } else {
+                        items.push({
+                            term: parseInline(body.slice(0, split).trim()),
+                            details: [parseInline(body.slice(split + 1).trim())]
+                        });
+                    }
+                } else if (items.length > 0) {
+                    items[items.length - 1].details.push(parseInline(body));
+                } else {
+                    // A `:` with no `;` above it is an indented line, which core renders as a quote.
+                    blocks.push({ kind: "quote", content: parseInline(body) });
+                }
+                scan += 1;
+            }
+            if (items.length > 0) {
+                blocks.push({ kind: "definitions", items });
+            }
+            index = scan;
+            continue;
+        }
+
+        paragraph.push(trimmed);
+        index += 1;
+    }
+    flush();
+
+    return { blocks, categories: extracted.categories, redirectTo: undefined };
+}
+
+function inlineToText(nodes: Inline[]): string {
+    return nodes
+        .map((node) => {
+            switch (node.kind) {
+                case "text":
+                    return node.text;
+                case "code":
+                case "nowiki":
+                    return node.text;
+                case "link":
+                    return inlineToText(node.label);
+                case "external":
+                    return node.label;
+                case "break":
+                    return "\n";
+            }
+        })
+        .join("");
+}
+
+function listToText(list: ListBlock, depth: number): string[] {
+    const lines: string[] = [];
+    list.items.forEach((item, position) => {
+        const marker = list.ordered ? `${position + 1}.` : "-";
+        lines.push(`${"  ".repeat(depth)}${marker} ${inlineToText(item.content)}`.trimEnd());
+        if (item.child) {
+            lines.push(...listToText(item.child, depth + 1));
+        }
+    });
+    return lines;
+}
+
+/**
+ * The page as prose, for the agent and the search index (§5's `toText`).
+ *
+ * Markup goes, structure stays: a heading is still a line of its own and a table is still rows, so
+ * "what does the runbook say about rolling back" is answerable from this text alone. Indexing the
+ * wikitext instead would put `'''` and `{|` in front of every search.
+ */
+export function toPlainText(ast: WikiPageAst): string {
+    if (ast.redirectTo) {
+        return `Redirect to ${ast.redirectTo}`;
+    }
+    const lines: string[] = [];
+    for (const block of ast.blocks) {
+        switch (block.kind) {
+            case "heading":
+                lines.push("", inlineToText(block.content), "");
+                break;
+            case "paragraph":
+                lines.push(inlineToText(block.content));
+                break;
+            case "list":
+                lines.push(...listToText(block, 0));
+                break;
+            case "definitions":
+                for (const item of block.items) {
+                    const term = item.term ? inlineToText(item.term) : "";
+                    for (const detail of item.details) {
+                        lines.push(term ? `${term}: ${inlineToText(detail)}` : inlineToText(detail));
+                    }
+                    if (item.details.length === 0 && term) {
+                        lines.push(term);
+                    }
+                }
+                break;
+            case "pre":
+                lines.push(block.text);
+                break;
+            case "quote":
+                lines.push(inlineToText(block.content));
+                break;
+            case "rule":
+                break;
+            case "table":
+                if (block.caption) {
+                    lines.push(inlineToText(block.caption));
+                }
+                for (const row of block.rows) {
+                    lines.push(row.map((cell) => inlineToText(cell.content)).join(" | "));
+                }
+                break;
+        }
+    }
+    if (ast.categories.length > 0) {
+        lines.push("", `Categories: ${ast.categories.join(", ")}`);
+    }
+    return lines
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
+
+/** Every page this one links to, for the mirror's "what else should I fetch" pass. */
+export function linkedPages(ast: WikiPageAst): string[] {
+    const targets = new Set<string>();
+    const walk = (nodes: Inline[]): void => {
+        for (const node of nodes) {
+            if (node.kind === "link") {
+                if (node.target) {
+                    targets.add(node.target);
+                }
+                walk(node.label);
+            }
+        }
+    };
+    const walkList = (list: ListBlock): void => {
+        for (const item of list.items) {
+            walk(item.content);
+            if (item.child) {
+                walkList(item.child);
+            }
+        }
+    };
+    for (const block of ast.blocks) {
+        switch (block.kind) {
+            case "heading":
+            case "paragraph":
+            case "quote":
+                walk(block.content);
+                break;
+            case "list":
+                walkList(block);
+                break;
+            case "definitions":
+                for (const item of block.items) {
+                    if (item.term) {
+                        walk(item.term);
+                    }
+                    item.details.forEach(walk);
+                }
+                break;
+            case "table":
+                if (block.caption) {
+                    walk(block.caption);
+                }
+                for (const row of block.rows) {
+                    for (const cell of row) {
+                        walk(cell.content);
+                    }
+                }
+                break;
+            case "pre":
+            case "rule":
+                break;
+        }
+    }
+    return [...targets];
+}

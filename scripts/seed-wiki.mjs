@@ -1,0 +1,223 @@
+#!/usr/bin/env node
+/**
+ * Puts a set of deliberately awkward pages into the development MediaWiki, so the wiki plugin can be
+ * looked at against the things real wikitext does rather than against a paragraph of prose.
+ *
+ * ```
+ * docker compose -f infra/docker-compose.test.yaml up -d     # if the targets are not up
+ * node scripts/seed-wiki.mjs
+ * ```
+ *
+ * Written through `maintenance/edit.php` in the container rather than over the API, because the wiki
+ * is configured for anonymous *read* and nothing else (that is the whole point of §7.8 — Note never
+ * writes to it), so there is no writing account for a script on the host to log in as. `edit.php`
+ * runs inside, as the maintenance user, and does not care.
+ *
+ * Idempotent: `edit.php` replaces a page's text, so running it twice leaves the same wiki with one
+ * extra revision. That is useful on purpose — the second run is how the update check gets something
+ * to notice.
+ *
+ * The pages are chosen to exercise one thing each of core wikitext (§7.8: core only, extensions are
+ * explicitly out of scope):
+ *
+ * - headings at several depths, which become the document outline;
+ * - `'''bold'''`, `''italic'''`, and the five-quote both, which is the rule people get wrong;
+ * - internal links, piped links, and links to pages that do not exist (red links);
+ * - external links, bare and labelled;
+ * - bulleted, numbered and nested lists, and definition lists;
+ * - a table with a header row, alignment and a caption, which is where the default output is worst;
+ * - `<nowiki>`, `<pre>` and a code block, none of which may be parsed as markup;
+ * - a redirect, which must resolve rather than mirror as a one-line page;
+ * - templates and categories, which core emits and which must degrade quietly.
+ */
+import { spawn } from "node:child_process";
+
+const CONTAINER = process.env.SEED_WIKI_CONTAINER ?? "note-test-mediawiki-1";
+
+/** One page written through `maintenance/edit.php`, with its text on stdin. */
+function edit(title, text) {
+    return new Promise((resolve, reject) => {
+        const child = spawn(
+            "docker",
+            [
+                "exec",
+                "-i",
+                CONTAINER,
+                "php",
+                "maintenance/run.php",
+                "edit",
+                "--user=Admin",
+                "--summary=seeded by scripts/seed-wiki.mjs",
+                "--no-rc",
+                title
+            ],
+            { stdio: ["pipe", "pipe", "pipe"] }
+        );
+        let stderr = "";
+        child.stderr.on("data", (chunk) => (stderr += chunk));
+        child.on("error", reject);
+        child.on("close", (code) => {
+            if (code === 0) {
+                resolve();
+            } else {
+                reject(new Error(`edit.php failed for ${title} (exit ${code}): ${stderr.trim()}`));
+            }
+        });
+        child.stdin.end(text);
+    });
+}
+
+const pages = {
+    "Note (software)": `'''Note''' is an internal knowledge platform. It is ''not'' a wiki, though it
+mirrors one — see [[Export pipeline]] for how pages leave it again.
+
+== What it is ==
+
+A tree of ''containers''. Every document, mail, chat channel and wiki page is one, which is what
+makes them searchable, linkable and embeddable in each other.
+
+=== Containers ===
+
+* Documents, which are CRDT text.
+* Directories, which only contain.
+* Mirrors of other systems — mail, chat, and this wiki.
+** A mirror is '''one-way'''. Note never writes back.
+** A mirror is not an archive: it holds what is recent, not everything.
+
+=== What it is not ===
+
+# A replacement for the wiki.
+# A place where conflicts are resolved by hand.
+# A browser.
+
+== Status ==
+
+The mirror is read-only and will stay that way. See the [https://www.mediawiki.org/wiki/API:Main_page
+MediaWiki API documentation] for what it reads, or the [https://example.test/runbook runbook].
+
+A '''''strongly emphasised''''' warning: the update check runs on a timer, so a page edited a moment
+ago may be a moment stale here.
+
+[[Category:Software]]
+[[Category:Internal]]`,
+
+    "Export pipeline": `The '''export pipeline''' turns containers into PDFs.
+
+== Stages ==
+
+; Collect
+: Walk the container tree, depth first, and resolve every embed.
+; Render
+: One browser, one pass, in the render service. Nothing else in the platform owns a browser.
+; Paginate
+: Page numbers are assigned once, across the whole export, which is why this is a single pass.
+
+== Ordering ==
+
+# Collect
+# Render
+## Text
+## Diagrams
+### Excalidraw
+### Hylimo
+# Paginate
+
+== Comparison ==
+
+{| class="wikitable"
+|+ Old pipeline against the current one
+! Stage !! Old !! Current !! align="right" | Cost
+|-
+| Collect || per container || whole tree || align="right" | 0.4s
+|-
+| Render || one browser per container || one browser || align="right" | 2.1s
+|-
+| Paginate || restarts at every container || continuous || align="right" | 0.0s
+|-
+| colspan="3" | '''Total''' || align="right" | '''2.5s'''
+|}
+
+The old pipeline is described in [[Deployment runbook]] and in [[Retired designs]], which does not
+exist yet.
+
+[[Category:Internal]]`,
+
+    "Deployment runbook": `Steps for a release. Do not improvise; see [[Note (software)]] first.
+
+== Before ==
+
+* Drain the replica.
+* Snapshot. ''Always'' snapshot.
+* Announce in [[#Channels|the channels below]].
+
+== Window ==
+
+If step 3 runs past 14:00, '''stop and roll back'''. No exceptions this time.
+
+{| class="wikitable"
+! Step !! Owner !! Duration
+|-
+| Drain || ops || 10m
+|-
+| Migrate || platform || 40m
+|-
+| Smoke test || everyone || 15m
+|}
+
+== Channels ==
+
+Announce in <code>#deploys</code>, then in <code>#general</code> once it is done.
+
+== Literal text ==
+
+Wikitext that must survive as text, not as markup:
+
+<nowiki>'''this is not bold''' and [[this is not a link]]</nowiki>
+
+<pre>
+  $ npm run check
+  ✓ 555 tests passed
+      indentation preserved
+</pre>
+
+----
+
+An escaped table pipe in prose: a | b, and an apostrophe's apostrophe.
+
+[[Category:Internal]]`,
+
+    Glossary: `== Terms ==
+
+; Container
+: The unit of everything. Has an ACL, a URL, a place in the tree.
+; Mirror
+: A local, read-only copy of somebody else's system.
+; CRDT
+: What makes two people typing in one document converge without anybody being asked about it.
+; Red link
+: A link to a page that does not exist, like [[Retired designs]].
+
+== See also ==
+
+* [[Note (software)]]
+* [[Export pipeline]]
+* [[Deployment runbook]]
+* [[Wiki]] — a redirect, which the mirror must follow rather than store.
+
+[[Category:Internal]]`,
+
+    Wiki: `#REDIRECT [[Note (software)]]`
+};
+
+async function main() {
+    let written = 0;
+    for (const [title, text] of Object.entries(pages)) {
+        await edit(title, text);
+        written += 1;
+        console.log(`wrote: ${title}`);
+    }
+    console.log(`\n${written} pages written to the wiki in ${CONTAINER}.`);
+    console.log("Browse them at http://localhost:8082/ — the mirror picks them up on its next pass.");
+}
+
+await main();

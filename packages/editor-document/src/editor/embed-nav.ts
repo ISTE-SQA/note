@@ -25,12 +25,20 @@ function nextLine(view: EditorView, direction: -1 | 1): { from: number; text: st
         return null;
     }
     const line = state.doc.lineAt(range.head);
-    // Only from the edge of the current line: inside a wrapped paragraph, ↓ moves within it, and
-    // stealing that would make an embed impossible to type past.
-    if (direction === 1 && range.head !== line.to) {
-        return null;
-    }
-    if (direction === -1 && range.head !== line.from) {
+    // Only when the arrow key is actually about to leave this line: inside a wrapped paragraph ↓
+    // moves within it, and stealing that would make an embed impossible to type past.
+    //
+    // Asking CodeMirror where the motion lands is what makes that test right. The document line's
+    // edges look like the same question and are not: a caret in the middle of a *short* line is
+    // already on that line's last visual row, so ↓ leaves the line from every column, not only from
+    // `line.to`. Testing the offset instead meant an embed was entered only when the caret happened
+    // to sit at the end of the line above — which is where a click almost never puts it, and where
+    // walking down from a longer line above puts it only by accident of the goal column. Clicking
+    // above a heading and pressing ↓ therefore stepped clean over the tables under it, while
+    // arriving at the same heading from below entered them, which is what "it works one way but not
+    // the other" turned out to be.
+    const landing = view.moveVertically(range, direction === 1);
+    if (landing.head >= line.from && landing.head <= line.to) {
         return null;
     }
     const number = line.number + direction;

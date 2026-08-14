@@ -1,4 +1,4 @@
-import type { AuthResult, Invite, User, UserRole, UserSettingsUpdate } from "@note/protocol";
+import type { AuthResult, Invite, User, UserRole, UserSettings, UserSettingsUpdate } from "@note/protocol";
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Config } from "../config.js";
@@ -163,6 +163,16 @@ export class AuthService {
             return undefined;
         }
         return toUserDto(user);
+    }
+
+    /** This user's platform preferences, or an empty set for an account that has none yet. */
+    async settingsOf(userId: string): Promise<UserSettings> {
+        const [row] = await this.db
+            .select({ settings: users.settings })
+            .from(users)
+            .where(eq(users.id, userId))
+            .limit(1);
+        return row?.settings ?? {};
     }
 
     /**

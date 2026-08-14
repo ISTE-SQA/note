@@ -11,6 +11,7 @@ import {
 } from "@note/protocol";
 import { toPlainText } from "@note/editor-model";
 import { and, asc, desc, eq, isNull } from "drizzle-orm";
+import type { AuthService } from "../auth/service.js";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerService } from "../containers/service.js";
 import type { Database } from "../db/index.js";
@@ -37,9 +38,9 @@ import type { Logger } from "../logger.js";
 /** The container type a chat is. Core, not a plugin — §8 makes the agent a platform feature. */
 export const chatContainerType = "chat";
 
-/** The folder a chat started from the agent panel lands in, and the type that folder is. */
+/** What the folder made on first use is called. It is an ordinary directory; only the name is ours. */
 const chatHomeTitle = "Chats";
-const chatHomeType = "chats";
+const chatHomeType = "directory";
 
 /** What a chat is called before its first prompt names it. */
 const untitledChat = "New chat";
@@ -69,17 +70,20 @@ export class ChatService {
         private readonly db: Database,
         private readonly acl: AclService,
         private readonly containers: ContainerService,
+        // For `defaultChatFolderId`: where a chat with no place of its own goes is a per-user
+        // preference now, not a container type.
+        private readonly users: AuthService,
         private readonly log: Logger
     ) {}
 
     /**
      * Creates a chat container and its state row.
      *
-     * Without a parent it lands in a `Chats` directory of its own, made on first use. The rail's
-     * agent button has no place in mind — a chat started from the panel is a chat, not a chat *in*
-     * something — and the alternative, the private root, fills the top level of the sidebar with a
-     * conversation per question within a week. The sidebar's "New… → Chat" passes the directory the
-     * user right-clicked, and that wins over both.
+     * A chat goes in an ordinary folder now, so where a *placeless* one goes is a preference rather
+     * than a type. The rail's agent button has no place in mind — a chat started from the panel is a
+     * chat, not a chat *in* something — and the private root would fill the top level of the sidebar
+     * with a conversation per question within a week. The sidebar's "New… → Chat" passes the folder
+     * the user right-clicked, and an explicit choice always wins over the preference.
      */
     async create(userId: string, request: CreateChatRequest): Promise<Chat> {
         const parentId = request.parentId ?? (await this.home(userId)).id;
@@ -96,27 +100,48 @@ export class ChatService {
     }
 
     /**
-     * The `Chats` folder in the user's private root, made on first use.
+     * Where a chat with no place of its own goes: the user's chosen folder, or one made on first use.
      *
-     * Found by **type** rather than by name: a `chats` container is the one thing a chat is allowed to
-     * live in (§2.3), so renaming it to "Conversations" moves nothing and the next chat still lands
-     * there. Only the first one made is named — after that the name is whatever its owner wants.
+     * The pointer is checked rather than trusted on every use. A folder can be trashed, handed to
+     * somebody else, or stop being a folder, and each of those turns "the default" into an id that
+     * would fail the create with something the user cannot act on. So a pointer that no longer
+     * resolves is treated as absent — a fresh folder is made and the pointer moves to it — and the
+     * chat the user asked for still happens.
      */
     private async home(userId: string): Promise<{ id: string }> {
-        const root = await this.containers.ensureUserRoot(userId);
-        const children = await this.containers.children(userId, root.id, { limit: 200, includeDeleted: false });
-        const existing = children.items.find((child) => child.type === chatHomeType);
-        if (existing) {
-            return existing;
+        const settings = await this.users.settingsOf(userId);
+        const chosen = settings.defaultChatFolderId;
+        if (chosen) {
+            const usable = await this.usable(userId, chosen);
+            if (usable) {
+                return { id: chosen };
+            }
         }
-        return this.containers.create(userId, {
+
+        const root = await this.containers.ensureUserRoot(userId);
+        const made = await this.containers.create(userId, {
             type: chatHomeType,
             parentId: root.id,
             title: chatHomeTitle,
-            icon: null,
+            // The glyph the `chats` type used to supply. An ordinary directory would otherwise turn
+            // into a plain folder the day this stopped being a type of its own.
+            icon: "sparkles",
             config: null,
             linkTo: null
         });
+        await this.users.updateSettings(userId, { defaultChatFolderId: made.id });
+        return made;
+    }
+
+    /** Whether that id is still a folder this user may put a chat in. */
+    private async usable(userId: string, containerId: string): Promise<boolean> {
+        try {
+            const container = await this.containers.get(userId, containerId);
+            return container.type === chatHomeType && container.deletedAt === null;
+        } catch {
+            // Gone, or no longer readable by this user. Either way it is not the default any more.
+            return false;
+        }
     }
 
     /**

@@ -107,13 +107,14 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const exportService = new ExportService(db, acl, blobService, jobs, config, server.log);
     const viewGroupService = new ViewGroupService(db);
     const notificationService = new NotificationService(db, acl, server.log);
-    const chatService = new ChatService(db, acl, containerService, server.log);
+    const authService = new AuthService(db, config, server.log);
+    const chatService = new ChatService(db, acl, containerService, authService, server.log);
     const llmProvider: LlmProvider =
         config.LLM_PROVIDER === "litellm" ? new LiteLlmProvider(config, server.log) : new MockProvider();
 
     server.decorate("config", config);
     server.decorate("db", db);
-    server.decorate("authService", new AuthService(db, config, server.log));
+    server.decorate("authService", authService);
     server.decorate("aclService", acl);
     server.decorate("crdtService", crdt);
     server.decorate("containerService", containerService);

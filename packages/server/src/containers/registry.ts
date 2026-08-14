@@ -69,8 +69,8 @@ export interface ContainerTypeDescriptor {
  * `chat` is the AI agent (§8), which the spec makes a core platform feature rather than a plugin: its
  * content is a message tree the server owns, its tools are the platform's own API, and a plugin could
  * not be given the one thing it would need (the user's whole ACL) without breaking the rule that no
- * plugin ever gets it. `chats` is the folder chats live in, and `link` is a second name for a
- * container that lives somewhere else — both are core for the same reason the chat is.
+ * plugin ever gets it. `link` is a second name for a container that lives somewhere else, and is core
+ * for the same reason the chat is.
  */
 const builtIn: ContainerTypeDescriptor[] = [
     {
@@ -90,27 +90,14 @@ const builtIn: ContainerTypeDescriptor[] = [
         structural: true
     },
     {
-        type: "chats",
-        pluginId: "note.core",
-        label: "Chats",
-        icon: "sparkles",
-        creatableIn: ["directory"],
-        // The one thing it is for. A folder that collects conversations and then also holds three
-        // documents and a spreadsheet is a directory that happens to be called Chats.
-        contains: ["chat"],
-        offered: true,
-        referencable: true,
-        copyable: false,
-        requiresConfiguration: false,
-        secrets: [],
-        structural: true
-    },
-    {
         type: "chat",
         pluginId: "note.core",
         label: "Chat",
         icon: "sparkles",
-        creatableIn: ["chats"],
+        // Any folder. A conversation is usually *about* something and belongs beside it; which
+        // folder new chats land in when nobody says is a per-user preference now
+        // (`UserSettings.defaultChatFolderId`), not a container type of its own.
+        creatableIn: ["directory"],
         contains: [],
         offered: true,
         // A conversation is often *about* something, and belongs next to it as well as in the folder
@@ -155,7 +142,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         label: "Link",
         icon: "link",
         // Anywhere the parent will take one — which is the parent's `contains` rule, checked the same
-        // way as for anything else, so a chats folder refuses a link to a document like it refuses the
+        // way as for anything else, so a table refuses a link to a document like it refuses the
         // document. It is never in a "New…" menu: a link is made by dropping something, not by asking.
         creatableIn: ["*"],
         contains: [],

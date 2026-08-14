@@ -10,6 +10,7 @@ import {
     ContextMenuSubTrigger,
     ContextMenuTrigger
 } from "@/components/ui/context-menu";
+import { updateUserSettings, userSettings } from "@/state/auth";
 import { vTooltip } from "@/state/tooltip";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -52,6 +53,7 @@ import {
     Plus,
     Scissors,
     Settings2,
+    Sparkles,
     Trash2
 } from "@lucide/vue";
 import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vue";
@@ -264,6 +266,19 @@ const configurable = computed(
 
 async function configureFromMenu(): Promise<void> {
     await configureExisting(props.container);
+}
+/**
+ * Whether new chats land here, and the toggle for it.
+ *
+ * A preference rather than a container type: the folder is an ordinary directory, and this is the
+ * only thing that makes it the default. Offered on any folder, so a user can keep their chats
+ * wherever they already keep the work those chats are about.
+ */
+const isFolder = computed(() => linkTo.value === null && props.container.type === "directory");
+const isChatDefault = computed(() => userSettings.value.defaultChatFolderId === props.container.id);
+
+async function toggleChatDefault(): Promise<void> {
+    await updateUserSettings({ defaultChatFolderId: isChatDefault.value ? null : props.container.id });
 }
 
 async function createChild(descriptor: ContainerTypeDescriptor): Promise<void> {
@@ -784,6 +799,10 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                 <ContextMenuItem v-if="configurable" :disabled="!canEdit" @select="configureFromMenu">
                     <Settings2 class="size-4 text-muted-foreground" />
                     Configure…
+                </ContextMenuItem>
+                <ContextMenuItem v-if="isFolder" @select="toggleChatDefault">
+                    <Sparkles class="size-4 text-muted-foreground" />
+                    {{ isChatDefault ? "Stop putting new chats here" : "New chats go here" }}
                 </ContextMenuItem>
                 <ContextMenuItem variant="destructive" :disabled="!canEdit" @select="deleteSelf">
                     <Trash2 class="size-4" />

@@ -9,6 +9,7 @@ import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { AclService } from "../src/containers/acl.js";
 import { ContainerTypeRegistry } from "../src/containers/registry.js";
+import { AuthService } from "../src/auth/service.js";
 import { ContainerService } from "../src/containers/service.js";
 import { CrdtService } from "../src/crdt/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
@@ -33,6 +34,7 @@ let app: App;
 let db: Database;
 let close: () => Promise<void>;
 let chats: ChatService;
+let authService: AuthService;
 let containers: ContainerService;
 let runtime: AgentRuntime;
 /** What `buildTools` needs, assembled once — the tool tests call the tools directly. */
@@ -107,7 +109,8 @@ beforeAll(async () => {
     const acl = new AclService(db);
     const types = new ContainerTypeRegistry(db, app.server.log);
     containers = new ContainerService(db, acl, types, app.server.log);
-    chats = new ChatService(db, acl, containers, app.server.log);
+    authService = new AuthService(db, config, app.server.log);
+    chats = new ChatService(db, acl, containers, authService, app.server.log);
     toolDeps = () => ({
         db,
         acl,
@@ -169,15 +172,73 @@ describe("a chat is a container", () => {
         expect(container.title).toBe("New chat");
 
         // Not the private root: a conversation per question would fill the top level of the sidebar.
-        // And a `chats` rather than a directory — the one type a chat is allowed to live in (§2.3).
+        // An ordinary directory, made on first use and remembered as this user's default.
         const parent = await containers.get(owner.id, container.parentId!);
         expect(parent.title).toBe("Chats");
-        expect(parent.type).toBe("chats");
+        expect(parent.type).toBe("directory");
 
         await turn(chat.containerId, "echo Remember the milk");
 
         const renamed = await containers.get(owner.id, chat.containerId);
         expect(renamed.title).toBe("echo Remember the milk");
+    });
+
+    it("puts it in the folder the user chose instead, when there is one", async () => {
+        const somewhere = await containers.create(owner.id, {
+            type: "directory",
+            parentId: (await containers.ensureUserRoot(owner.id)).id,
+            title: "Conversations",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        await authService.updateSettings(owner.id, { defaultChatFolderId: somewhere.id });
+
+        const chat = await chats.create(owner.id, {});
+        const container = await containers.get(owner.id, chat.containerId);
+        expect(container.parentId).toBe(somewhere.id);
+    });
+
+    it("makes a fresh folder when the chosen one has gone, rather than failing the chat", async () => {
+        const doomed = await containers.create(owner.id, {
+            type: "directory",
+            parentId: (await containers.ensureUserRoot(owner.id)).id,
+            title: "Temporary",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        await authService.updateSettings(owner.id, { defaultChatFolderId: doomed.id });
+        await containers.remove(owner.id, doomed.id);
+
+        const chat = await chats.create(owner.id, {});
+        const container = await containers.get(owner.id, chat.containerId);
+        expect(container.parentId).not.toBe(doomed.id);
+        // And the pointer follows, so the next chat does not make a second folder.
+        expect((await authService.settingsOf(owner.id)).defaultChatFolderId).toBe(container.parentId);
+    });
+
+    it("goes where the caller asked, whatever the preference says", async () => {
+        const chosen = await containers.create(owner.id, {
+            type: "directory",
+            parentId: (await containers.ensureUserRoot(owner.id)).id,
+            title: "Preference",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        const asked = await containers.create(owner.id, {
+            type: "directory",
+            parentId: (await containers.ensureUserRoot(owner.id)).id,
+            title: "Explicit",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        await authService.updateSettings(owner.id, { defaultChatFolderId: chosen.id });
+
+        const chat = await chats.create(owner.id, { parentId: asked.id });
+        expect((await containers.get(owner.id, chat.containerId)).parentId).toBe(asked.id);
     });
 
     it("refuses a chat somebody else owns", async () => {

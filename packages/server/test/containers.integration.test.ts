@@ -480,7 +480,7 @@ describe("containment", () => {
     it("refuses a child the parent will not take, and a parent the child will not go in", async () => {
         const root = await service.ensureUserRoot(owner.id);
         const folder = await service.create(owner.id, {
-            type: "chats",
+            type: "directory",
             parentId: root.id,
             title: "Chats",
             icon: null,
@@ -488,24 +488,34 @@ describe("containment", () => {
             linkTo: null
         });
 
-        // The child's half: a chat lives in a chats folder and nowhere else.
+        // The child's half: a section is derived from a heading and is creatable nowhere at all
+        // (`creatableIn: []`, ADR 0011), so even a directory that takes everything refuses it.
         await expect(
             service.create(owner.id, {
-                type: "chat",
-                parentId: root.id,
-                title: "Loose chat",
+                type: "document.section",
+                parentId: folder.id,
+                title: "Not by hand",
                 icon: null,
                 config: null,
                 linkTo: null
             })
         ).rejects.toThrow(/cannot be put inside/i);
 
-        // The parent's half: a chats folder holds chats and nothing else.
+        // The parent's half: a chat is a transcript and holds nothing, so it refuses a child that is
+        // otherwise placeable anywhere.
+        const chat = await service.create(owner.id, {
+            type: "chat",
+            parentId: folder.id,
+            title: "A chat",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
         await expect(
             service.create(owner.id, {
                 type: "directory",
-                parentId: folder.id,
-                title: "Not a chat",
+                parentId: chat.id,
+                title: "Inside a transcript",
                 icon: null,
                 config: null,
                 linkTo: null
@@ -516,7 +526,7 @@ describe("containment", () => {
     it("applies the same rule to a move as to a create", async () => {
         const root = await service.ensureUserRoot(owner.id);
         const folder = await service.create(owner.id, {
-            type: "chats",
+            type: "directory",
             parentId: root.id,
             title: "Chats",
             icon: null,
@@ -532,13 +542,26 @@ describe("containment", () => {
             linkTo: null
         });
 
-        await expect(service.move(owner.id, chat.id, { parentId: root.id })).rejects.toThrow(/cannot be put inside/i);
+        // A chat goes in any folder now, so the refusal to reach for is the parent's: a transcript
+        // holds nothing, and a move is checked exactly like a create. A directory of its own rather
+        // than `folder`, which is the chat's ancestor and would trip the subtree guard first.
+        const elsewhere = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Elsewhere",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        await expect(service.move(owner.id, elsewhere.id, { parentId: chat.id })).rejects.toThrow(
+            /cannot be put inside/i
+        );
     });
 
     it("takes a link where the container itself may not go, and collapses a link to a link", async () => {
         const root = await service.ensureUserRoot(owner.id);
         const folder = await service.create(owner.id, {
-            type: "chats",
+            type: "directory",
             parentId: root.id,
             title: "Chats",
             icon: null,
@@ -575,8 +598,8 @@ describe("containment", () => {
         });
         expect(second.linkTo).toBe(chat.id);
 
-        // And the parent's half still applies to links: a chats folder holds chats, not links to
-        // things that are not chats.
+        // And the parent's half still applies to links: a chat holds nothing, so it holds no link
+        // either — the rule is checked against what the link points at, like anything else.
         const directory = await service.create(owner.id, {
             type: "directory",
             parentId: root.id,
@@ -588,7 +611,7 @@ describe("containment", () => {
         await expect(
             service.create(owner.id, {
                 type: "link",
-                parentId: folder.id,
+                parentId: chat.id,
                 title: "",
                 icon: null,
                 config: null,
@@ -600,7 +623,7 @@ describe("containment", () => {
     it("sends a link to the trash with its target, and brings it back with it", async () => {
         const root = await service.ensureUserRoot(owner.id);
         const folder = await service.create(owner.id, {
-            type: "chats",
+            type: "directory",
             parentId: root.id,
             title: "Chats",
             icon: null,
@@ -634,7 +657,7 @@ describe("containment", () => {
     it("refuses to copy a type whose content is not its own to duplicate", async () => {
         const root = await service.ensureUserRoot(owner.id);
         const folder = await service.create(owner.id, {
-            type: "chats",
+            type: "directory",
             parentId: root.id,
             title: "Chats",
             icon: null,

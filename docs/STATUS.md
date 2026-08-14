@@ -1712,3 +1712,26 @@ Most of this already works and the remaining gaps are specific:
   `problem` branch: a red destructive card with a "Try again" button. That is wrong twice, because an
   absence is not a fault and retrying cannot fix it. It needs its own quiet tombstone, distinguished
   from a real load failure by the API answering 404 rather than by the mount throwing.
+
+## 2026-08-14 — sections hold their embeds, and arrows can reach them
+
+Two bugs reported against the same page ("The container model"), fixed and verified in a browser
+against the running instance.
+
+- **`document.section` now holds the containers written under its heading** (ADR 0020). It never did:
+  the registry declared `contains: ["*"]` and no code path ever parented anything but a section
+  there. The level's sort keys were also assigned across sections alone, so a table created earlier
+  and a section shared a key and a table sorted above the heading it sits under. Both are in
+  `reconcileSectionLevel`, which now reads the embeds alongside the headings and keys the whole level
+  in the document's order.
+- **Arrow keys enter an embed from any column.** `embed-nav.ts` gated entry on the caret being at
+  `line.to`/`line.from` and now asks `moveVertically` whether the key leaves the line at all.
+
+**Existing documents needed a backfill** — the projection only re-derives on a settle, so documents
+written before today kept the old parentage until edited. A throwaway CLI built the app and called
+`documentProjection.project(id)` over every `document`, `mail-message` and `mediawiki-page` (59 rows);
+it is not committed. Anything restored from a backup older than today needs the same treatment.
+
+**Not run: `npm run test:e2e`.** A second stack was live in a worktree at the time (ports 4244/8086)
+and the suite attaches to whatever is listening and deletes fixtures. `build`, `lint:check`,
+`format:check`, `typecheck` and `npm test` (854) all pass.

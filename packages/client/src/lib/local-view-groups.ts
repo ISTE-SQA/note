@@ -150,6 +150,7 @@ function reviveGroup(value: unknown): ViewGroup | undefined {
         id: candidate.id,
         name: typeof candidate.name === "string" ? candidate.name : "Workspace",
         icon: typeof candidate.icon === "string" ? candidate.icon : null,
+        color: null,
         // Not read back from storage: a pinned group is one the server has, so a local row claiming to
         // be pinned is a row that lost its way, and the rail would list it as a saved layout that no
         // other machine has ever heard of.

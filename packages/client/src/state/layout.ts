@@ -1,3 +1,4 @@
+import type { LabelColor } from "@note/protocol";
 import { ApiRequestError } from "@/lib/api";
 import {
     isLocalGroupId,
@@ -206,6 +207,7 @@ export async function createViewGroup(
             id: newLocalGroupId(),
             name: options.name ?? "Workspace",
             icon: null,
+            color: null,
             pinned: false,
             open: true,
             sortKey: appendAfter(viewGroups.value.at(-1)?.sortKey ?? null),
@@ -453,6 +455,19 @@ export async function renameViewGroup(id: string, name: string): Promise<void> {
 
 export async function setViewGroupIcon(id: string, icon: string | null): Promise<void> {
     await patchGroup(id, { icon }, (group) => ({ ...group, icon }), "Could not change that icon");
+}
+
+/**
+ * Name, icon and colour in one write, because they are asked for in one dialog.
+ *
+ * Three separate patches would be three round trips, three optimistic updates and three chances for
+ * the rail to flicker through a half-applied state on a slow link.
+ */
+export async function updateViewGroupAppearance(
+    id: string,
+    patch: { name?: string; icon?: string | null; color?: LabelColor | null }
+): Promise<void> {
+    await patchGroup(id, patch, (group) => ({ ...group, ...patch }), "Could not save that workspace");
 }
 
 // --- folders ----------------------------------------------------------------------------------------

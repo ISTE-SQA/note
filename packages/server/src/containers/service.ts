@@ -326,6 +326,7 @@ export class ContainerService {
             .set({
                 ...(patch.title !== undefined && { title: patch.title }),
                 ...(patch.icon !== undefined && { icon: patch.icon }),
+                ...(patch.color !== undefined && { color: patch.color }),
                 ...(patch.config !== undefined && { config }),
                 updatedAt: new Date()
             })
@@ -625,6 +626,7 @@ export function toDto(row: ContainerRow, permission: PermissionLevel, hasChildre
         sortKey: row.sortKey,
         title: row.title,
         icon: row.icon,
+        color: (row.color as Container["color"]) ?? null,
         ownerId: row.ownerId,
         config: (row.config as Record<string, unknown> | null) ?? null,
         linkTo: row.linkTargetId,

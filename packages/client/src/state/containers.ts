@@ -4,7 +4,7 @@ import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import { shellEvents } from "@/lib/shell-events";
 import { compareSiblings, wouldCreateCycle } from "@note/container-model";
-import type { Container, ContainerChanged } from "@note/protocol";
+import type { Container, ContainerChanged, LabelColor } from "@note/protocol";
 import { computed, reactive, ref, watch, type ComputedRef } from "vue";
 import { toast } from "vue-sonner";
 
@@ -395,6 +395,27 @@ export async function link(targetId: string, parentId: string, index?: number): 
         await loadChildren(parentId, true);
     } catch (error) {
         report("Could not link that container", error);
+    }
+}
+
+/**
+ * Icon and colour, optimistically, for the same reason a rename is: nothing about them can be
+ * refused, and a row that lags the dialog closing reads as the dialog not having worked.
+ */
+export async function setAppearance(
+    id: string,
+    patch: { icon?: string | null; color?: LabelColor | null }
+): Promise<void> {
+    const existing = containersById.get(id);
+    if (!existing || Object.keys(patch).length === 0) {
+        return;
+    }
+    containersById.set(id, { ...existing, ...patch });
+    try {
+        cache(await api.updateContainer(id, patch));
+    } catch (error) {
+        containersById.set(id, existing);
+        report("Could not change that appearance", error);
     }
 }
 

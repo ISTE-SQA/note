@@ -135,6 +135,20 @@
     --sidebar-ring: oklch(0.707 0.022 261.325);
 
     /*
+     * Label colours: a folder's glyph, a workspace's tile. The choice is stored as a *name* and
+     * resolved here, so one pick stays legible in both themes — which a hex chosen in daylight does
+     * not. Tuned against `--sidebar`, which is what they sit on, rather than against `--background`.
+     */
+    --note-label-slate: oklch(0.55 0.03 264);
+    --note-label-red: oklch(0.575 0.196 27);
+    --note-label-amber: oklch(0.62 0.145 75);
+    --note-label-green: oklch(0.575 0.145 148);
+    --note-label-teal: oklch(0.575 0.1 195);
+    --note-label-blue: oklch(0.575 0.17 255);
+    --note-label-violet: oklch(0.55 0.2 295);
+    --note-label-pink: oklch(0.6 0.19 350);
+
+    /*
      * Syntax colour for code, in the editor and in rendered markdown alike.
      *
      * It lives here rather than in `@note/editor-document` because that stylesheet is adopted into a
@@ -192,6 +206,20 @@
     --sidebar-accent-foreground: oklch(0.985 0.002 247.839);
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.551 0.027 264.364);
+
+    /*
+     * The same hues lifted and pulled back in chroma, for the same reason the syntax palette below is
+     * not the light one reused: a colour that reads as a label on white is nearly invisible on
+     * `oklch(0.21)`.
+     */
+    --note-label-slate: oklch(0.72 0.028 264);
+    --note-label-red: oklch(0.75 0.15 27);
+    --note-label-amber: oklch(0.82 0.13 75);
+    --note-label-green: oklch(0.78 0.14 148);
+    --note-label-teal: oklch(0.78 0.09 195);
+    --note-label-blue: oklch(0.75 0.13 255);
+    --note-label-violet: oklch(0.75 0.15 295);
+    --note-label-pink: oklch(0.78 0.14 350);
 
     /*
      * The same hues lifted to ~0.8 lightness and pulled back in chroma. A colour that reads as

@@ -10,10 +10,12 @@ import { useIntersectionObserver } from "@vueuse/core";
 import { computed, ref, useTemplateRef, watch, type ComponentPublicInstance } from "vue";
 
 /**
- * "Change icon" for a view group (Note.md §6.1).
+ * The icon grid, for anything the shell lets a person put an icon on: a workspace, a folder, any
+ * container at all.
  *
- * A view group's icon is a lucide *name* on the wire, exactly like a container's, so this picker
- * offers names and resolves them through `sidebar/icons.ts` — the one registry the shell has.
+ * It lived under `rail/` while a workspace was the only thing with a custom icon. Nothing about it
+ * was ever workspace-specific — an icon is a lucide *name* on the wire for a container exactly as it
+ * is for a view group, and both resolve through `sidebar/icons.ts`, the one registry the shell has.
  *
  * **The whole set is here**, read from lucide's own index rather than from a list kept by hand: a
  * shortlist is a guess about what somebody will want to call their workspace, and being wrong about
@@ -24,7 +26,8 @@ import { computed, ref, useTemplateRef, watch, type ComponentPublicInstance } fr
  * The full grid grows as it is scrolled ({@link limit}). Mounting seventeen hundred SVG components at
  * once is a visible pause on the dialog opening, spent on rows nobody has looked at yet.
  */
-const props = defineProps<{ open: boolean; icon: string | null; groupName?: string }>();
+/** `subject` names what is being changed, for the sentence under the title. */
+const props = defineProps<{ open: boolean; icon: string | null; subject?: string }>();
 const emit = defineEmits<{ "update:open": [value: boolean]; select: [icon: string | null] }>();
 
 /**
@@ -197,7 +200,7 @@ function choose(name: string | null): void {
         <DialogContent class="flex h-[70vh] flex-col gap-4 sm:max-w-md" data-testid="icon-picker">
             <DialogHeader>
                 <DialogTitle>Change icon</DialogTitle>
-                <DialogDescription> Pick the icon for {{ groupName?.trim() || "this workspace" }}. </DialogDescription>
+                <DialogDescription> Pick the icon for {{ subject?.trim() || "this" }}. </DialogDescription>
             </DialogHeader>
 
             <Input

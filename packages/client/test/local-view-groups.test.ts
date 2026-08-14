@@ -38,6 +38,7 @@ function group(overrides: Partial<ViewGroup> = {}): ViewGroup {
         id: newLocalGroupId(),
         name: "Workspace",
         icon: null,
+        color: null,
         pinned: false,
         open: true,
         sortKey: "a0",

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "./ids.js";
+import { labelColorSchema } from "./containers.js";
 
 /**
  * View groups and the pane layout inside them (Note.md §6.1, §6.3).
@@ -152,6 +153,8 @@ export const viewGroupSchema = z.object({
     name: z.string().max(120),
     /** A lucide icon name, resolved by the shell exactly as a container's icon is. */
     icon: z.string().max(64).nullable(),
+    /** Palette name, or null. Private to this user, like everything else on a view group. */
+    color: labelColorSchema.nullable(),
     /** Pinned groups are the saved layouts of §6.1: they survive being closed. */
     pinned: z.boolean(),
     /** Whether the rail currently lists it as open. A pinned group that is closed still exists. */
@@ -188,6 +191,7 @@ export const viewGroupUpdateRequestSchema = z
     .object({
         name: z.string().max(120).optional(),
         icon: z.string().max(64).nullable().optional(),
+        color: labelColorSchema.nullable().optional(),
         pinned: z.boolean().optional(),
         open: z.boolean().optional(),
         /** Filing it under a folder, or taking it out of one with `null`. */

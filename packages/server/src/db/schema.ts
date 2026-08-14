@@ -208,6 +208,12 @@ export const containers = pgTable(
         sortKey: text("sort_key").notNull(),
         title: text("title").notNull().default(""),
         icon: text("icon"),
+        /**
+         * A palette *name* (`amber`), never a hex value: the shell resolves it per theme, so a colour
+         * chosen in daylight is still legible at night. An unrecognised name resolves to no colour,
+         * exactly as an unknown icon name resolves to the fallback glyph, so no check constraint.
+         */
+        color: text("color"),
         ownerId: uuid("owner_id")
             .notNull()
             .references(() => users.id, { onDelete: "restrict" }),
@@ -497,6 +503,8 @@ export const viewGroups = pgTable(
         name: text("name").notNull().default(""),
         /** A lucide icon name, resolved by the shell exactly as a container's icon is. */
         icon: text("icon"),
+        /** A palette name, resolved per theme by the shell. See `container.color`. */
+        color: text("color"),
         /** Pinned is §6.1's "saved layout": it survives being closed. */
         pinned: boolean("pinned").notNull().default(false),
         /** Whether the rail lists it among the open groups. */

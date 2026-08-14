@@ -119,6 +119,17 @@ export function decodeContainerDrag(text: string): ContainerDrag | undefined {
     }
 }
 
+/**
+ * The colours a container or a workspace may be tagged with.
+ *
+ * A closed set of *names*, not free colour. The shell holds one pair of tokens per name — one for
+ * each theme — so the choice stays legible in both, which a hex picked in one of them does not. It
+ * also keeps a sidebar looking like one system rather than like sixteen million.
+ */
+export const labelColors = ["slate", "red", "amber", "green", "teal", "blue", "violet", "pink"] as const;
+export type LabelColor = (typeof labelColors)[number];
+export const labelColorSchema = z.enum(labelColors);
+
 export const containerSchema = z.object({
     id: idSchema,
     type: z.string().min(1).max(120),
@@ -129,6 +140,8 @@ export const containerSchema = z.object({
     title: z.string(),
     /** Lucide icon name, or null to use the container type's default. */
     icon: z.string().nullable(),
+    /** Palette name, or null for no colour. Resolved per theme by the shell. */
+    color: labelColorSchema.nullable(),
     ownerId: idSchema,
     /** Type-specific settings for containers that must be configured on creation (mail account, wiki URL). */
     config: z.record(z.string(), z.unknown()).nullable(),
@@ -172,6 +185,7 @@ export const updateContainerRequestSchema = z
     .object({
         title: z.string().max(1000).optional(),
         icon: z.string().max(120).nullable().optional(),
+        color: labelColorSchema.nullable().optional(),
         config: z.record(z.string(), z.unknown()).nullable().optional()
     })
     .refine((value) => Object.keys(value).length > 0, { message: "Nothing to update" });

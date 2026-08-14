@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContainerAppearanceDialog from "@/components/ContainerAppearanceDialog.vue";
 import DropLine from "@/components/DropLine.vue";
 import {
     ContextMenu,
@@ -10,6 +11,7 @@ import {
     ContextMenuSubTrigger,
     ContextMenuTrigger
 } from "@/components/ui/context-menu";
+import type { LabelColor } from "@note/protocol";
 import { updateUserSettings, userSettings } from "@/state/auth";
 import { vTooltip } from "@/state/tooltip";
 import { Input } from "@/components/ui/input";
@@ -38,6 +40,7 @@ import {
     rename as renameContainer,
     select,
     selectedContainerId,
+    setAppearance,
     toggleExpanded
 } from "@/state/containers";
 import { openContainer } from "@/components/search/navigate";
@@ -52,6 +55,7 @@ import {
     Pencil,
     Plus,
     Scissors,
+    Palette,
     Settings2,
     Sparkles,
     Trash2
@@ -107,7 +111,24 @@ const childrenPending = computed(() => loadingChildren.has(treeId.value));
 const expandable = computed(() => isExpandable(subject.value));
 const isSelected = computed(() => selectedContainerId.value === props.container.id);
 const canEdit = computed(() => permissionAtLeast(props.container.permission, "edit"));
-const icon = computed(() => resolveIcon(subject.value.icon));
+/**
+ * Which glyph this row shows, most specific first: the row's own icon, then this user's override for
+ * the *type*, then the type's default from its manifest.
+ *
+ * The middle layer is a personal preference and the outer two are not — a row's icon is shared with
+ * everyone who can see the row, exactly like its title, and the descriptor belongs to the plugin.
+ */
+const iconName = computed(
+    () =>
+        subject.value.icon ??
+        userSettings.value.typeIcons?.[subject.value.type] ??
+        describeType(subject.value.type)?.icon ??
+        null
+);
+const icon = computed(() => resolveIcon(iconName.value));
+
+/** The row's colour, on the glyph rather than the row: hover, selection and the drop line own the background. */
+const tint = computed(() => (subject.value.color ? { color: `var(--note-label-${subject.value.color})` } : undefined));
 const title = computed(() => (linkTo.value ? (target.value?.title ?? "") : props.container.title));
 const isDragging = computed(() => activeDrag.value?.containerId === props.container.id);
 
@@ -274,6 +295,12 @@ async function configureFromMenu(): Promise<void> {
  * only thing that makes it the default. Offered on any folder, so a user can keep their chats
  * wherever they already keep the work those chats are about.
  */
+const appearanceOpen = ref(false);
+
+async function saveAppearance(patch: { icon?: string | null; color?: LabelColor | null }): Promise<void> {
+    await setAppearance(props.container.id, patch);
+}
+
 const isFolder = computed(() => linkTo.value === null && props.container.type === "directory");
 const isChatDefault = computed(() => userSettings.value.defaultChatFolderId === props.container.id);
 
@@ -712,7 +739,7 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         <ChevronRight class="size-4 transition-transform" :class="isOpen && 'rotate-90'" />
                     </button>
 
-                    <component :is="icon" class="size-4 shrink-0 text-muted-foreground" />
+                    <component :is="icon" class="size-4 shrink-0 text-muted-foreground" :style="tint" />
 
                     <Input
                         v-if="renaming"
@@ -800,6 +827,10 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     <Settings2 class="size-4 text-muted-foreground" />
                     Configure…
                 </ContextMenuItem>
+                <ContextMenuItem :disabled="!canEdit || linkTo !== null" @select="appearanceOpen = true">
+                    <Palette class="size-4 text-muted-foreground" />
+                    Appearance…
+                </ContextMenuItem>
                 <ContextMenuItem v-if="isFolder" @select="toggleChatDefault">
                     <Sparkles class="size-4 text-muted-foreground" />
                     {{ isChatDefault ? "Stop putting new chats here" : "New chats go here" }}
@@ -810,6 +841,8 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                 </ContextMenuItem>
             </ContextMenuContent>
         </ContextMenu>
+
+        <ContainerAppearanceDialog v-model:open="appearanceOpen" :container="subject" @save="saveAppearance" />
 
         <!--
             Indentation is a nested box with a rule down its left edge, not a growing left padding.

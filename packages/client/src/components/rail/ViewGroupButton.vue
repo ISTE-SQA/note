@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import DropLine from "@/components/DropLine.vue";
-import IconPickerDialog from "@/components/rail/IconPickerDialog.vue";
+import IconPickerDialog from "@/components/IconPickerDialog.vue";
+import ColorSwatches from "@/components/ColorSwatches.vue";
+import { Label } from "@/components/ui/label";
+import type { LabelColor } from "@note/protocol";
 import { resolveIcon } from "@/components/sidebar/icons";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,7 +16,7 @@ import {
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { Bookmark, FolderMinus, Pencil, Shapes, Trash2, X } from "@lucide/vue";
+import { Bookmark, FolderMinus, Settings2, Trash2, X } from "@lucide/vue";
 import { requestConfirmation } from "@/state/confirm";
 import { vTooltip } from "@/state/tooltip";
 import {
@@ -23,10 +26,9 @@ import {
     deleteViewGroup,
     hasUnsavedLayout,
     isEmptyWorkspace,
-    renameViewGroup,
     saveWorkspace,
     setViewGroupFolder,
-    setViewGroupIcon
+    updateViewGroupAppearance
 } from "@/state/layout";
 import {
     beginGroupDrag,
@@ -70,6 +72,14 @@ const displayName = computed(() => props.group.name.trim() || "Untitled");
  */
 const icon = computed(() => (props.group.icon ? resolveIcon(props.group.icon) : undefined));
 const initial = computed(() => [...displayName.value][0]?.toUpperCase() ?? "?");
+
+/**
+ * The group's colour, as an inline `color`. A token per name per theme, so the one choice reads in
+ * both; the active tile is left alone because it is already inverted against the rail.
+ */
+const tint = computed(() =>
+    props.group.color && !isCurrent.value ? { color: `var(--note-label-${props.group.color})` } : undefined
+);
 
 /**
  * Named in the accessible label and exposed as `data-group-state` for the end-to-end tests — not as
@@ -201,34 +211,43 @@ async function remove(): Promise<void> {
     }
 }
 
-// --- rename -------------------------------------------------------------------------------------
+// --- settings -----------------------------------------------------------------------------------
 
 /**
- * A dialog rather than the sidebar's inline box. The rail is one icon wide; an `Input` in it would be
- * about four characters of visible text, which is not a rename, it is a guess.
+ * Name, icon and colour, in one dialog.
+ *
+ * A dialog rather than the rail's own surface for the reason the rename always needed one: the rail
+ * is one icon wide, and an `Input` in it would be about four characters of visible text, which is
+ * not a rename, it is a guess. They are together because they are one question — what is this
+ * workspace called and what does it look like — and were three menu entries and two dialogs.
+ *
+ * The icon grid stays a dialog of its own behind a button. Seventeen hundred icons is not a field.
  */
-const renaming = ref(false);
+const settingsOpen = ref(false);
 const draft = ref("");
-
-function startRename(): void {
-    draft.value = props.group.name;
-    renaming.value = true;
-}
-
-function commitRename(): void {
-    const name = draft.value.trim();
-    renaming.value = false;
-    if (name.length > 0 && name !== props.group.name) {
-        void renameViewGroup(props.group.id, name);
-    }
-}
-
-// --- icon ---------------------------------------------------------------------------------------
-
+const draftIcon = ref<string | null>(null);
+const draftColor = ref<LabelColor | null>(null);
 const pickingIcon = ref(false);
 
+function openSettings(): void {
+    draft.value = props.group.name;
+    draftIcon.value = props.group.icon;
+    draftColor.value = props.group.color;
+    settingsOpen.value = true;
+}
+
+function commitSettings(): void {
+    const name = draft.value.trim();
+    settingsOpen.value = false;
+    void updateViewGroupAppearance(props.group.id, {
+        ...(name.length > 0 && name !== props.group.name && { name }),
+        ...(draftIcon.value !== props.group.icon && { icon: draftIcon.value }),
+        ...(draftColor.value !== props.group.color && { color: draftColor.value })
+    });
+}
+
 function chooseIcon(name: string | null): void {
-    void setViewGroupIcon(props.group.id, name);
+    draftIcon.value = name;
 }
 </script>
 
@@ -281,8 +300,11 @@ function chooseIcon(name: string | null): void {
                     orientation="horizontal"
                     :side="side === 'before' ? 'start' : 'end'"
                 />
-                <component :is="icon" v-if="icon" class="size-5" />
-                <span v-else aria-hidden="true">{{ initial }}</span>
+                <!-- The colour rides on the glyph, or on the letter when there is no glyph — which
+                     is the case it helps most, since every untitled-icon tile is otherwise grey. It
+                     is skipped on the current tile, whose own background already carries a colour. -->
+                <component :is="icon" v-if="icon" class="size-5" :style="tint" />
+                <span v-else aria-hidden="true" :style="tint">{{ initial }}</span>
                 <!-- Something arranged here that the account has not been told about. A dot rather
                      than a word, in the corner, for the same reason an editor puts one on a tab. -->
                 <span
@@ -301,13 +323,9 @@ function chooseIcon(name: string | null): void {
                 <Bookmark class="size-4 text-muted-foreground" />
                 Save workspace
             </ContextMenuItem>
-            <ContextMenuItem @select="startRename">
-                <Pencil class="size-4 text-muted-foreground" />
-                Rename…
-            </ContextMenuItem>
-            <ContextMenuItem @select="pickingIcon = true">
-                <Shapes class="size-4 text-muted-foreground" />
-                Change icon…
+            <ContextMenuItem @select="openSettings">
+                <Settings2 class="size-4 text-muted-foreground" />
+                Workspace settings…
             </ContextMenuItem>
             <ContextMenuItem v-if="group.folder" @select="leaveFolder">
                 <FolderMinus class="size-4 text-muted-foreground" />
@@ -328,24 +346,55 @@ function chooseIcon(name: string | null): void {
         </ContextMenuContent>
     </ContextMenu>
 
-    <Dialog v-model:open="renaming">
-        <DialogContent class="sm:max-w-sm" data-testid="rail-rename-dialog">
+    <Dialog v-model:open="settingsOpen">
+        <DialogContent class="sm:max-w-sm" data-testid="rail-settings-dialog">
             <DialogHeader>
-                <DialogTitle>Rename workspace</DialogTitle>
+                <DialogTitle>Workspace settings</DialogTitle>
             </DialogHeader>
-            <Input
-                v-model="draft"
-                aria-label="Workspace name"
-                autofocus
-                data-testid="rail-rename-input"
-                @keydown.enter.prevent="commitRename"
-            />
+
+            <div class="flex flex-col gap-4">
+                <div class="flex flex-col gap-2">
+                    <Label for="workspace-name">Name</Label>
+                    <Input
+                        id="workspace-name"
+                        v-model="draft"
+                        autofocus
+                        data-testid="rail-rename-input"
+                        @keydown.enter.prevent="commitSettings"
+                    />
+                </div>
+
+                <div class="flex flex-col gap-2">
+                    <Label>Icon</Label>
+                    <button
+                        type="button"
+                        class="flex w-fit items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-accent"
+                        data-testid="rail-settings-icon"
+                        @click="pickingIcon = true"
+                    >
+                        <component
+                            :is="resolveIcon(draftIcon)"
+                            v-if="draftIcon"
+                            class="size-4"
+                            :style="draftColor ? { color: `var(--note-label-${draftColor})` } : undefined"
+                        />
+                        <span v-else class="text-muted-foreground">No icon</span>
+                        <span v-if="draftIcon" class="text-muted-foreground">Change…</span>
+                    </button>
+                </div>
+
+                <div class="flex flex-col gap-2">
+                    <Label>Colour</Label>
+                    <ColorSwatches :color="draftColor" @select="draftColor = $event" />
+                </div>
+            </div>
+
             <DialogFooter>
-                <Button variant="ghost" @click="renaming = false">Cancel</Button>
-                <Button data-testid="rail-rename-save" @click="commitRename">Rename</Button>
+                <Button variant="ghost" @click="settingsOpen = false">Cancel</Button>
+                <Button data-testid="rail-rename-save" @click="commitSettings">Save</Button>
             </DialogFooter>
         </DialogContent>
     </Dialog>
 
-    <IconPickerDialog v-model:open="pickingIcon" :icon="group.icon" :group-name="displayName" @select="chooseIcon" />
+    <IconPickerDialog v-model:open="pickingIcon" :icon="group.icon" :subject="displayName" @select="chooseIcon" />
 </template>

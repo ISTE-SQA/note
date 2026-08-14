@@ -15,6 +15,7 @@ function group(name: string, folder: string | null = null, sortKey = "a0"): View
         id: `id-${name}`,
         name,
         icon: null,
+        color: null,
         pinned: false,
         open: true,
         sortKey,

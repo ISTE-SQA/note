@@ -78,6 +78,9 @@ export class ViewGroupService {
         if (patch.name !== undefined) {
             values.name = patch.name.trim();
         }
+        if (patch.color !== undefined) {
+            values.color = patch.color;
+        }
         if (patch.icon !== undefined) {
             values.icon = patch.icon;
         }
@@ -219,6 +222,7 @@ function toDto(row: ViewGroupRow): ViewGroup {
         id: row.id,
         name: row.name,
         icon: row.icon,
+        color: (row.color as ViewGroup["color"]) ?? null,
         pinned: row.pinned,
         open: row.open,
         sortKey: row.sortKey,

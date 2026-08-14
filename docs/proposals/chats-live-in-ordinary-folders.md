@@ -65,6 +65,10 @@ worth opening it deliberately rather than adding one bespoke column.
 
 A jsonb column is one migration, no new service, and typed at the edge like every other DTO.
 
+`user.settings` is for **platform** preferences — this pointer, and the per-user type-icon map in the
+plugin-settings proposal. Per-user _plugin_ settings deliberately go to their own table there, so that
+uninstalling a plugin takes them with it; a platform preference has nothing to be uninstalled by.
+
 ### 3. Resolution order when a chat is created
 
 `ChatService.create` currently does `request.parentId ?? home()`. It becomes, in order:

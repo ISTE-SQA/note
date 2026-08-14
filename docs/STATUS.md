@@ -1735,3 +1735,28 @@ it is not committed. Anything restored from a backup older than today needs the 
 **Not run: `npm run test:e2e`.** A second stack was live in a worktree at the time (ports 4244/8086)
 and the suite attaches to whatever is listening and deletes fixtures. `build`, `lint:check`,
 `format:check`, `typecheck` and `npm test` (854) all pass.
+
+## 2026-08-14 — dragging an embedded table
+
+An embedded table could not be dragged at all. Two causes, both fixed; see the commit for detail.
+
+- **Block-embed-ness is a per-line question in the editor.** Two embeds on consecutive lines are one
+  markdown paragraph, so `isBlockLevelEmbed` said neither was a block and neither reached
+  `draggableBlocks` — while the grip was visible anyway, because the embed widget draws its own
+  regardless. `embedFillsItsLine` (editor-model) is the line-level rule; `isBlockLevelEmbed` stays for
+  `ast.ts`, which turns a whole paragraph into one block and genuinely needs the paragraph question.
+- **A grip inside a replaced line has no position.** `posAtDOM` does not map widget DOM back to the
+  line, so the lookup is by container id now, taken from the mount point beside the grip.
+
+**Known, not fixed: the read-only renderer disagrees with the editor about the same documents.**
+`toAst` on two stacked embeds gives `heading, paragraph, paragraph` — the tables inline inside one
+paragraph — where the editor shows two cards, and a blank line between them gives
+`heading, embed, embed, paragraph`. That is export, the HTML/clipboard projection and the agent's
+view of the page, all of which read stacked embeds as prose. Fixing it means `paragraphBlock`
+splitting one paragraph into several blocks, which changes export output, so it was left alone rather
+than folded into a drag fix.
+
+**Also unverified: the drop indicator.** A synthetic `dragover` did not produce
+`cm-note-block-drop-before` over an embed _or_ over an ordinary prose line, so the harness is not
+exercising that path and says nothing about whether the indicator appears in a real drag. The reorder
+itself was verified end to end against the running instance.

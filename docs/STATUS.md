@@ -1439,12 +1439,63 @@ asks for, with `embedChrome: "none"` — a citation belongs in the sentence quot
 The parser is deliberately not a LaTeX interpreter; it reads what publishers emit, resolves the
 accents German needs, and leaves anything else exactly as it was rather than mangling it.
 
+### Literature stops being a form, and both plugins get examples (2026-08-14, after the merge)
+
+Reported after looking at it: filling twelve fields by hand is not how a bibliography is made.
+
+**Paste a DOI.** The literature view now leads with an import box that takes a **DOI, an arXiv id, an
+ISBN, a link or a BibTeX entry**, works out which it is, and fills the source — JabRef's "new entry
+from ID", which is what §7.10's comparison was always about. An empty source shows the box and keeps
+the form and the BibTeX collapsed underneath; a filled one keeps it behind one line of text. A paste
+with several entries in it fills this source and sends the rest to `literature.fromBibtex`.
+
+**This is the first plugin service that mirrors nothing** (`service/main.ts`, port 4314). It exists
+only because `doi.org`, `export.arxiv.org` and `openlibrary.org` are foreign origins and plugin code
+in the browser is held to `connect-src 'self'` (D4), so the browser hands the string to the platform,
+which checks the caller's permission on the container and forwards it (ADR 0010). No event stream, no
+poll loop, one action. BibTeX never makes the trip: somebody who pasted an entry has already done the
+lookup.
+
+Four sources, chosen because none needs an API key: **DOI** through content negotiation on `doi.org`
+(which covers Crossref, DataCite and mEDRA alike and returns the publisher's own BibTeX), **arXiv**'s
+Atom API, **Open Library** for ISBNs, and for a plain link the page's Highwire `citation_*` meta tags
+— or the DOI it names, which is followed instead.
+
+**It fetches a URL a user typed, which is an SSRF by default.** `assertFetchable` resolves the
+hostname and refuses loopback, RFC 1918, link-local and the rest, and the user-supplied case follows
+redirects by hand so every hop is re-checked rather than trusted because the first host was public.
+`http://127.0.0.1.nip.io/` is why the check resolves rather than pattern-matches.
+
+**Files.** A source takes one or several uploads, by drop or by picker, through the same
+`file.create` capability the sidebar uses — this plugin never sees the bytes. That needed the other
+half of the containment rule: `file`'s manifest now lists `literature` in `creatableIn`, and until it
+did, every upload was refused with "A File cannot be put inside a Literature source" — a message that
+names the end of the rule that is _not_ missing. The seed script found it, not a test.
+
+**Examples**, since both plugins were being judged against an empty grid and an empty form:
+`node scripts/seed-calendar.mjs` writes a month that has something for every part of the three views
+(a standup every weekday, two meetings that overlap, a multi-day trip across a week boundary, an
+evening event below the fold, one in the past and one next month), all relative to the day it runs;
+`node scripts/seed-literature.mjs` writes six real sources — a book, an article with a DOI, a
+conference paper, an arXiv preprint with `eprint`/`archivePrefix`, a thesis, and a German book with
+umlauts — one of them with a PDF attached. Both are re-runnable and land in one container each.
+
+One thing the browser pass caught that no test would have: **Crossref deposits HTML entities in its
+BibTeX**, so a KDD paper's `booktitle` arrived as `Knowledge Discovery &amp; Data Mining` and the
+citation printed it. `cleanValue` decodes them now.
+
 **What M9 still owes:** §7.9's "created via … agent and workflows" is only half true — the manifests
 declare `agentSchema` for both types and nothing reads it until M10's capability work; there are **no
 e2e specs** for either plugin (the same state mail, RocketChat and the wiki are in); an event cannot
 be dragged or resized in the grid, only opened and edited; recurrence (`RRULE`) is neither stored nor
 read, so a weekly meeting is one event; and a zoned `DTSTART;TZID=…` is read as local time, which is
 right in one time zone and an hour or two out in another.
+
+Owed by the import specifically: a lookup **replaces the whole source** rather than merging into what
+is already there, so importing over a filled entry loses hand-typed fields; there is no _search_ by
+title (the sources answer identifiers, not queries — PubMed and Crossref's `/works?query=` would be
+the next providers); and nothing fetches the PDF an open-access record points at, so a file is always
+one the user attaches.
 
 ## Not started, in the order PLAN.md wants them
 

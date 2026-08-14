@@ -22,10 +22,12 @@ const processes = [
     // The render service (D13). Chromium is launched on the first job, not at startup, so an
     // instance nobody exports from costs a Node process and nothing else.
     { name: "render", color: "[35m", command: "npm", args: ["run", "dev:render"] },
+    { name: "calendar", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-calendar", "dev"] },
     { name: "directory", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-directory", "dev"] },
     { name: "document", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-document", "dev"] },
     { name: "drawing", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-excalidraw", "dev"] },
     { name: "file", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-file", "dev"] },
+    { name: "literature", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-literature", "dev"] },
     { name: "probe", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-probe", "dev"] },
     { name: "table", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-table", "dev"] },
     { name: "mail", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-mail", "dev"] },

@@ -1,5 +1,14 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { adminApi, adminEmail, adminPassword, expandRow, resetLayout, testsRoot, testsRootId } from "./fixtures.js";
+import {
+    adminApi,
+    adminEmail,
+    adminPassword,
+    expandRow,
+    pluginOrigin,
+    resetLayout,
+    testsRoot,
+    testsRootId
+} from "./fixtures.js";
 
 /**
  * Milestone 2's acceptance criteria, in a real browser against a real plugin origin:
@@ -12,8 +21,6 @@ import { adminApi, adminEmail, adminPassword, expandRow, resetLayout, testsRoot,
  * The plugins are served by `scripts/serve-plugins.mjs` on :4310 (Playwright starts it), and are
  * installed here through the admin API rather than seeded — installing by URL is itself the feature.
  */
-
-const pluginOrigin = process.env.PLUGIN_ORIGIN ?? "http://127.0.0.1:4310";
 
 /**
  * Installs a first-party plugin by URL and leaves it in a known state.

@@ -1,0 +1,629 @@
+/*
+ * The calendar's stylesheet, adopted into the shadow root of every instance (§2.4). Plain class
+ * names, no prefix and no Tailwind: the shadow boundary is the namespace, and the design tokens
+ * (`--foreground`, `--border`, `--primary`, `--radius`) inherit across it, which is what makes this
+ * plugin follow the light/dark toggle without being told about it.
+ */
+
+.calendar {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    color: var(--foreground);
+    background: var(--background);
+}
+
+.calendar.is-embed {
+    height: auto;
+}
+
+/* --- the bar ---------------------------------------------------------------------------------- */
+
+.calendar-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.625rem 0.75rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.calendar-heading {
+    margin: 0;
+    font-size: 0.9375rem;
+    font-weight: 600;
+}
+
+.calendar-nav,
+.calendar-modes {
+    display: flex;
+    gap: 0.25rem;
+    align-items: center;
+}
+
+.calendar-button {
+    padding: 0.25rem 0.625rem;
+    font: inherit;
+    font-size: 0.8125rem;
+    color: var(--foreground);
+    cursor: pointer;
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+}
+
+.calendar-button:hover {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+.calendar-button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+}
+
+.calendar-button.is-active {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+.calendar-button.is-primary {
+    color: var(--primary-foreground);
+    background: var(--primary);
+    border-color: transparent;
+}
+
+.calendar-button.is-primary:hover {
+    filter: brightness(1.05);
+    color: var(--primary-foreground);
+    background: var(--primary);
+}
+
+.calendar-note {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    margin: 0;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+}
+
+/* --- the month -------------------------------------------------------------------------------- */
+
+.month {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.month-weekdays {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+}
+
+.month-weekday {
+    padding: 0.375rem 0.5rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--muted-foreground);
+    text-align: center;
+}
+
+/*
+ * Six equal rows that share whatever height the pane has, down to a floor of 4.5rem — below which
+ * the weeks scroll instead of squeezing three chips into a centimetre.
+ */
+.month-grid {
+    display: grid;
+    flex: 1;
+    grid-template-rows: repeat(6, minmax(4.5rem, 1fr));
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.month-week {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    min-height: 0;
+}
+
+.month-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+    padding: 0.25rem;
+    border-top: 1px solid var(--border);
+    border-left: 1px solid var(--border);
+}
+
+.month-cell:first-child {
+    border-left: 0;
+}
+
+.month-cell.is-other-month {
+    background: color-mix(in oklch, var(--muted) 45%, transparent);
+}
+
+.month-cell-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.month-daynumber {
+    padding: 0.0625rem 0.375rem;
+    font: inherit;
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: 999px;
+}
+
+.month-daynumber:hover {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+.month-cell.is-today .month-daynumber {
+    font-weight: 600;
+    color: var(--primary-foreground);
+    background: var(--primary);
+}
+
+.month-add {
+    font: inherit;
+    padding: 0 0.25rem;
+    line-height: 1;
+    color: var(--muted-foreground);
+    visibility: hidden;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+}
+
+.month-cell:hover .month-add,
+.month-add:focus-visible {
+    visibility: visible;
+}
+
+.month-chips {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    list-style: none;
+}
+
+.month-more {
+    font: inherit;
+    font-size: 0.6875rem;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    padding: 0 0.25rem;
+}
+
+/* --- a chip ------------------------------------------------------------------------------------ */
+
+.chip {
+    display: flex;
+    gap: 0.3125rem;
+    align-items: baseline;
+    width: 100%;
+    /* One line, always. A 12-hour clock writes "02:00 PM", and without this the chip broke between
+       the time and the meridiem, leaving "PM" alone on a second row under the title. */
+    white-space: nowrap;
+    padding: 0.0625rem 0.3125rem;
+    font: inherit;
+    font-size: 0.75rem;
+    color: var(--foreground);
+    text-align: left;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: calc(var(--radius) - 4px);
+}
+
+.chip:hover {
+    background: var(--accent);
+}
+
+.chip.is-allday {
+    color: var(--primary-foreground);
+    background: var(--primary);
+}
+
+.chip-time {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-foreground);
+}
+
+.chip.is-allday .chip-time {
+    color: inherit;
+}
+
+.chip-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* --- the week and the day ----------------------------------------------------------------------- */
+
+.grid {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.grid-head,
+.grid-allday {
+    display: grid;
+    grid-template-columns: 3.5rem repeat(var(--columns, 7), 1fr);
+}
+
+.grid.is-single .grid-head,
+.grid.is-single .grid-allday {
+    grid-template-columns: 3.5rem 1fr;
+}
+
+.grid-dayhead {
+    padding: 0.375rem 0.5rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--muted-foreground);
+    text-align: center;
+    border-left: 1px solid var(--border);
+}
+
+.grid-dayhead.is-today {
+    color: var(--foreground);
+    font-weight: 600;
+}
+
+.grid-allday {
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    min-height: 1.75rem;
+}
+
+.grid-allday-label,
+.grid-gutter-head {
+    padding: 0.25rem 0.5rem;
+    font-size: 0.6875rem;
+    color: var(--muted-foreground);
+    text-align: right;
+}
+
+.grid-allday-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    padding: 0.125rem;
+    border-left: 1px solid var(--border);
+}
+
+.grid-body {
+    display: grid;
+    flex: 1;
+    grid-template-columns: 3.5rem repeat(var(--columns, 7), 1fr);
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.grid.is-single .grid-body {
+    grid-template-columns: 3.5rem 1fr;
+}
+
+.grid-gutter {
+    display: flex;
+    flex-direction: column;
+}
+
+.grid-hourlabel {
+    position: relative;
+    height: 3rem;
+    font-size: 0.6875rem;
+    color: var(--muted-foreground);
+    text-align: right;
+    padding-right: 0.5rem;
+}
+
+/*
+ * An hour's label sits on its line, which means half of it is above the row it belongs to — except
+ * for the first, whose line is the top of the scroller and which would be clipped by it.
+ */
+.grid-hourlabel span {
+    position: relative;
+    top: -0.5em;
+}
+
+.grid-hourlabel:first-child span {
+    top: 0;
+}
+
+.grid-column {
+    position: relative;
+    border-left: 1px solid var(--border);
+}
+
+.grid-hour {
+    height: 3rem;
+    border-top: 1px solid color-mix(in oklch, var(--border) 60%, transparent);
+}
+
+.grid-hour.is-clickable {
+    cursor: copy;
+}
+
+.grid-hour.is-clickable:hover {
+    background: color-mix(in oklch, var(--accent) 40%, transparent);
+}
+
+.grid-block {
+    position: absolute;
+    right: 0.125rem;
+    left: 0.125rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.0625rem;
+    padding: 0.125rem 0.3125rem;
+    overflow: hidden;
+    font: inherit;
+    font-size: 0.75rem;
+    color: var(--primary-foreground);
+    text-align: left;
+    cursor: pointer;
+    background: var(--primary);
+    border: 0;
+    border-radius: calc(var(--radius) - 4px);
+}
+
+.grid-block-time {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.85;
+}
+
+.grid-block-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.grid-now {
+    position: absolute;
+    right: 0;
+    left: 0;
+    height: 0;
+    border-top: 2px solid var(--destructive);
+    pointer-events: none;
+}
+
+/* --- the agenda (embed mode) --------------------------------------------------------------------- */
+
+.agenda {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0.25rem;
+    list-style: none;
+}
+
+.agenda-button {
+    display: grid;
+    grid-template-columns: 4rem 1fr auto;
+    gap: 0.5rem;
+    align-items: baseline;
+    width: 100%;
+    padding: 0.25rem 0.375rem;
+    font: inherit;
+    font-size: 0.8125rem;
+    color: var(--foreground);
+    text-align: left;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    border-radius: calc(var(--radius) - 4px);
+}
+
+.agenda-button:hover {
+    background: var(--accent);
+}
+
+.agenda-day {
+    font-variant-numeric: tabular-nums;
+    color: var(--muted-foreground);
+}
+
+.agenda-when {
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+}
+
+.agenda-empty {
+    padding: 0.5rem;
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+}
+
+/* --- one event ------------------------------------------------------------------------------------ */
+
+.event {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1rem;
+    overflow-y: auto;
+    color: var(--foreground);
+    background: var(--background);
+}
+
+.event-title {
+    font: inherit;
+    font-size: 1.25rem;
+    font-weight: 600;
+    color: var(--foreground);
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid transparent;
+    padding: 0.125rem 0;
+}
+
+.event-title:focus {
+    border-bottom-color: var(--border);
+    outline: none;
+}
+
+.event-summary {
+    margin: 0;
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+}
+
+.event-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    max-width: 32rem;
+}
+
+.event-row {
+    display: flex;
+    gap: 0.5rem;
+    align-items: flex-end;
+}
+
+.event-label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+}
+
+.event-check {
+    display: flex;
+    gap: 0.375rem;
+    align-items: center;
+    font-size: 0.8125rem;
+}
+
+.event input[type="date"],
+.event input[type="time"],
+.event input[type="text"]:not(.event-title),
+.event textarea {
+    padding: 0.3125rem 0.5rem;
+    font: inherit;
+    font-size: 0.8125rem;
+    color: var(--foreground);
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+}
+
+.event textarea {
+    resize: vertical;
+}
+
+.event input:focus-visible,
+.event textarea:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -1px;
+}
+
+.event-source {
+    display: flex;
+    gap: 0.375rem;
+    align-items: center;
+    margin: 0;
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+}
+
+/* --- an event embedded --------------------------------------------------------------------------- */
+
+.event-embed {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    padding: 0.5rem 0.75rem;
+    color: var(--foreground);
+}
+
+.event-embed-date {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.75rem;
+    padding: 0.25rem;
+    line-height: 1.1;
+    background: var(--muted);
+    border-radius: calc(var(--radius) - 2px);
+}
+
+.event-embed-day {
+    font-size: 1.125rem;
+    font-weight: 600;
+}
+
+.event-embed-month {
+    font-size: 0.6875rem;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+}
+
+.event-embed-body p {
+    margin: 0;
+}
+
+.event-embed-title {
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+
+.event-embed-when,
+.event-embed-where {
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+}
+
+/* --- printed ---------------------------------------------------------------------------------------- */
+
+.calendar-export,
+.event-export {
+    padding: 1rem;
+    color: var(--foreground);
+    background: var(--background);
+}
+
+.calendar-export h1,
+.event-export h1 {
+    font-size: 1.25rem;
+}
+
+.calendar-export h2 {
+    margin-bottom: 0.25rem;
+    font-size: 0.9375rem;
+}
+
+.calendar-export ul {
+    margin: 0 0 0.75rem;
+    padding-left: 1.25rem;
+}
+
+.event-export-notes {
+    white-space: pre-wrap;
+}

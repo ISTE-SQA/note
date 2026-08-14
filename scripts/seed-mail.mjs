@@ -207,7 +207,61 @@ const remoteImages = `
 <img src="https://picsum.photos/id/1/1/1?pixel=weekend" width="1" height="1" alt="">
 `;
 
+/**
+ * A real invitation, for the mail → calendar pairing (§7.6, §7.9).
+ *
+ * Written the way Outlook and Thunderbird write one: a `text/calendar` part with `METHOD:REQUEST`, a
+ * folded `DESCRIPTION`, and a `LOCATION` with an escaped comma in it. The dates are anchored to the
+ * day the seeder runs, so the event lands in the month a person is looking at rather than in 2026.
+ */
+const inviteDay = new Date(now + 3 * 24 * 60 * 60 * 1000);
+const stamp = (date, hour, minute) =>
+    [
+        date.getUTCFullYear(),
+        `${date.getUTCMonth() + 1}`.padStart(2, "0"),
+        `${date.getUTCDate()}`.padStart(2, "0"),
+        "T",
+        `${hour}`.padStart(2, "0"),
+        `${minute}`.padStart(2, "0"),
+        "00Z"
+    ].join("");
+
+const invitation = [
+    "BEGIN:VCALENDAR",
+    "PRODID:-//Note//seed//EN",
+    "VERSION:2.0",
+    "METHOD:REQUEST",
+    "BEGIN:VEVENT",
+    `UID:invite-${now}@note.test`,
+    `DTSTAMP:${stamp(inviteDay, 8, 0)}`,
+    `DTSTART:${stamp(inviteDay, 12, 0)}`,
+    `DTEND:${stamp(inviteDay, 13, 30)}`,
+    "SUMMARY:Projektbesprechung Export-Pipeline",
+    "LOCATION:Raum 1.204\\, Universitätsstraße 38",
+    "DESCRIPTION:Wir besprechen den Plan für die Export-Pipeline und die Termine",
+    "  der nächsten Wochen.",
+    "ORGANIZER;CN=Bob Fischer:mailto:bob@note.test",
+    "ATTENDEE;CN=Alice Weber;RSVP=TRUE:mailto:alice@note.test",
+    "END:VEVENT",
+    "END:VCALENDAR"
+].join("\r\n");
+
 const messages = [
+    {
+        subject: "Einladung: Projektbesprechung Export-Pipeline",
+        html: `<p>Hallo Alice,</p>
+               <p>ich schlage <strong>Donnerstag</strong> vor — der Termin hängt als Einladung an.</p>
+               <p>Viele Grüße<br>Bob</p>`,
+        text: "Hallo Alice, ich schlage Donnerstag vor — der Termin hängt als Einladung an.",
+        attachments: [
+            {
+                filename: "invite.ics",
+                content: invitation,
+                contentType: "text/calendar; charset=utf-8; method=REQUEST"
+            }
+        ],
+        messageId: id("invitation")
+    },
     {
         subject: "Photographs from the weekend (remote images, none loaded)",
         html: remoteImages,

@@ -1,5 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import { adminApi, adminEmail, adminPassword, createContainer, testsRoot, testsRootId } from "./fixtures.js";
+import {
+    adminApi,
+    adminEmail,
+    adminPassword,
+    createContainer,
+    pluginOrigin,
+    testsRoot,
+    testsRootId
+} from "./fixtures.js";
 
 /**
  * Milestone 3's acceptance criteria, in a real browser:
@@ -11,8 +19,6 @@ import { adminApi, adminEmail, adminPassword, createContainer, testsRoot, testsR
  *
  * The document plugin is installed the same way every plugin is — by URL, through the admin API.
  */
-
-const pluginOrigin = process.env.PLUGIN_ORIGIN ?? "http://127.0.0.1:4310";
 
 async function signIn(page: Page): Promise<void> {
     await page.goto("/login");

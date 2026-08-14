@@ -1,0 +1,213 @@
+<script setup lang="ts">
+import {
+    endsAt,
+    eventConfig,
+    formatDay,
+    formatTime,
+    formatWhen,
+    fromDayAndTime,
+    readEvent,
+    startsAt,
+    type EventFields
+} from "./model";
+import type { ContainerContext } from "@note/plugin-api";
+import { computed, ref, watch } from "vue";
+
+/**
+ * One event, as a tab (§7.9). Six fields and nothing else — the whole point of an entry is that it
+ * is small, and a form with a section per field would make a two-line appointment look like a
+ * project.
+ *
+ * **Editing writes as you type, debounced.** There is no save button because there is nowhere for a
+ * draft to live: the fields are `container.config`, the platform's rule for such things is
+ * last-write-wins, and a form that holds unsaved state is a form that loses it when a pane is split.
+ * What that costs is honest to say: two people editing one event at the same moment do not merge,
+ * the later write wins, and neither is told. That is the platform's rule for configuration, not a
+ * gap this plugin invented (CLAUDE.md §4.3).
+ */
+const props = defineProps<{ ctx: ContainerContext }>();
+
+const canEdit = computed(() => props.ctx.permission.value !== "view");
+const locale = props.ctx.platform.locale;
+
+const title = ref(props.ctx.container.value.title);
+const fields = ref<EventFields>(readEvent(props.ctx.container.value.config));
+
+/** The two halves of a date-time, which is what `<input type="date">` and `time` deal in. */
+const startDay = ref("");
+const startTime = ref("");
+const endDay = ref("");
+const endTime = ref("");
+
+function spread(value: EventFields): void {
+    const begins = startsAt(value);
+    const ends = value.allDay ? new Date(endsAt(value).getTime() - 86_400_000) : endsAt(value);
+    startDay.value = formatDay(begins);
+    startTime.value = formatTime(begins);
+    endDay.value = formatDay(ends);
+    endTime.value = formatTime(ends);
+}
+
+spread(fields.value);
+
+/**
+ * A change from elsewhere — a rename in the tree, the mirror, another browser — replaces what is on
+ * screen unless this instance is the one that made it. `writing` is that guard: without it, every
+ * debounced write bounced back through `container` and reset the caret to the end of the field being
+ * typed in.
+ */
+let writing = false;
+watch(
+    () => props.ctx.container.value,
+    (container) => {
+        if (writing) {
+            return;
+        }
+        title.value = container.title;
+        fields.value = readEvent(container.config);
+        spread(fields.value);
+    },
+    { deep: true }
+);
+
+// --- writing -------------------------------------------------------------------------------------
+
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function schedule(): void {
+    if (!canEdit.value) {
+        return;
+    }
+    clearTimeout(timer);
+    timer = setTimeout(() => void write(), 400);
+}
+
+async function write(): Promise<void> {
+    writing = true;
+    try {
+        await props.ctx.containers.update(props.ctx.containerId, {
+            title: title.value.trim() || "Untitled event",
+            config: eventConfig(fields.value)
+        });
+    } catch (error) {
+        props.ctx.ui.toast("Could not save the event", { kind: "error", description: String(error) });
+    } finally {
+        // One tick after the write, so the `containerChanged` frame it causes is the one ignored.
+        setTimeout(() => (writing = false), 50);
+    }
+}
+
+props.ctx.onDispose(() => {
+    clearTimeout(timer);
+    if (canEdit.value) {
+        void write();
+    }
+});
+
+/** Re-reads the four inputs into the stored shape. All-day events keep dates and drop the clock. */
+function gather(): void {
+    if (fields.value.allDay) {
+        fields.value.start = startDay.value;
+        fields.value.end = endDay.value < startDay.value ? startDay.value : endDay.value;
+    } else {
+        const begins = fromDayAndTime(startDay.value, startTime.value || "09:00");
+        let ends = fromDayAndTime(endDay.value || startDay.value, endTime.value || startTime.value || "10:00");
+        if (ends.getTime() <= begins.getTime()) {
+            ends = new Date(begins.getTime() + 60 * 60 * 1000);
+            endDay.value = formatDay(ends);
+            endTime.value = formatTime(ends);
+        }
+        fields.value.start = begins.toISOString();
+        fields.value.end = ends.toISOString();
+    }
+    schedule();
+}
+
+function toggleAllDay(value: boolean): void {
+    fields.value.allDay = value;
+    gather();
+}
+
+const summary = computed(() => formatWhen(fields.value, locale));
+</script>
+
+<template>
+    <div class="event">
+        <input
+            v-model="title"
+            class="event-title"
+            type="text"
+            :readonly="!canEdit"
+            aria-label="Title"
+            placeholder="Untitled event"
+            @input="schedule"
+        />
+
+        <p class="event-summary">{{ summary }}</p>
+
+        <div class="event-fields">
+            <label class="event-check">
+                <input
+                    type="checkbox"
+                    :checked="fields.allDay"
+                    :disabled="!canEdit"
+                    @change="toggleAllDay(($event.target as HTMLInputElement).checked)"
+                />
+                All day
+            </label>
+
+            <div class="event-row">
+                <label class="event-label">
+                    Starts
+                    <input v-model="startDay" type="date" :disabled="!canEdit" @change="gather" />
+                </label>
+                <input
+                    v-if="!fields.allDay"
+                    v-model="startTime"
+                    type="time"
+                    :disabled="!canEdit"
+                    aria-label="Start time"
+                    @change="gather"
+                />
+            </div>
+
+            <div class="event-row">
+                <label class="event-label">
+                    Ends
+                    <input v-model="endDay" type="date" :disabled="!canEdit" @change="gather" />
+                </label>
+                <input
+                    v-if="!fields.allDay"
+                    v-model="endTime"
+                    type="time"
+                    :disabled="!canEdit"
+                    aria-label="End time"
+                    @change="gather"
+                />
+            </div>
+
+            <label class="event-label">
+                Where
+                <input
+                    v-model="fields.location"
+                    type="text"
+                    :readonly="!canEdit"
+                    placeholder="A room, a link, nothing"
+                    @input="schedule"
+                />
+            </label>
+
+            <label class="event-label">
+                Notes
+                <textarea v-model="fields.notes" rows="6" :readonly="!canEdit" @input="schedule"></textarea>
+            </label>
+        </div>
+
+        <p v-if="fields.source" class="event-source">
+            From
+            <button class="calendar-button" type="button" @click="ctx.ui.open(fields.source!)">
+                the message it came from
+            </button>
+        </p>
+    </div>
+</template>

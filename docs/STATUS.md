@@ -1390,10 +1390,67 @@ reorders, and crossing the separator pins or unpins — where **pinning a local 
 row** (`saveViewGroupAsPinned`) while unpinning only clears the flag, so a saved layout cannot be lost
 by dragging. Migration `0010_view_group_folders`.
 
+### Milestone 9 — the calendar and literature (§7.9, §7.10), on the `m9-external-world` branch (2026-08-14)
+
+Built in a **second worktree** while another session held `main`, against a second installation of the
+whole stack: its own database (`note_m9`), its own Redis db index, its own bucket, and ports
+8086 / 4244 / 4320–4323. The external targets in `infra/docker-compose.test.yaml` — GreenMail,
+RocketChat, MediaWiki — are shared with the other checkout, which is what they are for. What that
+setup taught is under "Things the next session should know", and it is worth reading before the next
+person tries it.
+
+**The calendar** (`packages/plugins/calendar`) is two container types and no service, because §7.9's
+calendar is local: `calendar`, whose children are its entries, and `calendar-event`. Month, week and
+day, drawn by hand out of CSS grid — a month is six rows always, so paging does not change the grid's
+height; a week and a day are one component, because they differ in nothing but the number of columns.
+The view you were on and the date you were looking at live in `ctx.view` (ADR 0013), so two panes on
+one calendar are not obliged to agree. Embedded, it is an **agenda** rather than a month grid: a
+month at the size a paragraph gives it is unreadable, and what belongs in a page is what is coming up.
+
+**An event's fields are `container.config`, not a CRDT** — [ADR 0020](adr/0020-an-event-is-configuration-not-a-document.md),
+which also covers the literature source. A month is then one `children` page instead of forty CRDT
+documents opened to find out when things are. What it costs is written down in the ADR and repeated
+here because it will be noticed later: **the server indexes an event by its title only**, so the
+sentence in its notes is not findable, and `read_container` sees no projection of it either.
+
+**The mail pairing works end to end** (§7.6, §2.5). A message that carries a `text/calendar` part —
+or, failing that, has a date written in its prose — draws a bar under the body saying what it thinks
+this is, with a button. Nothing is created until the button is pressed: a newsletter with a date in it
+is not an appointment. The reading is the calendar's own `calendar.readInvitation` capability and the
+writing is `calendar.createEvent`, so **mail carries no iCalendar parser**, and an instance without
+the calendar plugin shows no bar at all rather than failing. Verified in a browser against GreenMail:
+`scripts/seed-mail.mjs` now sends a real Outlook-shaped invitation (`SEED_MAIL_ONLY=einladung`), the
+mirror brought it in, the bar parsed "Mon, Aug 17, 2026, 02:00 PM–03:30 PM" out of the attachment, and
+pressing the button put an event in the chosen calendar with the mail as its `source` and
+`Raum 1.204, Universitätsstraße 38` — the escaped comma — as its location.
+
+**Which calendar** an invitation goes to is asked once per browser session with the shell's own
+container picker, and remembered in a module variable. There is deliberately no "default calendar"
+setting: plugin settings are instance-wide while a calendar is a container that can be renamed, shared
+or deleted, so the setting would be a container id in a text box that goes stale in silence.
+
+**Literature** (`packages/plugins/literature`) is one container type. The fields are a **bag of BibTeX
+names**, not a schema of its own, so a source imported with `eprint` and `archiveprefix` keeps them
+and exports them again; the form gives boxes to the thirteen fields anybody fills in and lists the
+rest underneath. The BibTeX box is an editor, not a display: pasting a publisher's entry and pressing
+Apply fills the form, and a paste containing several entries sends the rest to
+`literature.fromBibtex`, which makes one container each. `embed` renders the compact citation §7.10
+asks for, with `embedChrome: "none"` — a citation belongs in the sentence quoting it, not in a card.
+The parser is deliberately not a LaTeX interpreter; it reads what publishers emit, resolves the
+accents German needs, and leaves anything else exactly as it was rather than mangling it.
+
+**What M9 still owes:** §7.9's "created via … agent and workflows" is only half true — the manifests
+declare `agentSchema` for both types and nothing reads it until M10's capability work; there are **no
+e2e specs** for either plugin (the same state mail, RocketChat and the wiki are in); an event cannot
+be dragged or resized in the grid, only opened and edited; recurrence (`RRULE`) is neither stored nor
+read, so a weekly meeting is one event; and a zoned `DTSTART;TZID=…` is read as local time, which is
+right in one time zone and an hour or two out in another.
+
 ## Not started, in the order PLAN.md wants them
 
-M8's Hylimo half · M9 calendar and literature (the wiki item is done, above) · M10 workflows and the
-agent's server side · M11 deployment/desktop.
+M8's Hylimo half · M9's Exchange item (point the mail provider at the real host) · M10 workflows and
+the agent's server side · M11 deployment/desktop. The wiki, the calendar and literature are done,
+above.
 
 The numbering changed on 2026-08-13: mail and RocketChat were pulled forward into a new M7 (now done),
 and the agent's remaining server-side work — workflows, memory between chats, turn durability — went
@@ -1423,6 +1480,28 @@ servers, plus browser passes recorded above.
   can hold a conversation with themselves from a second browser; there is already a direct message
   between the two. The script is re-runnable and adds nothing the second time. `#backlog` is 140
   messages deep on purpose — it is the only room where scrolling back through history does anything.
+- **A second checkout needs six things moved, and `NOTE_URL` is the one nobody expects.** Running a
+  whole second stack beside `main` (M9 was built that way) means its own database, its own Redis **db
+  index** — the queues and pub/sub channels are namespaced by nothing else — its own S3 bucket (blobs
+  are refcounted against _a_ database, so a shared bucket means one instance's orphan GC deleting the
+  other's objects), and four ports: 8086 / 4244 / 4320 for the API, the client and the plugin origin.
+  The fourth is the trap: **4311–4313 are the mail, chat and wiki _services_**, whose manifests bake
+  `backend.baseUrl` at build time from `MAIL_SERVICE_URL` and friends, and whose own `NOTE_URL`
+  defaults to `http://127.0.0.1:8080` — the _other_ checkout's platform. Left alone, this worktree's
+  mail service authenticated against the other installation with a token issued by this one and said
+  only `Service token rejected by the platform`.
+- **`npm run test:e2e` is checkout-safe now, and was not.** `playwright.config.ts` hard-coded 4310,
+  8080 and 8090 in its `webServer` health checks, so a second checkout's run attached to the first
+  one's stack — deleting its `Tests` directory and asserting against its database. The three now come
+  from `PORT` / `PLUGIN_ORIGIN_PORT` / `RENDER_HEALTH_PORT` (and `e2e/fixtures.ts`'s `serverUrl` from
+  `PORT`), defaulting to what a single checkout has always used, and `.env` is loaded _before_ they
+  are read rather than after. `CLIENT_URL` was already there for the client half of this.
+- **The suite rebuilds the plugins and then the running instance is stale.** Known
+  ([[note-plugins-sync]] territory, and recorded above), but it bit again here in a new way: the run's
+  own `build:plugins` re-hashed every bundle while the server it attached to still held the old
+  manifests, and four specs failed on plugins that would not mount — `documents`, `files`, `plugins`
+  and one of `agent`'s. `npm run plugins:sync` between the build and the run is the fix; there is no
+  failure message anywhere that says so.
 - **Two checkouts cannot both own 4242.** Another session's worktree had the client on it while this
   one worked, which is worth knowing because everything still looks fine: the plugin assets (4310),
   the API (8080) and the database are shared, so the browser shows _their_ shell serving _your_

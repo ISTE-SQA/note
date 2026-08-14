@@ -1,0 +1,310 @@
+/**
+ * Everything about an event that is not a component: what its fields are, how they are stored, and
+ * the date arithmetic the three views are built out of.
+ *
+ * No imports, no framework, no `Date.now()` reached for implicitly — every function that needs "now"
+ * or "today" is handed one. That is what makes the month grid and the overlap rules testable, and it
+ * is the only defence against the class of bug this file is made of: a calendar that is right in one
+ * time zone, one locale, or one half of the year.
+ */
+
+export interface EventFields {
+    /** An ISO instant (`2026-08-20T12:00:00.000Z`), or `YYYY-MM-DD` when {@link allDay}. */
+    start: string;
+    /**
+     * The same shape as {@link start}.
+     *
+     * For a timed event this is the instant it ends. For an all-day event it is the **last day**,
+     * inclusive — `start === end` is a one-day event. ICS says the opposite (its `DTEND` is
+     * exclusive) and `ics.ts` converts on the way in, because inclusive is what a person means by
+     * "the 20th to the 22nd" and this is the value they will see in the editor.
+     */
+    end: string;
+    allDay: boolean;
+    location: string;
+    /** Markdown, in practice a line or two. Rendered as plain text everywhere for now. */
+    notes: string;
+    /** The container this event was made from — the mail that carried the invitation, usually. */
+    source: string | null;
+}
+
+export const emptyFields: EventFields = {
+    start: "",
+    end: "",
+    allDay: false,
+    location: "",
+    notes: "",
+    source: null
+};
+
+const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Whether a stored value is a plain `YYYY-MM-DD` rather than an instant. */
+export function isDateOnly(value: string): boolean {
+    return dateOnly.test(value);
+}
+
+/**
+ * Reads `container.config` into fields, tolerating everything: a container created by the "New…"
+ * menu has no config at all, one created by the agent may have half of it, and one written by an
+ * older version of this plugin may have fields this one does not know.
+ */
+export function readEvent(config: unknown, fallbackNow: Date = new Date()): EventFields {
+    const raw = (config ?? {}) as Record<string, unknown>;
+    const string = (value: unknown): string => (typeof value === "string" ? value : "");
+    const allDay = raw.allDay === true;
+
+    let start = string(raw.start);
+    if (!start) {
+        const defaults = defaultFields(fallbackNow, allDay);
+        start = defaults.start;
+    }
+    let end = string(raw.end);
+    if (!end || !endIsAfterStart(start, end, allDay)) {
+        end = defaultEnd(start, allDay);
+    }
+
+    return {
+        start,
+        end,
+        allDay,
+        location: string(raw.location),
+        notes: string(raw.notes),
+        source: typeof raw.source === "string" && raw.source.length > 0 ? raw.source : null
+    };
+}
+
+/** The inverse: what goes into `container.config`. */
+export function eventConfig(fields: EventFields): Record<string, unknown> {
+    return {
+        start: fields.start,
+        end: fields.end,
+        allDay: fields.allDay,
+        location: fields.location,
+        notes: fields.notes,
+        source: fields.source
+    };
+}
+
+/** A new event: the next full hour, one hour long — or the whole of `now`'s day. */
+export function defaultFields(now: Date, allDay = false): EventFields {
+    if (allDay) {
+        const day = formatDay(now);
+        return { ...emptyFields, allDay: true, start: day, end: day };
+    }
+    const start = new Date(now);
+    start.setMinutes(0, 0, 0);
+    start.setHours(start.getHours() + 1);
+    const end = new Date(start);
+    end.setHours(end.getHours() + 1);
+    return { ...emptyFields, start: start.toISOString(), end: end.toISOString() };
+}
+
+function defaultEnd(start: string, allDay: boolean): string {
+    if (allDay || isDateOnly(start)) {
+        return start;
+    }
+    const end = new Date(start);
+    if (Number.isNaN(end.getTime())) {
+        return start;
+    }
+    end.setHours(end.getHours() + 1);
+    return end.toISOString();
+}
+
+function endIsAfterStart(start: string, end: string, allDay: boolean): boolean {
+    if (allDay) {
+        return end >= start;
+    }
+    const a = new Date(start).getTime();
+    const b = new Date(end).getTime();
+    return Number.isFinite(a) && Number.isFinite(b) && b >= a;
+}
+
+// --- instants ---------------------------------------------------------------------------------
+
+/**
+ * When the event begins, as a local `Date`.
+ *
+ * An all-day event begins at local midnight rather than at 00:00 UTC: "the 20th" is the 20th where
+ * the person reading it is, and an event stored as a date has no time zone of its own to honour.
+ */
+export function startsAt(fields: EventFields): Date {
+    return fields.allDay || isDateOnly(fields.start) ? localMidnight(fields.start) : new Date(fields.start);
+}
+
+/** When it ends. All-day: local midnight *after* the last day, so a one-day event covers its day. */
+export function endsAt(fields: EventFields): Date {
+    if (fields.allDay || isDateOnly(fields.end)) {
+        return addDays(localMidnight(fields.end || fields.start), 1);
+    }
+    return new Date(fields.end || fields.start);
+}
+
+function localMidnight(day: string): Date {
+    const [year, month, date] = day.split("-").map((part) => Number(part));
+    return new Date(year, (month ?? 1) - 1, date ?? 1, 0, 0, 0, 0);
+}
+
+/** `YYYY-MM-DD` for a local date — never `toISOString().slice(0, 10)`, which is a day out east of UTC. */
+export function formatDay(date: Date): string {
+    const month = `${date.getMonth() + 1}`.padStart(2, "0");
+    const day = `${date.getDate()}`.padStart(2, "0");
+    return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/** `HH:MM` in local time, for the editor's time input. */
+export function formatTime(date: Date): string {
+    return `${`${date.getHours()}`.padStart(2, "0")}:${`${date.getMinutes()}`.padStart(2, "0")}`;
+}
+
+/** The inverse of {@link formatDay} + {@link formatTime}: what the editor's two inputs mean. */
+export function fromDayAndTime(day: string, time: string): Date {
+    const [year, month, date] = day.split("-").map(Number);
+    const [hours, minutes] = time.split(":").map(Number);
+    return new Date(year, (month || 1) - 1, date || 1, hours || 0, minutes || 0, 0, 0);
+}
+
+// --- day arithmetic ---------------------------------------------------------------------------
+
+export function startOfDay(date: Date): Date {
+    const copy = new Date(date);
+    copy.setHours(0, 0, 0, 0);
+    return copy;
+}
+
+export function addDays(date: Date, days: number): Date {
+    const copy = new Date(date);
+    copy.setDate(copy.getDate() + days);
+    return copy;
+}
+
+export function addMonths(date: Date, months: number): Date {
+    const copy = new Date(date.getFullYear(), date.getMonth(), 1, 0, 0, 0, 0);
+    copy.setMonth(copy.getMonth() + months);
+    return copy;
+}
+
+export function sameDay(a: Date, b: Date): boolean {
+    return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+/**
+ * The Monday (or Sunday, or whatever `weekStartsOn` says) on or before `date`.
+ *
+ * The week does not start on the same day everywhere, and the platform has a locale — so this takes
+ * the first day as a parameter and `locale.ts` works out what it should be, rather than this file
+ * deciding that everyone is German.
+ */
+export function startOfWeek(date: Date, weekStartsOn: number): Date {
+    const start = startOfDay(date);
+    const shift = (start.getDay() - weekStartsOn + 7) % 7;
+    return addDays(start, -shift);
+}
+
+/** The seven days of `date`'s week. */
+export function weekDays(date: Date, weekStartsOn: number): Date[] {
+    const first = startOfWeek(date, weekStartsOn);
+    return Array.from({ length: 7 }, (_, index) => addDays(first, index));
+}
+
+/**
+ * The grid a month view draws: whole weeks, always six of them.
+ *
+ * Six rather than "as many as the month needs" so that the grid does not change height when you page
+ * from February to March — a control that moves under the pointer between two clicks of the same
+ * button is the kind of thing that makes a calendar feel cheap.
+ */
+export function monthGrid(anchor: Date, weekStartsOn: number): Date[][] {
+    const first = startOfWeek(new Date(anchor.getFullYear(), anchor.getMonth(), 1), weekStartsOn);
+    return Array.from({ length: 6 }, (_, week) =>
+        Array.from({ length: 7 }, (_, day) => addDays(first, week * 7 + day))
+    );
+}
+
+// --- placing events on a grid -------------------------------------------------------------------
+
+/** Whether the event covers any part of `day`. Half-open on both ends: [start, end). */
+export function occursOn(fields: EventFields, day: Date): boolean {
+    const from = startOfDay(day).getTime();
+    const to = addDays(startOfDay(day), 1).getTime();
+    const begins = startsAt(fields).getTime();
+    const ends = endsAt(fields).getTime();
+    if (!Number.isFinite(begins) || !Number.isFinite(ends)) {
+        return false;
+    }
+    // An event with no duration still happens on the day it starts.
+    return begins < to && (ends > from || (ends === begins && begins >= from && begins < to));
+}
+
+/** All-day first, then by start; ties by title so a list does not reshuffle between renders. */
+export function compareEvents(
+    a: { fields: EventFields; title: string },
+    b: { fields: EventFields; title: string }
+): number {
+    if (a.fields.allDay !== b.fields.allDay) {
+        return a.fields.allDay ? -1 : 1;
+    }
+    const difference = startsAt(a.fields).getTime() - startsAt(b.fields).getTime();
+    return difference !== 0 ? difference : a.title.localeCompare(b.title);
+}
+
+/**
+ * Where a timed event sits in a day column, as fractions of the day (0 = midnight, 1 = the next).
+ *
+ * Clamped to the day being drawn, so an event that started yesterday lunchtime and ends tomorrow
+ * fills today's column rather than being drawn off the top of it.
+ */
+export function dayPlacement(fields: EventFields, day: Date): { top: number; height: number } {
+    const from = startOfDay(day).getTime();
+    const span = addDays(startOfDay(day), 1).getTime() - from;
+    const begins = Math.max(startsAt(fields).getTime(), from);
+    const ends = Math.min(Math.max(endsAt(fields).getTime(), begins + 15 * 60 * 1000), from + span);
+    return { top: (begins - from) / span, height: Math.max((ends - begins) / span, 0.015) };
+}
+
+// --- text ---------------------------------------------------------------------------------------
+
+/**
+ * "Thu 20 Aug 2026, 14:00–15:00" — one line saying when, in the platform's locale.
+ *
+ * `Intl` does the formatting rather than a table of month names in this file: the shell knows the
+ * locale, the browser knows what that locale looks like, and a calendar is the last place to invent
+ * a second opinion about it.
+ */
+export function formatWhen(fields: EventFields, locale: string): string {
+    const begins = startsAt(fields);
+    const ends = endsAt(fields);
+    if (Number.isNaN(begins.getTime())) {
+        return "";
+    }
+    const day = new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+    const time = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" });
+
+    if (fields.allDay) {
+        const lastDay = addDays(ends, -1);
+        return sameDay(begins, lastDay)
+            ? `${day.format(begins)}, all day`
+            : `${day.format(begins)} – ${day.format(lastDay)}`;
+    }
+    return sameDay(begins, ends)
+        ? `${day.format(begins)}, ${time.format(begins)}–${time.format(ends)}`
+        : `${day.format(begins)}, ${time.format(begins)} – ${day.format(ends)}, ${time.format(ends)}`;
+}
+
+/**
+ * The text projection of one event (§5) — what the agent reads and what an export prints.
+ *
+ * Every line is labelled, because this is read without the layout that would otherwise say what a
+ * bare date at the top of a block means.
+ */
+export function eventToText(title: string, fields: EventFields, locale: string): string {
+    const lines = [title || "Untitled event", `When: ${formatWhen(fields, locale)}`];
+    if (fields.location) {
+        lines.push(`Where: ${fields.location}`);
+    }
+    if (fields.notes) {
+        lines.push("", fields.notes);
+    }
+    return lines.join("\n");
+}

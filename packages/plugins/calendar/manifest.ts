@@ -1,0 +1,146 @@
+import type { PluginManifestInput } from "@note/protocol";
+
+/**
+ * The calendar (`Note.md` §7.9): a calendar container, and its entries as children.
+ *
+ * **Local only.** Nothing here talks to Exchange, CalDAV or Google — §7.9 says so, and it is what
+ * makes this the one integration in Milestone 9 with no backend service: a calendar the user owns is
+ * rows in this platform's own database, and the only thing that ever writes them is this plugin,
+ * the agent, or somebody else's plugin through the capability below.
+ *
+ * **An event's fields live in `container.config`, not in a CRDT.** A start, an end and a location are
+ * four short values that one person sets, and the platform's own conflict rule for such things is
+ * last-write-wins (CLAUDE.md §4.3); a `LoroText` per field would buy character-level merging of a
+ * date nobody types collaboratively, and would cost the thing that actually matters here — being
+ * able to read every event of a month out of one `children` page instead of opening one CRDT
+ * document per entry to find out when it is. The notes field is markdown but is stored the same way,
+ * for the same reason: it is the one field of an event that is prose, and splitting the storage of
+ * one container across two mechanisms to gain live editing of the smaller half is not worth it.
+ *
+ * What that costs is written down where it bites: the server indexes an event by **title only**
+ * (`SearchService.body` knows `document@1`, files and chats), so "the invitation that mentioned the
+ * annex" is not findable by its notes. The agent reads the fields through `toText()` in the browser.
+ */
+/**
+ * The argument shape of `calendar.createEvent`, declared once: the manifest advertises it to the
+ * platform and `src/index.ts` attaches it to the implementation, and the two being one constant is
+ * what stops them describing different calls.
+ */
+export const createEventArgs = {
+    type: "object",
+    required: ["title", "start"],
+    properties: {
+        calendarId: { type: "string", description: "The calendar to add to." },
+        title: { type: "string" },
+        start: { type: "string", description: "An ISO instant, or YYYY-MM-DD for an all-day event." },
+        end: { type: "string", description: "Same shape as `start`. Defaults to an hour." },
+        allDay: { type: "boolean" },
+        location: { type: "string" },
+        notes: { type: "string" },
+        source: { type: "string", description: "The container this event came from — a mail, a document." }
+    }
+} as const;
+
+/**
+ * The argument shape of `calendar.readInvitation`.
+ *
+ * Reading an invitation is a *calendar* thing to know, so it is offered as a capability rather than
+ * left for each caller to reimplement: mail has an `.ics` attachment and a body full of dates, and
+ * the next caller (a chat message, a document) will have exactly the same two. Neither of them may
+ * import this plugin (`CLAUDE.md` §4, §2.5), and neither should carry a second iCalendar parser.
+ */
+export const readInvitationArgs = {
+    type: "object",
+    properties: {
+        ics: { type: "string", description: "iCalendar text, e.g. the bytes of a text/calendar part." },
+        text: { type: "string", description: "Prose to look for a date in when there is no iCalendar." }
+    }
+} as const;
+
+export const manifest = {
+    id: "dev.note.calendar",
+    version: "0.1.0",
+    name: "Calendar",
+    description: "A local calendar with month, week and day views, and events other plugins can create.",
+    icon: "calendar",
+    triggers: [],
+    containerTypes: [
+        {
+            type: "calendar",
+            name: "Calendar",
+            icon: "calendar",
+            // A calendar is a place a person keeps somewhere, like a directory or a mail account.
+            creatableIn: ["directory"],
+            contains: ["calendar-event"],
+            // Not structural: it has a view of its own — the month, week and day grids are the whole
+            // point — and its children are also listed under it in the tree.
+            structural: false,
+            referencable: true,
+            // A copy of a calendar is a second calendar with the same appointments in it, which is a
+            // thing nobody wants and a mirror of an obligation that only exists once.
+            copyable: false,
+            requiresConfiguration: false,
+            capabilities: [
+                {
+                    name: "calendar.createEvent",
+                    description:
+                        "Creates an event in a calendar. Names the calendar with `calendarId`, or runs " +
+                        "against the calendar the call was made from.",
+                    argsSchema: createEventArgs
+                },
+                {
+                    name: "calendar.readInvitation",
+                    description:
+                        "Reads iCalendar text, or finds a date written in prose, and answers with the " +
+                        "events it found. Creates nothing.",
+                    argsSchema: readInvitationArgs
+                }
+            ],
+            agentSchema: {
+                create: {
+                    type: "object",
+                    properties: { title: { type: "string" } }
+                }
+            }
+        },
+        {
+            type: "calendar-event",
+            name: "Event",
+            icon: "calendar-clock",
+            creatableIn: ["calendar"],
+            // A leaf. What an event is about may be *referenced* from its notes; it does not hold
+            // containers of its own.
+            contains: [],
+            structural: false,
+            // An event is a natural thing to link to from the document that is about it.
+            referencable: true,
+            copyable: true,
+            requiresConfiguration: false,
+            agentSchema: {
+                create: {
+                    type: "object",
+                    required: ["title", "start"],
+                    properties: {
+                        title: { type: "string" },
+                        start: { type: "string" },
+                        end: { type: "string" },
+                        allDay: { type: "boolean" },
+                        location: { type: "string" },
+                        notes: { type: "string" }
+                    }
+                },
+                edit: {
+                    type: "object",
+                    properties: {
+                        title: { type: "string" },
+                        start: { type: "string" },
+                        end: { type: "string" },
+                        allDay: { type: "boolean" },
+                        location: { type: "string" },
+                        notes: { type: "string" }
+                    }
+                }
+            }
+        }
+    ]
+} satisfies PluginManifestInput;

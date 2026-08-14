@@ -1,0 +1,85 @@
+import type { PluginManifestInput } from "@note/protocol";
+
+/**
+ * Literature sources (`Note.md` §7.10): "optional file, link, DOI, BibTeX entry — roughly JabRef's
+ * model", with `embed` rendering a compact citation.
+ *
+ * One container type. There is no "library" type above it because a library is a **directory** —
+ * this platform already has a place to put things, and a second one that only literature may live in
+ * would mean a source cannot sit next to the paper that cites it.
+ *
+ * A source **contains files**: the PDF is a `file` container under it, which is what makes it
+ * searchable (the platform extracts PDF text since M4), previewable and safe/unsafe-flagged without
+ * this plugin knowing anything about PDFs.
+ */
+export const bibtexArgs = {
+    type: "object",
+    required: ["bibtex"],
+    properties: {
+        bibtex: { type: "string", description: "One or more BibTeX entries." },
+        parentId: { type: "string", description: "Where to put them. Defaults to the calling container." },
+        skipFirst: {
+            type: "boolean",
+            description: "Ignores the first entry — for a caller that has already applied it to itself."
+        }
+    }
+} as const;
+
+export const manifest = {
+    id: "dev.note.literature",
+    version: "0.1.0",
+    name: "Literature",
+    description: "Papers, books and reports as containers, with BibTeX in and out and a citation embed.",
+    icon: "book-marked",
+    triggers: [],
+    containerTypes: [
+        {
+            type: "literature",
+            name: "Literature source",
+            icon: "book-marked",
+            creatableIn: ["directory", "literature"],
+            // The PDF, the supplementary material, the scan of a page. Nothing else.
+            contains: ["file"],
+            structural: false,
+            // Cited from the document that is about it — this is the type referencing exists for.
+            referencable: true,
+            copyable: true,
+            requiresConfiguration: false,
+            capabilities: [
+                {
+                    name: "literature.fromBibtex",
+                    description: "Creates one literature container per BibTeX entry and answers with their ids.",
+                    argsSchema: bibtexArgs
+                }
+            ],
+            agentSchema: {
+                create: {
+                    type: "object",
+                    required: ["title"],
+                    properties: {
+                        title: { type: "string" },
+                        entryType: { type: "string" },
+                        author: { type: "string" },
+                        year: { type: "string" },
+                        doi: { type: "string" },
+                        url: { type: "string" },
+                        abstract: { type: "string" }
+                    }
+                },
+                edit: {
+                    type: "object",
+                    properties: {
+                        title: { type: "string" },
+                        entryType: { type: "string" },
+                        author: { type: "string" },
+                        year: { type: "string" },
+                        doi: { type: "string" },
+                        url: { type: "string" },
+                        abstract: { type: "string" },
+                        note: { type: "string" }
+                    }
+                }
+            }
+        }
+    ]
+} satisfies PluginManifestInput;

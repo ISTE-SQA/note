@@ -104,6 +104,122 @@
     outline-offset: -1px;
 }
 
+/* --- the import box ------------------------------------------------------------------------------- */
+
+.import {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    max-width: 52rem;
+    padding: 0.75rem;
+    background: color-mix(in oklch, var(--muted) 55%, transparent);
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+}
+
+.import.is-dense {
+    padding: 0.5rem 0.625rem;
+}
+
+.import-label {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--muted-foreground);
+}
+
+.import-row {
+    display: flex;
+    gap: 0.5rem;
+    align-items: flex-start;
+}
+
+.literature .import-input {
+    flex: 1;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.8125rem;
+    resize: vertical;
+}
+
+.import-hint,
+.import-error {
+    margin: 0;
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+}
+
+.import-error {
+    color: var(--destructive);
+}
+
+.literature-button.is-primary {
+    color: var(--primary-foreground);
+    background: var(--primary);
+    border-color: transparent;
+}
+
+.literature-button.is-primary:hover {
+    color: var(--primary-foreground);
+    background: var(--primary);
+    filter: brightness(1.05);
+}
+
+.literature-button:has(input[type="file"]) {
+    display: inline-flex;
+    align-items: center;
+}
+
+/* The one-line way back to the box once a source has been filled. */
+.literature-quiet {
+    align-self: flex-start;
+    padding: 0;
+    font: inherit;
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+}
+
+.literature-quiet:hover {
+    color: var(--foreground);
+}
+
+/* --- files ----------------------------------------------------------------------------------------- */
+
+.literature.is-dropping {
+    outline: 2px dashed var(--primary);
+    outline-offset: -4px;
+}
+
+.literature-drop {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    margin: 0.375rem 0 0;
+}
+
+.literature-hint {
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+}
+
+/* --- the collapsed halves ---------------------------------------------------------------------------- */
+
+.literature-details {
+    max-width: 52rem;
+}
+
+.literature-details > summary {
+    margin-bottom: 0.5rem;
+    cursor: pointer;
+}
+
+.literature-details > summary::marker {
+    color: var(--muted-foreground);
+}
+
 .literature-heading {
     margin: 0 0 0.375rem;
     font-size: 0.8125rem;

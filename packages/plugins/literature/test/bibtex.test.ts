@@ -50,6 +50,14 @@ describe("parseBibtex", () => {
         expect(parsed.fields.title).toBe("Größe");
     });
 
+    it("decodes the HTML entities Crossref deposits in its records", () => {
+        const [parsed] = parseBibtex(
+            "@inproceedings{k, booktitle = {Knowledge Discovery &amp; Data Mining}, title = {A &lt;b&gt; tag}}"
+        );
+        expect(parsed.fields.booktitle).toBe("Knowledge Discovery & Data Mining");
+        expect(parsed.fields.title).toBe("A <b> tag");
+    });
+
     it("reads several entries and skips @string and @comment", () => {
         const file = `@string{mit = "MIT Press"}\n${entry}\n@comment{ignore me}\n@book{knuth1984, title = {The TeXbook}}`;
         expect(parseBibtex(file).map((one) => one.key)).toEqual(["sutton2018", "knuth1984"]);

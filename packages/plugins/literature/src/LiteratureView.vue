@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ImportBox from "./ImportBox.vue";
+import { carriesFiles, uploadInto } from "./files";
 import {
     entryTypes,
     formatCitation,
@@ -15,13 +17,21 @@ import type { Container } from "@note/protocol";
 import { computed, ref, shallowRef, watch } from "vue";
 
 /**
- * A source, as a tab (§7.10): the citation as it will read, the fields, the files, and the BibTeX.
+ * A source, as a tab (§7.10).
  *
- * **The BibTeX box is an editor, not a display.** Pasting a publisher's entry into it and pressing
- * "Apply" fills in every field at once — which is how a source actually gets into a bibliography,
- * and it means the import path and the export path are the same box. Everything a person types in
- * the fields above appears in it, and everything they paste into it appears in the fields; there is
- * one model underneath (`model.ts`) and neither view is the truth.
+ * **The import box leads, and the form follows.** Filling twelve fields by hand is not how a
+ * bibliography is made — pasting a DOI is (JabRef's "new entry from ID", which is what §7.10's
+ * comparison is really about). So a source that is still empty shows the box and nothing else that
+ * matters; one that has been filled keeps it behind a line of text, because by then it is the
+ * exception rather than the way in.
+ *
+ * **The BibTeX box stays**, and is an editor rather than a display: everything typed above appears
+ * in it and anything pasted into it fills the fields, because there is one model underneath
+ * (`model.ts`) and neither view is the truth.
+ *
+ * **Files land here.** Dropping PDFs anywhere on this view — or choosing them — attaches them as
+ * `file` containers under the source, through the `file.create` capability. This plugin never sees
+ * the bytes.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
@@ -33,6 +43,14 @@ const files = shallowRef<Container[]>([]);
 
 const citation = computed(() => formatCitation(source.value, title.value));
 const url = computed(() => sourceUrl(source.value));
+
+/**
+ * Whether this source is still a blank one. Not "has no title": a container created from the New…
+ * menu is called "Untitled source" and has nothing else, which is exactly the state the import box
+ * exists for.
+ */
+const isEmpty = computed(() => Object.keys(source.value.fields).filter((name) => name !== "title").length === 0);
+const showImport = ref(false);
 
 /** Fields the form has no box for — imported from BibTeX and kept rather than dropped. */
 const otherFields = computed(() =>
@@ -73,6 +91,59 @@ const unsubscribe = props.ctx.containers.onChanged((event) => {
     }
 });
 props.ctx.onDispose(() => unsubscribe());
+
+const dropping = ref(false);
+const uploading = ref(false);
+
+async function attach(list: FileList | null): Promise<void> {
+    const chosen = [...(list ?? [])];
+    if (chosen.length === 0 || !canEdit.value) {
+        return;
+    }
+    uploading.value = true;
+    try {
+        const { added, failed, unsupported } = await uploadInto(props.ctx, chosen);
+        if (unsupported) {
+            props.ctx.ui.toast("Files cannot be stored here", {
+                kind: "warning",
+                description: "No installed plugin provides a file container type."
+            });
+            return;
+        }
+        if (added > 0) {
+            props.ctx.ui.toast(`Attached ${added} ${added === 1 ? "file" : "files"}`, { kind: "success" });
+            await loadFiles();
+        }
+        if (failed.length > 0) {
+            props.ctx.ui.toast(`${failed.length} could not be attached`, {
+                kind: "error",
+                description: failed.join(", ")
+            });
+        }
+    } finally {
+        uploading.value = false;
+    }
+}
+
+function onDragOver(event: DragEvent): void {
+    if (!canEdit.value || !carriesFiles(event.dataTransfer)) {
+        return;
+    }
+    // Both, and in this order: without `preventDefault` on dragover the drop never fires, and
+    // without the effect the cursor says "no" over a surface that will accept it.
+    event.preventDefault();
+    event.dataTransfer!.dropEffect = "copy";
+    dropping.value = true;
+}
+
+function onDrop(event: DragEvent): void {
+    if (!canEdit.value || !carriesFiles(event.dataTransfer)) {
+        return;
+    }
+    event.preventDefault();
+    dropping.value = false;
+    void attach(event.dataTransfer?.files ?? null);
+}
 
 // --- writing ---------------------------------------------------------------------------------------
 
@@ -118,6 +189,14 @@ function setField(name: string, value: string): void {
     schedule();
 }
 
+/** What the import box produced, applied to this container. */
+async function onImported(imported: SourceFields, importedTitle: string): Promise<void> {
+    source.value = imported;
+    title.value = importedTitle || title.value;
+    showImport.value = false;
+    await write();
+}
+
 // --- BibTeX ------------------------------------------------------------------------------------------
 
 const bibtex = ref("");
@@ -133,38 +212,17 @@ watch(
     { deep: true, immediate: true }
 );
 
-/**
- * A paste, applied. The first entry fills this container; any further entries in the same paste are
- * a `.bib` file rather than a citation, and go to the capability that makes one container each.
- */
 async function applyBibtex(): Promise<void> {
     const entries = parseBibtex(bibtex.value);
     if (entries.length === 0) {
         props.ctx.ui.toast("That is not a BibTeX entry", { kind: "warning" });
         return;
     }
-    const [first, ...rest] = entries;
+    const [first] = entries;
     title.value = first.fields.title ?? title.value;
-    source.value = {
-        entryType: first.type,
-        citationKey: first.key,
-        fields: { ...first.fields, title: title.value }
-    };
+    source.value = { entryType: first.type, citationKey: first.key, fields: { ...first.fields, title: title.value } };
     editingBibtex.value = false;
     await write();
-
-    if (rest.length > 0) {
-        const capability = await props.ctx.capabilities.get("literature.fromBibtex");
-        const created = (await capability?.invoke({
-            bibtex: bibtex.value,
-            parentId: props.ctx.container.value.parentId,
-            skipFirst: true
-        })) as { ids?: string[] } | undefined;
-        const count = created?.ids?.length ?? 0;
-        if (count > 0) {
-            props.ctx.ui.toast(`Added ${count} more ${count === 1 ? "source" : "sources"}`, { kind: "success" });
-        }
-    }
 }
 
 async function copyBibtex(): Promise<void> {
@@ -179,7 +237,13 @@ async function copyBibtex(): Promise<void> {
 </script>
 
 <template>
-    <div class="literature">
+    <div
+        class="literature"
+        :class="{ 'is-dropping': dropping }"
+        @dragover="onDragOver"
+        @dragleave="dropping = false"
+        @drop="onDrop"
+    >
         <input
             v-model="title"
             class="literature-title"
@@ -190,63 +254,80 @@ async function copyBibtex(): Promise<void> {
             @input="schedule"
         />
 
-        <p class="literature-citation">{{ citation }}</p>
+        <!-- Empty: the way in. Filled: one line, out of the way of the thing you came to read. -->
+        <ImportBox v-if="canEdit && (isEmpty || showImport)" :ctx="ctx" :dense="!isEmpty" @applied="onImported" />
+        <button v-else-if="canEdit" class="literature-quiet" type="button" @click="showImport = true">
+            Fill in from a DOI, arXiv id, ISBN or link…
+        </button>
+
+        <p v-if="!isEmpty" class="literature-citation">{{ citation }}</p>
         <a v-if="url" class="literature-link" :href="url" target="_blank" rel="noreferrer noopener">{{ url }}</a>
 
-        <div class="literature-fields">
-            <label class="literature-label">
-                Type
-                <select v-model="source.entryType" :disabled="!canEdit" @change="schedule">
-                    <option v-for="type in entryTypes" :key="type" :value="type">{{ type }}</option>
-                </select>
-            </label>
-            <label class="literature-label">
-                Citation key
-                <input v-model="source.citationKey" type="text" :readonly="!canEdit" @input="schedule" />
-            </label>
-
-            <label v-for="name in knownFields" :key="name" class="literature-label">
-                {{ name }}
-                <textarea
-                    v-if="name === 'abstract'"
-                    :value="source.fields[name] ?? ''"
-                    rows="4"
-                    :readonly="!canEdit"
-                    @input="setField(name, ($event.target as HTMLTextAreaElement).value)"
-                ></textarea>
-                <input
-                    v-else
-                    :value="source.fields[name] ?? ''"
-                    type="text"
-                    :readonly="!canEdit"
-                    @input="setField(name, ($event.target as HTMLInputElement).value)"
-                />
-            </label>
-
-            <label v-for="name in otherFields" :key="name" class="literature-label">
-                {{ name }}
-                <input
-                    :value="source.fields[name] ?? ''"
-                    type="text"
-                    :readonly="!canEdit"
-                    @input="setField(name, ($event.target as HTMLInputElement).value)"
-                />
-            </label>
-        </div>
-
-        <section v-if="files.length > 0" class="literature-files">
+        <section class="literature-files">
             <h2 class="literature-heading">Files</h2>
-            <ul>
+            <ul v-if="files.length > 0">
                 <li v-for="file in files" :key="file.id">
                     <button class="literature-file" type="button" @click="ctx.ui.open(file.id)">
                         {{ file.title }}
                     </button>
                 </li>
             </ul>
+            <p v-if="canEdit" class="literature-drop">
+                <label class="literature-button">
+                    {{ uploading ? "Uploading…" : "Add files" }}
+                    <input type="file" multiple hidden @change="attach(($event.target as HTMLInputElement).files)" />
+                </label>
+                <span class="literature-hint">or drop them anywhere on this page</span>
+            </p>
+            <p v-else-if="files.length === 0" class="literature-hint">No files.</p>
         </section>
 
-        <section class="literature-bibtex">
-            <h2 class="literature-heading">BibTeX</h2>
+        <details class="literature-details" :open="!isEmpty">
+            <summary class="literature-heading">Fields</summary>
+            <div class="literature-fields">
+                <label class="literature-label">
+                    Type
+                    <select v-model="source.entryType" :disabled="!canEdit" @change="schedule">
+                        <option v-for="type in entryTypes" :key="type" :value="type">{{ type }}</option>
+                    </select>
+                </label>
+                <label class="literature-label">
+                    Citation key
+                    <input v-model="source.citationKey" type="text" :readonly="!canEdit" @input="schedule" />
+                </label>
+
+                <label v-for="name in knownFields" :key="name" class="literature-label">
+                    {{ name }}
+                    <textarea
+                        v-if="name === 'abstract'"
+                        :value="source.fields[name] ?? ''"
+                        rows="4"
+                        :readonly="!canEdit"
+                        @input="setField(name, ($event.target as HTMLTextAreaElement).value)"
+                    ></textarea>
+                    <input
+                        v-else
+                        :value="source.fields[name] ?? ''"
+                        type="text"
+                        :readonly="!canEdit"
+                        @input="setField(name, ($event.target as HTMLInputElement).value)"
+                    />
+                </label>
+
+                <label v-for="name in otherFields" :key="name" class="literature-label">
+                    {{ name }}
+                    <input
+                        :value="source.fields[name] ?? ''"
+                        type="text"
+                        :readonly="!canEdit"
+                        @input="setField(name, ($event.target as HTMLInputElement).value)"
+                    />
+                </label>
+            </div>
+        </details>
+
+        <details class="literature-details">
+            <summary class="literature-heading">BibTeX</summary>
             <textarea
                 v-model="bibtex"
                 rows="10"
@@ -259,6 +340,6 @@ async function copyBibtex(): Promise<void> {
                 <button v-if="canEdit" class="literature-button" type="button" @click="applyBibtex">Apply</button>
                 <button class="literature-button" type="button" @click="copyBibtex">Copy</button>
             </div>
-        </section>
+        </details>
     </div>
 </template>

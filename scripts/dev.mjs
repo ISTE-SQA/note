@@ -57,6 +57,15 @@ const processes = [
         command: "npm",
         args: ["run", "-w", "@note/plugin-mediawiki", "service"],
         optional: true
+    },
+    // The fourth service, and the only one that mirrors nothing: it answers "what is this DOI?" while
+    // the user waits, because a browser plugin may not reach doi.org (D4).
+    {
+        name: "lit-svc",
+        color: "[34m",
+        command: "npm",
+        args: ["run", "-w", "@note/plugin-literature", "service"],
+        optional: true
     }
 ];
 

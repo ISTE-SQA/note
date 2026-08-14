@@ -34,7 +34,20 @@ export const manifest = {
             // A wiki's `Media` is the fifth, and it is a *directory* of files rather than a message
             // with attachments: a file on a wiki belongs to the wiki, not to whichever page embeds it
             // (§7.8).
-            creatableIn: ["directory", "document", "mail-message", "rocketchat-message", "mediawiki-media"],
+            //
+            // A literature source is the sixth: the PDF of a paper belongs to the paper (§7.10), and
+            // uploading it is the whole point of the drop zone that view draws. This is the half that
+            // is easy to forget — `literature` listing `file` in its `contains` is not enough, and
+            // the refusal it produces ("A File cannot be put inside a Literature source") names the
+            // *other* end of the rule.
+            creatableIn: [
+                "directory",
+                "document",
+                "literature",
+                "mail-message",
+                "rocketchat-message",
+                "mediawiki-media"
+            ],
             contains: [],
             referencable: true,
             // A copy of a file would be a second row pointing at the same bytes in object storage,

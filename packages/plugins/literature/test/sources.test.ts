@@ -1,0 +1,252 @@
+import { identify, isPrivate, isValidIsbn, lookup, type LookupDeps } from "../service/sources.js";
+import { parseBibtex } from "../src/bibtex.js";
+import { describe, expect, it } from "vitest";
+
+/**
+ * The import path (§7.10), against recorded answers rather than the internet: a suite that fetches
+ * `doi.org` fails on a train, and what is being tested here is the reading, not the network.
+ *
+ * `assertFetchable` is stubbed for the same reason — it resolves hostnames, and the point of its own
+ * tests below is the decision it makes, not DNS.
+ */
+
+function fakeFetch(routes: Record<string, { body: string; status?: number; headers?: Record<string, string> }>) {
+    const calls: string[] = [];
+    const fetcher = (async (input: string | URL) => {
+        const url = String(input);
+        calls.push(url);
+        const match = Object.keys(routes).find((route) => url.startsWith(route));
+        if (!match) {
+            return new Response("not found", { status: 404 });
+        }
+        const { body, status = 200, headers = {} } = routes[match];
+        return new Response(body, { status, headers });
+    }) as unknown as typeof globalThis.fetch;
+    return { fetcher, calls };
+}
+
+function deps(routes: Parameters<typeof fakeFetch>[0]): LookupDeps & { calls: string[] } {
+    const { fetcher, calls } = fakeFetch(routes);
+    return { fetch: fetcher, assertFetchable: async () => {}, calls };
+}
+
+describe("identify", () => {
+    it("reads a bare DOI, a doi: prefix and a doi.org URL", () => {
+        expect(identify("10.1145/3292500.3330701")).toEqual({ kind: "doi", value: "10.1145/3292500.3330701" });
+        expect(identify("doi:10.1038/nature12373")).toEqual({ kind: "doi", value: "10.1038/nature12373" });
+        expect(identify("https://doi.org/10.1038/nature12373")).toEqual({ kind: "doi", value: "10.1038/nature12373" });
+    });
+
+    it("takes the DOI out of a sentence, without its full stop", () => {
+        expect(identify("See 10.1038/nature12373. It is the one.")).toEqual({
+            kind: "doi",
+            value: "10.1038/nature12373"
+        });
+    });
+
+    it("reads arXiv ids in the shapes people paste", () => {
+        expect(identify("arXiv:1706.03762")).toEqual({ kind: "arxiv", value: "1706.03762" });
+        expect(identify("1706.03762v5")).toEqual({ kind: "arxiv", value: "1706.03762v5" });
+        expect(identify("https://arxiv.org/abs/1706.03762")).toEqual({ kind: "arxiv", value: "1706.03762" });
+        expect(identify("https://arxiv.org/pdf/2401.00001.pdf")).toEqual({ kind: "arxiv", value: "2401.00001" });
+    });
+
+    it("reads an ISBN, hyphenated or not, and refuses a number that is not one", () => {
+        expect(identify("978-0-201-89683-1")).toEqual({ kind: "isbn", value: "9780201896831" });
+        expect(identify("ISBN 0201896834")).toEqual({ kind: "isbn", value: "0201896834" });
+        expect(identify("1234567890123")).toEqual({ kind: "unknown", value: "1234567890123" });
+    });
+
+    it("prefers BibTeX over anything inside it", () => {
+        expect(identify("@article{k, doi = {10.1038/nature12373}}").kind).toBe("bibtex");
+    });
+
+    it("prefers a DOI over the URL that carries it", () => {
+        expect(identify("https://dl.acm.org/doi/10.1145/3292500.3330701").kind).toBe("doi");
+    });
+
+    it("falls back to the page for a URL with no identifier in it", () => {
+        expect(identify("https://example.org/a-paper")).toEqual({ kind: "url", value: "https://example.org/a-paper" });
+    });
+
+    it("says so when it is none of those", () => {
+        expect(identify("the paper about attention").kind).toBe("unknown");
+        expect(identify("   ").kind).toBe("unknown");
+    });
+
+    it("validates ISBN check digits", () => {
+        expect(isValidIsbn("9780201896831")).toBe(true);
+        expect(isValidIsbn("0201896834")).toBe(true);
+        expect(isValidIsbn("9780201896832")).toBe(false);
+    });
+});
+
+describe("lookup", () => {
+    it("passes BibTeX straight through without a request", async () => {
+        const context = deps({});
+        const result = await lookup("@book{k, title = {T}}", context);
+        expect(result.from).toBe("bibtex");
+        expect(context.calls).toEqual([]);
+    });
+
+    it("asks doi.org for BibTeX and returns what it says", async () => {
+        const context = deps({
+            "https://doi.org/": { body: "@inproceedings{Akiba_2019, title={Optuna}, year={2019}}" }
+        });
+        const result = await lookup("10.1145/3292500.3330701", context);
+        expect(context.calls[0]).toBe("https://doi.org/10.1145/3292500.3330701");
+        expect(parseBibtex(result.bibtex)[0].fields.title).toBe("Optuna");
+    });
+
+    it("refuses a DOI that resolves to a web page instead of a record", async () => {
+        const context = deps({ "https://doi.org/": { body: "<!doctype html><title>Not found</title>" } });
+        await expect(lookup("10.9999/nope", context)).rejects.toThrow(/did not resolve/);
+    });
+
+    const arxivFeed = `<?xml version="1.0"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">
+  <entry>
+    <id>http://arxiv.org/abs/1706.03762v5</id>
+    <published>2017-06-12T17:57:34Z</published>
+    <title>Attention Is All You Need</title>
+    <summary>The dominant sequence transduction models are based on recurrent networks.</summary>
+    <author><name>Ashish Vaswani</name></author>
+    <author><name>Noam Shazeer</name></author>
+    <arxiv:primary_category term="cs.CL"/>
+  </entry>
+</feed>`;
+
+    it("builds an entry from the arXiv feed", async () => {
+        const context = deps({ "http://export.arxiv.org/api/query": { body: arxivFeed } });
+        const result = await lookup("arXiv:1706.03762", context);
+        const [entry] = parseBibtex(result.bibtex);
+        expect(entry.type).toBe("misc");
+        expect(entry.key).toBe("vaswani2017");
+        expect(entry.fields.author).toBe("Ashish Vaswani and Noam Shazeer");
+        expect(entry.fields.title).toBe("Attention Is All You Need");
+        expect(entry.fields.eprint).toBe("1706.03762v5");
+        expect(entry.fields.primaryclass).toBe("cs.CL");
+    });
+
+    it("carries the DOI when arXiv knows one", async () => {
+        const withDoi = arxivFeed.replace("</entry>", "<arxiv:doi>10.1000/xyz</arxiv:doi></entry>");
+        const context = deps({ "http://export.arxiv.org/api/query": { body: withDoi } });
+        const result = await lookup("1706.03762", context);
+        expect(parseBibtex(result.bibtex)[0].fields.doi).toBe("10.1000/xyz");
+    });
+
+    it("says so when arXiv has nothing", async () => {
+        const context = deps({ "http://export.arxiv.org/api/query": { body: "<feed></feed>" } });
+        await expect(lookup("arXiv:9999.99999", context)).rejects.toThrow(/nothing for/);
+    });
+
+    it("builds a book from Open Library, resolving its authors", async () => {
+        const context = deps({
+            "https://openlibrary.org/isbn/": {
+                body: JSON.stringify({
+                    title: "The TeXbook",
+                    publishers: ["Addison-Wesley"],
+                    publish_date: "January 1, 1984",
+                    number_of_pages: 483,
+                    authors: [{ key: "/authors/OL1A" }]
+                })
+            },
+            "https://openlibrary.org/authors/": { body: JSON.stringify({ name: "Donald E. Knuth" }) }
+        });
+        const result = await lookup("978-0-201-13447-6", context);
+        const [entry] = parseBibtex(result.bibtex);
+        expect(entry.type).toBe("book");
+        expect(entry.fields.author).toBe("Donald E. Knuth");
+        expect(entry.fields.year).toBe("1984");
+        expect(entry.fields.publisher).toBe("Addison-Wesley");
+    });
+
+    it("still returns the book when its author record is missing", async () => {
+        const context = deps({
+            "https://openlibrary.org/isbn/": {
+                body: JSON.stringify({ title: "A book", authors: [{ key: "/authors/OL9A" }] })
+            }
+        });
+        const [entry] = parseBibtex((await lookup("978-0-201-13447-6", context)).bibtex);
+        expect(entry.fields.title).toBe("A book");
+        expect(entry.fields.author).toBeUndefined();
+    });
+
+    const page = `<html><head>
+        <meta name="citation_title" content="A paper about things">
+        <meta name="citation_author" content="Weber, Alice">
+        <meta name="citation_author" content="Fischer, Bob">
+        <meta name="citation_journal_title" content="Journal of Things">
+        <meta name="citation_publication_date" content="2024/03/11">
+        <meta name="citation_volume" content="12"><meta name="citation_issue" content="3">
+        <meta name="citation_firstpage" content="41"><meta name="citation_lastpage" content="58">
+    </head></html>`;
+
+    it("reads a page's citation meta tags", async () => {
+        const context = deps({ "https://example.org/": { body: page } });
+        const result = await lookup("https://example.org/a-paper", context);
+        const [entry] = parseBibtex(result.bibtex);
+        expect(entry.type).toBe("article");
+        expect(entry.fields.author).toBe("Weber, Alice and Fischer, Bob");
+        expect(entry.fields.journal).toBe("Journal of Things");
+        expect(entry.fields.pages).toBe("41--58");
+        expect(entry.fields.url).toBe("https://example.org/a-paper");
+    });
+
+    it("follows a page's own DOI rather than reassembling its tags", async () => {
+        const context = deps({
+            "https://example.org/": { body: `<meta name="citation_doi" content="10.1038/nature12373">` },
+            "https://doi.org/": { body: "@article{real2013, title={The real record}}" }
+        });
+        const result = await lookup("https://example.org/a-paper", context);
+        expect(result.from).toBe("url");
+        expect(parseBibtex(result.bibtex)[0].key).toBe("real2013");
+        expect(context.calls).toContain("https://doi.org/10.1038/nature12373");
+    });
+
+    it("says so when a page carries no metadata at all", async () => {
+        const context = deps({ "https://example.org/": { body: "<html><body>hello</body></html>" } });
+        await expect(lookup("https://example.org/nothing", context)).rejects.toThrow(/no DOI and no citation/);
+    });
+
+    it("refuses something that is not an identifier", async () => {
+        await expect(lookup("the one about attention", deps({}))).rejects.toThrow(/not a DOI/);
+    });
+});
+
+describe("the SSRF guard", () => {
+    it("knows the private ranges", () => {
+        for (const address of [
+            "127.0.0.1",
+            "10.1.2.3",
+            "192.168.1.1",
+            "172.16.0.1",
+            "169.254.169.254",
+            "::1",
+            "fd00::1"
+        ]) {
+            expect(isPrivate(address), address).toBe(true);
+        }
+        for (const address of ["93.184.216.34", "1.1.1.1", "2606:4700::1111"]) {
+            expect(isPrivate(address), address).toBe(false);
+        }
+    });
+
+    it("re-checks every redirect hop of a user-supplied URL", async () => {
+        const checked: string[] = [];
+        const { fetcher } = fakeFetch({
+            "https://public.example/": { body: "", status: 302, headers: { location: "http://169.254.169.254/" } }
+        });
+        const context: LookupDeps = {
+            fetch: fetcher,
+            assertFetchable: async (url) => {
+                checked.push(url);
+                if (url.includes("169.254")) {
+                    throw new Error("resolves to a private address, which this will not fetch");
+                }
+            }
+        };
+        await expect(lookup("https://public.example/paper", context)).rejects.toThrow(/private address/);
+        expect(checked).toEqual(["https://public.example/paper", "http://169.254.169.254/"]);
+    });
+});

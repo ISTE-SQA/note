@@ -191,6 +191,26 @@ const escapes: [RegExp, string][] = [
     [/\\\$/g, "$"]
 ];
 
+/**
+ * HTML entities, which have no business in BibTeX and arrive in it constantly.
+ *
+ * Crossref's own records carry them — `Knowledge Discovery &amp; Data Mining` is what doi.org
+ * answers for a KDD paper — because the metadata was deposited as XML and never decoded. Leaving
+ * them is how `&amp;` ends up printed in a citation, which is the one place the reader is certain to
+ * see it. `&amp;` is decoded last so that `&amp;lt;` becomes `&lt;` rather than `<`.
+ */
+function decodeEntities(text: string): string {
+    return text
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&quot;/g, '"')
+        .replace(/&apos;|&#0?39;/g, "'")
+        .replace(/&nbsp;/g, " ")
+        .replace(/&#x([0-9a-f]+);/gi, (_, code: string) => String.fromCodePoint(Number.parseInt(code, 16)))
+        .replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)))
+        .replace(/&amp;/g, "&");
+}
+
 function cleanValue(value: string): string {
     let text = value;
     for (const [pattern, replacement] of escapes) {
@@ -198,7 +218,7 @@ function cleanValue(value: string): string {
     }
     // Braces that only protected capitalisation — `{DNA}` — mean nothing outside LaTeX.
     text = text.replace(/[{}]/g, "");
-    return text.normalize("NFC").replace(/\s+/g, " ").trim();
+    return decodeEntities(text).normalize("NFC").replace(/\s+/g, " ").trim();
 }
 
 // --- writing --------------------------------------------------------------------------------------

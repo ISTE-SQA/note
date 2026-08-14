@@ -31,6 +31,14 @@ export const manifest = {
     name: "Literature",
     description: "Papers, books and reports as containers, with BibTeX in and out and a citation embed.",
     icon: "book-marked",
+    backend: {
+        // Overridden at build time by LITERATURE_SERVICE_URL; this is where `npm run dev` puts it.
+        // The service exists for one reason: `doi.org`, arXiv and Open Library are foreign origins,
+        // and plugin code in the browser is held to `connect-src 'self'` (D4). It watches nothing,
+        // so it asks for no events.
+        baseUrl: process.env.LITERATURE_SERVICE_URL ?? "http://127.0.0.1:4314",
+        events: []
+    },
     triggers: [],
     containerTypes: [
         {

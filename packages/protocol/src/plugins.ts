@@ -13,6 +13,7 @@ import { idSchema } from "./ids.js";
 
 /** A JSON Schema document. The platform never interprets these; the settings dialog renders them. */
 export const jsonSchemaSchema = z.record(z.string(), z.unknown());
+export type JsonSchema = z.infer<typeof jsonSchemaSchema>;
 
 /**
  * Asset paths are absolute-but-origin-relative (`/assets/x-a1b2.js`) and are resolved against the
@@ -180,8 +181,19 @@ export const pluginManifestSchema = z.object({
     backend: pluginBackendSchema.optional(),
     containerTypes: z.array(containerTypeManifestSchema).default([]),
     triggers: z.array(pluginTriggerSchema).default([]),
-    /** Rendered as this plugin's section of the settings dialog (§6.4). */
-    settings: z.object({ schema: jsonSchemaSchema }).optional()
+    /**
+     * Rendered as this plugin's section of the settings dialog (§6.4), in two groups.
+     *
+     * `schema` is the **installation's** — one set of values, written by an admin, applied to
+     * everybody: which IMAP host this deployment trusts, how often to mirror. `userSchema` is
+     * **each person's own**, and they are disjoint rather than an override chain: "the admin set it,
+     * I changed it, the admin changed it again" is a merge rule nobody can predict from the screen,
+     * and two labelled groups need no rule at all.
+     *
+     * A credential belongs in neither. `secrets` is per *container* (ADR 0010) because a credential
+     * identifies an account, and an account is a container here.
+     */
+    settings: z.object({ schema: jsonSchemaSchema.optional(), userSchema: jsonSchemaSchema.optional() }).optional()
 });
 
 export type PluginManifest = z.infer<typeof pluginManifestSchema>;
@@ -212,6 +224,11 @@ export const pluginSchema = z.object({
     hasServiceToken: z.boolean(),
     /** Per-instance plugin settings, validated against `manifest.settings.schema` by the UI. */
     settings: z.record(z.string(), z.unknown()),
+    /**
+     * The *asking* user's own settings, from `manifest.settings.userSchema`. On this DTO rather than
+     * on a route of its own because the settings dialog draws both groups from one row.
+     */
+    userSettings: z.record(z.string(), z.unknown()),
     installedAt: z.iso.datetime(),
     updatedAt: z.iso.datetime()
 });
@@ -225,6 +242,13 @@ export const installPluginRequestSchema = z.object({
 });
 
 export type InstallPluginRequest = z.infer<typeof installPluginRequestSchema>;
+
+/** What a user may write about a plugin: their own settings, and nothing that belongs to everybody. */
+export const updatePluginUserSettingsRequestSchema = z.object({
+    settings: z.record(z.string(), z.unknown())
+});
+
+export type UpdatePluginUserSettingsRequest = z.infer<typeof updatePluginUserSettingsRequestSchema>;
 
 export const updatePluginRequestSchema = z
     .object({
@@ -257,7 +281,15 @@ export const pluginRuntimeSchema = z.object({
     entry: z.string().nullable(),
     css: z.array(z.string()),
     containerTypes: z.array(containerTypeManifestSchema),
-    settings: z.record(z.string(), z.unknown())
+    /** The installation's settings, set by an admin and the same for everybody. */
+    settings: z.record(z.string(), z.unknown()),
+    /** This user's own, from `plugin_user_setting`. Empty for one who has never changed them. */
+    userSettings: z.record(z.string(), z.unknown()),
+    /**
+     * `manifest.settings.userSchema`, so the settings dialog can draw a member's own fields. The
+     * instance schema is not here: only an admin may see or write those, and they read the full row.
+     */
+    userSchema: jsonSchemaSchema.optional()
 });
 
 export type PluginRuntime = z.infer<typeof pluginRuntimeSchema>;

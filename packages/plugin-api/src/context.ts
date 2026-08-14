@@ -253,6 +253,17 @@ export interface SettingsApi {
     /** This plugin's instance settings, validated against the manifest schema. Reactive. */
     readonly values: Ref<Record<string, unknown>>;
     set(values: Record<string, unknown>): Promise<void>;
+    /**
+     * The signed-in user's own settings for this plugin, from the manifest's `settings.userSchema`.
+     * Reactive, and disjoint from {@link values}: the installation's answer and this person's answer
+     * are different questions, never a default and an override.
+     *
+     * A *frontend* has these because it runs as that user. A **service** does not: it acts across
+     * users, so it must ask for a given user's settings through the plugin API and be told, rather
+     * than holding everybody's.
+     */
+    readonly userValues: Ref<Record<string, unknown>>;
+    setUser(values: Record<string, unknown>): Promise<void>;
 }
 
 export interface UiApi {

@@ -614,6 +614,15 @@ export class ApiClient {
     }
 
     /** Per-instance plugin settings. Administrator-only server-side; a plugin may still ask. */
+    /** This user's own settings for a plugin. Theirs to write, so not an admin route. */
+    async updatePluginUserSettings(id: string, settings: Record<string, unknown>): Promise<Record<string, unknown>> {
+        const answer = await this.request<{ settings: Record<string, unknown> }>(
+            `/api/plugins/${encodeURIComponent(id)}/user-settings`,
+            { method: "PATCH", body: { settings } }
+        );
+        return answer.settings;
+    }
+
     async updatePlugin(id: string, patch: UpdatePluginRequest): Promise<Plugin> {
         return this.request<Plugin>(`/api/plugins/${encodeURIComponent(id)}`, { method: "PATCH", body: patch });
     }

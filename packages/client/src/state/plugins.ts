@@ -96,6 +96,7 @@ export type PluginRegistryStatus = "idle" | "loading" | "ready" | "error";
 const loaded = shallowReactive(new Map<string, LoadedPlugin>());
 const byContainerType = shallowReactive(new Map<string, RegisteredContainerType>());
 const settingsRefs = new Map<string, Ref<Record<string, unknown>>>();
+const userSettingsRefs = new Map<string, Ref<Record<string, unknown>>>();
 
 /**
  * Container type → the plugin the *registry* says owns it, whether or not that plugin's code loaded.
@@ -211,6 +212,7 @@ async function runRefresh(): Promise<void> {
             // setting would throw away whatever the user had open.
             entry.runtime = runtime;
             settingsRefs.get(runtime.id)!.value = runtime.settings;
+            userSettingsRefs.get(runtime.id)!.value = runtime.userSettings;
             continue;
         }
         failures.value = failures.value.filter((failure) => failure.pluginId !== runtime.id);
@@ -244,6 +246,10 @@ async function load(runtime: PluginRuntime): Promise<void> {
         const settings = settingsRefs.get(runtime.id) ?? ref<Record<string, unknown>>({});
         settings.value = runtime.settings;
         settingsRefs.set(runtime.id, settings);
+
+        const userSettings = userSettingsRefs.get(runtime.id) ?? ref<Record<string, unknown>>({});
+        userSettings.value = runtime.userSettings;
+        userSettingsRefs.set(runtime.id, userSettings);
 
         const entry: LoadedPlugin = { runtime, plugin, styles, types: [], disposers: [] };
         // In the map before `activate`, so a plugin that asks for its own settings or registers a
@@ -302,6 +308,7 @@ async function unload(pluginId: string, options: { silent?: boolean } = {}): Pro
         sheets.delete(url);
     }
     settingsRefs.delete(pluginId);
+    userSettingsRefs.delete(pluginId);
     // Anything the plugin took during `activate` — a document lease, above all — goes back before the
     // module does, or a plugin that is being replaced keeps a subscription open until the tab closes.
     for (const disposer of entry.disposers.splice(0).reverse()) {
@@ -918,6 +925,22 @@ function createSettingsApi(pluginId: string): SettingsApi {
             const target = settingsRefs.get(pluginId);
             if (target) {
                 target.value = updated.settings;
+            }
+        },
+        get userValues(): Ref<Record<string, unknown>> {
+            const existing = userSettingsRefs.get(pluginId);
+            if (existing) {
+                return existing;
+            }
+            const created = ref<Record<string, unknown>>({});
+            userSettingsRefs.set(pluginId, created);
+            return created;
+        },
+        async setUser(values: Record<string, unknown>): Promise<void> {
+            const updated = await api.updatePluginUserSettings(pluginId, values);
+            const target = userSettingsRefs.get(pluginId);
+            if (target) {
+                target.value = updated;
             }
         }
     };

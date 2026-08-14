@@ -686,6 +686,30 @@ export const chats = pgTable("chat", {
  * same object. They are UUIDs and unique per chat only — a fork copies a prefix under a new chat id
  * without touching the rows it copied.
  */
+/**
+ * A plugin's settings **for one user**, beside `plugin.settings`, which is the installation's.
+ *
+ * Its own table rather than a key in `user.settings`, for one concrete reason: uninstalling a plugin
+ * has to take its settings with it, which the cascade below does for free and a blob on the user row
+ * leaves orphaned forever. It also keeps a page that mounts no plugins from reading every plugin's
+ * settings on its way to knowing who is signed in.
+ */
+export const pluginUserSettings = pgTable(
+    "plugin_user_setting",
+    {
+        userId: uuid("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        pluginId: text("plugin_id")
+            .notNull()
+            .references(() => plugins.id, { onDelete: "cascade" }),
+        settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
+        createdAt,
+        updatedAt
+    },
+    (table) => [primaryKey({ columns: [table.userId, table.pluginId] })]
+);
+
 export const chatMessages = pgTable(
     "chat_message",
     {

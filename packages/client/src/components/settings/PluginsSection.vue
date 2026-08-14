@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import PluginRow from "@/components/settings/PluginRow.vue";
+import PluginSettingsForm from "@/components/settings/PluginSettingsForm.vue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -7,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import { api, currentUser } from "@/state/auth";
-import type { Plugin } from "@note/protocol";
+import type { Plugin, PluginRuntime } from "@note/protocol";
 import { ShieldAlert } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { toast } from "vue-sonner";
@@ -29,10 +30,21 @@ const error = ref<string | undefined>(undefined);
 const url = ref("");
 const installing = ref(false);
 
+/**
+ * What a member sees: the installed plugins that declare something *they* may decide. Read from the
+ * runtime listing, which every signed-in user may read — the full plugin row is an admin's.
+ */
+const runtimes = ref<PluginRuntime[]>([]);
+const mine = computed(() => runtimes.value.filter((entry) => entry.userSchema !== undefined));
+
 let unsubscribe: (() => void) | undefined;
 
 onMounted(() => {
     if (!isAdmin.value) {
+        // A member reads the runtime listing, which is theirs to read; the full row is an admin's.
+        void api.listPluginRuntimes().then((listing) => {
+            runtimes.value = listing;
+        });
         return;
     }
     void load();
@@ -96,13 +108,32 @@ function remove(id: string): void {
 </script>
 
 <template>
-    <div v-if="!isAdmin" class="flex flex-col gap-3">
+    <div v-if="!isAdmin" class="flex flex-col gap-4">
         <p class="flex items-start gap-2 text-sm text-muted-foreground">
             <ShieldAlert class="mt-0.5 size-4 shrink-0" />
             <span>
-                Plugins are managed by an administrator. Whatever is installed and enabled loads for you automatically —
-                there is nothing to configure here.
+                Which plugins are installed is up to an administrator. Anything below is yours, and applies to your
+                account alone.
             </span>
+        </p>
+
+        <!-- Only the plugins that declare something a person may decide for themselves. A list of
+             every installed plugin, most of them saying "nothing to configure", is a longer way of
+             saying the sentence above. -->
+        <section v-for="entry in mine" :key="entry.id" class="flex flex-col gap-2">
+            <p class="text-sm font-medium">{{ entry.name }}</p>
+            <PluginSettingsForm
+                :plugin-id="entry.id"
+                :name="entry.name"
+                :schema="entry.userSchema"
+                :values="entry.userSettings"
+                scope="user"
+                @saved="entry.userSettings = $event"
+            />
+        </section>
+
+        <p v-if="mine.length === 0" class="text-sm text-muted-foreground">
+            None of the installed plugins has anything for you to decide.
         </p>
     </div>
 

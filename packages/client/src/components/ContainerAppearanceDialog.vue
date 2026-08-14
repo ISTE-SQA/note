@@ -5,7 +5,9 @@ import { resolveIcon } from "@/components/sidebar/icons";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { describeType } from "@/state/container-types";
+import { updateUserSettings, userSettings } from "@/state/auth";
 import type { Container, LabelColor } from "@note/protocol";
 import { computed, ref, watch } from "vue";
 
@@ -29,6 +31,16 @@ const emit = defineEmits<{
 const draftIcon = ref<string | null>(null);
 const draftColor = ref<LabelColor | null>(null);
 const pickingIcon = ref(false);
+/**
+ * Whether the icon being chosen is for **this row** or for **every container of its type**.
+ *
+ * The two are different things owned by different people: a row's icon sits on a row other people can
+ * see, exactly like its title, while a type override is a preference of mine that no one else gets.
+ * They are one control because the question a person is asking — "I want this to look like that" —
+ * is one question until they are asked which they meant.
+ */
+const applyToType = ref(false);
+const typeLabel = computed(() => describeType(props.container.type)?.label ?? props.container.type);
 
 watch(
     () => props.open,
@@ -36,6 +48,7 @@ watch(
         if (isOpen) {
             draftIcon.value = props.container.icon;
             draftColor.value = props.container.color;
+            applyToType.value = false;
         }
     },
     { immediate: true }
@@ -45,10 +58,21 @@ watch(
 const fallbackIconName = computed(() => describeType(props.container.type)?.icon ?? null);
 const shownIcon = computed(() => resolveIcon(draftIcon.value ?? fallbackIconName.value));
 
-function save(): void {
+async function save(): Promise<void> {
     emit("update:open", false);
+    if (applyToType.value) {
+        // The row keeps whatever it had; the override answers for the type, and the row's own icon
+        // would win over it anyway (see the precedence in `ContainerRow`).
+        const typeIcons = { ...userSettings.value.typeIcons };
+        if (draftIcon.value) {
+            typeIcons[props.container.type] = draftIcon.value;
+        } else {
+            delete typeIcons[props.container.type];
+        }
+        await updateUserSettings({ typeIcons });
+    }
     emit("save", {
-        ...(draftIcon.value !== props.container.icon && { icon: draftIcon.value }),
+        ...(!applyToType.value && draftIcon.value !== props.container.icon && { icon: draftIcon.value }),
         ...(draftColor.value !== props.container.color && { color: draftColor.value })
     });
 }
@@ -89,6 +113,13 @@ function save(): void {
                             Reset
                         </Button>
                     </div>
+                </div>
+
+                <div class="flex items-center gap-2">
+                    <Switch id="apply-to-type" v-model="applyToType" data-testid="appearance-apply-type" />
+                    <Label for="apply-to-type" class="text-sm font-normal text-muted-foreground">
+                        Use this icon for every {{ typeLabel.toLowerCase() }}, for me
+                    </Label>
                 </div>
 
                 <div class="flex flex-col gap-2">

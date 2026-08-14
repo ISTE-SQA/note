@@ -7,11 +7,11 @@ import {
     type PluginRuntime,
     type PluginServiceToken
 } from "@note/protocol";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { ServicePrincipal } from "../auth/principal.js";
 import { generateOpaqueToken, hashOpaqueToken } from "../auth/tokens.js";
 import type { Database } from "../db/index.js";
-import { plugins, type PluginRow } from "../db/schema.js";
+import { pluginUserSettings, plugins, type PluginRow } from "../db/schema.js";
 import type { SecretBox } from "../crypto/secretbox.js";
 import { AppError, badRequest, conflict, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
@@ -70,13 +70,15 @@ export class PluginRegistry {
 
     // --- reads ---------------------------------------------------------------------------------------
 
-    async list(): Promise<Plugin[]> {
+    /** `userId` decides only whose `userSettings` come back; the rest of the row is the same for all. */
+    async list(userId?: string): Promise<Plugin[]> {
         const rows = await this.db.select().from(plugins).orderBy(plugins.id);
-        return rows.map(toDto);
+        const mine = userId ? await this.allUserSettings(userId) : {};
+        return rows.map((row) => toDto(row, mine[row.id]));
     }
 
-    async get(id: string): Promise<Plugin> {
-        return toDto(await this.row(id));
+    async get(id: string, userId?: string): Promise<Plugin> {
+        return toDto(await this.row(id), userId ? await this.userSettings(userId, id) : {});
     }
 
     async row(id: string): Promise<PluginRow> {
@@ -104,8 +106,13 @@ export class PluginRegistry {
      * What the client loads. Asset paths are rewritten to the proxy here and nowhere else, so the
      * proxy's URL layout stays an implementation detail of the server.
      */
-    async runtime(): Promise<PluginRuntime[]> {
+    /**
+     * What the shell mounts, for one user. Their own settings ride along with the installation's so
+     * that a plugin has both the moment it loads, rather than asking for the half that is theirs.
+     */
+    async runtime(userId: string): Promise<PluginRuntime[]> {
         const rows = await this.enabledRows();
+        const mine = await this.allUserSettings(userId);
         return rows.map((row) => {
             const manifest = manifestOf(row);
             return {
@@ -116,7 +123,9 @@ export class PluginRegistry {
                 entry: manifest.frontend ? assetUrl(row.id, manifest.frontend.entry) : null,
                 css: (manifest.frontend?.css ?? []).map((path) => assetUrl(row.id, path)),
                 containerTypes: manifest.containerTypes,
-                settings: row.settings
+                settings: row.settings,
+                userSettings: mine[row.id] ?? {},
+                ...(manifest.settings?.userSchema && { userSchema: manifest.settings.userSchema })
             };
         });
     }
@@ -215,6 +224,48 @@ export class PluginRegistry {
             throw notFound("No such plugin");
         }
         return this.announce(row, "configured");
+    }
+
+    /** One user's own settings for one plugin, empty for a user who has never touched them. */
+    async userSettings(userId: string, pluginId: string): Promise<Record<string, unknown>> {
+        const [row] = await this.db
+            .select({ settings: pluginUserSettings.settings })
+            .from(pluginUserSettings)
+            .where(and(eq(pluginUserSettings.userId, userId), eq(pluginUserSettings.pluginId, pluginId)))
+            .limit(1);
+        return row?.settings ?? {};
+    }
+
+    /** Every plugin's settings for this user, keyed by plugin id — what the shell hands the runtime. */
+    async allUserSettings(userId: string): Promise<Record<string, Record<string, unknown>>> {
+        const rows = await this.db
+            .select({ pluginId: pluginUserSettings.pluginId, settings: pluginUserSettings.settings })
+            .from(pluginUserSettings)
+            .where(eq(pluginUserSettings.userId, userId));
+        return Object.fromEntries(rows.map((row) => [row.pluginId, row.settings]));
+    }
+
+    /**
+     * Replaces one user's settings for one plugin.
+     *
+     * Upserted rather than inserted-or-updated in two steps: two tabs saving at once would otherwise
+     * race on the insert, and the loser would see a primary key violation for having agreed with the
+     * winner.
+     */
+    async setUserSettings(
+        userId: string,
+        pluginId: string,
+        settings: Record<string, unknown>
+    ): Promise<Record<string, unknown>> {
+        await this.get(pluginId);
+        await this.db
+            .insert(pluginUserSettings)
+            .values({ userId, pluginId, settings })
+            .onConflictDoUpdate({
+                target: [pluginUserSettings.userId, pluginUserSettings.pluginId],
+                set: { settings, updatedAt: new Date() }
+            });
+        return settings;
     }
 
     async uninstall(id: string): Promise<void> {
@@ -450,7 +501,7 @@ export function manifestOf(row: PluginRow): PluginManifest {
     return pluginManifestSchema.parse(row.manifest);
 }
 
-function toDto(row: PluginRow): Plugin {
+function toDto(row: PluginRow, userSettings: Record<string, unknown> = {}): Plugin {
     return {
         id: row.id,
         url: row.url,
@@ -459,6 +510,7 @@ function toDto(row: PluginRow): Plugin {
         manifest: manifestOf(row),
         hasServiceToken: row.serviceTokenHash !== null,
         settings: row.settings,
+        userSettings,
         installedAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString()
     };

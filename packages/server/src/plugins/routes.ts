@@ -7,7 +7,8 @@ import {
     pluginRuntimeSchema,
     pluginSchema,
     pluginServiceTokenSchema,
-    updatePluginRequestSchema
+    updatePluginRequestSchema,
+    updatePluginUserSettingsRequestSchema
 } from "@note/protocol";
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
@@ -35,7 +36,31 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
             preHandler: app.requireUser,
             schema: { tags: ["plugins"], response: { 200: z.array(pluginRuntimeSchema) } }
         },
-        async () => registry.runtime()
+        async (request) => registry.runtime(request.principal!.userId)
+    );
+
+    /**
+     * A user's own settings for one plugin. `requireUser`, not `requireAdmin`: these are theirs, and
+     * the id in the path is the plugin's, never another person's.
+     */
+    routes.patch(
+        "/api/plugins/:id/user-settings",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["plugins"],
+                params: paramsSchema,
+                body: updatePluginUserSettingsRequestSchema,
+                response: { 200: updatePluginUserSettingsRequestSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => ({
+            settings: await registry.setUserSettings(
+                request.principal!.userId,
+                request.params.id,
+                request.body.settings
+            )
+        })
     );
 
     routes.get(
@@ -44,7 +69,7 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
             preHandler: app.requireAdmin,
             schema: { tags: ["plugins"], response: { 200: z.array(pluginSchema), 403: apiErrorSchema } }
         },
-        async () => registry.list()
+        async (request) => registry.list(request.principal!.userId)
     );
 
     routes.post(
@@ -81,7 +106,7 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
         },
         async (request) => {
             // Settings first, then the enable flag, so the returned DTO is the final state either way.
-            let plugin = await registry.get(request.params.id);
+            let plugin = await registry.get(request.params.id, request.principal!.userId);
             if (request.body.settings !== undefined) {
                 plugin = await registry.setSettings(request.params.id, request.body.settings);
             }

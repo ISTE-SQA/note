@@ -117,8 +117,30 @@ function uninstall(): void {
             </Button>
         </div>
 
-        <div v-if="plugin.manifest.settings" class="border-t pt-3">
-            <PluginSettingsForm :plugin="plugin" @saved="emit('changed', $event)" />
+        <!-- Two groups, labelled, because they answer different questions: what this installation
+             does, and what I want. Never a default and an override — see the manifest's `settings`. -->
+        <div v-if="plugin.manifest.settings?.schema" class="border-t pt-3">
+            <p class="pb-2 text-xs font-medium text-muted-foreground">For everyone</p>
+            <PluginSettingsForm
+                :plugin-id="plugin.id"
+                :name="plugin.manifest.name"
+                :schema="plugin.manifest.settings?.schema"
+                :values="plugin.settings"
+                scope="instance"
+                @saved="emit('changed', { ...plugin, settings: $event })"
+            />
+        </div>
+
+        <div v-if="plugin.manifest.settings?.userSchema" class="border-t pt-3">
+            <p class="pb-2 text-xs font-medium text-muted-foreground">For you</p>
+            <PluginSettingsForm
+                :plugin-id="plugin.id"
+                :name="plugin.manifest.name"
+                :schema="plugin.manifest.settings?.userSchema"
+                :values="plugin.userSettings"
+                scope="user"
+                @saved="emit('changed', { ...plugin, userSettings: $event })"
+            />
         </div>
     </div>
 </template>

@@ -7,34 +7,55 @@ import { Switch } from "@/components/ui/switch";
 import { parseSettingsSchema, toDraft, toSettings, type FormDraft } from "@/lib/json-schema-form";
 import { logger } from "@/lib/logger";
 import { api } from "@/state/auth";
-import type { Plugin } from "@note/protocol";
+import type { JsonSchema } from "@note/protocol";
 import { TriangleAlert } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { toast } from "vue-sonner";
 
 /**
- * One plugin's settings section, generated from its manifest's `settings.schema` (§2.3, §6.4).
+ * One plugin's settings section, generated from a schema in its manifest (§2.3, §6.4).
  *
  * The generator in `lib/json-schema-form.ts` decides what can be rendered; this component only draws
  * the result. Fields it could not understand are shown as such rather than hidden, and their stored
  * values survive a save — the PATCH replaces the whole settings object, so the merge happens in
  * `toSettings` and not here.
+ *
+ * **Two scopes, one form.** `instance` is the installation's answer, written by an admin and applied
+ * to everybody; `user` is this person's own. They are separate schemas and separate rows, never a
+ * default and an override, so the same component draws either — only where it reads and writes
+ * changes.
  */
-const props = defineProps<{ plugin: Plugin }>();
-const emit = defineEmits<{ saved: [Plugin] }>();
+/**
+ * Given the schema and the values rather than the whole plugin row, because the two callers do not
+ * have the same thing in hand: the admin list has `Plugin`, and a member — who may not read that
+ * listing at all — has only what the runtime hands the shell.
+ */
+const props = withDefaults(
+    defineProps<{
+        pluginId: string;
+        name: string;
+        schema: JsonSchema | undefined;
+        values: Record<string, unknown>;
+        scope?: "instance" | "user";
+    }>(),
+    { scope: "instance" }
+);
+const emit = defineEmits<{ saved: [Record<string, unknown>] }>();
 
-const form = computed(() => parseSettingsSchema(props.plugin.manifest.settings?.schema));
+const isUser = computed(() => props.scope === "user");
+const stored = computed(() => props.values);
+const form = computed(() => parseSettingsSchema(props.schema));
 
-const draft = ref<FormDraft>(toDraft(form.value, props.plugin.settings));
+const draft = ref<FormDraft>(toDraft(form.value, stored.value));
 const errors = ref<Record<string, string>>({});
 const saving = ref(false);
 
 // A registry refresh replaces the row object; the draft follows it rather than holding values that
 // belong to a version of the plugin that is no longer installed.
 watch(
-    () => props.plugin,
-    (plugin) => {
-        draft.value = toDraft(form.value, plugin.settings);
+    () => props.values,
+    () => {
+        draft.value = toDraft(form.value, stored.value);
         errors.value = {};
     }
 );
@@ -53,18 +74,20 @@ function flag(name: string): boolean {
 }
 
 async function save(): Promise<void> {
-    const result = toSettings(form.value, draft.value, props.plugin.settings);
+    const result = toSettings(form.value, draft.value, stored.value);
     errors.value = result.errors;
     if (!result.values) {
         return;
     }
     saving.value = true;
     try {
-        const updated = await api.updatePlugin(props.plugin.id, { settings: result.values });
-        emit("saved", updated);
-        toast.success(`${props.plugin.manifest.name} settings saved`);
+        const saved = isUser.value
+            ? await api.updatePluginUserSettings(props.pluginId, result.values)
+            : (await api.updatePlugin(props.pluginId, { settings: result.values })).settings;
+        emit("saved", saved);
+        toast.success(`${props.name} settings saved`);
     } catch (error) {
-        logger.warn(`could not save settings for ${props.plugin.id}`, error);
+        logger.warn(`could not save settings for ${props.pluginId}`, error);
         toast.error("Could not save the settings", {
             description: error instanceof Error ? error.message : String(error)
         });
@@ -74,7 +97,7 @@ async function save(): Promise<void> {
 }
 
 function reset(): void {
-    draft.value = toDraft(form.value, props.plugin.settings);
+    draft.value = toDraft(form.value, stored.value);
     errors.value = {};
 }
 </script>
@@ -106,18 +129,18 @@ function reset(): void {
                     <!-- The switch renders as a `button`, whose accessible name a sibling `label`
                          only sometimes supplies; the `aria-label` makes it unambiguous. -->
                     <Switch
-                        :id="`setting-${plugin.id}-${field.name}`"
+                        :id="`setting-${scope}-${pluginId}-${field.name}`"
                         :model-value="flag(field.name)"
                         :aria-label="field.label"
                         @update:model-value="draft[field.name] = $event"
                     />
-                    <Label :for="`setting-${plugin.id}-${field.name}`">{{ field.label }}</Label>
+                    <Label :for="`setting-${scope}-${pluginId}-${field.name}`">{{ field.label }}</Label>
                 </div>
                 <p v-if="field.description" class="text-xs text-muted-foreground">{{ field.description }}</p>
             </template>
 
             <template v-else>
-                <Label :for="`setting-${plugin.id}-${field.name}`">
+                <Label :for="`setting-${scope}-${pluginId}-${field.name}`">
                     {{ field.label }}
                     <span v-if="field.required" class="text-destructive">*</span>
                 </Label>
@@ -127,7 +150,7 @@ function reset(): void {
                     :model-value="text(field.name)"
                     @update:model-value="setText(field.name, $event)"
                 >
-                    <SelectTrigger :id="`setting-${plugin.id}-${field.name}`" class="w-64">
+                    <SelectTrigger :id="`setting-${scope}-${pluginId}-${field.name}`" class="w-64">
                         <SelectValue :placeholder="field.label" />
                     </SelectTrigger>
                     <SelectContent>
@@ -139,7 +162,7 @@ function reset(): void {
 
                 <Input
                     v-else
-                    :id="`setting-${plugin.id}-${field.name}`"
+                    :id="`setting-${scope}-${pluginId}-${field.name}`"
                     class="max-w-sm"
                     :type="field.kind === 'string' ? 'text' : 'number'"
                     :step="field.kind === 'integer' ? 1 : 'any'"

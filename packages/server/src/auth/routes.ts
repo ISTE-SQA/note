@@ -5,7 +5,8 @@ import {
     inviteRedeemRequestSchema,
     inviteSchema,
     loginRequestSchema,
-    userSchema
+    userSchema,
+    userSettingsUpdateSchema
 } from "@note/protocol";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
@@ -148,6 +149,19 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
             }
             return user;
         }
+    );
+
+    routes.patch(
+        "/api/auth/me/settings",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["auth"],
+                body: userSettingsUpdateSchema,
+                response: { 200: userSchema, 401: apiErrorSchema }
+            }
+        },
+        async (request) => app.authService.updateSettings(request.principal!.userId, request.body)
     );
 
     // --- invitations ------------------------------------------------------------------------------

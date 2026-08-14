@@ -1,4 +1,4 @@
-import type { AuthResult, Invite, User, UserRole } from "@note/protocol";
+import type { AuthResult, Invite, User, UserRole, UserSettingsUpdate } from "@note/protocol";
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Config } from "../config.js";
@@ -35,6 +35,7 @@ export function toUserDto(row: UserRow): User {
         displayName: row.displayName,
         role: row.role,
         totpEnabled: row.totpEnabled,
+        settings: row.settings,
         createdAt: row.createdAt.toISOString()
     };
 }
@@ -162,6 +163,26 @@ export class AuthService {
             return undefined;
         }
         return toUserDto(user);
+    }
+
+    /**
+     * Merges a patch into the user's platform preferences.
+     *
+     * Shallow, and read-modify-write inside one statement rather than in the process: two tabs
+     * changing two different preferences at the same time must not have the later write erase the
+     * earlier one, which is exactly what sending a whole settings object back would do. `||` on
+     * jsonb is a right-biased merge of the top level, which is the level these keys live at.
+     */
+    async updateSettings(userId: string, patch: UserSettingsUpdate): Promise<User> {
+        const [row] = await this.db
+            .update(users)
+            .set({ settings: sql`${users.settings} || ${JSON.stringify(patch)}::jsonb`, updatedAt: new Date() })
+            .where(eq(users.id, userId))
+            .returning();
+        if (!row) {
+            throw unauthorized("Account no longer exists");
+        }
+        return toUserDto(row);
     }
 
     // --- invites ---------------------------------------------------------------------------------

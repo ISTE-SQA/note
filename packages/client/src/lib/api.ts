@@ -36,6 +36,7 @@ import type {
     UpdateContainerRequest,
     UpdatePluginRequest,
     User,
+    UserSettingsUpdate,
     ViewGroup,
     ViewGroupCreateRequest,
     ViewGroupUpdateRequest
@@ -230,6 +231,11 @@ export class ApiClient {
 
     async me(): Promise<User> {
         return this.request<User>("/api/auth/me");
+    }
+
+    /** Merges a patch into this user's platform preferences and answers with the whole user. */
+    async updateUserSettings(patch: UserSettingsUpdate): Promise<User> {
+        return this.request<User>("/api/auth/me/settings", { method: "PATCH", body: patch });
     }
 
     async redeemInvite(token: string, displayName: string, password: string): Promise<AuthResult> {

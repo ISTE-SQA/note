@@ -1,7 +1,7 @@
 import { ApiClient, ApiRequestError } from "@/lib/api";
 import { logger } from "@/lib/logger";
-import type { AuthResult, User } from "@note/protocol";
-import { readonly, ref, shallowRef } from "vue";
+import type { AuthResult, User, UserSettings, UserSettingsUpdate } from "@note/protocol";
+import { computed, readonly, ref, shallowRef } from "vue";
 
 /**
  * Session state, as a module-scope singleton. There is exactly one session per tab, so making this a
@@ -28,6 +28,23 @@ export const api = new ApiClient({
 
 export const authStatus = readonly(status);
 export const currentUser = readonly(user);
+
+/**
+ * The signed-in user's platform preferences, or an empty set while signed out.
+ *
+ * They ride along on the user DTO rather than being fetched, so the first frame the shell draws
+ * already knows which folder is the chat default and which icons this person has overridden.
+ */
+export const userSettings = computed<UserSettings>(() => user.value?.settings ?? {});
+
+/**
+ * Merges a patch into them. The server merges too — jsonb `||`, so two tabs changing two different
+ * preferences do not overwrite each other — and answers with the whole user, which is what makes
+ * this the single place the local copy is updated.
+ */
+export async function updateUserSettings(patch: UserSettingsUpdate): Promise<void> {
+    user.value = await api.updateUserSettings(patch);
+}
 
 let restoring: Promise<void> | undefined;
 

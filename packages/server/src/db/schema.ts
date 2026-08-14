@@ -1,3 +1,4 @@
+import type { UserSettings } from "@note/protocol";
 import { sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
@@ -65,6 +66,12 @@ export const users = pgTable(
         /** Base32 TOTP secret. Present but unconfirmed during enrolment; `totpEnabled` is the gate. */
         totpSecret: text("totp_secret"),
         totpEnabled: boolean("totp_enabled").notNull().default(false),
+        /**
+         * The platform's own per-user preferences (`UserSettings`). A column rather than a table
+         * because these are a handful of scalars read on every `/api/auth/me`; a plugin's per-user
+         * settings live in `plugin_user_setting` instead, so that uninstalling takes them with it.
+         */
+        settings: jsonb("settings").$type<UserSettings>().notNull().default({}),
         /** Set instead of deleting: a disabled account keeps its containers and its authorship. */
         disabledAt: timestamp("disabled_at", { withTimezone: true }),
         createdAt,

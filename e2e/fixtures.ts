@@ -27,7 +27,20 @@ import { expect, request as playwrightRequest, type APIRequestContext, type Page
 export const seedEmail = process.env.SEED_ADMIN_EMAIL ?? "admin@note.local";
 // `playwright.config.ts` loads `.env` before this is read; the fallbacks are the development defaults.
 export const seedPassword = process.env.SEED_ADMIN_PASSWORD ?? "admin";
-export const serverUrl = process.env.SERVER_URL ?? "http://127.0.0.1:8080";
+// `PORT` for the same reason `CLIENT_PORT` exists (playwright.config.ts): a second checkout moves
+// its API and must not be tested against the first one's.
+export const serverUrl = process.env.SERVER_URL ?? `http://127.0.0.1:${process.env.PORT ?? "8080"}`;
+
+/**
+ * Where the plugin bundles are served from, which four files needed and each declared for itself.
+ *
+ * It has to agree with what is **already installed** in the database, not merely be reachable: the
+ * registry keys a plugin by id and refuses a second origin for one (409, "already installed from"),
+ * so a suite that installs from 4310 against an instance bootstrapped from 4320 fails on the install
+ * rather than on anything it meant to test. `PLUGIN_ORIGIN_PORT` is the same variable
+ * `scripts/serve-plugins.mjs` and `plugins:sync` read, which is what keeps the three in step.
+ */
+export const pluginOrigin = process.env.PLUGIN_ORIGIN ?? `http://127.0.0.1:${process.env.PLUGIN_ORIGIN_PORT ?? "4310"}`;
 
 /** Which worker this process is. Zero outside one — `globalSetup`, or a hand-run script. */
 export const workerIndex = Number(process.env.TEST_PARALLEL_INDEX ?? "0");

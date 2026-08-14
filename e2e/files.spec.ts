@@ -4,6 +4,7 @@ import {
     adminEmail,
     adminPassword,
     createContainer,
+    pluginOrigin,
     testsRoot,
     testsRootId,
     type Admin
@@ -27,8 +28,6 @@ import { fileURLToPath } from "node:url";
  * The fixture is a hand-written 730-byte PDF carrying the word `zibblefrump`, which exists so that a
  * search assertion cannot pass by accident.
  */
-
-const pluginOrigin = process.env.PLUGIN_ORIGIN ?? "http://127.0.0.1:4310";
 
 const fixtureBytes = readFileSync(fileURLToPath(new URL("./fixtures/sample.pdf", import.meta.url)));
 

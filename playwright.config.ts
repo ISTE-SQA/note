@@ -14,18 +14,33 @@ import { defineConfig, devices } from "@playwright/test";
  * 4242, and a suite that quietly tested the *other* one would pass or fail for reasons that have
  * nothing to do with the working tree it was started from.
  */
-const clientUrl = process.env.CLIENT_URL ?? "http://127.0.0.1:4242";
-
 /**
  * The servers below get `.env` from their own npm scripts (`--env-file-if-exists`), but this process
  * does not, and it is the one that has to sign in as the seeded admin. Without this the suite falls
  * back to a hard-coded password and fails on any machine whose admin has a different one.
+ *
+ * It runs **before** the constants below, because every one of them may be answered by `.env`.
  */
 try {
     process.loadEnvFile(".env");
 } catch {
     // No `.env` — the defaults in `e2e/fixtures.ts` are the development ones and will do.
 }
+
+const clientUrl = process.env.CLIENT_URL ?? `http://127.0.0.1:${process.env.CLIENT_PORT ?? "4242"}`;
+
+/**
+ * The three ports the suite waits on, from the environment.
+ *
+ * They were hard-coded, and in a **second checkout** that is worse than inconvenient: `.env` moves
+ * that stack to its own ports, `reuseExistingServer` then finds the *other* checkout's server
+ * healthy on 8080, and the run attaches to it — deleting that stack's `Tests` directory and
+ * asserting against its database. `CLIENT_URL` already existed for the client half of exactly this
+ * problem; these three complete it, and default to the values a single checkout has always used.
+ */
+const apiPort = process.env.PORT ?? "8080";
+const pluginPort = process.env.PLUGIN_ORIGIN_PORT ?? "4310";
+const renderPort = process.env.RENDER_HEALTH_PORT ?? "8090";
 
 export default defineConfig({
     testDir: "./e2e",
@@ -61,13 +76,13 @@ export default defineConfig({
             // fetches the manifest and proxies the assets. Built here rather than assumed, so a bare
             // `npm run test:e2e` on a clean checkout still has something to install.
             command: "npm run build:plugins && npm run dev:plugins",
-            url: "http://127.0.0.1:4310/",
+            url: `http://127.0.0.1:${pluginPort}/`,
             reuseExistingServer: !process.env.CI,
             timeout: 120_000
         },
         {
             command: "npm run dev:server",
-            url: "http://127.0.0.1:8080/api/health",
+            url: `http://127.0.0.1:${apiPort}/api/health`,
             reuseExistingServer: !process.env.CI,
             timeout: 60_000,
             /**
@@ -102,7 +117,7 @@ export default defineConfig({
             // and without it an export would sit in the queue forever, which is not a failure any
             // assertion could tell apart from a slow one.
             command: "npm run dev:render",
-            url: "http://127.0.0.1:8090/health",
+            url: `http://127.0.0.1:${renderPort}/health`,
             reuseExistingServer: !process.env.CI,
             timeout: 60_000
         }

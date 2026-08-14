@@ -4,6 +4,7 @@ import {
     accountEmail,
     accountName,
     adminPassword,
+    pluginOrigin,
     privateRootId,
     resetLayout,
     seedEmail,
@@ -13,9 +14,6 @@ import {
     testsRoot,
     type Admin
 } from "./fixtures.js";
-
-/** Where `npm run dev:plugins` serves the first-party bundles, as in `playwright.config.ts`. */
-const pluginOrigin = process.env.PLUGIN_ORIGIN ?? "http://127.0.0.1:4310";
 
 /** Where `ChatService` puts a chat the user did not choose a place for. */
 const chatsRoot = "Chats";

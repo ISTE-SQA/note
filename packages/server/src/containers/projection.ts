@@ -303,7 +303,32 @@ export class DocumentProjection {
     ): Promise<void> {
         const changed: ContainerChangeEvent[] = [];
         await this.db.transaction(async (tx) => {
-            await this.reconcileSectionLevel(tx, document, document.id, documentSections(source), [], changed);
+            // Where the containers this document holds are sitting now. An embed is a *reference*,
+            // so only what already lives inside this document may be re-homed by it: a table kept in
+            // a folder and merely shown here belongs to that folder, and moving it under a heading
+            // because somebody embedded it would be this document quietly taking it.
+            const inside = await this.containedByDocument(tx, document.id);
+            const placed = new Map<string, number>();
+            for (const embed of findEmbeds(source)) {
+                // A `link` is a badge and mounts nothing (see `reconcileReferences`), so it says
+                // nothing about where its target lives. Only a rendered embed does.
+                if (embed.ref.mode !== "embed" || !inside.has(embed.ref.containerId)) {
+                    continue;
+                }
+                if (!placed.has(embed.ref.containerId)) {
+                    placed.set(embed.ref.containerId, embed.from);
+                }
+            }
+            await this.reconcileSectionLevel(
+                tx,
+                document,
+                document.id,
+                documentSections(source),
+                [],
+                { from: 0, to: source.length },
+                { placed, inside },
+                changed
+            );
         });
         // Emitted after the transaction commits, so a sidebar that reacts by re-reading the level
         // cannot read it mid-rewrite and draw a document with half its sections.
@@ -318,15 +343,28 @@ export class DocumentProjection {
         parentId: string,
         wanted: readonly DocumentSection[],
         path: readonly number[],
+        range: { from: number; to: number },
+        embedded: {
+            placed: ReadonlyMap<string, number>;
+            inside: ReadonlyMap<string, { parentId: string; sortKey: string }>;
+        },
         changed: ContainerChangeEvent[]
     ): Promise<void> {
-        const existing = await tx
-            .select({ id: containers.id, title: containers.title, config: containers.config })
+        // The whole level, not only its sections: the embedded containers written under this heading
+        // are siblings of the subsections, and ordering the two independently is what let a table and
+        // a section end up claiming the same sort key.
+        const children = await tx
+            .select({
+                id: containers.id,
+                type: containers.type,
+                title: containers.title,
+                config: containers.config,
+                sortKey: containers.sortKey
+            })
             .from(containers)
-            .where(
-                and(eq(containers.parentId, parentId), eq(containers.type, sectionType), isNull(containers.deletedAt))
-            )
+            .where(and(eq(containers.parentId, parentId), isNull(containers.deletedAt)))
             .orderBy(containers.sortKey, containers.id);
+        const existing = children.filter((row) => row.type === sectionType);
 
         const paired = new Map<number, (typeof existing)[number]>();
         const taken = new Set<string>();
@@ -354,28 +392,77 @@ export class DocumentProjection {
             }
         }
 
+        // The embeds written *directly* under this level: inside its range, but not inside one of its
+        // subsections, which claims its own when it recurses.
+        const mine = [...embedded.placed]
+            .filter(([, at]) => at >= range.from && at < range.to)
+            .filter(([, at]) => !wanted.some((section) => at >= section.from && at < section.to))
+            .sort((left, right) => left[1] - right[1]);
+
+        // One order for the whole level, and it is the document's own: a heading and an embedded
+        // table are siblings in the tree, so which of them comes first is decided by which of them
+        // comes first on the page. Ordering sections among themselves and leaving everything else on
+        // whatever key it was created with is what put a table above the heading it sits under.
+        const slots: { at: number; section?: number; embed?: string }[] = [
+            ...wanted.map((section, index) => ({ at: section.from, section: index })),
+            ...mine.map(([id, at]) => ({ at, embed: id }))
+        ].sort((left, right) => left.at - right.at);
+
+        // A child that the text does not mention — a table whose embed was deleted, a mail
+        // attachment — sorts after the things it does. The document has nothing to say about where
+        // it goes, but it must not share a key with something the document placed.
+        const strays = children.filter((row) => row.type !== sectionType && !embedded.placed.has(row.id));
+
         // Keys for the whole level at once: the order is the document's, so it is rewritten wholesale
-        // rather than nudged, and two sections can never end up sharing a key.
-        const keys = wanted.length > 0 ? betweenMany(null, null, wanted.length) : [];
+        // rather than nudged, and no two children can end up sharing a key.
+        const total = slots.length + strays.length;
+        const keys = total > 0 ? betweenMany(null, null, total) : [];
+
+        const keyOfSection = new Map<number, string>();
+        for (const [position, slot] of slots.entries()) {
+            if (slot.section !== undefined) {
+                keyOfSection.set(slot.section, keys[position]!);
+                continue;
+            }
+            const current = embedded.inside.get(slot.embed!)!;
+            const key = keys[position]!;
+            if (current.parentId !== parentId) {
+                // The section it is written under is the section that holds it (ADR 0020).
+                await tx
+                    .update(containers)
+                    .set({ parentId, sortKey: key, updatedAt: new Date() })
+                    .where(eq(containers.id, slot.embed!));
+                changed.push({ containerId: slot.embed!, parentId, change: "moved" });
+            } else if (current.sortKey !== key) {
+                await tx.update(containers).set({ sortKey: key }).where(eq(containers.id, slot.embed!));
+            }
+        }
+        for (const [index, row] of strays.entries()) {
+            const key = keys[slots.length + index]!;
+            if (row.sortKey !== key) {
+                await tx.update(containers).set({ sortKey: key }).where(eq(containers.id, row.id));
+            }
+        }
 
         for (const [index, section] of wanted.entries()) {
             const childPath = [...path, index];
             const match = paired.get(index);
             const config = { path: childPath };
+            const key = keyOfSection.get(index)!;
 
             if (match) {
                 const current = match.config as { path?: number[] } | null;
                 if (match.title !== section.title || current?.path?.join() !== childPath.join()) {
                     await tx
                         .update(containers)
-                        .set({ title: section.title, config, sortKey: keys[index]!, updatedAt: new Date() })
+                        .set({ title: section.title, config, sortKey: key, updatedAt: new Date() })
                         .where(eq(containers.id, match.id));
                     changed.push({ containerId: match.id, parentId, change: "updated" });
                 } else {
                     // Order alone can still have moved, and it is not worth an event: nothing about
                     // the row a reader sees has changed except where it sits, which the next read of
                     // the level gets right anyway.
-                    await tx.update(containers).set({ sortKey: keys[index]! }).where(eq(containers.id, match.id));
+                    await tx.update(containers).set({ sortKey: key }).where(eq(containers.id, match.id));
                 }
             }
 
@@ -387,7 +474,7 @@ export class DocumentProjection {
                     pluginId: "note.core",
                     parentId,
                     rootId: document.rootId,
-                    sortKey: keys[index]!,
+                    sortKey: key,
                     title: section.title,
                     icon: "heading",
                     // The document's owner, not a system account: a section is part of somebody's
@@ -398,7 +485,16 @@ export class DocumentProjection {
                 changed.push({ containerId: id, parentId, change: "created" });
             }
 
-            await this.reconcileSectionLevel(tx, document, id, section.children, childPath, changed);
+            await this.reconcileSectionLevel(
+                tx,
+                document,
+                id,
+                section.children,
+                childPath,
+                { from: section.from, to: section.to },
+                embedded,
+                changed
+            );
         }
 
         // Whatever nothing matched is a heading that is gone from the document.
@@ -411,6 +507,39 @@ export class DocumentProjection {
                 changed
             );
         }
+    }
+
+    /**
+     * Every container this document holds — its own children and the children of its sections — and
+     * where each one sits now.
+     *
+     * The walk descends through **sections only**. A section is the one child whose contents are
+     * still this page; a document embedded in this one has children of its own and they are its
+     * business, not this projection's.
+     *
+     * This is the guard that keeps an embed a reference. Being embedded here is what decides *where
+     * inside this document* a container sits, and never whether it belongs to this document at all —
+     * so a row that is not in this set is left exactly where it is, however many pages show it.
+     */
+    private async containedByDocument(
+        tx: Transaction,
+        documentId: string
+    ): Promise<Map<string, { parentId: string; sortKey: string }>> {
+        const rows = await tx.execute<{ id: string; parent_id: string; sort_key: string }>(sql`
+            WITH RECURSIVE level(id) AS (
+                SELECT ${documentId}::uuid
+                UNION ALL
+                SELECT child.id
+                FROM ${containers} child
+                JOIN level ON child.parent_id = level.id
+                WHERE child.type = ${sectionType} AND child.deleted_at IS NULL
+            )
+            SELECT child.id, child.parent_id, child.sort_key
+            FROM ${containers} child
+            JOIN level ON child.parent_id = level.id
+            WHERE child.deleted_at IS NULL AND child.type <> ${sectionType}
+        `);
+        return new Map(rows.map((row) => [row.id, { parentId: row.parent_id, sortKey: row.sort_key }]));
     }
 
     /**

@@ -562,3 +562,104 @@ describe("section derivation", () => {
         expect(survivor?.parentId).toBe(doc);
     });
 });
+
+/**
+ * What a section *holds* (ADR 0020). ADR 0011 gave a heading an id; this is the half that puts the
+ * table written under that heading inside it, so the tree says what the page says.
+ */
+describe("sections hold what is written under them", () => {
+    async function childrenOf(parentId: string) {
+        return db
+            .select({
+                id: containers.id,
+                title: containers.title,
+                type: containers.type,
+                sortKey: containers.sortKey
+            })
+            .from(containers)
+            .where(eq(containers.parentId, parentId))
+            .orderBy(containers.sortKey, containers.id);
+    }
+
+    /** A table of this document's own, as `/table` makes one: a child of the document. */
+    async function tableIn(documentId: string, title: string): Promise<string> {
+        const id = await newContainer("table", title);
+        await db.update(containers).set({ parentId: documentId }).where(eq(containers.id, id));
+        return id;
+    }
+
+    const embed = (id: string): string => `!embed[${id}]{mode=embed}`;
+
+    it("puts an embedded container under the heading it is written below", async () => {
+        const doc = await newContainer("document", "Doc");
+        const table = await tableIn(doc, "Numbers");
+        await edit(doc, documentPeer(520), `# Title\nintro\n\n## Carries\n${embed(table)}\n\n## Editing\nbody\n`);
+
+        const top = await childrenOf(doc);
+        expect(top.map((row) => row.title)).toEqual(["Carries", "Editing"]);
+        expect((await childrenOf(top[0]!.id)).map((row) => row.title)).toEqual(["Numbers"]);
+    });
+
+    it("orders a level the way the document does, without two children sharing a key", async () => {
+        const doc = await newContainer("document", "Doc");
+        // One table before the first heading, so it stays at document level beside the sections —
+        // which is exactly where the two independent key sequences used to collide.
+        const loose = await tableIn(doc, "Loose");
+        const under = await tableIn(doc, "Under");
+        await edit(doc, documentPeer(521), `# Title\nintro\n\n${embed(loose)}\n\n## Carries\n${embed(under)}\nbody\n`);
+
+        const top = await childrenOf(doc);
+        expect(top.map((row) => row.title)).toEqual(["Loose", "Carries"]);
+        expect(new Set(top.map((row) => row.sortKey)).size).toBe(top.length);
+        expect((await childrenOf(top[1]!.id)).map((row) => row.title)).toEqual(["Under"]);
+    });
+
+    it("keeps two embeds under one heading in the order the text puts them", async () => {
+        const doc = await newContainer("document", "Doc");
+        const first = await tableIn(doc, "First");
+        const second = await tableIn(doc, "Second");
+        // Written second-then-first, so passing this cannot be an accident of creation order.
+        await edit(doc, documentPeer(522), `# Title\nintro\n\n## Carries\n${embed(second)}\n${embed(first)}\n`);
+
+        const [carries] = await childrenOf(doc);
+        expect((await childrenOf(carries!.id)).map((row) => row.title)).toEqual(["Second", "First"]);
+    });
+
+    it("moves it along when its embed moves to another heading", async () => {
+        const doc = await newContainer("document", "Doc");
+        const table = await tableIn(doc, "Numbers");
+        const peer = documentPeer(523);
+        await edit(doc, peer, `# Title\n\n## One\n${embed(table)}\n\n## Two\nbody\n`);
+        const before = await childrenOf(doc);
+        expect((await childrenOf(before[0]!.id)).map((row) => row.title)).toEqual(["Numbers"]);
+
+        await edit(doc, peer, `# Title\n\n## One\nbody\n\n## Two\n${embed(table)}\n`);
+        const after = await childrenOf(doc);
+        expect((await childrenOf(after[0]!.id)).map((row) => row.title)).toEqual([]);
+        expect((await childrenOf(after[1]!.id)).map((row) => row.title)).toEqual(["Numbers"]);
+    });
+
+    it("leaves a container that lives somewhere else where it is", async () => {
+        // An embed is a reference. This table is kept in a folder and merely shown on the page, so
+        // the page has no business moving it — however many documents embed it.
+        const doc = await newContainer("document", "Doc");
+        const elsewhere = await newContainer("table", "Shared");
+        await edit(doc, documentPeer(524), `# Title\n\n## Carries\n${embed(elsewhere)}\n`);
+
+        const [row] = await db.select().from(containers).where(eq(containers.id, elsewhere));
+        expect(row?.parentId).toBe(rootId);
+        const [carries] = await childrenOf(doc);
+        expect(await childrenOf(carries!.id)).toEqual([]);
+    });
+
+    it("does not move anything for a link", async () => {
+        const doc = await newContainer("document", "Doc");
+        const table = await tableIn(doc, "Numbers");
+        // A link is a badge that mounts nothing, so it says where a container is mentioned, not
+        // where it lives.
+        await edit(doc, documentPeer(525), `# Title\n\n## Carries\n!embed[${table}]{mode=link}\n`);
+
+        const [row] = await db.select().from(containers).where(eq(containers.id, table));
+        expect(row?.parentId).toBe(doc);
+    });
+});

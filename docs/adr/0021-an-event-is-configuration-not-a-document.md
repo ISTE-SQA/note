@@ -1,4 +1,4 @@
-# 0020 — An event is configuration, not a document
+# 0021 — An event is configuration, not a document
 
 - **Status:** accepted
 - **Date:** 2026-08-14

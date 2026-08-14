@@ -1407,7 +1407,7 @@ The view you were on and the date you were looking at live in `ctx.view` (ADR 00
 one calendar are not obliged to agree. Embedded, it is an **agenda** rather than a month grid: a
 month at the size a paragraph gives it is unreadable, and what belongs in a page is what is coming up.
 
-**An event's fields are `container.config`, not a CRDT** — [ADR 0020](adr/0020-an-event-is-configuration-not-a-document.md),
+**An event's fields are `container.config`, not a CRDT** — [ADR 0021](adr/0021-an-event-is-configuration-not-a-document.md),
 which also covers the literature source. A month is then one `children` page instead of forty CRDT
 documents opened to find out when things are. What it costs is written down in the ADR and repeated
 here because it will be noticed later: **the server indexes an event by its title only**, so the

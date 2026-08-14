@@ -38,6 +38,17 @@ export function nextTabId(): string {
 /** Where a split puts the new pane, named the way the user thinks about it rather than by axis. */
 export type SplitDirection = "left" | "right" | "up" | "down";
 
+/**
+ * The smallest pane worth having, in pixels: a tab strip and a couple of lines under it.
+ *
+ * Not a property of the document — which stores shares of a parent and knows nothing about pixels —
+ * but the one number the two places that turn a gesture into a size have to agree on. A divider will
+ * not pull a pane below it, and a pane that cannot give *both* halves this much is not offered a split
+ * zone at all. Without the second rule a window can be divided until the panes are shorter than their
+ * own tab strips, and the only way back out is to drag every tab somewhere else.
+ */
+export const minPaneSize = 96;
+
 export interface OpenTabOptions {
     /** Which pane to open in. The layout's active pane when absent. */
     paneId?: string;
@@ -399,6 +410,23 @@ export function splitPane(layout: Layout, paneId: string, direction: SplitDirect
     if (!pane) {
         return { layout: base, paneId };
     }
+    /*
+     * A pane's only tab, dropped on that same pane's own edge, is a gesture with nothing in it: the
+     * tab would move into a new pane, the old one would be left empty, and the split above the two of
+     * them would collapse back to the survivor. The window ends up looking exactly as it did.
+     *
+     * It is not free, though, and that is why it is answered here rather than left to `prune`. The
+     * surviving pane is a *different* pane — new id, new component — so a drop that changed nothing
+     * tore down and rebuilt the editor inside it, losing the selection, the scroll position and the
+     * undo history along with it.
+     *
+     * By id, not by container: `openInSplit` hands this function a brand-new tab for a container that
+     * may well already be open here, and opening a second view of one document beside itself is a
+     * thing people mean to do.
+     */
+    if (pane.tabs.length === 1 && pane.tabs[0].id === tab.id) {
+        return { layout: base, paneId: pane.id };
+    }
     detachTab(draft, tab.id);
 
     const axis = direction === "left" || direction === "right" ? "row" : "column";
@@ -712,7 +740,14 @@ function repair(nodes: LayoutNode[]): void {
         }
         const children = nodes.filter((node) => node.parentId === split.id);
         const total = children.reduce((sum, child) => sum + child.size, 0);
-        if (total <= 0) {
+        // A group that already adds up is left exactly as it is, and that is what makes this
+        // function settle. Rescaling rounds to a thousandth, so a row of six lands on 100.001 and
+        // rescaling *that* takes a thousandth off the largest one — for ever, a little more each
+        // time anything at all is done to the layout. Which is not a rendering problem (the sizes
+        // are weights and are shared out again on the way to the screen) but a **saving** one: a
+        // saved workspace is marked as changed by comparing arrangements (ADR 0019), and sizes that
+        // never stop moving mean a mark that never goes out.
+        if (total <= 0 || Math.abs(total - 100) < 0.01) {
             continue;
         }
         for (const child of children) {

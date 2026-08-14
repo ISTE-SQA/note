@@ -3,6 +3,7 @@ import DraftChat from "@/components/agent/DraftChat.vue";
 import TabStrip from "@/components/layout/TabStrip.vue";
 import ContainerHost from "@/components/plugin/ContainerHost.vue";
 import { activeDrag, dragPayload, endDrag, isContainerDrag } from "@/state/drag";
+import { minPaneSize } from "@/lib/layout-tree";
 import { acceptsEmbeds } from "@/state/plugins";
 import { containersById } from "@/state/containers";
 import StartPage from "@/components/start/StartPage.vue";
@@ -71,7 +72,16 @@ const liveTabs = computed(() => {
     return props.pane.tabs.filter((tab) => keep.has(tab.id));
 });
 
-type DropZone = "left" | "right" | "up" | "down" | "center";
+/**
+ * What the pointer is over. The two that are not directions are both "this pane takes it", and they
+ * differ in one thing only: **`center` may be handed on to what is open here** — a document takes a
+ * container dropped in its middle as an embed — while `pane` is the pane's own and stops here.
+ *
+ * `pane` is what an edge becomes when the pane is too small to divide. The gesture still has to land
+ * somewhere, and "open it here" is the answer that reads as an answer; letting it fall through to the
+ * document would turn a drop aimed at the border of a sliver into an embed in the middle of a page.
+ */
+type DropZone = "left" | "right" | "up" | "down" | "center" | "pane";
 
 const zone = ref<DropZone | undefined>(undefined);
 
@@ -158,6 +168,12 @@ function wouldSplitBackwards(zone: DropZone): boolean {
 /**
  * The nearest edge, if the pointer is within a quarter of it — nearest rather than "which quarter am
  * I in", so that the corners belong to something instead of to two things at once.
+ *
+ * An edge is only a split zone while there is a pane's worth of room either side of the division it
+ * would make. Halving a pane that is already short leaves two strips of tab bar with nothing under
+ * them, and nothing in the window says how to get back out of that: the divider between them is
+ * hidden under two strips, and the panes are too small to drop anything on. So the offer stops being
+ * made a division earlier than the point where it stops being useful.
  */
 function zoneFor(event: DragEvent): DropZone {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -170,7 +186,11 @@ function zoneFor(event: DragEvent): DropZone {
         { zone: "down", distance: 1 - y }
     ];
     const nearest = edges.reduce((best, edge) => (edge.distance < best.distance ? edge : best));
-    return nearest.distance < splitBand.value ? nearest.zone : "center";
+    if (nearest.distance >= splitBand.value) {
+        return "center";
+    }
+    const across = nearest.zone === "left" || nearest.zone === "right" ? rect.width : rect.height;
+    return across >= minPaneSize * 2 ? nearest.zone : "pane";
 }
 
 /**
@@ -236,15 +256,16 @@ function onDrop(event: DragEvent): void {
     // container in the tree — also acts on a drop this pane has just dealt with.
     event.stopPropagation();
 
+    const dividing = target !== "center" && target !== "pane";
     if (payload.kind === "container") {
-        if (target === "center") {
-            openInLayout(payload.id, { paneId: props.pane.id, preview: false });
-        } else {
+        if (dividing) {
             openInSplit(props.pane.id, target, payload.id);
+        } else {
+            openInLayout(payload.id, { paneId: props.pane.id, preview: false });
         }
         return;
     }
-    if (target !== "center") {
+    if (dividing) {
         splitWithTab(props.pane.id, target, payload.id);
     } else if (!props.pane.tabs.some((tab) => tab.id === payload.id)) {
         moveTab(payload.id, props.pane.id, props.pane.tabs.length);

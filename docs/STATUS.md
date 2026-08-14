@@ -1934,3 +1934,76 @@ opened it — it rendered, took focus, and could not be seen. Both nested picker
 `search.integration.test.ts > filters by subtree` fails intermittently in a full run — it asserts
 exact result sets against the shared development database. Confirmed pre-existing: with this work
 stashed, the suite failed on two of four runs. It passes in isolation every time.
+
+## 2026-08-15 — the pane tree draws itself
+
+Reported: "the pane splitting stuff is a bit fragile — when I do that, other panes resize sometimes
+too, and there are also scenarios where it breaks". Both halves reproduced in the browser before
+anything was changed, and the cause was one thing (ADR 0022): `LayoutNode.vue` drew the pane tree with
+reka's `SplitterGroup`, and a `SplitterPanel` tells its group its size and its order **once, when it
+mounts**. Panes come and go while the window is up, so both went stale and the group recomputed the
+whole layout from them.
+
+Measured, on a row of two panes, splitting the left one:
+
+- The **untouched** right pane moved from 643px to 514px, with
+  `Invalid layout total size: 50%, 50%, 25%` in the console — the group normalised the stale sizes to
+  make them add up, emitted the result, and `@layout` wrote it back to the document.
+- Inserting a pane **before** an existing one left two panels claiming the same order: the document
+  said 40/40/20 while the screen showed 40/20/40, so a divider dragged from there moved a different
+  pair of panes than the one it sat between.
+
+**The fix is flexbox and a divider of ours** — `PaneResizer` is now a sibling of `PanelResizer`
+(the sidebar's and the agent panel's edge) rather than a wrapper around a library handle. The document
+is the only source of a pane's size; nothing measures the panes and writes back what it found. After
+the change, splitting the left of two panes leaves the right one at exactly x957 w643, and every
+scenario below reports the document and the screen in agreement.
+
+### Four more found while testing, all fixed
+
+- **The divider between stacked panes could not be grabbed.** Its rules were selected by reka's
+  `[data-orientation="vertical"]` — the _group's_ axis — so a horizontal line got the vertical
+  styling: one pixel wide, no pixels tall, and a hit area to match. It is a class now, agreeing with
+  the `aria-orientation` beside it.
+- **`normalize` never settled.** Rescaling a sibling group to add up to a hundred rounds to a
+  thousandth, so a row of six lands on 100.001 and the next pass took a thousandth off the largest
+  pane, and the one after that took another. Nothing moved on screen, but the arrangement was never
+  equal to itself twice — which is what ADR 0019 compares to decide whether a saved workspace has
+  anything to save, so the dot on the tile could never go out.
+- **A pane's only tab, dropped on that pane's own edge, rebuilt the pane.** The window ended up
+  looking identical and the pane had a new id, so the editor inside it was torn down and remade —
+  losing its selection, scroll position and undo history for a gesture that did nothing. `splitPane`
+  answers it as the no-op it is.
+- **A pane could be divided until it was shorter than its own tab strip** (57px was reached by
+  ordinary dragging), with no way back: the dividers are hidden under the strips and the panes are too
+  small to drop anything on. One minimum in pixels now serves both places — a divider will not pull a
+  pane below it, and a pane that cannot give both halves that much is not offered a split zone at all.
+  The edge of a pane that small is the pane itself, and a drop there opens there.
+- **The divider swallowed drops aimed at the border.** Its hit strip is wider than its line and sits
+  above the panes either side, which is right for a pointer and wrong for a drop: measured, the point
+  two pixels inside a pane hit the divider, so a tab aimed at the very edge — where somebody aims a tab
+  they mean to split with — landed on something that accepts nothing. It stops taking pointer events
+  while anything is being dragged.
+
+### How it was tested
+
+- `test/layout-fuzz.test.ts` — 500 seeded sequences of 50 random operations against the pure tree,
+  checking after every one that the document is a tree, that no empty pane or one-child split
+  survived, that a parent still precedes its children in the flat list (`prune` depends on it), that
+  splitting and moving neither lose a tab nor invent one, and that `normalize` is a fixed point. Run
+  at 2500×60 while hunting; committed at 500×50 to keep the suite quick.
+- Four browser probes against the running stack, all in `scratchpad/`: a split probe (the reported
+  case, measured pane by pane), a divider probe (both orientations, drag, keyboard, the minimum, and a
+  reload), a teardown probe (the last tab dragged out of a pane, and the collapse chain), and a border
+  probe (what is really under the pointer at a pane's edge). Plus a stress probe: 40 real gestures
+  from a seeded sequence, comparing the document against the screen for every split after every one —
+  eight seeds, no complaints, no console warnings, no page errors.
+
+### Not done
+
+- **No e2e spec for any of this.** The suite attaches to whatever stack is listening and deletes the
+  `Tests` directory in the shared database, so it stays unrun while the development stack is up. The
+  rendering half is covered by the probes above rather than by anything committed, which is the gap to
+  close if this area is touched again.
+- `components/ui/resizable` is now unused. Left in place: it is shadcn CLI output, not ours to curate,
+  and a form with a fixed set of panels is what it is good at.

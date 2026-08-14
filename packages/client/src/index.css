@@ -317,11 +317,36 @@
     opacity: 0.7;
 }
 
-/* Dragging or focused: solid. `data-state` is reka's; `data-dragging` is `PanelResizer`'s. */
+/* Dragging or focused: solid. `data-state` is reka's; `data-dragging` is our two resizers'. */
 .note-resizer:focus-visible::after,
 .note-resizer[data-dragging]::after,
 .note-resizer[data-state="drag"]::after {
     opacity: 1;
+}
+
+/*
+ * The same divider on its side, between two panes stacked top to bottom.
+ *
+ * Every rule above is written for the vertical case, which is the only one the side panels have. This
+ * used to be selected by `[data-orientation="vertical"]` — reka's attribute, naming the *group's*
+ * axis, which is the opposite of what the word means on the line itself and read as a contradiction
+ * on every element that carried it. The class says which way the line runs, and agrees with the
+ * `aria-orientation` beside it.
+ */
+.note-resizer--horizontal {
+    inline-size: auto;
+    block-size: 1px;
+    cursor: row-resize;
+}
+
+.note-resizer--horizontal::before {
+    inset-block: -4px;
+    inset-inline: 0;
+}
+
+.note-resizer--horizontal::after {
+    inset-block: -1px;
+    inset-inline: 0;
 }
 
 .note-resizer:focus-visible {
@@ -350,23 +375,6 @@
 [data-slot="scroll-area-viewport"]:focus-visible {
     outline: none;
     box-shadow: none;
-}
-
-/* A divider between stacked panes is the same thing turned through ninety degrees. */
-.note-resizer[data-orientation="vertical"] {
-    inline-size: auto;
-    block-size: 1px;
-    cursor: row-resize;
-}
-
-.note-resizer[data-orientation="vertical"]::before {
-    inset-block: -4px;
-    inset-inline: 0;
-}
-
-.note-resizer[data-orientation="vertical"]::after {
-    inset-block: -1px;
-    inset-inline: 0;
 }
 
 /**

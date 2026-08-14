@@ -61,3 +61,4 @@ What this makes easy, what it makes hard, and what would have to change to rever
 | [0019](0019-a-saved-workspace-is-saved-on-purpose.md)                      | A saved workspace is saved on purpose, not as you work                              | accepted |
 | [0020](0020-an-embedded-container-belongs-to-the-section-that-shows-it.md) | An embedded container is a child of the section it is written under                 | accepted |
 | [0021](0021-an-event-is-configuration-not-a-document.md)                   | An event is configuration, not a document — and so is a literature source           | accepted |
+| [0022](0022-the-pane-tree-draws-itself.md)                                 | The pane tree draws itself: flexbox and our own divider, not a splitter component   | accepted |

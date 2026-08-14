@@ -476,6 +476,52 @@ describe("splitPane", () => {
         expect(tabCount(result)).toBe(2);
     });
 
+    /**
+     * The panes beside the one being split are the whole point of this test. Splitting used to
+     * rescale them — not here, where the arithmetic has always been right, but on screen, because the
+     * splitter component recomputed the whole group from the sizes its panels had at *mount*. The
+     * document is now the only thing that decides a pane's size, so this is the assertion that says
+     * what the screen must show.
+     */
+    it("takes the space out of the pane it split, and nothing out of the others", () => {
+        const { layout, tabIds } = withTabs(4);
+        const one = splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[1]));
+        const two = splitPane(one.layout, one.paneId, "right", tabFor(one.layout, tabIds[2]));
+        const row = valid(two.layout);
+        const before = childrenOf(row, rootOf(row)!.id).map((child) => child.size);
+        expect(before).toEqual([50, 25, 25]);
+
+        // Split the pane in the middle. The one on either side of it keeps exactly what it had.
+        const three = valid(splitPane(row, one.paneId, "down", tabFor(row, tabIds[3])).layout);
+        const after = childrenOf(three, rootOf(three)!.id);
+        expect(after.map((child) => child.size)).toEqual([50, 25, 25]);
+        expect(after[0].id).toBe("pane-root");
+        expect(after[2].id).toBe(two.paneId);
+    });
+
+    /**
+     * The pane survives, rather than being replaced by an identical one: a pane is a component with an
+     * editor inside it, and rebuilding it costs the scroll position, the selection and the undo
+     * history of whatever was open.
+     */
+    it("does nothing when a pane's only tab is dropped on that pane's own edge", () => {
+        const { layout, tabIds } = withTabs(1);
+        const split = splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[0]));
+
+        expect(leaves(valid(split.layout))).toHaveLength(1);
+        expect(split.paneId).toBe("pane-root");
+        expect(leaves(split.layout)[0].id).toBe("pane-root");
+        expect(containersIn(split.layout, "pane-root")).toEqual([container(0)]);
+    });
+
+    it("still splits when the pane has another tab to keep", () => {
+        const { layout, tabIds } = withTabs(2);
+        const split = splitPane(layout, "pane-root", "right", tabFor(layout, tabIds[1]));
+
+        expect(leaves(valid(split.layout))).toHaveLength(2);
+        expect(split.paneId).not.toBe("pane-root");
+    });
+
     it("does nothing when asked to split a pane that is not there", () => {
         const { layout, tabIds } = withTabs(1);
         const split = splitPane(layout, "pane-nowhere", "right", tabFor(layout, tabIds[0]));
@@ -689,6 +735,33 @@ describe("normalize", () => {
         const split = splitPane(layout, "pane-root", "down", tabFor(layout, tabIds[2]));
         const once = valid(normalize(split.layout));
         expect(normalize(once)).toEqual(once);
+    });
+
+    /**
+     * The same, for a group whose sizes do not divide evenly — which is the case that used to drift.
+     * Sizes are rescaled to add up to a hundred and rounded to a thousandth, so six panes land on
+     * 100.001 and the *next* pass took a thousandth off the largest one, and the one after that took
+     * another. Nothing moved on screen, but the arrangement was never equal to itself twice, so a
+     * saved workspace was permanently marked as having something to save (ADR 0019).
+     */
+    it("settles on sizes that do not divide evenly", () => {
+        const nodes: Layout["nodes"] = [
+            { id: "row", parentId: null, direction: "row", size: 1, tabs: [], activeTabId: null }
+        ];
+        for (let index = 0; index < 6; index += 1) {
+            nodes.push({
+                id: `pane-${index}`,
+                parentId: "row",
+                direction: null,
+                size: 100 / 6,
+                tabs: [{ id: `tab-${index}`, containerId: container(index), kind: "start", preview: false }],
+                activeTabId: `tab-${index}`
+            });
+        }
+        const once = valid(normalize({ nodes, activeNodeId: "pane-0" }));
+        const twice = valid(normalize(once));
+        expect(twice).toEqual(once);
+        expect(normalize(twice)).toEqual(once);
     });
 });
 

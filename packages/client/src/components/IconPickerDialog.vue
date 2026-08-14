@@ -197,7 +197,7 @@ function choose(name: string | null): void {
             shortlist it looked fine and with seventeen hundred icons the grid ran straight out of the
             bottom of the dialog. It also keeps the box from resizing under the pointer as you type.
         -->
-        <DialogContent class="flex h-[70vh] flex-col gap-4 sm:max-w-md" data-testid="icon-picker">
+        <DialogContent class="z-[60] flex h-[70vh] flex-col gap-4 sm:max-w-md" data-testid="icon-picker">
             <DialogHeader>
                 <DialogTitle>Change icon</DialogTitle>
                 <DialogDescription> Pick the icon for {{ subject?.trim() || "this" }}. </DialogDescription>

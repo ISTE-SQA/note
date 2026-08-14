@@ -28,6 +28,7 @@ function fakePlatform() {
             sortKey: id,
             title: String(input.title ?? ""),
             icon: (input.icon as string | null) ?? null,
+            color: null,
             ownerId: "owner",
             config: (input.config as Record<string, unknown> | null) ?? null,
             linkTo: null,

@@ -42,7 +42,7 @@ watch(pendingPick, (request) => {
 
 <template>
     <Dialog v-model:open="open">
-        <DialogContent class="flex max-h-[70vh] flex-col gap-4 sm:max-w-lg" data-slot="container-picker">
+        <DialogContent class="z-[60] flex max-h-[70vh] flex-col gap-4 sm:max-w-lg" data-slot="container-picker">
             <DialogHeader>
                 <DialogTitle>{{ pendingPick?.title ?? "Choose a container" }}</DialogTitle>
                 <DialogDescription>Browse your containers, or search every one you can read.</DialogDescription>

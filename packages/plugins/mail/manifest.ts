@@ -83,6 +83,26 @@ export const manifest = {
                         title: "Messages to mirror per folder",
                         description: "The most recent this many, per folder. Older mail stays on the server.",
                         default: 50
+                    },
+                    /**
+                     * Where invitations from this account are filed.
+                     *
+                     * On the **account** rather than on the plugin, and rather than on the person: a
+                     * plugin setting would be one calendar for the whole installation, and a user
+                     * setting would be one for a work account and a personal one alike. The account
+                     * is the thing that has a calendar.
+                     *
+                     * `x-note-container` is what makes it a picker instead of a box asking for a
+                     * uuid. It names a type another plugin owns, which is a *reference* and needs no
+                     * reciprocity — unlike containment, where two manifests must name each other.
+                     * With no calendar plugin installed the picker simply has nothing to offer, and
+                     * an unset value means invitations are filed nowhere.
+                     */
+                    calendarId: {
+                        type: "string",
+                        title: "File invitations in",
+                        description: "A calendar to add invitations to. Leave empty to file them nowhere.",
+                        "x-note-container": { type: "calendar" }
                     }
                 }
             },

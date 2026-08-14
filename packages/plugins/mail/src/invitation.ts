@@ -97,15 +97,27 @@ export async function detectEvent(
 /**
  * Which calendar an invitation goes into, asked once per browser session.
  *
- * There is no "default calendar" setting, and this is why: a plugin's settings are instance-wide
- * (§2.3) while a calendar is a container that may be shared, renamed or deleted, so the setting
- * would be a container id in a text field that goes stale silently. The shell's own picker knows the
- * tree and the user's permissions, which is exactly the question being asked — and remembering the
- * answer for the session means filing a morning's invitations costs one choice, not five.
+ * The account's own choice first, then a question, then that answer for the rest of the session.
+ *
+ * There used to be no default at all, and the reasoning was sound while it held: a plugin's settings
+ * are instance-wide (§2.3), so one calendar would have to serve every account in the deployment, and
+ * a container id in a text field goes stale silently when the calendar is renamed, shared away or
+ * deleted. Both objections were about *where* the setting lived, and both are answered now — it is on
+ * the **account**, which is the thing that has a calendar, and it is a picker (`x-note-container`)
+ * rather than a text field, so nobody types a uuid.
+ *
+ * A stale id is still possible, because a calendar can be deleted after it was chosen. That is not
+ * checked here: `calendar.createEvent` goes through the platform's one ACL guard on the user's
+ * behalf, so a calendar that has gone or is no longer writable fails there, and the fallback below is
+ * the same question the user would have been asked anyway.
  */
 let chosenCalendar: string | undefined;
 
-export async function chooseCalendar(ctx: ContainerContext): Promise<string | undefined> {
+export async function chooseCalendar(ctx: ContainerContext, account?: Container): Promise<string | undefined> {
+    const configured = account ? text(account, "calendarId") : "";
+    if (configured) {
+        return configured;
+    }
     if (chosenCalendar) {
         return chosenCalendar;
     }
@@ -114,6 +126,24 @@ export async function chooseCalendar(ctx: ContainerContext): Promise<string | un
         chosenCalendar = picked;
     }
     return picked ?? undefined;
+}
+
+/**
+ * The mail account a message belongs to, by walking up.
+ *
+ * Not a fixed number of steps: a mail in a thread is three levels under its account and a mail on its
+ * own is two. Bounded because the mirror never nests mail deeper than that.
+ */
+async function accountOf(ctx: ContainerContext, container: Container): Promise<Container | undefined> {
+    let current: Container | undefined = container;
+    for (let step = 0; step < 5 && current; step += 1) {
+        if (current.type === "mail-account") {
+            return current;
+        }
+        const parentId: string | null = current.parentId;
+        current = parentId ? await ctx.containers.get(parentId) : undefined;
+    }
+    return undefined;
 }
 
 /** Forgets the remembered calendar. Exported for the tests, which must not share one between them. */
@@ -137,7 +167,7 @@ export async function addToCalendar(
         ctx.ui.toast("No calendar is installed", { kind: "warning" });
         return undefined;
     }
-    const calendarId = await chooseCalendar(ctx);
+    const calendarId = await chooseCalendar(ctx, await accountOf(ctx, container));
     if (!calendarId) {
         return undefined;
     }

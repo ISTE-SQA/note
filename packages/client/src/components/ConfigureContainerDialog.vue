@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ContainerField from "@/components/ContainerField.vue";
 import { Button } from "@/components/ui/button";
 import {
     Dialog,
@@ -173,6 +174,22 @@ async function submit(): Promise<void> {
                             <Label :for="`configure-${field.name}`">{{ field.label }}</Label>
                         </div>
                         <p v-if="field.description" class="text-xs text-muted-foreground">{{ field.description }}</p>
+                    </template>
+
+                    <template v-else-if="field.kind === 'container'">
+                        <Label :for="`configure-${field.name}`">
+                            {{ field.label }}
+                            <span v-if="field.required" class="text-destructive">*</span>
+                        </Label>
+                        <ContainerField
+                            :id="`configure-${field.name}`"
+                            :value="text(field.name)"
+                            :container-type="field.containerType ?? ''"
+                            :label="field.label"
+                            @update:value="draft[field.name] = $event"
+                        />
+                        <p v-if="field.description" class="text-xs text-muted-foreground">{{ field.description }}</p>
+                        <p v-if="errors[field.name]" class="text-xs text-destructive">{{ errors[field.name] }}</p>
                     </template>
 
                     <template v-else>

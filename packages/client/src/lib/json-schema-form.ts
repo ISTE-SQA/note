@@ -21,7 +21,21 @@
  *   plugin that declared it is the only thing that knows what its settings mean.
  */
 
-export type SupportedKind = "string" | "number" | "integer" | "boolean" | "enum";
+export type SupportedKind = "string" | "number" | "integer" | "boolean" | "enum" | "container";
+
+/**
+ * The annotation that turns a string property into a **pointer at another container**.
+ *
+ * ```json
+ * "calendarId": { "type": "string", "title": "Add invitations to", "x-note-container": { "type": "calendar" } }
+ * ```
+ *
+ * A container id is a string on the wire and a uuid on the screen, so without this the generated form
+ * asks a person to type one. The annotation says which type is wanted; the dialog renders the shell's
+ * own picker filtered to it, and stores the plain id. `x-` is JSON Schema's own escape hatch for
+ * vocabulary a validator should ignore, so a schema carrying this is still an ordinary schema.
+ */
+export const CONTAINER_ANNOTATION = "x-note-container";
 
 export interface EnumOption {
     /** Stable key for the `<Select>`, which speaks strings only. */
@@ -44,6 +58,8 @@ export interface SupportedField extends FieldBase {
     default?: unknown;
     /** Present exactly when `kind` is `"enum"`. */
     options?: EnumOption[];
+    /** Present exactly when `kind` is `"container"`: the container type the picker is filtered to. */
+    containerType?: string;
 }
 
 export interface UnsupportedField extends FieldBase {
@@ -133,6 +149,17 @@ function field(name: string, raw: unknown, required: boolean): SchemaField {
         };
     }
 
+    const annotation = raw[CONTAINER_ANNOTATION];
+    if (isRecord(annotation)) {
+        const wanted = stringOrUndefined(annotation.type);
+        if (raw.type !== "string" || wanted === undefined) {
+            // A pointer is a string, and a picker with no type to filter by would offer the whole
+            // tree — including everything the target could never legally be.
+            return { ...base, kind: "unsupported", detail: `\`${CONTAINER_ANNOTATION}\` without a string type` };
+        }
+        return { ...base, kind: "container", containerType: wanted };
+    }
+
     const type = raw.type;
     if (type === "string" || type === "number" || type === "integer" || type === "boolean") {
         return { ...base, kind: type, ...(raw.default !== undefined && { default: raw.default }) };
@@ -210,7 +237,8 @@ export function toSettings(form: SchemaForm, draft: FormDraft, settings: Record<
             continue;
         }
 
-        if (entry.kind === "string") {
+        if (entry.kind === "string" || entry.kind === "container") {
+            // A container reference is a plain id string; the picker is what makes it choosable.
             values[entry.name] = text;
             continue;
         }

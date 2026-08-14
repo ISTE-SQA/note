@@ -152,3 +152,34 @@ export function isBlockLevelEmbed(embed: SyntaxNode, source: string): boolean {
         source.slice(embed.to, parent.to).trim().length === 0
     );
 }
+
+/**
+ * Whether this embed is the only thing on its line — which is what the *editor* means by a block
+ * embed, and is a different question from {@link isBlockLevelEmbed}.
+ *
+ * The two come apart on consecutive embeds. Markdown joins lines with no blank between them into one
+ * paragraph, so two tables stacked directly on top of each other are a single `Paragraph` holding two
+ * `Embed`s: neither is alone in its paragraph, though each is alone on its line. Live preview replaces
+ * them **per line**, so the reader sees two cards — and anything asking the paragraph question sees
+ * neither of them as a block. That is what made a stacked table impossible to drag: it had a grip,
+ * because the widget draws one for itself, and no entry in the list of draggable blocks behind it.
+ *
+ * Which question is right depends on the caller. `ast.ts` turns a whole paragraph into one embed
+ * block, so it has to know the paragraph holds nothing else. The editor decorates and drags lines, so
+ * it asks this one instead.
+ *
+ * The line is clipped to the paragraph so the markers of the block that contains it — a list item's
+ * `-`, a quote's `>` — do not count as something else on the line; they are outside the paragraph.
+ */
+export function embedFillsItsLine(embed: SyntaxNode, source: string): boolean {
+    const parent = embed.parent;
+    if (!parent || parent.name !== "Paragraph") {
+        return false;
+    }
+    const lineStart = Math.max(parent.from, source.lastIndexOf("\n", embed.from - 1) + 1);
+    const nextBreak = source.indexOf("\n", embed.to);
+    const lineEnd = Math.min(parent.to, nextBreak === -1 ? source.length : nextBreak);
+    return (
+        source.slice(lineStart, embed.from).trim().length === 0 && source.slice(embed.to, lineEnd).trim().length === 0
+    );
+}

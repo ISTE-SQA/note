@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { isBlockLevelEmbed, matchEmbed, noteMarkdownExtensions, parseMarkdown } from "../src/dialect.js";
+import {
+    embedFillsItsLine,
+    isBlockLevelEmbed,
+    matchEmbed,
+    noteMarkdownExtensions,
+    parseMarkdown
+} from "../src/dialect.js";
 
 const ID = "0192f8a1-2b3c-7def-8123-456789abcdef";
 
@@ -122,5 +128,51 @@ describe("isBlockLevelEmbed", () => {
     it("is true inside a list item, where the item's paragraph is the whole content", () => {
         const source = `- !embed[${ID}]\n- x`;
         expect(isBlockLevelEmbed(embedNode(source), source)).toBe(true);
+    });
+});
+
+/**
+ * The editor's question, which is not the paragraph's (see `embedFillsItsLine`). Two tables stacked
+ * with no blank line between them are one paragraph and two block embeds, and getting that wrong is
+ * what made a stacked table impossible to drag.
+ */
+describe("embedFillsItsLine", () => {
+    function embedNodes(source: string) {
+        const nodes = [];
+        const cursor = parseMarkdown(source).cursor();
+        do {
+            if (cursor.name === "Embed") {
+                nodes.push(cursor.node);
+            }
+        } while (cursor.next());
+        return nodes;
+    }
+
+    it("is true for both embeds of a stack with no blank line between them", () => {
+        const source = `## Carries\n!embed[${ID}]{mode=embed}\n!embed[${ID}]{mode=embed}\n\ntail\n`;
+        const nodes = embedNodes(source);
+        expect(nodes).toHaveLength(2);
+        expect(nodes.map((node) => embedFillsItsLine(node, source))).toEqual([true, true]);
+        // The paragraph rule sees one paragraph holding two embeds, and so answers no to both.
+        expect(nodes.map((node) => isBlockLevelEmbed(node, source))).toEqual([false, false]);
+    });
+
+    it("is true for an embed alone in its paragraph, as before", () => {
+        for (const source of [`!embed[${ID}]`, `  !embed[${ID}]{mode=embed}  `, `a\n\n!embed[${ID}]\n\nb`]) {
+            expect(embedFillsItsLine(embedNodes(source)[0]!, source)).toBe(true);
+        }
+    });
+
+    it("is false when anything else shares the line", () => {
+        for (const source of [`see !embed[${ID}]`, `!embed[${ID}] ok`, `!embed[${ID}] !embed[${ID}]`]) {
+            expect(embedNodes(source).every((node) => embedFillsItsLine(node, source))).toBe(false);
+        }
+    });
+
+    it("ignores the marker of the block it sits in", () => {
+        // The `-` and the `>` are outside the paragraph, so they are not something else on the line.
+        for (const source of [`- !embed[${ID}]\n- x`, `> !embed[${ID}]\n`]) {
+            expect(embedFillsItsLine(embedNodes(source)[0]!, source)).toBe(true);
+        }
     });
 });

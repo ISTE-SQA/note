@@ -3,7 +3,7 @@ import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType } fr
 import {
     decodeEmbed,
     documentSections,
-    isBlockLevelEmbed,
+    embedFillsItsLine,
     parseMarkdown,
     type DocumentSection
 } from "@note/editor-model";
@@ -102,7 +102,7 @@ export function draggableBlocks(state: EditorState): DraggableBlock[] {
     // fenced code, which is a block a reader treats as one object even though it is still plain source.
     const cursor = parseMarkdown(source).cursor();
     do {
-        if (cursor.name === "Embed" && isBlockLevelEmbed(cursor.node, source)) {
+        if (cursor.name === "Embed" && embedFillsItsLine(cursor.node, source)) {
             const ref = decodeEmbed(source.slice(cursor.from, cursor.to));
             if (ref) {
                 blocks.push({ kind: "embed", from: cursor.from, to: cursor.to, containerId: ref.containerId });
@@ -185,22 +185,61 @@ export function blockDrag(options: BlockDragOptions = {}): Extension {
             };
 
             /**
+             * The mount point of the embed a drag started inside, if it started inside one.
+             *
+             * Two shapes reach here and neither is an ancestor of the other. A `dragstart` on the
+             * **title strip** is the shell's own element several shadow roots down, retargeted on its
+             * way out, so `event.target` arrives *as* the host. A `dragstart` on the **grip** the
+             * embed draws for itself arrives as the grip, which is the host's *sibling* — both are
+             * children of the wrapper that replaced the line — so `closest` from it never reaches the
+             * host and has to be asked of the wrapper instead.
+             */
+            const embedHostFor = (target: HTMLElement | null): HTMLElement | null => {
+                const host = target?.closest?.("[data-note-embed]");
+                if (host) {
+                    return host as HTMLElement;
+                }
+                const wrapper = target?.closest?.(".cm-note-embed-block");
+                return wrapper?.querySelector<HTMLElement>("[data-note-embed]") ?? null;
+            };
+
+            /**
              * Where the drag started, as a block of this document.
              *
-             * Two shapes reach here. A **grip** is a widget of ours, and the block is whatever line it
-             * sits on. An **embed's title strip** is the shell's own element, several shadow roots
-             * down inside the embed — a `dragstart` there is retargeted on its way out, so by the time
-             * it arrives `event.target` is the embed's host element and `data-note-embed` names the
-             * container directly. Both are "the user picked up this block"; only the aim differs.
+             * An embed is found by the **container it names**, not by where it sits. Its line is
+             * replaced by a `block: true` decoration, and everything the replacement draws — the grip
+             * included — is DOM that CodeMirror does not map back to a position: `posAtDOM` answers
+             * with something that is not this line, `blockAtLine` then matches no block, and
+             * `dragstart` returned without filling `dataTransfer` at all. So an embedded table could
+             * not be dragged anywhere, while every heading above it could.
+             *
+             * An id is the better question anyway. It is what the drag is *for* — the payload names a
+             * container — and it does not go stale when the widget is rebuilt under the pointer.
+             *
+             * A grip on an ordinary line is still resolved by position, because a heading and a fenced
+             * block are ranges of text and have no id of their own until the host resolves one.
              */
             const blockFrom = (event: DragEvent): DraggableBlock | undefined => {
                 const target = event.target as HTMLElement | null;
-                const grip = target?.closest?.(".cm-note-block-handle");
-                if (grip) {
-                    return blockAtLine(view.state, view.posAtDOM(grip));
+                const host = embedHostFor(target);
+                if (host) {
+                    const containerId = host.getAttribute("data-note-embed");
+                    const embeds = draggableBlocks(view.state).filter((block) => block.kind === "embed");
+                    const wanted = embeds.filter((block) => block.containerId === containerId);
+                    if (wanted.length < 2) {
+                        return wanted[0];
+                    }
+                    // The same container embedded twice: the two are different blocks in different
+                    // places, so the one under the pointer is decided by which mount point this is.
+                    // Both lists are the document's block embeds in source order.
+                    const mounted = [...view.contentDOM.querySelectorAll(".cm-note-embed-block [data-note-embed]")];
+                    const nth = mounted
+                        .filter((el) => el.getAttribute("data-note-embed") === containerId)
+                        .indexOf(host);
+                    return wanted[nth] ?? wanted[0];
                 }
-                const embed = target?.closest?.("[data-note-embed]");
-                return embed ? blockAtLine(view.state, view.posAtDOM(embed)) : undefined;
+                const grip = target?.closest?.(".cm-note-block-handle");
+                return grip ? blockAtLine(view.state, view.posAtDOM(grip)) : undefined;
             };
 
             const onDragStart = (event: DragEvent): void => {

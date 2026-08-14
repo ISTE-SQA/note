@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import MailHtmlView from "./MailHtmlView.vue";
 import { startMailDrag } from "./drag";
+import { addToCalendar, detectEvent, invitationAttachments, type DetectedEvent } from "./invitation";
 import { text, type MessageInfo } from "./config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -49,6 +50,45 @@ const htmlBlobId = computed(() => text(props.container, "htmlBlobId"));
  */
 const attachments = computed(() => children.value.filter((child) => !text(child, "remoteUrl")));
 
+/**
+ * The calendar pairing (§7.6): a message that is about a date offers to become one.
+ *
+ * The detection is the calendar plugin's (`invitation.ts`), and the offer is a bar rather than an
+ * action taken quietly, because "there is a date in this mail" is a guess and "put it in my
+ * calendar" is a decision. An `.ics` attachment is a good guess; a date in the prose is a weaker one,
+ * and the bar says which it is.
+ */
+const detected = ref<DetectedEvent | undefined>();
+const added = ref<string | undefined>();
+const adding = ref(false);
+
+async function detect(): Promise<void> {
+    detected.value = undefined;
+    added.value = undefined;
+    detected.value = await detectEvent(props.ctx, props.container, children.value, body.value);
+}
+
+async function onAddToCalendar(): Promise<void> {
+    if (!detected.value || adding.value) {
+        return;
+    }
+    adding.value = true;
+    try {
+        added.value = await addToCalendar(props.ctx, props.container, detected.value);
+        if (added.value) {
+            props.ctx.ui.toast("Added to the calendar", { kind: "success", description: detected.value.label });
+        }
+    } finally {
+        adding.value = false;
+    }
+}
+
+/**
+ * An invitation attachment is not listed among the files: it is the thing the bar above is about, and
+ * a reader who has been offered "Projektbesprechung, Thursday" has no use for `invite.ics` as well.
+ */
+const invitations = computed(() => new Set(invitationAttachments(children.value).map((child) => child.id)));
+
 async function load(): Promise<void> {
     loading.value = true;
     try {
@@ -65,6 +105,9 @@ async function load(): Promise<void> {
     } finally {
         loading.value = false;
     }
+    // After the body and the files, because it needs both. Not awaited by `load`'s callers: a
+    // capability call into another plugin must not be what a message waits for to appear.
+    void detect();
 }
 
 /**
@@ -131,14 +174,29 @@ watch(
 
         <p v-if="htmlFailure" class="mail-note">{{ htmlFailure }}</p>
 
+        <!-- The calendar offer. Absent entirely when no calendar plugin is installed. -->
+        <div v-if="detected" class="mail-invite">
+            <div class="mail-invite-text">
+                <p class="mail-invite-title">{{ detected.title }}</p>
+                <p class="mail-invite-when">
+                    {{ detected.label }}
+                    <span v-if="detected.source === 'text'" class="mail-invite-guess">— found in the message</span>
+                </p>
+            </div>
+            <button v-if="!added" class="mail-invite-button" type="button" :disabled="adding" @click="onAddToCalendar">
+                {{ adding ? "Adding…" : "Add to calendar" }}
+            </button>
+            <button v-else class="mail-invite-button" type="button" @click="ctx.ui.open(added!)">Open the event</button>
+        </div>
+
         <!--
             Draggable, like every card in this product (ADR 0012). An attachment is a container, and a
             container you cannot pick up is the one place in the platform where that stops being true —
             filing an invoice by dragging it into a directory is the whole reason a mail's files are
             containers rather than bytes on a message.
         -->
-        <ul v-if="attachments.length > 0" class="mail-attachments">
-            <li v-for="attachment in attachments" :key="attachment.id">
+        <ul v-if="attachments.filter((file) => !invitations.has(file.id)).length > 0" class="mail-attachments">
+            <li v-for="attachment in attachments.filter((file) => !invitations.has(file.id))" :key="attachment.id">
                 <button
                     class="mail-attachment"
                     type="button"

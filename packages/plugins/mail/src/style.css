@@ -685,6 +685,60 @@
     color: var(--accent-foreground);
 }
 
+/* --- the calendar offer (§7.6) ------------------------------------------------------------------ */
+
+/*
+ * A bar, not a banner. It sits under the message rather than above it because it is about something
+ * that has already been read, and it is quiet — one line, one button — because it is a guess: this
+ * is the one control in a mail client that must never look more certain than it is.
+ */
+.mail-invite {
+    display: flex;
+    gap: 0.75rem;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    background: color-mix(in oklch, var(--muted) 60%, transparent);
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+}
+
+.mail-invite-text p {
+    margin: 0;
+}
+
+.mail-invite-title {
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+
+.mail-invite-when {
+    font-size: 0.8125rem;
+    color: var(--muted-foreground);
+}
+
+.mail-invite-guess {
+    font-style: italic;
+}
+
+.mail-invite-button {
+    flex: none;
+    padding: 0.25rem 0.65rem;
+    font: inherit;
+    font-size: 0.8125rem;
+    color: var(--primary-foreground);
+    cursor: pointer;
+    background: var(--primary);
+    border: 1px solid transparent;
+    border-radius: calc(var(--radius) - 2px);
+}
+
+.mail-invite-button:disabled {
+    cursor: default;
+    opacity: 0.7;
+}
+
 /* --- the composer ------------------------------------------------------------------------------ */
 
 /*

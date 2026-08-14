@@ -1,6 +1,6 @@
 # Proposal — one settings dialog for a workspace, one for a container
 
-- **Status:** proposed, not implemented
+- **Status:** implemented 2026-08-15 — `client: one settings dialog for a workspace, one appearance dialog for a container`
 - **Date:** 2026-08-14 (revised after review)
 
 ## What is there now

@@ -1,6 +1,6 @@
 # Proposal — per-user plugin settings, and settings that belong to one container
 
-- **Status:** proposed, not implemented
+- **Status:** implemented 2026-08-15 — `server: a plugin setting can belong to a user…` and `client: a setting can point at another container…`
 - **Date:** 2026-08-14
 
 ## What is there now

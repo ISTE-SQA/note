@@ -1,6 +1,6 @@
 # Proposal — a chat is an ordinary container in an ordinary folder
 
-- **Status:** proposed, not implemented
+- **Status:** implemented 2026-08-15 — `server: a chat lives in an ordinary folder`
 - **Date:** 2026-08-14
 - **Would supersede part of:** ADR 0009 (the agent chat is a container)
 

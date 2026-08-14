@@ -1890,3 +1890,47 @@ than folded into a drag fix.
 `cm-note-block-drop-before` over an embed _or_ over an ordinary prose line, so the harness is not
 exercising that path and says nothing about whether the indicator appears in a real drag. The reorder
 itself was verified end to end against the running instance.
+
+## 2026-08-15 — chats in ordinary folders, appearance, and settings that have an owner
+
+Three proposals in `docs/proposals/` implemented, in five commits. Each proposal now carries the
+commit that did it, and the reasoning behind each decision is there rather than repeated here.
+
+**A per-user settings store exists now**, and did not before: `user.settings jsonb`, carried on the
+user DTO because every key in it decides how the first frame is drawn. Platform preferences live
+there (`defaultChatFolderId`, `typeIcons`); a plugin's per-user settings live in `plugin_user_setting`
+instead, keyed by (user, plugin) and cascaded, so uninstalling a plugin takes them with it.
+
+**`chats` is gone as a container type.** Migration `0012` converts every row to a `directory`, keeps
+its `sparkles` glyph, and points its owner's `defaultChatFolderId` at it. 124 rows converted here;
+three real accounts got a pointer. A user whose folder had been renamed gets no pointer and will make
+a fresh "Chats" on their next placeless chat — the migration matches on the title, and only e2e
+leftovers were in that state.
+
+**Two dialogs replaced three menu entries.** Workspace settings (name, icon, colour) and container
+appearance (icon, colour, and "use this icon for every X, for me"). The appearance dialog lives in the
+shell, not in the directory plugin, because `builtIn` is a fallback the plugin overrides while
+`container.icon`/`color` are platform columns.
+
+**Found and fixed on the way:** a picker opened from inside a dialog was invisible. Both sat at
+`z-50`, so DOM order decided and the shell-mounted `ContainerPickerDialog` lost to the dialog that
+opened it — it rendered, took focus, and could not be seen. Both nested pickers are raised now.
+
+### Not done, deliberately
+
+- **Appearance and Configure are still two menu entries**, where the proposal sketched one dialog with
+  an Appearance section and a Configuration section. `ConfigureContainerDialog` also drives the
+  _creation_ flow through `pendingConfigure`, and folding a second concern into that was more risk
+  than the tidiness was worth in the same pass. The proposal's argument still holds if it is wanted.
+- **The workspace dialog holds name, icon and colour only** — not `folder` or `pinned`, which the
+  proposal listed. Those are rail placement rather than identity, and they already have direct menu
+  entries.
+- **`toDto` sends `userSettings` on the admin plugin row for the asking user.** Correct for the
+  settings dialog, and worth knowing before that DTO is cached anywhere per-plugin rather than
+  per-user.
+
+### Known flake, pre-existing
+
+`search.integration.test.ts > filters by subtree` fails intermittently in a full run — it asserts
+exact result sets against the shared development database. Confirmed pre-existing: with this work
+stashed, the suite failed on two of four runs. It passes in isolation every time.

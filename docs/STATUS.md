@@ -2277,7 +2277,7 @@ A calendar's entries are its children, so a year in, the tree row for one opens 
 appointments in no order anybody can use. Entries are now filed under `calendar / year / month`.
 
 - **A third container type, `calendar-period`**, for the year and the month. **Structural**, exactly
-  as a directory is — a month *is* the entries under it, so the shell expands it rather than opening
+  as a directory is — a month _is_ the entries under it, so the shell expands it rather than opening
   it, and it needs no `render` at all. It is in no "New…" menu: `creatableIn` names only the two
   places the plugin itself puts one, because these are made as entries land, not chosen.
 - **The truth is in `config`, never the title.** A folder carries `{ period, year, month }`, so
@@ -2298,7 +2298,7 @@ appointments in no order anybody can use. Entries are now filed under `calendar 
 
 A view that knows its own dates asks for the three folders it can see instead of a calendar's whole
 history. `loadEntries` takes a window and skips year and month subtrees outside it; `CalendarView`
-reloads on the *months* on screen rather than on the anchor, so paging inside one month is free.
+reloads on the _months_ on screen rather than on the anchor, so paging inside one month is free.
 `toText` asks for the quarter it prints. The export is the one reader that still walks everything, on
 purpose — an export missing the years either side of today would be worse than a slow one.
 
@@ -2341,3 +2341,81 @@ all — after their own assumption that entries are direct children was correcte
   this problem, and it is not one this instance can produce yet.
 - **Nothing rebalances after a rename.** A person who renames "August" to "Sommer" keeps the folder
   and everything still files into it — the config decides — but the label is theirs from then on.
+
+## 2026-08-15 — three small ones: the chat folder, the file gate, the paper
+
+Three things the user reported in one message, each independent of the others.
+
+### "New chats go here" left the folder menu
+
+Where a placeless chat lands is a per-user pointer (`UserSettings.defaultChatFolderId`), and it was
+set by a context-menu item on every directory in the sidebar. That put a question about _chats_ in
+front of somebody right-clicking a folder about something else, and hid it from everybody who was in
+a conversation wondering where it had been filed. It is a gear at the top right of a chat now, beside
+new-chat and recent-chats in `ChatToolbar` — a label saying where they go, and "Choose a folder…"
+opening the shell's own container picker restricted to directories.
+
+There is deliberately **no** reset item. Clearing the pointer does not mean "back to the Chats
+folder": `ChatService.home` creates one unconditionally when the pointer is absent, so an account
+that already has a folder called Chats would end up with two. Picking that folder is the same intent
+and leaves the tree alone.
+
+### The file gate can be answered
+
+`FileView`'s unsafe panel offered "Show it anyway" and a download. The durable answer — "Mark it
+safe", which is what the flag has been waiting for since §7.2 was written — lived on the _caution
+strip_, which only appears over a file that is already being shown, which for a gated type never
+happens. So a PDF could be revealed as often as you liked and never marked, and the gate came back on
+every open, for ever. Both buttons are on the panel now (`file-gate-mark-safe`), and the caution strip
+stays after a reveal rather than disappearing, because revealing answered nothing.
+
+### An arXiv import fetches the paper
+
+`lookup` now also answers **where the PDF is**: arXiv always says (`https://arxiv.org/pdf/<version>`,
+the version the entry cites), and a page says when it emits `citation_pdf_url`, resolved against the
+page and kept even when the page's DOI is what fills the fields in. A DOI on its own says nothing, so
+it offers nothing.
+
+`downloadPdf` fetches it through `followSafely` — the same DNS-and-redirect guard as a pasted URL,
+because the address came back through the browser — bounded by `LITERATURE_MAX_PDF_MB` (64) and read
+incrementally, since `content-length` is a claim by the far end. **The bytes are checked, not the
+promise:** a sign-in page answered at a PDF's address is a `200 text/html` that would otherwise be
+stored as `attention.pdf` and open as a broken document some weeks later. `%PDF-` settles it.
+
+`attach.ts` then does the container half: a `file` child, an upload flagged **safe** (§3.4 — the
+paper is the thing the person asked for by name), and `sourceUrl` in its config so a second import,
+or a rename, does not fetch it twice. A failed upload deletes the container it made rather than
+leaving an empty drop zone under the paper.
+
+This made the literature service the first RPC-only service that _writes_: it holds a
+`PluginServiceClient` now, and still no event stream.
+
+Two things came with it:
+
+- **`fetchPdf` on the source's context menu**, for everything that predates this — seeded entries,
+  hand-typed ones, an import on a day the publisher was down. It re-runs the lookup from the record's
+  own `eprint` or `url` rather than storing a fourth copy of the address.
+- **A menu action may answer `ok: false`**, which `ContainerRow` shows as a warning rather than as a
+  success. "Nothing there says where the PDF is" is neither an error to throw nor a result to
+  announce, and it is the only convention that contract has beyond "say something".
+
+### How it was tested
+
+997 unit tests (up 17: nine on where the paper is and what `downloadPdf` refuses, eight on the
+attach). Then in a browser against the running instance: the gear's menu reading _"New chats go to /
+Chats / Choose a folder…"_, the picker titled _Where new chats go_, the toast, and the name still
+right on reopening; a folder's context menu with no mention of chats in it; a scratch literature
+source taking `arXiv:1706.03762` and coming back titled _Attention Is All You Need_ with
+`1706.03762v7.pdf`, 2,215,244 bytes, `sourceUrl` set; that file flipped to `unsafe`, showing the gate
+with _Show it anyway · Mark it safe · Download_, and the real fifteen-page paper rendering after the
+vouch. The scratch source was deleted afterwards.
+
+### Not done
+
+- **`citation_pdf_url` is only as good as the publisher.** A paywalled page names a PDF that answers
+  with a sign-in page; the import says "The PDF could not be fetched" and leaves a perfectly good
+  citation. There is no OpenAlex/Unpaywall lookup for an open copy elsewhere.
+- **`literature.fromBibtex` fetches nothing.** A `.bib` file with forty entries creates forty sources
+  and no PDFs — each of them can be asked individually from its menu, which is forty menus. A bulk
+  job like the wiki's (ADR 0023) is the obvious shape if this turns out to matter.
+- **The agent cannot ask for a paper.** `fetchPdf` is a context-menu action, not a capability.

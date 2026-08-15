@@ -38,7 +38,26 @@ const showing = ref(false);
 const popup = dismissible(() => close(), showing);
 const anchor = ref<Anchor>({ x: 0, y: 0 });
 const position = ref<{ left: number; top: number }>({ left: 0, top: 0 });
-const field = ref<HTMLButtonElement>();
+const fieldRef = ref<unknown>();
+
+/**
+ * The rendered element, not the component.
+ *
+ * `ref` on a component gives Vue the *instance*, and this control drives its popup from the real
+ * node — `getBoundingClientRect` to place it, `focus` to hand focus back. Reading `$el` is what turns
+ * one into the other. It cost a `getBoundingClientRect is not a function` at runtime, which nothing
+ * typechecked: a template ref's declared type is not checked against what the template puts in it.
+ */
+function elementOf(value: unknown): HTMLButtonElement | undefined {
+    if (value instanceof HTMLElement) {
+        return value as HTMLButtonElement;
+    }
+    const root = (value as { $el?: unknown } | null | undefined)?.$el;
+    return root instanceof HTMLElement ? (root as HTMLButtonElement) : undefined;
+}
+
+/** What every caller here wants: the `<button>` itself. */
+const field = computed(() => elementOf(fieldRef.value));
 
 const value = computed(() => {
     const [year, month, day] = props.modelValue.split("-").map(Number);
@@ -136,7 +155,7 @@ watch(
 <template>
     <div class="field-wrap">
         <Button
-            ref="field"
+            ref="fieldRef"
             variant="outline"
             class="field justify-start font-normal"
             :class="{ 'is-open': showing }"

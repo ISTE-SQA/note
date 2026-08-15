@@ -37,7 +37,26 @@ const showing = ref(false);
 // `showing`, not this component's lifetime — see `DateField`.
 const popup = dismissible(() => close(), showing);
 const position = ref<{ left: number; top: number }>({ left: 0, top: 0 });
-const field = ref<HTMLInputElement>();
+const fieldRef = ref<unknown>();
+
+/**
+ * The rendered element, not the component.
+ *
+ * `ref` on a component gives Vue the *instance*, and this control drives its popup from the real
+ * node — `getBoundingClientRect` to place it, `focus` to hand focus back. Reading `$el` is what turns
+ * one into the other. It cost a `getBoundingClientRect is not a function` at runtime, which nothing
+ * typechecked: a template ref's declared type is not checked against what the template puts in it.
+ */
+function elementOf(value: unknown): HTMLInputElement | undefined {
+    if (value instanceof HTMLElement) {
+        return value as HTMLInputElement;
+    }
+    const root = (value as { $el?: unknown } | null | undefined)?.$el;
+    return root instanceof HTMLElement ? (root as HTMLInputElement) : undefined;
+}
+
+/** What every caller here wants: the `<input>` itself. */
+const field = computed(() => elementOf(fieldRef.value));
 const list = ref<HTMLElement>();
 
 /** What is in the box while it is being typed into; the model only moves when it parses. */
@@ -218,7 +237,7 @@ watch(
 <template>
     <div class="field-wrap">
         <Input
-            ref="field"
+            ref="fieldRef"
             v-model="typed"
             class="field"
             :class="{ 'is-open': showing }"

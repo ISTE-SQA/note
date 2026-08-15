@@ -320,6 +320,71 @@ test.describe("the shell", () => {
         await expect(page.getByTestId("layout-tab")).toHaveCount(2);
     });
 
+    /**
+     * **A wheel over the strip runs the tabs along it** (`lib/wheel.ts`).
+     *
+     * There is nothing above or below a row of tabs, so a vertical wheel over it can only mean the
+     * one direction it *can* go. Worth a browser test rather than only a unit one, because what makes
+     * it work is where the listener sits and what it can find from there: the whole strip, including
+     * the run past the last tab and the `+` outside the scroller, has to reach the viewport that
+     * `ScrollArea` owns.
+     */
+    test("runs the tabs sideways under a vertical wheel", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const titles = [0, 1, 2, 3].map((index) => `Wheel ${stamp} ${index}`);
+        for (const title of titles) {
+            await seed("document", title);
+        }
+
+        await signIn(page);
+        // Narrow, so that four tabs are far more than the strip can hold — a tab is capped at 13rem,
+        // so the overflow here is several tabs wide however wide the sidebar happens to have been
+        // left. Cheaper than opening the dozen it would take at the default width, and the overflow
+        // is the whole subject.
+        await page.setViewportSize({ width: 560, height: 720 });
+        await openFixtures(page, titles[0]!);
+        // Double-clicked, because a preview tab is replaced by the next one rather than joining it.
+        for (const title of titles) {
+            await row(page, title).dblclick();
+        }
+        await expect(page.getByTestId("layout-tab")).toHaveCount(titles.length);
+
+        const strip = page.getByTestId("layout-tab-strip").first();
+        const viewport = strip.locator("[data-slot=scroll-area-viewport]").first();
+        const scrolled = async () => viewport.evaluate((element) => element.scrollLeft);
+        await expect
+            .poll(async () => viewport.evaluate((element) => element.scrollWidth - element.clientWidth))
+            .toBeGreaterThan(50);
+        await expect(tab(page, titles[0]!)).toBeInViewport();
+        await expect(tab(page, titles[titles.length - 1]!)).not.toBeInViewport();
+
+        const box = (await strip.boundingBox())!;
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        // A notch first: the strip moves by what the wheel said, rather than jumping to an end.
+        await page.mouse.wheel(0, 200);
+        await expect.poll(scrolled).toBe(200);
+
+        await page.mouse.wheel(0, 4000);
+        // The far end is reachable, the near end has gone under the pane's edge, and the overshoot
+        // stopped there rather than wrapping or scrolling the page behind it.
+        await expect(tab(page, titles[titles.length - 1]!)).toBeInViewport();
+        await expect(tab(page, titles[0]!)).not.toBeInViewport();
+        await expect
+            .poll(async () =>
+                viewport.evaluate((element) => element.scrollWidth - element.clientWidth - element.scrollLeft)
+            )
+            .toBeLessThan(2);
+
+        // And back, from over the `+`, which sits outside the scroller and is part of the strip all
+        // the same.
+        const plus = (await page.getByTestId("layout-tab-new").first().boundingBox())!;
+        await page.mouse.move(plus.x + plus.width / 2, plus.y + plus.height / 2);
+        await page.mouse.wheel(0, -4000);
+        await expect.poll(scrolled).toBe(0);
+        await expect(tab(page, titles[0]!)).toBeInViewport();
+    });
+
     test("resizes the sidebar by its edge, and collapses it past the threshold", async ({ page }) => {
         await signIn(page);
 

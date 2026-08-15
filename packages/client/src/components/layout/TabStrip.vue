@@ -6,6 +6,7 @@ import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { logger } from "@/lib/logger";
 import { containersById, ensureContainer } from "@/state/containers";
 import { activateTab, closeTab, draggingTabId, moveTab, openBlankTab, openInLayout, promoteTab } from "@/state/layout";
+import { scrollSideways } from "@/lib/wheel";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
 import { Compass, Plus, Sparkles, X } from "@lucide/vue";
@@ -93,6 +94,23 @@ function onMiddleClick(event: MouseEvent, tab: LayoutTab): void {
     if (event.button === 1) {
         event.preventDefault();
         closeTab(props.pane.id, tab.id);
+    }
+}
+
+/**
+ * A wheel anywhere over the strip runs the tabs along it (see {@link scrollSideways}).
+ *
+ * On the whole strip rather than on the scroller, because the strip is one row to the hand holding
+ * the mouse: the run past the last tab and the `+` beside it are not places where scrolling should
+ * suddenly stop working. The viewport is looked up per event instead of held in a ref, since it
+ * belongs to `ScrollArea` — CLI-owned, and not ours to add a ref to.
+ */
+function onWheel(event: WheelEvent): void {
+    const viewport = (event.currentTarget as HTMLElement).querySelector<HTMLElement>(
+        "[data-slot=scroll-area-viewport]"
+    );
+    if (viewport) {
+        scrollSideways(viewport, event);
     }
 }
 
@@ -265,6 +283,7 @@ function onDrop(event: DragEvent): void {
         @dragover="onDragOverStrip"
         @dragleave="onDragLeaveStrip"
         @drop="onDrop"
+        @wheel="onWheel"
     >
         <!-- No `flex-1`: as a flex item the scroller is as wide as the tabs and no wider, so the `+`
              follows the last tab while there is room, and is pushed to the pane's edge — with the

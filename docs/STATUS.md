@@ -3009,3 +3009,26 @@ transparent track. `verify-drafts.mjs`: the mail promotion, the draft's headers 
 table rendering as a card _inside the composer_, typing reaching the draft's own CRDT, Send, and the
 same for a chat room, against GreenMail and the dev RocketChat on 127.0.0.1. 1028 unit tests including
 a new suite for `exportEmbeds`; lint, format and typecheck clean.
+
+## The tab strip reads a vertical wheel sideways
+
+A row of tabs has nothing above or below it, so the one gesture most mice can make was the one it
+ignored: tabs that had run off the edge of a pane were reachable only by dragging the thin bar under
+the strip, or by knowing that the browser turns the wheel sideways when shift is held. `lib/wheel.ts`
+is the whole of it, and the two things it deliberately does *not* do are the interesting half — a
+gesture that already has a horizontal component is left alone, because a trackpad swipe is already
+scrolling the viewport and acting on it here would move the strip twice; and a strip with nothing
+left to give does not cancel the event, so a row that fits, or an end that has been reached, hands
+the wheel to whatever is behind it rather than swallowing it.
+
+The listener is on the whole strip rather than on the scroller, so the run past the last tab and the
+`+` outside it scroll the tabs too, and it finds `ScrollArea`'s viewport by its `data-slot` rather
+than holding a ref — that component is CLI-owned and not ours to add one to.
+
+Tested in a browser before the assertions were written (`probe-tab-wheel.mjs`, ten tabs in a 900px
+window): a notch of 200 moves the strip by exactly 200, an overshoot stops at `scrollWidth -
+clientWidth` and no further, the `+` scrolls the tabs beside it, and a wheel over the pane body
+leaves the strip alone. `shell.spec.ts` pins the user-visible half — the last tab is out of the
+window, a wheel brings it in and takes the first one out, and a wheel back returns to the start —
+and `client/test/wheel.test.ts` covers the arithmetic, including a delta reported in lines (Firefox)
+or screens.

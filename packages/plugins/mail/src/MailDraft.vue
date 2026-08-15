@@ -330,7 +330,7 @@ async function discard(): Promise<void> {
                  for "this is a box, not a page" — it drops the 40vh of scroll room a document reserves
                  under its last line, and the reading measure that would otherwise centre a reply in
                  the middle of a wide pane. -->
-            <div class="mail-compose-editor">
+            <div class="mail-compose-editor note-focus-ring">
                 <NoteEditor
                     v-if="handle"
                     ref="editor"

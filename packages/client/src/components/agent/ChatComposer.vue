@@ -170,7 +170,7 @@ watch(
     <div :class="docked ? 'shrink-0 border-t bg-background p-2' : ''">
         <div
             ref="card"
-            class="mx-auto w-full max-w-3xl rounded-xl border bg-card shadow-xs transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
+            class="mx-auto w-full max-w-3xl rounded-xl border bg-card shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
         >
             <!--
                 `dark:bg-transparent` as well as `bg-transparent`. The field's own dark variant is a

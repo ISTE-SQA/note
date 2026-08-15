@@ -254,7 +254,7 @@ async function send(): Promise<void> {
     <section class="chat-composer" data-slot="chat-composer">
         <p v-if="failure" class="chat-note chat-note-bad">{{ failure }}</p>
         <div ref="box" class="chat-composer-row">
-            <div ref="host" class="chat-editor">
+            <div ref="host" class="chat-editor note-focus-ring">
                 <!-- `note-composer` is the editor's own class for "this is a box, not a page": it
                      undoes the 40vh of scroll room a document reserves under its last line. -->
                 <NoteEditor

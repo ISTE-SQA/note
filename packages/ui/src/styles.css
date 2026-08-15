@@ -26,3 +26,33 @@
 
 /* The components this sheet has to cover: everything the package ships. */
 @source "./components/ui";
+
+/*
+ * The focus ring `Input` and `Textarea` wear, as something a plugin can put on a box it drew itself.
+ *
+ * A message composer — RocketChat's, mail's reply, the comment on a source — is a CodeMirror editor
+ * inside a bordered wrapper, so it cannot *be* an `Input`. What it wants is the part that says "you
+ * are typing here": the border going to `--ring` and the ring behind it, and deliberately **not** the
+ * fill, because these boxes already own their background and a composer is not a form field.
+ *
+ * `:focus-within` rather than `:focus-visible`, because the thing being focused is a node inside the
+ * editor — and it crosses a shadow boundary, which `:focus-within` does and a descendant selector
+ * does not, so this still works for the prose field, whose editor is a plugin in a root of its own.
+ *
+ * Deliberately **unlayered**. Tailwind puts its own output in `@layer`, and an unlayered rule beats a
+ * layered one whatever the specificity — so a plugin's own `.chat-editor { border-color }`, which is
+ * unlayered, would win against this if it lived in a layer. The values are shadcn's: a 3px ring at
+ * half alpha, and the same 150ms `color, box-shadow` transition, so a composer lights up exactly the
+ * way the field above it does.
+ */
+.note-focus-ring {
+    transition:
+        color 150ms,
+        border-color 150ms,
+        box-shadow 150ms;
+}
+
+.note-focus-ring:focus-within {
+    border-color: var(--ring);
+    box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 50%, transparent);
+}

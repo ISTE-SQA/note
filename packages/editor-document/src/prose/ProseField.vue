@@ -182,7 +182,7 @@ onBeforeUnmount(() => {
     <div class="note-prose">
         <p v-if="failure" class="note-prose-error">{{ failure }}</p>
         <!-- The mount point is the shell's; nothing of ours goes inside it. -->
-        <div v-show="prose" ref="host" class="note-prose-host"></div>
+        <div v-show="prose" ref="host" class="note-prose-host note-focus-ring"></div>
         <button v-if="!prose && editable" class="note-prose-add" type="button" :disabled="opening" @click="add">
             {{ opening ? "Opening…" : (addLabel ?? `Add ${title.toLowerCase()}`) }}
         </button>

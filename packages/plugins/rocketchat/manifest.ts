@@ -8,10 +8,12 @@ import type { PluginManifestInput } from "@note/protocol";
  * by hand; a message's body is markdown declared `document@1`, so the platform can search it, the
  * agent can read it and a document can embed it without this plugin running.
  *
- * **Nothing bulk-loads.** Adding the account mirrors the *rooms* and none of their messages: a room
- * is read when somebody opens it, one page at a time, and kept up to date only from then on. §7.7's
- * "never a sync-all path" is not a preference — a company's RocketChat has years of messages in a
- * hundred rooms, and this is a mirror, not an archive migration.
+ * **Nothing bulk-loads by itself.** Adding the account mirrors the *rooms* and none of their
+ * messages: a room is read when somebody opens it, one page at a time, and kept up to date only from
+ * then on. §7.7's "never a sync-all path" is not a preference — a company's RocketChat has years of
+ * messages in a hundred rooms, and this is a mirror, not an archive migration. One room can be asked
+ * for in full from its context menu (ADR 0023), which is a person deciding, at a pace the server
+ * would not notice, and stoppable.
  *
  * **Files are kept.** RocketChat's retention deletes attachments; a copy that lives here outlives it,
  * which §7.7 calls out as the *especially* important half.
@@ -105,7 +107,40 @@ export const manifest = {
             // A channel has children *and* a view: the conversation is the view, and the tree lists it.
             structural: false,
             referencable: true,
-            copyable: false
+            copyable: false,
+            /**
+             * The room's own actions (ADR 0023), in the tree because that is where a room is a thing
+             * rather than a conversation you are in the middle of reading.
+             *
+             * "Fetch the whole history" is the deliberate exception to the paragraph at the top of
+             * this file: nothing bulk-loads *by itself*, and a person asking for one room to be
+             * archived here is not the mirror deciding to have every room.
+             */
+            actions: [
+                {
+                    id: "fetchAll",
+                    name: "Fetch the whole history",
+                    icon: "history",
+                    description: "Reads this room back to its first message, a page at a time.",
+                    confirm:
+                        "This reads the entire room from RocketChat, a page every second or so. A " +
+                        "busy room can take a long time; it runs in the background and you can stop it."
+                },
+                {
+                    id: "stopFetching",
+                    name: "Stop fetching this room",
+                    icon: "circle-stop",
+                    description: "Ends the fetch after the page in flight. What is here stays here.",
+                    permission: "view"
+                },
+                {
+                    id: "refresh",
+                    name: "Check for new messages",
+                    icon: "refresh-cw",
+                    description: "The server checks on its own every thirty seconds.",
+                    permission: "view"
+                }
+            ]
         },
         {
             type: "rocketchat-message",

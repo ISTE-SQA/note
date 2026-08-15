@@ -1,4 +1,4 @@
-import type { PluginServiceClient } from "@note/plugin-sdk-server";
+import type { JobControl, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 import { ChatMirror } from "../service/mirror.js";
@@ -495,7 +495,9 @@ describe("mirroring a chat server", () => {
 
         const beginning = await mirror.loadHistory(server.id, room.id);
         expect(before).toEqual(["2026-08-01T10:00:00.000Z", "2026-08-01T09:00:00.000Z"]);
-        expect(beginning).toEqual({ added: 0, reachedStart: true });
+        // `oldest` is the cursor the next call would use — how far back this room has been *looked*,
+        // which is what tells a whole-room fetch that asking again would ask the same question.
+        expect(beginning).toEqual({ added: 0, reachedStart: true, oldest: "2026-08-01T09:00:00.000Z" });
         expect((platform.containers.get(room.id)!.config as { reachedStart?: boolean }).reachedStart).toBe(true);
     });
 
@@ -507,5 +509,100 @@ describe("mirroring a chat server", () => {
         await mirror.syncServer(server.id);
 
         expect((await open(platform, mirror, server)).reachedStart).toBe(true);
+    });
+});
+
+/**
+ * Fetching a room in full: §7.7's "never a sync-all path", and the one door out of it (ADR 0023).
+ *
+ * What is tested here is not that it fetches everything — it plainly does — but that it is the same
+ * paging as a reader's scroll, that it stops for the three reasons it must, and that stopping leaves
+ * the room in a state the next run continues from rather than repeats.
+ */
+describe("fetching a whole room", () => {
+    /** A job that never waits, and gives up after `cancelAfter` messages if one is given. */
+    function fakeJob(cancelAfter = Number.POSITIVE_INFINITY): JobControl {
+        let done = 0;
+        return {
+            get cancelled() {
+                return done >= cancelAfter;
+            },
+            async pace() {},
+            get done() {
+                return done;
+            },
+            progress(count: number) {
+                done += count;
+            }
+        };
+    }
+
+    function longRoom(count: number): ChatMessage[] {
+        return Array.from({ length: count }, (_unused, index) =>
+            message(`m${index}`, new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(), `Message ${index}`)
+        );
+    }
+
+    it("pages back to the first message and says so", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source, before } = fakeSource(longRoom(120));
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+
+        const report = await mirror.fetchWholeRoom(server.id, room.id, fakeJob());
+
+        expect(report).toEqual({ added: 120, reachedStart: true, cancelled: false });
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(120);
+        // Fifty a page, upwards, which is exactly what scrolling does: 120 messages is two full pages
+        // and a short one, and the short one is what ends it.
+        expect(before).toHaveLength(2);
+    });
+
+    it("stops when it is told to, and the next run carries on rather than starting over", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource(longRoom(120));
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+
+        const stopped = await mirror.fetchWholeRoom(server.id, room.id, fakeJob(50));
+        expect(stopped).toMatchObject({ added: 50, cancelled: true });
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(50);
+
+        const resumed = await mirror.fetchWholeRoom(server.id, room.id, fakeJob());
+        expect(resumed).toMatchObject({ added: 70, reachedStart: true, cancelled: false });
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(120);
+    });
+
+    it("gives up on a page that is all system notices instead of asking for it forever", async () => {
+        // The stall this was written for: join notices are not mirrored, so a full page of them
+        // stored nothing, the cursor stayed where it was — it was read off the stored messages — and
+        // the next request asked for the same window. A hundred thousand times, at a page each.
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source, before } = fakeSource([
+            ...Array.from({ length: 60 }, (_unused, index) =>
+                message(`j${index}`, new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(), "joined", {
+                    system: true
+                })
+            ),
+            ...Array.from({ length: 50 }, (_unused, index) =>
+                message(`m${index}`, new Date(Date.UTC(2026, 0, 2, 0, index)).toISOString(), `Message ${index}`)
+            )
+        ]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+
+        const report = await mirror.fetchWholeRoom(server.id, room.id, fakeJob());
+
+        expect(report.cancelled).toBe(false);
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(50);
+        // Bounded, and small: it walked up through the notices and stopped when a page taught it
+        // nothing new, rather than repeating one request until somebody looked at the logs.
+        expect(before.length).toBeLessThan(6);
     });
 });

@@ -1,4 +1,4 @@
-import type { Logger, PluginServiceClient } from "@note/plugin-sdk-server";
+import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { RocketChatSource } from "./rocketchat.js";
 import { fromRocketChat } from "../src/outbound.js";
@@ -33,6 +33,27 @@ export interface ChatMessageConfig {
     reactions?: { emoji: string; usernames: string[] }[];
     editedAt?: string;
 }
+
+/**
+ * What one call for history did, and where it left off.
+ *
+ * `oldest` is the cursor rather than a fact about the room: it is how far back this mirror has now
+ * *looked*, which a caller paging backwards needs in order to tell "there is more" from "asking
+ * again would ask the same question".
+ */
+export interface HistoryPage {
+    added: number;
+    reachedStart: boolean;
+    oldest?: string;
+}
+
+/**
+ * The backstop on a whole-room fetch: fifty messages a page, so this is a hundred thousand of them.
+ *
+ * Not a limit anybody should reach — a room that long is a room whose beginning nobody needs — but a
+ * loop that talks to somebody else's server has to have a number in it somewhere.
+ */
+const MAX_PAGES = 2000;
 
 /** What a section container is: one of RocketChat's three sidebar groups, and its title. */
 const SECTIONS: Record<RoomGroup, { title: string; icon: string }> = {
@@ -371,14 +392,53 @@ export class ChatMirror {
      * `reachedStart` is how the browser knows to stop asking: a page that comes back short is the
      * beginning of the room, and there is nothing above it to load.
      */
-    async loadHistory(serverId: string, roomContainerId: string): Promise<{ added: number; reachedStart: boolean }> {
+    async loadHistory(serverId: string, roomContainerId: string): Promise<HistoryPage> {
         return this.serialize(serverId, () => this.readHistory(serverId, roomContainerId));
     }
 
-    private async readHistory(
+    /**
+     * A room from now back to its first message, one page at a time (ADR 0023).
+     *
+     * The deliberate exception to "never a sync-all path" (§7.7), and the shape of the exception is
+     * the point: it is the *same* paging the reader's scroll does, asked for by a person, with a wait
+     * between the pages and a way to stop. A room is fetched because somebody wants the whole of it
+     * searchable and in front of the agent — not because a mirror decided to have it.
+     *
+     * It stops on three things, and the third one is the one that matters: the room's beginning, a
+     * cancellation, and a page that did not move the cursor. Without the last, a room whose oldest
+     * page is all join notices is a request repeated until somebody notices the traffic.
+     */
+    async fetchWholeRoom(
         serverId: string,
-        roomContainerId: string
-    ): Promise<{ added: number; reachedStart: boolean }> {
+        roomContainerId: string,
+        job: JobControl
+    ): Promise<{ added: number; reachedStart: boolean; cancelled: boolean }> {
+        let added = 0;
+        let cursor: string | undefined;
+        for (let page = 0; page < MAX_PAGES; page += 1) {
+            if (job.cancelled) {
+                return { added, reachedStart: false, cancelled: true };
+            }
+            await job.pace();
+            const answer = await this.loadHistory(serverId, roomContainerId);
+            added += answer.added;
+            job.progress(answer.added);
+            if (answer.reachedStart) {
+                return { added, reachedStart: true, cancelled: false };
+            }
+            if (answer.oldest && answer.oldest === cursor) {
+                // The page came back full but taught us nothing older — every message in it was one
+                // this mirror does not store. Asking again would ask for exactly the same window.
+                this.deps.logger.info(`${roomContainerId}: history stopped moving at ${answer.oldest}`);
+                return { added, reachedStart: false, cancelled: false };
+            }
+            cursor = answer.oldest;
+        }
+        this.deps.logger.warn(`${roomContainerId}: stopping after ${MAX_PAGES} pages of history`);
+        return { added, reachedStart: false, cancelled: false };
+    }
+
+    private async readHistory(serverId: string, roomContainerId: string): Promise<HistoryPage> {
         const server = await this.deps.client.getContainer(serverId);
         const secrets = await this.deps.client.getSecrets(serverId);
         const settings = readSettings(configOf(server), secrets);
@@ -392,13 +452,25 @@ export class ChatMirror {
         const speakers = new Set<string>();
         try {
             const stored = await this.storedMessages(container.id);
-            const oldest = [...stored.values()]
+            const storedOldest = [...stored.values()]
                 .map((child) => textAt(child, "at") ?? "")
                 .filter((at) => at.length > 0)
                 .sort()[0];
 
-            const history = oldest
-                ? await source.fetchBefore(room, settings.recent, oldest)
+            /**
+             * How far back this room has been *read*, which is not the same as how far back it goes.
+             *
+             * The oldest stored message was the cursor before, and it stalls: a page whose messages
+             * are all join notices stores nothing, so the next request asks for the same window and
+             * gets the same answer, forever. `oldestSeen` remembers where the last page ended
+             * whether or not anything in it was worth keeping.
+             */
+            const cursor = [storedOldest, textAt(container, "oldestSeen")]
+                .filter((at): at is string => Boolean(at))
+                .sort()[0];
+
+            const history = cursor
+                ? await source.fetchBefore(room, settings.recent, cursor)
                 : await source.fetchSince(room, settings.recent, undefined);
 
             let added = 0;
@@ -418,8 +490,17 @@ export class ChatMirror {
 
             // Short page, no more past: RocketChat was asked for a full one and had less to give.
             const reachedStart = history.messages.length < settings.recent;
+            const pageOldest = history.messages
+                .map((message) => message.at)
+                .filter((at) => at.length > 0)
+                .sort()[0];
+            const oldest = [cursor, pageOldest].filter((at): at is string => Boolean(at)).sort()[0];
             const config = configOf(container);
-            const patch: Record<string, unknown> = { ...config, reachedStart };
+            const patch: Record<string, unknown> = {
+                ...config,
+                reachedStart,
+                ...(oldest ? { oldestSeen: oldest } : {})
+            };
             // The mark, if this room has not got one — which is the case whenever a page has been
             // fetched and no later pass has run yet, not only on the very first one. Without it the
             // room still reads as "never opened", and the next reader fetches the same page again.
@@ -431,7 +512,7 @@ export class ChatMirror {
             await this.deps.client.updateContainer(container.id, { config: patch });
 
             await this.syncAvatars(source, server, speakers);
-            return { added, reachedStart };
+            return { added, reachedStart, oldest };
         } finally {
             await source.close();
         }

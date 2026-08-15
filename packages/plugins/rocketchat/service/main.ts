@@ -1,4 +1,4 @@
-import { definePluginService, serveRpc, type Logger } from "@note/plugin-sdk-server";
+import { BulkJobs, definePluginService, serveRpc, type Logger } from "@note/plugin-sdk-server";
 import type { Container, PluginRpcEnvelope } from "@note/protocol";
 import { ChatMirror } from "./mirror.js";
 import { RocketChatSource } from "./rocketchat.js";
@@ -28,6 +28,15 @@ const token = process.env.ROCKETCHAT_SERVICE_TOKEN ?? process.env.NOTE_SERVICE_T
 const port = Number(process.env.ROCKETCHAT_SERVICE_PORT ?? 4312);
 /** How often every server is re-read. Realtime DDP would replace this; see `rocketchat.ts`. */
 const pollMs = Number(process.env.ROCKETCHAT_POLL_MS ?? 30_000);
+/**
+ * The gap a whole-room fetch leaves between pages of history.
+ *
+ * A page is fifty messages, so a second and a half between them is about two thousand messages a
+ * minute — slower than a person scrolling hard, which is the pace this is meant to keep. It is the
+ * reason "fetch the whole history" can be offered at all: the room arrives over minutes, and
+ * RocketChat never sees a burst it would be right to throttle.
+ */
+const bulkPaceMs = Number(process.env.ROCKETCHAT_BULK_PACE_MS ?? 1500);
 
 if (!token) {
     logger.error(
@@ -38,6 +47,8 @@ if (!token) {
 }
 
 let mirror: ChatMirror | undefined;
+/** Whole-room fetches in flight, one per room, paced and cancellable. */
+const jobs = new BulkJobs({ paceMs: bulkPaceMs });
 
 const service = definePluginService({
     baseUrl,
@@ -246,12 +257,76 @@ const rpc = serveRpc({
             return { unread: 0 };
         },
 
+        /**
+         * A room from now back to its first message (ADR 0023).
+         *
+         * The exception to §7.7's "never a sync-all path", and it stays an exception by being asked
+         * for: it exists only as a context-menu item on one room, it pages at the speed a reader
+         * would, and it can be stopped. Answered straight away — the fetch outlives the request, and
+         * what the person watches is the room filling in.
+         */
+        fetchAll: async (envelope: PluginRpcEnvelope) => {
+            const room = await service.client.getContainer(envelope.containerId);
+            if (room.type !== "rocketchat-channel") {
+                throw new Error("fetchAll must be called on a channel");
+            }
+            if (jobs.isRunning(room.id)) {
+                return { message: `${room.title} is already being fetched` };
+            }
+            const server = await serverOf(room.id);
+            mirror ??= new ChatMirror({ client: service.client, logger });
+            const running = mirror;
+
+            const finish = (title: string, body: string): void => {
+                void service.client
+                    .notify({
+                        userId: envelope.userId,
+                        containerId: room.id,
+                        kind: "rocketchat.fetch",
+                        title,
+                        body,
+                        // One row per room, updated in place: fetching a room twice is not two things
+                        // to tell somebody about.
+                        dedupeKey: `rocketchat.fetch:${room.id}`
+                    })
+                    .catch((error: unknown) => logger.warn("could not post the fetch notification", error));
+            };
+
+            void jobs
+                .start(room.id, (job) => running.fetchWholeRoom(server.id, room.id, job))
+                .then((report) => {
+                    finish(
+                        report.cancelled ? `${room.title}: fetch stopped` : `${room.title} fetched`,
+                        report.reachedStart
+                            ? `${report.added} messages; this is the whole room.`
+                            : `${report.added} messages so far.`
+                    );
+                })
+                .catch((error: unknown) => {
+                    logger.warn(`could not fetch the whole of ${room.title}`, error);
+                    finish(`${room.title}: fetch failed`, error instanceof Error ? error.message : String(error));
+                });
+
+            return { message: `Fetching ${room.title} — this runs in the background` };
+        },
+
+        /**
+         * "Stop" — at the next pause, not mid-page.
+         *
+         * Nothing in a fetch is a transaction, so between pages is the only harmless place to give
+         * up. What arrived stays, and starting again carries on from where it stopped.
+         */
+        stopFetching: async (envelope: PluginRpcEnvelope) => {
+            const stopped = jobs.cancel(envelope.containerId);
+            return { stopped, message: stopped ? "Stopping after the page in flight" : "Nothing is being fetched" };
+        },
+
         /** "Check now", from any of this plugin's views. */
         refresh: async (envelope: PluginRpcEnvelope) => {
             const server = await serverOf(envelope.containerId);
             mirror ??= new ChatMirror({ client: service.client, logger });
             await mirror.syncServer(server.id);
-            return { refreshed: true };
+            return { refreshed: true, message: "Checked RocketChat for new messages" };
         }
     }
 });
@@ -269,6 +344,10 @@ const timer = setInterval(() => {
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, () => {
         clearInterval(timer);
+        // A whole-room fetch outlives the request that started it; without this the process waits
+        // for one that may have an hour left. What it stored stays stored, and the same menu item
+        // picks it up where it stopped.
+        jobs.cancelAll();
         void rpc.close();
         service.stop();
     });

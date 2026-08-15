@@ -3370,3 +3370,70 @@ migrated plugin opened in a browser and every `@note/ui` control on screen measu
 passes every assertion. A structural container (a mail account, a wiki) only _expands_ when its row is
 clicked, so the first version of that check found no controls and passed without looking at anything;
 it asserts a minimum count now.
+
+## The controls, finished: cursors, composers, and `Field` (2026-08-16)
+
+The tail of ADR 0026 — everything the first two passes left behind, all of it found by looking at the
+product rather than by a failing test.
+
+**Buttons had stopped answering the pointer.** Tailwind 4's preflight sets `cursor: default` on
+`<button>` and shadcn deliberately ships no `cursor-pointer`, so every migrated control rendered with
+an arrow. It was invisible before because each hand-written skin said `cursor: pointer` itself. The
+answer is `@note/ui/base.css` — this project's own base layer on top of preflight, imported by the
+shell's `index.css` **and** by the adopted sheet so both trees agree, selecting on `data-slot` because
+that is the CLI's stable hook and survives `add --overwrite`. It is not in `components/ui/**`, which
+is CLI output; a correction there would be undone by the next regeneration.
+
+**The composers got the field's focus ring.** RocketChat's message box, mail's reply, the comment on a
+source: each is a CodeMirror editor inside a box the plugin drew, so none of them can _be_ an `Input`.
+`.note-focus-ring` is the part that matters on its own — border to `--ring`, shadcn's 3px ring at half
+alpha — and deliberately not the fill, because those boxes own their background. `:focus-within`,
+which crosses shadow boundaries; the prose field needs two crossed, because its editor is the document
+plugin in a root of its own inside the host being ringed.
+
+The agent's composer already had the ring but animated it with `transition-colors`, which does not
+cover `box-shadow` — so its border faded and its ring snapped. `transition-[color,box-shadow]` now.
+
+**`Field` replaced two hand-rolled form layouts.** `.literature-label`/`.literature-caption` and
+`.event-label`/`.event-caption` were a `Field` and a `FieldLabel` written by hand, and carrying the
+muted-wrapper bug with them. `FieldLabel` colours the caption and nothing else, so the shape that
+caused it is gone rather than corrected in two places.
+
+**And the plugins were still restyling the controls.** `.event input[type="text"]` was overriding the
+Where field's padding and border; `.note-table-footer button` was giving the header-row Checkbox the
+_grip's_ size and colour, because a shadcn Checkbox renders as a `<button>`; the file plugin's shared
+button rule was doing the same to three migrated buttons. All unlayered, so all of them beat Tailwind's
+utilities at any specificity. Removing the last one also unstyled the PDF toolbar, whose buttons are
+still native on purpose — it names itself now instead of sharing.
+
+`QuickCreate`'s "All day" was still a native checkbox. `EventView`'s had been migrated and this one had
+not, and it is the one actually on screen when you make an event.
+
+### Two traps, both paid for twice
+
+**A `ref` on a component is the instance, not the element.** `DateField` and `TimeField` drive their
+popup from the real node — `getBoundingClientRect`, `focus`, `select` — so migrating them to `@note/ui`
+broke the picker with _"getBoundingClientRect is not a function"_. Nothing typechecked it: a template
+ref's declared type is not checked against what the template puts in it, so `ref<HTMLButtonElement>()`
+went on lying. `elementOf` reads `$el` when it has an instance.
+
+**When a skin is deleted, read what else was in the rule.** Three regressions came from blocks that
+looked decorative: the calendar's selected view stopped being marked, mail's refresh arrow stopped
+turning, RocketChat's check-now button stopped sitting at the end of its header. The padding and the
+load-bearing line live in the same block.
+
+### The e2e failure that was not one
+
+`plugins.spec.ts` _"serves plugin assets from the service worker on a second load"_ began failing
+**deterministically** after many rebuild/sync cycles — and still failed with the working tree stashed,
+at a commit that had been green an hour earlier. `scripts/serve-plugins.mjs` was serving the manifest
+it read at startup. Restart it detached, `plugins:sync`, green again. Same root cause as the
+manifest-staleness note above, wearing asset hashes instead of container types.
+
+### How it was tested
+
+`npm run check` in full: typecheck, lint, format, 1034 unit tests, 48 e2e (6 skipped). Plus, in a
+browser: the ring measured going `none` → 3px in RocketChat and across the prose field's _two_ shadow
+boundaries; `cursor: pointer` confirmed in the light DOM and inside a plugin root; the date picker
+opened without throwing, from the new-event popup the report came from; and every control's colour
+measured against the `--muted-foreground` of its own shadow root.

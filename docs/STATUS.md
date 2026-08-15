@@ -3235,3 +3235,70 @@ chevron sits at exactly the same x as a sibling directory's, 20px left of its ow
 mid-flight, the bite runs 6px → 0 and the arrow 0.68 → 1 over ~200ms rather than snapping. Both
 alignments, the far-corner click, and "the title still opens it" are pinned by _expands a document
 from its icon, and lines it up with its leaf siblings_ in `containers.spec.ts`.
+
+## The shared component library, and the end of the hand-styled select (2026-08-15)
+
+`@note/ui` exists (ADR 0026). The shell's `src/components/ui/**` and the `cn` helper moved into it,
+and a plugin can now import a real component instead of re-deriving one from the tokens. The whole
+package compiles to a single stylesheet that `ContainerHost` adopts into every plugin shadow root,
+**by reference**, so eleven roots cost what one does — about 38 kB minified, 7 kB gzipped, once for
+the page.
+
+Three findings, all measured in a browser rather than argued:
+
+**Tailwind 4 needs no help inside a shadow root.** It emits its theme layer to `:root, :host` and
+preflight to `html, :host`, so a sheet compiled for the package applies inside the root as it stands.
+mdeo-cloud scopes the equivalent output with `important: ".editor-model"`; that is only necessary
+when the output shares a document, and here the boundary is already the scope. The token _values_
+stay on the document's `:root` and cross by inheritance, which is what makes one compiled sheet
+correct in both trees and in both themes.
+
+**reka-ui portals to `body` by default**, which is outside the root and where the adopted sheet does
+not reach — a select would have rendered as unstyled text in the corner of the page. `ContainerHost`
+wraps every plugin view in a `ConfigProvider` whose `teleportTo` is the mount element, so a plugin
+gets this without having to know it needs it.
+
+**reka-ui joined `vue` and `loro-crdt` on `__noteRuntime`**, and for the Loro reason rather than the
+size reason: it keeps open dismissable layers in a module-level `Set`, so two copies would each
+believe theirs was on top and a select opened in a plugin would stop dismissing correctly above a
+dialog opened by the shell.
+
+The escape hatch is intact and deliberate. The shared sheet is adopted _before_ the plugin's own, so
+a plugin always wins on order; plugins keep their own stylesheets and bundle whatever libraries they
+like (Excalidraw's React tree is the proof); and a plugin that imports nothing from `@note/ui` is
+unaffected by any of it.
+
+### What is done and what is not
+
+Literature's entry type is the first and so far **only** migration — it was a native `<select>` with a
+border painted on. Everything else still has its hand-written CSS, which is correct for now: the
+migration is worth doing for controls and menus (roughly 85 button rules and 55 input rules, and the
+hand-rolled `.calendar-menu` and `.note-table-menu`, which are the ones wrong about focus and arrow
+keys) and **not** worth doing for bespoke layout — calendar's grid, RocketChat's message list, mail's
+thread layout are not utility-shaped and Tailwind would make them worse.
+
+`Combobox` is the one component known to still read `document.activeElement` raw, so it is the first
+candidate for the monkey-patch rung of the ADR's fallback ladder. Nothing uses it yet.
+
+### Two traps worth writing down
+
+`@note/ui` has **no `dist/`**. The shell imports `@note/ui/styles.css?inline` and its own Tailwind
+compiles the package's entry. A `dist/` was built first and thrown away: it has to be built before
+the client, so it is missing in a fresh clone and stale after an edit.
+
+`page.screenshot()` does not wait for animations, and reka-ui's content fades and zooms in. A frame
+caught mid-fade looks exactly like a popup with no background, which cost an hour of chasing a
+`bg-popover` that was never broken — the computed background was opaque the whole time. Pass
+`animations: "disabled"`, or settle first.
+
+### How it was tested
+
+A standalone harness reproduced `ContainerHost`'s mount path exactly — same base sheet, same
+constructed sheets adopted by reference, same `.note-plugin-root` with the theme class mirrored — and
+mounted the real `Select`, `DropdownMenu` and `Dialog` inside it: 17 assertions, including a select
+nested in a dialog dismissing one layer at a time, and outside-clicks arriving from the light DOM
+across the boundary. Then the real thing, in the real shell, screenshotted: the popup lands in the
+shadow root, matches the product, and follows the theme.
+
+`npm run check` minus nothing: typecheck, lint, format, 1034 unit tests, and the full e2e suite
+(48 passed, 6 skipped) — the last of which is what covers the 106 rewritten imports in the shell.

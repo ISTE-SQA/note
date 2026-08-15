@@ -62,3 +62,4 @@ What this makes easy, what it makes hard, and what would have to change to rever
 | [0020](0020-an-embedded-container-belongs-to-the-section-that-shows-it.md) | An embedded container is a child of the section it is written under                 | accepted |
 | [0021](0021-an-event-is-configuration-not-a-document.md)                   | An event is configuration, not a document — and so is a literature source           | accepted |
 | [0022](0022-the-pane-tree-draws-itself.md)                                 | The pane tree draws itself: flexbox and our own divider, not a splitter component   | accepted |
+| [0023](0023-a-mirror-lists-by-itself-and-fetches-when-asked.md)            | A mirror lists by itself and fetches when asked — plus plugin context-menu actions  | accepted |

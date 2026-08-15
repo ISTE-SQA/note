@@ -1066,7 +1066,8 @@ where wiki pages are written.
 - **The update check is a revision-id comparison.** One `generator=allpages` request returns every
   page's current `revid` with no text; only pages whose id moved are fetched, 50 titles at a time. A
   pass over an unchanged wiki is one HTTP request and no writes. Poll is 5 minutes, not chat's 30
-  seconds — a wiki page is edited a few times a year.
+  seconds — a wiki page is edited a few times a year. (Since ADR 0023 the _first_ pass no longer
+  fetches anything either — see "The wiki lists, and fetches when asked" below.)
 - Redirects are **recorded, not mirrored**: a page whose whole content is `#REDIRECT [[X]]` becomes an
   entry in the site's `redirects` config, and link resolution follows it, so `[[Wiki]]` opens
   `Note (software)` the way it does upstream. A page renamed on the wiki renames its container rather
@@ -2132,7 +2133,7 @@ default, which silently turned a three-day workshop into a one-day one.
 ### How it was tested
 
 23 measured checks in a real browser against the running instance (a standalone Playwright script,
-not the suite — see below), including: a three-day event is *one* element three columns wide; a
+not the suite — see below), including: a three-day event is _one_ element three columns wide; a
 nine-day one is two halves carrying `is-continued-before`/`after`; no two bars overlap; clicking
 creates nothing and Escape leaves no trace; a dragged span saves the times it drew. 49 unit tests
 cover the lane packing, the range arithmetic and `movedToToday`.
@@ -2141,7 +2142,7 @@ cover the lane packing, the range arithmetic and `movedToToday`.
 instead of `fixed` at first. It opened, listed twelve months, and navigated correctly — every
 functional check passed — while being drawn at the bottom of the pane, because a static element
 ignores `left` and `top`. Only its bounding box said so. The checks now assert that the quick popup
-and the context menu are drawn *at the pointer*, not merely that they are visible.
+and the context menu are drawn _at the pointer_, not merely that they are visible.
 
 ### Not done
 
@@ -2159,7 +2160,7 @@ and the context menu are drawn *at the pointer*, not merely that they are visibl
 Follow-ups to the entry above, all asked for by hand while looking at it.
 
 - **The go-to popup is a miniature month.** It offered twelve months, which is not an instruction the
-  week and day views can act on: "go to March" has to land on a *day*, and choosing which one is what
+  week and day views can act on: "go to March" has to land on a _day_, and choosing which one is what
   the person opening it there is doing. So it draws a mini month grid, and the twelve months are one
   flip behind the header, which is where the "next March" case is answered. Today is outlined and the
   day the calendar is pointed at is filled — two different questions, so two different marks, and
@@ -2199,3 +2200,73 @@ time. There is a check for exactly that: scroll to 900, step a week, still 900.
   rather than anything like a focus stack. A third nested editor would need the same trick again.
 - **The nudge is the same distance whatever the pane's width.** It looks right from a half pane to a
   maximised one, but it is a constant, not a proportion.
+
+## The wiki lists, and fetches when asked (ADR 0023)
+
+The wiki mirror said "nothing bulk-loads" in three places and, on the first pass over a site nobody
+had mirrored yet, fetched the wikitext of every page in the window and downloaded every picture they
+embedded. The comments were describing the _update check_, which is genuinely cheap; "every page
+whose revision differs from what is stored" is simply every page there is when nothing is stored.
+Chat had the right shape already — add a server, get the rooms, read a room when somebody opens it —
+so this is the wiki brought into line with it, plus the door that shape needs.
+
+**What a pass does now.** `listPages` returns ids, titles, revision ids and a redirect flag, 500 per
+request, and `readSite` turns them into a row per page with `revisionId: 0` and no content.
+`latestRevisionId` is what the wiki has; `revisionId` is what is stored; equal means done. Text is
+read for exactly two things: a page already mirrored whose revision moved, and a redirect whose
+target may have changed (fifty bytes, and it is what makes every other page's links land).
+
+**Opening a page fetches it** — that one page and the pictures it embeds, not its links, which are
+other rows that fetch themselves when somebody goes there. `PageView` says "Fetching this page from
+the wiki…" while it happens, which is once per page.
+
+**The `pages` window is by recency now**, which is what the setting always claimed. `allpages`
+enumerates alphabetically and there is no generator that sorts by last edit, so the walk collects ids
+and timestamps up to `MAX_SCAN` (5000) and sorts here. Alphabetical order made `pages: 200` mean
+"everything up to Barometer" — a wiki whose edits were under S was mirrored once and never updated
+again. Recency also makes the update check right by construction: a page that changed is by
+definition recently edited, so the window is where changes arrive.
+
+**Bulk fetching is a context-menu action**, which the platform had no way to express. Manifests can
+now declare `actions` per container type — id, label, icon, optional confirmation, permission — and
+`ContainerRow` draws them and calls the plugin's RPC route. The platform does not know what any of
+them mean, exactly like every other plugin RPC. Declared today:
+
+- wiki site: check for changes now, fetch every page's text, fetch everything with files, stop;
+- chat room: fetch the whole history, stop fetching this room, check for new messages.
+
+**`BulkJobs` in `@note/plugin-sdk-server`** is the shared shape both use: one job per subject, a pace
+between upstream requests (`MEDIAWIKI_BULK_PACE_MS`, default 1000; `ROCKETCHAT_BULK_PACE_MS`, default
+1500), cancellation that lands at the next pause, and `cancelAll()` on the way down. Jobs answer the
+RPC immediately — a fetch outlives the request — and post one deduplicated notification when they
+end. Resumable by construction: the work list is "what the containers say is missing", so a stopped
+or crashed job carries on where it left off.
+
+**A chat paging bug fell out of it.** History paged backwards from the oldest _stored_ message, and
+join notices are deliberately not stored — so a page of nothing but notices moved the cursor nowhere
+and the next request asked for the same window. Rooms now carry `oldestSeen`, which is how far back
+the mirror has _looked_; the whole-room fetch stops when it stops moving, and a reader's scroll no
+longer stalls in the same place.
+
+**Verified in the browser** against the dev wiki on 8082: adding a site made five rows and fetched no
+text (`[wiki] Lazy wiki check: 5 new pages listed`, five containers with `revisionId 0`); opening
+_Export pipeline_ showed the fetching note and then the page with its diagram embedded; the menu
+carried all four wiki actions and all three chat ones; "Fetch every page's text" confirmed, toasted,
+ran in the background and filled all five pages; "Fetch the whole history" on `general` reported "0
+messages; this is the whole room" as a notification. The **existing** `Note Test Wiki` migrated with
+no requests at all — its pages already held the current revision, so the first listing pass set
+`latestRevisionId` and found nothing stale.
+
+**Not done.**
+
+- Nothing prompts for the bulk fetch, so a fresh wiki is invisible to the agent until somebody runs
+  it. A `fetchAll` site setting is the obvious follow-up and was deliberately left out (ADR 0023).
+- `filesAt` is a second mark: a page can be current in text and behind in pictures, which is what
+  makes "text only" and "with files" separate questions. A wiki fetched text-only re-reads the pages
+  that have pictures when the files are asked for later.
+- `MAX_SCAN` caps the listing at 5000 pages; beyond it the window is the first 5000 titles
+  alphabetically, which is the old bug at a higher threshold. `list=recentchanges` on top of the walk
+  is what a wiki that large wants.
+- The mediawiki and literature services ran `tsx` without `watch`, so editing their service code did
+  nothing until a restart — three sessions' worth of "the fix did not apply". Both say `tsx watch`
+  now, like mail and rocketchat.

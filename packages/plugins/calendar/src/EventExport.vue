@@ -2,9 +2,16 @@
 import { formatWhen, readEvent } from "./model";
 import { proseText, type ContainerContext } from "@note/plugin-api";
 import { MarkdownView } from "@note/editor-document";
-import { computed, ref, watchEffect } from "vue";
+import { computed, nextTick, ref, watchEffect } from "vue";
 
-/** One event, printed (§5): the fields, labelled, with the notes underneath. */
+/**
+ * One event, printed (§5): the fields, labelled, with the notes underneath.
+ *
+ * `data-export-ready` is the render service's signal to take the picture
+ * (`ExportView.whenProjectionReady`); without it every export of an event spent the readiness
+ * timeout and failed. This view never had one — it had nothing to wait for — and now it does, because
+ * the notes are a document under the event (ADR 0024) and have to be fetched.
+ */
 const props = defineProps<{ ctx: ContainerContext }>();
 
 const fields = computed(() => readEvent(props.ctx.container.value.config));
@@ -18,14 +25,18 @@ const locale = props.ctx.platform.locale;
  * is still shown for an event whose notes have not been carried over yet.
  */
 const notes = ref("");
+const ready = ref(false);
+
 watchEffect(async () => {
     const id = fields.value.notesId;
     notes.value = id ? await proseText(props.ctx, id) : fields.value.notes;
+    await nextTick();
+    ready.value = true;
 });
 </script>
 
 <template>
-    <article class="event-export">
+    <article class="event-export" :data-export-ready="ready" data-testid="event-export">
         <h1>{{ ctx.container.value.title || "Untitled event" }}</h1>
         <p><strong>When:</strong> {{ formatWhen(fields, locale) }}</p>
         <p v-if="fields.location"><strong>Where:</strong> {{ fields.location }}</p>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { cellKey, cellText, readGrid, type Grid } from "./model";
 import type { ContainerContext } from "@note/plugin-api";
-import { shallowRef } from "vue";
+import { nextTick, ref, shallowRef } from "vue";
 
 /**
  * The printable projection (§5) — a plain `<table>`, no controls, no fields.
@@ -9,29 +9,46 @@ import { shallowRef } from "vue";
  * It is the grid and its text and nothing else, which is all a cell holds: the render service mounts
  * this in a browser carrying a render token rather than a session, so anything that needed a second
  * container's document could not be drawn here anyway.
+ *
+ * ## `data-export-ready` is not decoration
+ *
+ * The render service waits for that attribute and screenshots nothing until it appears
+ * (`ExportView.whenProjectionReady`). This view never set it, so **exporting a table had never
+ * worked**: every attempt spent the readiness timeout and failed with "the container's exportable
+ * view never reported itself ready". It went unnoticed because the only caller was a chat message
+ * with an embed in it, and until drafts became containers there was no way to put one there.
+ *
+ * It goes up after the grid has been read *and* painted — `nextTick`, because the attribute and the
+ * rows are set in the same tick otherwise and the screenshot can catch the frame before the table.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
 const grid = shallowRef<Grid>();
+const ready = ref(false);
+
 void props.ctx.document(props.ctx.containerId).then(async (handle) => {
     await handle.ready;
     grid.value = readGrid(handle.doc);
+    await nextTick();
+    ready.value = true;
 });
 </script>
 
 <template>
-    <table v-if="grid" class="note-table-export">
-        <tbody>
-            <tr v-for="(row, rowIndex) in grid.rows" :key="row.id">
-                <component
-                    :is="grid.headerRow && rowIndex === 0 ? 'th' : 'td'"
-                    v-for="column in grid.columns"
-                    :key="column.id"
-                    :style="{ textAlign: column.align ?? 'left' }"
-                >
-                    {{ cellText(grid.cells[cellKey(row.id, column.id)]) }}
-                </component>
-            </tr>
-        </tbody>
-    </table>
+    <div class="note-table-export-root" :data-export-ready="ready" data-testid="table-export">
+        <table v-if="grid" class="note-table-export">
+            <tbody>
+                <tr v-for="(row, rowIndex) in grid.rows" :key="row.id">
+                    <component
+                        :is="grid.headerRow && rowIndex === 0 ? 'th' : 'td'"
+                        v-for="column in grid.columns"
+                        :key="column.id"
+                        :style="{ textAlign: column.align ?? 'left' }"
+                    >
+                        {{ cellText(grid.cells[cellKey(row.id, column.id)]) }}
+                    </component>
+                </tr>
+            </tbody>
+        </table>
+    </div>
 </template>

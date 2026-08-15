@@ -297,6 +297,14 @@ async function upload(file: File): Promise<void> {
                      so making it look like the lesser of the two buttons had it backwards. -->
                 <div class="note-file-unsafe-actions">
                     <button type="button" data-testid="file-reveal" @click="revealed = true">Show it anyway</button>
+                    <!-- The durable answer, and until 2026-08-15 the one thing this panel would not
+                         let anybody give: vouching lived on the caution strip, which only a picture
+                         ever reached. A PDF, a spreadsheet, a zip — everything that waits behind this
+                         gate — could be revealed once and never marked, so the gate came back on the
+                         next open, for ever. -->
+                    <button v-if="canVouch" type="button" data-testid="file-gate-mark-safe" @click="markSafe">
+                        Mark it safe
+                    </button>
                     <a
                         class="note-file-action"
                         :href="downloadUrl"
@@ -311,8 +319,12 @@ async function upload(file: File): Promise<void> {
             <div v-else class="note-file-viewer" data-testid="file-viewer">
                 <!-- Shown, and said. A picture opened by hand is not hidden behind a click (see
                      `previewable`), but "nobody has vouched for this" is still true and still worth a
-                     line — with the one action that changes it. -->
-                <p v-if="unsafe && !revealed" class="note-file-caution" data-testid="file-caution">
+                     line — with the one action that changes it.
+
+                     It stays after a reveal, too. Hiding it there read as "that answered it", and it
+                     did not: revealing is for this look only, the flag is still unset, and the gate
+                     is back the next time anybody opens the file. -->
+                <p v-if="unsafe" class="note-file-caution" data-testid="file-caution">
                     <span>This file has not been marked safe.</span>
                     <button v-if="canVouch" type="button" data-testid="file-mark-safe" @click="markSafe">
                         Mark it safe

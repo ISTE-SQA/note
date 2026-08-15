@@ -1,0 +1,42 @@
+/*
+ * The project's own base layer, on top of Tailwind's preflight — imported by the shell's `index.css`
+ * and by the stylesheet adopted into every plugin shadow root, so the two trees agree.
+ *
+ * ## A pointer on the things you click
+ *
+ * Tailwind 4's preflight sets `cursor: default` on `<button>`, and shadcn deliberately ships no
+ * `cursor-pointer` — so every control in the library renders with an arrow. That was invisible while
+ * the plugins drew their own buttons, because every one of those hand-written skins said
+ * `cursor: pointer`; the migration to `@note/ui` is what took it away, and a button that does not
+ * answer the pointer reads as decoration rather than as a control.
+ *
+ * It lives here rather than in `components/ui/**` because that directory is shadcn-vue CLI output and
+ * is never hand-edited (CLAUDE.md §3) — a correction made there would be undone by the next
+ * `add --overwrite`. Selected by `data-slot`, which is the CLI's own stable hook, so it keeps working
+ * across regenerations and needs no class on any call site.
+ *
+ * Unlayered on purpose. Tailwind's output is layered and an unlayered rule beats a layered one at any
+ * specificity, so this survives the utilities without `!important` — and a plugin that genuinely wants
+ * a different cursor on its own element still wins, because it is unlayered too and more specific.
+ */
+[data-slot="button"]:not(:disabled),
+[data-slot="checkbox"]:not(:disabled),
+[data-slot="switch"]:not(:disabled),
+[data-slot="select-trigger"]:not(:disabled),
+[data-slot="select-item"],
+[data-slot="dropdown-menu-item"],
+[data-slot="dropdown-menu-checkbox-item"],
+[data-slot="dropdown-menu-radio-item"],
+[data-slot="dropdown-menu-sub-trigger"],
+[data-slot="context-menu-item"],
+[data-slot="context-menu-checkbox-item"],
+[data-slot="context-menu-radio-item"],
+[data-slot="context-menu-sub-trigger"],
+[data-slot="command-item"],
+[data-slot="dialog-close"],
+[data-slot="alert-dialog-trigger"],
+[data-slot="dialog-trigger"],
+[data-slot="popover-trigger"],
+[data-slot="dropdown-menu-trigger"] {
+    cursor: pointer;
+}

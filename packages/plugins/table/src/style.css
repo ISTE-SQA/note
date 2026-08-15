@@ -272,7 +272,8 @@
  */
 .note-table-grip,
 .note-table-add button,
-.note-table-footer button {
+/* Direct child: the header-row Checkbox is a <button> too, and this is the grip's skin. */
+.note-table-footer > button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -319,7 +320,7 @@
 
 .note-table-grip:hover,
 .note-table-add button:hover,
-.note-table-footer button:hover {
+.note-table-footer > button:hover {
     background: var(--muted, rgb(0 0 0 / 8%));
     color: var(--foreground, inherit);
 }

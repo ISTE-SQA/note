@@ -163,23 +163,32 @@
     font-size: 0.8125rem;
 }
 
-.note-file-caution button {
+/* The button is `@note/ui`'s; only where it sits in the row belongs here. */
+.note-file-caution [data-slot="button"] {
     margin-inline-start: auto;
-    padding: 0.15rem 0.6rem;
+}
+
+/* --- the viewers --------------------------------------------------------------------------------- */
+
+/*
+ * The PDF toolbar is still its own: dense, symbol-labelled controls sized to a strip, not form
+ * buttons. `.note-file-drop` and `.note-file-unsafe` used to share this rule and are `@note/ui`
+ * buttons now, which is why it names only the viewer.
+ */
+.note-file-pdf button {
+    padding: 0.25rem 0.75rem;
     border: 1px solid var(--border, rgb(0 0 0 / 0.15));
     border-radius: var(--radius, 0.5rem);
-    background: var(--background, transparent);
-    color: var(--foreground, inherit);
+    background: transparent;
+    color: inherit;
     font: inherit;
     font-size: 0.8125rem;
     cursor: pointer;
 }
 
-.note-file-caution button:hover {
+.note-file-pdf button:hover:not(:disabled) {
     background: var(--accent, rgb(0 0 0 / 0.05));
 }
-
-/* --- the viewers --------------------------------------------------------------------------------- */
 
 .note-file-viewer {
     display: flex;
@@ -265,25 +274,6 @@
     font-size: 0.8125rem;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-}
-
-.note-file-pdf button,
-.note-file-drop button,
-.note-file-unsafe button {
-    padding: 0.25rem 0.75rem;
-    border: 1px solid var(--border, rgb(0 0 0 / 0.15));
-    border-radius: var(--radius, 0.5rem);
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    font-size: 0.8125rem;
-    cursor: pointer;
-}
-
-.note-file-pdf button:hover:not(:disabled),
-.note-file-drop button:hover:not(:disabled),
-.note-file-unsafe button:hover {
-    background: var(--accent, rgb(0 0 0 / 0.05));
 }
 
 .note-file-pdf button:disabled,

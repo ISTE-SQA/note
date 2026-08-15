@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Checkbox } from "@note/ui/checkbox";
+import { Label } from "@note/ui/label";
 import { Button } from "@note/ui/button";
 import DateField from "./DateField.vue";
 import TimeField from "./TimeField.vue";
@@ -133,14 +135,10 @@ onMounted(async () => {
         <p class="quick-when">{{ summary }}</p>
 
         <div class="quick-fields">
-            <label class="quick-check">
-                <input
-                    type="checkbox"
-                    :checked="fields.allDay"
-                    @change="toggleAllDay(($event.target as HTMLInputElement).checked)"
-                />
+            <Label class="quick-check font-normal">
+                <Checkbox :model-value="fields.allDay" @update:model-value="toggleAllDay(!fields.allDay)" />
                 All day
-            </label>
+            </Label>
 
             <div class="quick-row">
                 <DateField

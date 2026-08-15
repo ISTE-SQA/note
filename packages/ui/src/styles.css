@@ -23,6 +23,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./theme.css";
+@import "./base.css";
 
 /* The components this sheet has to cover: everything the package ships. */
 @source "./components/ui";

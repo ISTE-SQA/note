@@ -8,6 +8,7 @@
  * inheritance rather than by being compiled into their sheet.
  */
 @import "@note/ui/theme.css";
+@import "@note/ui/base.css";
 
 /*
  * The shell's own buttons, dialogs and menus are in `@note/ui` now, so Tailwind has to scan there

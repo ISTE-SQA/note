@@ -51,22 +51,13 @@
 }
 
 /*
- * The wrapper deliberately sets no colour. It used to paint its contents `--muted-foreground`, which
- * was right for the caption and wrong for the value — and invisible until the controls became
- * `@note/ui`'s, because the old hand-written `.literature input` rule happened to set the colour back.
- * shadcn's Input and Textarea set no colour of their own, so whatever the wrapper says, they inherit.
- * The caption carries it instead.
+ * `Field` lays the caption over its control and `FieldLabel` colours it, so the wrapper is left with
+ * the one thing that is this form's own: the abstract runs the width of the grid.
+ *
+ * What used to be here — a column flex and a muted colour on the wrapper — was a hand-rolled `Field`,
+ * and the muted colour was the bug: it painted the *value* as well as the caption the moment the
+ * controls became shadcn's, because Input and Textarea set no colour of their own.
  */
-.literature-label {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-}
-
-.literature-caption {
-    font-size: 0.75rem;
-    color: var(--muted-foreground);
-}
 
 /* An abstract is a paragraph, not a field: it gets the width of the form. */
 .literature-label:has(textarea) {

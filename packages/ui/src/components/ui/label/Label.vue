@@ -3,7 +3,7 @@ import type { LabelProps } from "reka-ui"
 import type { HTMLAttributes } from "vue"
 import { reactiveOmit } from "@vueuse/core"
 import { Label } from "reka-ui"
-import { cn } from "@note/ui/lib/utils"
+import { cn } from '@note/ui/lib/utils'
 
 const props = defineProps<LabelProps & { class?: HTMLAttributes["class"] }>()
 

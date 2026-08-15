@@ -1075,21 +1075,15 @@
 }
 
 /*
- * The wrapper deliberately sets no colour. It used to paint its contents `--muted-foreground`, which
- * is right for the caption and wrong for the value; `@note/ui`'s Input sets no colour of its own, so
- * it inherited whatever this said. `.field` happened to be immune because it names a colour; a bare
- * `<Input>` was not. The caption carries it now.
+ * `Field` lays a caption over its control and `FieldLabel` colours it, so what is left here is only
+ * this form's own measurements. The wrapper used to paint its contents `--muted-foreground`, which
+ * claimed the *value* as well as the caption once the controls became shadcn's.
  */
 .event-label {
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
     font-size: 0.75rem;
-}
-
-.event-caption {
-    font-size: 0.75rem;
-    color: var(--muted-foreground);
 }
 
 .event-check {

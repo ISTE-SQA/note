@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Checkbox } from "@note/ui/checkbox";
+import { Field, FieldLabel } from "@note/ui/field";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
 import { Button } from "@note/ui/button";
@@ -220,8 +221,8 @@ const summary = computed(() => formatWhen(fields.value, locale));
             </Label>
 
             <div class="event-row">
-                <span class="event-label">
-                    <span class="event-caption">Starts</span>
+                <Field class="event-label">
+                    <FieldLabel>Starts</FieldLabel>
                     <DateField
                         v-model="startDay"
                         :today="today"
@@ -231,7 +232,7 @@ const summary = computed(() => formatWhen(fields.value, locale));
                         label="Start day"
                         @update:model-value="gather"
                     />
-                </span>
+                </Field>
                 <TimeField
                     v-if="!fields.allDay"
                     v-model="startTime"
@@ -243,8 +244,8 @@ const summary = computed(() => formatWhen(fields.value, locale));
             </div>
 
             <div class="event-row">
-                <span class="event-label">
-                    <span class="event-caption">Ends</span>
+                <Field class="event-label">
+                    <FieldLabel>Ends</FieldLabel>
                     <DateField
                         v-model="endDay"
                         :today="today"
@@ -254,7 +255,7 @@ const summary = computed(() => formatWhen(fields.value, locale));
                         label="End day"
                         @update:model-value="gather"
                     />
-                </span>
+                </Field>
                 <TimeField
                     v-if="!fields.allDay"
                     v-model="endTime"
@@ -265,22 +266,23 @@ const summary = computed(() => formatWhen(fields.value, locale));
                 />
             </div>
 
-            <label class="event-label">
-                <span class="event-caption">Where</span>
+            <Field class="event-label">
+                <FieldLabel html-for="event-where">Where</FieldLabel>
                 <Input
+                    id="event-where"
                     v-model="fields.location"
                     type="text"
                     :readonly="!canEdit"
                     placeholder="A room, a link, nothing"
                     @input="schedule"
                 />
-            </label>
+            </Field>
 
             <!-- The one field of an appointment that is prose, and therefore a page of its own
                  (ADR 0024): an agenda, a list of what to bring, the paper being discussed embedded
                  where it is being discussed. It appears in the tree once there is something on it. -->
-            <div class="event-label">
-                <span class="event-caption">Notes</span>
+            <Field class="event-label">
+                <FieldLabel>Notes</FieldLabel>
                 <ProseField
                     :ctx="ctx"
                     title="Notes"
@@ -290,7 +292,7 @@ const summary = computed(() => formatWhen(fields.value, locale));
                     @created="rememberNotes"
                     @removed="rememberNotes(null)"
                 />
-            </div>
+            </Field>
         </div>
 
         <p v-if="fields.source" class="event-source">

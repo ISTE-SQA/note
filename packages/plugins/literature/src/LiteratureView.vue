@@ -13,6 +13,7 @@ import {
 } from "./model";
 import { parseBibtex } from "./bibtex";
 import { Button } from "@note/ui/button";
+import { Field, FieldLabel } from "@note/ui/field";
 import { Input } from "@note/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { Textarea } from "@note/ui/textarea";
@@ -320,8 +321,8 @@ async function applyBibtex(): Promise<void> {
                     native `<select>`, so wrapping it would put a label around a trigger that already
                     labels itself. `SelectTrigger` carries the association instead.
                 -->
-                <div class="literature-label">
-                    <span id="literature-type-label" class="literature-caption">Type</span>
+                <Field class="literature-label">
+                    <FieldLabel id="literature-type-label">Type</FieldLabel>
                     <Select v-model="source.entryType" :disabled="!canEdit" @update:model-value="schedule">
                         <SelectTrigger class="w-full" aria-labelledby="literature-type-label">
                             <SelectValue />
@@ -332,16 +333,23 @@ async function applyBibtex(): Promise<void> {
                             </SelectItem>
                         </SelectContent>
                     </Select>
-                </div>
-                <label class="literature-label">
-                    <span class="literature-caption">Citation key</span>
-                    <Input v-model="source.citationKey" type="text" :readonly="!canEdit" @input="schedule" />
-                </label>
+                </Field>
+                <Field class="literature-label">
+                    <FieldLabel html-for="literature-citation-key">Citation key</FieldLabel>
+                    <Input
+                        id="literature-citation-key"
+                        v-model="source.citationKey"
+                        type="text"
+                        :readonly="!canEdit"
+                        @input="schedule"
+                    />
+                </Field>
 
-                <label v-for="name in knownFields" :key="name" class="literature-label">
-                    <span class="literature-caption">{{ name }}</span>
+                <Field v-for="name in knownFields" :key="name" class="literature-label">
+                    <FieldLabel :html-for="`literature-${name}`">{{ name }}</FieldLabel>
                     <Textarea
                         v-if="name === 'abstract'"
+                        :id="`literature-${name}`"
                         class="resize-y"
                         :model-value="source.fields[name] ?? ''"
                         rows="4"
@@ -350,22 +358,24 @@ async function applyBibtex(): Promise<void> {
                     />
                     <Input
                         v-else
+                        :id="`literature-${name}`"
                         :model-value="source.fields[name] ?? ''"
                         type="text"
                         :readonly="!canEdit"
                         @input="setField(name, ($event.target as HTMLInputElement).value)"
                     />
-                </label>
+                </Field>
 
-                <label v-for="name in otherFields" :key="name" class="literature-label">
-                    <span class="literature-caption">{{ name }}</span>
+                <Field v-for="name in otherFields" :key="name" class="literature-label">
+                    <FieldLabel :html-for="`literature-${name}`">{{ name }}</FieldLabel>
                     <Input
+                        :id="`literature-${name}`"
                         :model-value="source.fields[name] ?? ''"
                         type="text"
                         :readonly="!canEdit"
                         @input="setField(name, ($event.target as HTMLInputElement).value)"
                     />
-                </label>
+                </Field>
             </div>
         </details>
 

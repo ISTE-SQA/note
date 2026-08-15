@@ -2,7 +2,7 @@
 import { parseBibtex } from "./bibtex";
 import { fromBibtex, type SourceFields } from "./model";
 import type { ContainerContext } from "@note/plugin-api";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 
 /**
  * "Paste anything" — the box §7.10's JabRef comparison is really about.
@@ -26,15 +26,21 @@ const emit = defineEmits<{ applied: [source: SourceFields, title: string] }>();
 const query = ref("");
 const state = ref<"idle" | "looking" | "failed">("idle");
 const message = ref("");
+/** The PDF is fetched after the fields land, so it gets its own line rather than the Add button. */
+const attaching = ref(false);
+const busy = computed(() => state.value === "looking" || attaching.value);
 
 interface LookupAnswer {
     ok?: boolean;
     bibtex?: string;
     from?: string;
     message?: string;
+    /** Where the paper itself is, when the source said. See `LookupResult.pdfUrl` in the service. */
+    pdfUrl?: string;
+    pdfName?: string;
 }
 
-async function bibtexFor(input: string): Promise<{ bibtex: string; from: string }> {
+async function bibtexFor(input: string): Promise<LookupAnswer & { bibtex: string; from: string }> {
     if (/@[a-z]+\s*[{(]/i.test(input)) {
         return { bibtex: input, from: "bibtex" };
     }
@@ -48,18 +54,60 @@ async function bibtexFor(input: string): Promise<{ bibtex: string; from: string 
     if (!answer?.ok || !answer.bibtex) {
         throw new Error(answer?.message || "That could not be looked up.");
     }
-    return { bibtex: answer.bibtex, from: answer.from ?? "" };
+    return { ...answer, bibtex: answer.bibtex, from: answer.from ?? "" };
+}
+
+/**
+ * Fetches the paper, once the citation is in place.
+ *
+ * **After the fields, and never in front of them.** The lookup is what the user is waiting for, and a
+ * thirty-megabyte download between pressing Add and seeing the title would make an import feel like a
+ * failure. So this runs on its own, says what it is doing, and reports either way — a paywalled PDF
+ * is an ordinary outcome and leaves a perfectly good citation behind.
+ *
+ * The service does the fetching, because `arxiv.org` is a foreign origin (D4).
+ */
+async function fetchPdf(answer: LookupAnswer): Promise<void> {
+    if (!answer.pdfUrl) {
+        return;
+    }
+    attaching.value = true;
+    try {
+        const result = (await props.ctx.rpc({
+            containerId: props.ctx.containerId,
+            action: "attachPdf",
+            payload: { url: answer.pdfUrl, filename: answer.pdfName ?? "paper.pdf" },
+            permission: "edit"
+        })) as { ok?: boolean; attached?: boolean; message?: string };
+
+        if (result?.ok && result.attached) {
+            props.ctx.ui.toast(result.message ?? "The PDF is attached", { kind: "success" });
+        } else if (!result?.ok) {
+            props.ctx.ui.toast("The PDF could not be fetched", {
+                kind: "warning",
+                description: result?.message
+            });
+        }
+    } catch (error) {
+        props.ctx.ui.toast("The PDF could not be fetched", {
+            kind: "warning",
+            description: error instanceof Error ? error.message : undefined
+        });
+    } finally {
+        attaching.value = false;
+    }
 }
 
 async function run(): Promise<void> {
     const input = query.value.trim();
-    if (!input || state.value === "looking") {
+    if (!input || busy.value) {
         return;
     }
     state.value = "looking";
     message.value = "";
     try {
-        const { bibtex, from } = await bibtexFor(input);
+        const answer = await bibtexFor(input);
+        const { bibtex, from } = answer;
         const entries = parseBibtex(bibtex);
         if (entries.length === 0) {
             throw new Error("Nothing in that could be read as an entry.");
@@ -86,6 +134,11 @@ async function run(): Promise<void> {
 
         query.value = "";
         state.value = "idle";
+
+        // Last, and awaited rather than left running: while this box is still on screen it says what
+        // is happening and refuses a second Add, and when it is not — the view swaps it out once the
+        // source has fields — the toasts are what report the outcome.
+        await fetchPdf(answer);
     } catch (error) {
         state.value = "failed";
         message.value = error instanceof Error ? error.message : String(error);
@@ -124,14 +177,16 @@ const examples = "10.1145/3292500.3330701 · arXiv:1706.03762 · 978-0-201-13447
                 :rows="dense ? 1 : 2"
                 spellcheck="false"
                 placeholder="10.1145/3292500.3330701"
-                :disabled="state === 'looking'"
+                :disabled="busy"
                 @keydown="onKeydown"
             ></textarea>
-            <button class="literature-button is-primary" type="button" :disabled="state === 'looking'" @click="run">
+            <button class="literature-button is-primary" type="button" :disabled="busy" @click="run">
                 {{ state === "looking" ? "Looking…" : "Add" }}
             </button>
         </div>
         <p v-if="state === 'failed'" class="import-error">{{ message }}</p>
+        <!-- The citation is already on screen by now; this says the paper is still coming. -->
+        <p v-else-if="attaching" class="import-hint" data-testid="import-fetching">Fetching the PDF…</p>
         <p v-else class="import-hint">{{ examples }}</p>
     </section>
 </template>

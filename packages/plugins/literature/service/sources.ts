@@ -119,6 +119,19 @@ export interface LookupResult {
     bibtex: string;
     /** Which source answered, for the line the UI shows under the box. */
     from: "doi" | "arxiv" | "isbn" | "url" | "bibtex";
+    /**
+     * Where the paper itself is, when the answer said so.
+     *
+     * A citation without the paper is a card in a drawer, and the whole reason to paste an arXiv id
+     * rather than type six fields is that the thing wanted is the PDF. arXiv always has one; a page
+     * has one when it emits `citation_pdf_url`, which is the same Highwire tag the fields come from.
+     * A DOI does not — `doi.org` answers with BibTeX and says nothing about where the bytes are, and
+     * guessing at a publisher's URL scheme is how a reference manager ends up downloading paywall
+     * notices.
+     */
+    pdfUrl?: string;
+    /** What to call the file. arXiv's id, a publisher's last path segment; never a whole title. */
+    pdfName?: string;
 }
 
 export interface LookupDeps {
@@ -139,11 +152,11 @@ export async function lookup(input: string, deps: LookupDeps): Promise<LookupRes
         case "doi":
             return { bibtex: await fromDoi(identifier.value, deps), from: "doi" };
         case "arxiv":
-            return { bibtex: await fromArxiv(identifier.value, deps), from: "arxiv" };
+            return { ...(await fromArxiv(identifier.value, deps)), from: "arxiv" };
         case "isbn":
             return { bibtex: await fromIsbn(identifier.value, deps), from: "isbn" };
         case "url":
-            return { bibtex: await fromUrl(identifier.value, deps), from: "url" };
+            return { ...(await fromUrl(identifier.value, deps)), from: "url" };
         default:
             throw new Error(
                 "That is not a DOI, an arXiv id, an ISBN, a URL or a BibTeX entry. Paste one of those, " +
@@ -183,7 +196,7 @@ async function fromDoi(doi: string, deps: LookupDeps): Promise<string> {
  * dependency in a plugin service that exists to make four HTTP calls. If arXiv ever changes the
  * shape, this fails loudly on the missing title rather than silently on a wrong one.
  */
-async function fromArxiv(id: string, deps: LookupDeps): Promise<string> {
+async function fromArxiv(id: string, deps: LookupDeps): Promise<Omit<LookupResult, "from">> {
     const clean = id.replace(/^arxiv[:/]*/i, "");
     const response = await get(
         `http://export.arxiv.org/api/query?id_list=${encodeURIComponent(clean)}&max_results=1`,
@@ -223,7 +236,13 @@ async function fromArxiv(id: string, deps: LookupDeps): Promise<string> {
         /[^a-z0-9]/g,
         ""
     );
-    return bibtex("misc", key || "arxiv", fields);
+    return {
+        bibtex: bibtex("misc", key || "arxiv", fields),
+        // Every arXiv record has one, at a fixed address, with the version in it — so the file that
+        // lands is the version this entry cites rather than whatever is newest the day it is opened.
+        pdfUrl: `https://arxiv.org/pdf/${version}`,
+        pdfName: `${version}.pdf`
+    };
 }
 
 async function fromIsbn(isbn: string, deps: LookupDeps): Promise<string> {
@@ -276,15 +295,20 @@ async function fromIsbn(isbn: string, deps: LookupDeps): Promise<string> {
  * they are what reference managers have read for fifteen years, which is exactly why a "just paste
  * the link" box can work at all.
  */
-async function fromUrl(url: string, deps: LookupDeps): Promise<string> {
+async function fromUrl(url: string, deps: LookupDeps): Promise<Omit<LookupResult, "from">> {
     // `followSafely`, not `get`: this is the one address the *user* chose, so every redirect hop is
     // re-checked rather than trusted because the first hostname was public.
     const response = await followSafely(url, deps, { accept: "text/html,application/xhtml+xml" });
     const html = (await response.text()).slice(0, 500_000);
 
+    // The page's own tag, resolved against the page in case it is relative. Kept even when the DOI
+    // answers for the metadata: Crossref knows the fields and only the page knows where the PDF is.
+    const declared = meta(html, "citation_pdf_url");
+    const pdf = declared ? pdfLocation(declared, response.url || url) : {};
+
     const declaredDoi = meta(html, "citation_doi") ?? doiPattern.exec(html)?.[1];
     if (declaredDoi) {
-        return fromDoi(trimPunctuation(declaredDoi), deps);
+        return { bibtex: await fromDoi(trimPunctuation(declaredDoi), deps), ...pdf };
     }
 
     const title =
@@ -301,18 +325,111 @@ async function fromUrl(url: string, deps: LookupDeps): Promise<string> {
         ""
     );
 
-    return bibtex(journal ? "article" : "misc", key || "web", [
-        ["author", authors.join(" and ")],
-        ["title", decode(title).trim()],
-        ["journal", journal],
-        ["year", year],
-        ["volume", meta(html, "citation_volume") ?? ""],
-        ["number", meta(html, "citation_issue") ?? ""],
-        ["pages", pages(html)],
-        ["publisher", meta(html, "citation_publisher") ?? ""],
-        ["url", url],
-        ["urldate", new Date().toISOString().slice(0, 10)]
-    ]);
+    return {
+        bibtex: bibtex(journal ? "article" : "misc", key || "web", [
+            ["author", authors.join(" and ")],
+            ["title", decode(title).trim()],
+            ["journal", journal],
+            ["year", year],
+            ["volume", meta(html, "citation_volume") ?? ""],
+            ["number", meta(html, "citation_issue") ?? ""],
+            ["pages", pages(html)],
+            ["publisher", meta(html, "citation_publisher") ?? ""],
+            ["url", url],
+            ["urldate", new Date().toISOString().slice(0, 10)]
+        ]),
+        ...pdf
+    };
+}
+
+/**
+ * A `citation_pdf_url` turned into an address and a filename, or nothing at all.
+ *
+ * Relative tags are common enough to be worth resolving, and a tag that is neither http nor https —
+ * a `file:`, a stray title, an empty attribute — is dropped here rather than carried to the guard as
+ * something that reads like an offer.
+ */
+function pdfLocation(declared: string, base: string): { pdfUrl?: string; pdfName?: string } {
+    let resolved: URL;
+    try {
+        resolved = new URL(declared, base);
+    } catch {
+        return {};
+    }
+    if (resolved.protocol !== "https:" && resolved.protocol !== "http:") {
+        return {};
+    }
+    const last = resolved.pathname.split("/").filter(Boolean).pop() ?? "";
+    const name = /\.pdf$/i.test(last) ? last : `${last || "paper"}.pdf`;
+    return { pdfUrl: resolved.toString(), pdfName: decodeURIComponent(name) };
+}
+
+// --- the paper itself --------------------------------------------------------------------------
+
+export interface DownloadedPdf {
+    bytes: Uint8Array;
+    contentType: string;
+}
+
+/**
+ * Fetches a PDF a lookup pointed at, and refuses anything that is not one.
+ *
+ * **The bytes are checked, not the promise.** A publisher that wants a login answers a PDF URL with
+ * `200 text/html` and a sign-in page, arXiv answers a bad id with an HTML error, and a proxy in the
+ * way answers with its own notice — all of which would otherwise be stored as `attention.pdf` and
+ * open as a broken file some weeks later. `%PDF-` is the only thing that settles it.
+ *
+ * The read is bounded and incremental for the same reason the guard exists: `content-length` is a
+ * claim by the far end, and a fetch that streams for ever is a plugin service that stops answering.
+ */
+export async function downloadPdf(url: string, deps: LookupDeps, maxBytes: number): Promise<DownloadedPdf> {
+    const response = await followSafely(url, deps, { accept: "application/pdf,*/*" });
+    const declared = Number(response.headers.get("content-length") ?? "");
+    if (Number.isFinite(declared) && declared > maxBytes) {
+        throw new Error(`That PDF is ${Math.round(declared / 1_000_000)} MB, which is more than this will fetch`);
+    }
+
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const reader = response.body?.getReader();
+    if (!reader) {
+        throw new Error("That address answered with nothing");
+    }
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+            break;
+        }
+        total += value.byteLength;
+        if (total > maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            throw new Error(`That PDF is larger than ${Math.round(maxBytes / 1_000_000)} MB, so it was left alone`);
+        }
+        chunks.push(value);
+    }
+
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    if (!startsWithPdf(bytes)) {
+        throw new Error(`${new URL(url).host} answered with something that is not a PDF`);
+    }
+    return { bytes, contentType: "application/pdf" };
+}
+
+function startsWithPdf(bytes: Uint8Array): boolean {
+    // "%PDF-". The header is allowed a little junk in front of it by the spec, and every reader
+    // tolerates it, so the first few bytes are searched rather than compared.
+    const header = [0x25, 0x50, 0x44, 0x46, 0x2d];
+    for (let start = 0; start <= Math.min(bytes.length - header.length, 1024); start += 1) {
+        if (header.every((byte, index) => bytes[start + index] === byte)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 function pages(html: string): string {

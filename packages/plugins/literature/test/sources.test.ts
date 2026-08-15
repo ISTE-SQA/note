@@ -1,4 +1,4 @@
-import { identify, isPrivate, isValidIsbn, lookup, type LookupDeps } from "../service/sources.js";
+import { downloadPdf, identify, isPrivate, isValidIsbn, lookup, type LookupDeps } from "../service/sources.js";
 import { parseBibtex } from "../src/bibtex.js";
 import { describe, expect, it } from "vitest";
 
@@ -211,6 +211,106 @@ describe("lookup", () => {
 
     it("refuses something that is not an identifier", async () => {
         await expect(lookup("the one about attention", deps({}))).rejects.toThrow(/not a DOI/);
+    });
+});
+
+describe("where the paper is", () => {
+    const arxivFeed = `<feed xmlns:arxiv="http://arxiv.org/schemas/atom"><entry>
+        <id>http://arxiv.org/abs/1706.03762v5</id>
+        <title>Attention Is All You Need</title>
+        <author><name>Ashish Vaswani</name></author>
+    </entry></feed>`;
+
+    it("points at the arXiv PDF for the version the entry cites", async () => {
+        const context = deps({ "http://export.arxiv.org/api/query": { body: arxivFeed } });
+        const result = await lookup("arXiv:1706.03762", context);
+        // The id given had no version; what is cited, and therefore what is fetched, does.
+        expect(result.pdfUrl).toBe("https://arxiv.org/pdf/1706.03762v5");
+        expect(result.pdfName).toBe("1706.03762v5.pdf");
+    });
+
+    it("takes a page's citation_pdf_url, resolved against the page", async () => {
+        const context = deps({
+            "https://example.org/": {
+                body: `<meta name="citation_title" content="A paper">
+                       <meta name="citation_pdf_url" content="/files/paper-2024.pdf">`
+            }
+        });
+        const result = await lookup("https://example.org/a-paper", context);
+        expect(result.pdfUrl).toBe("https://example.org/files/paper-2024.pdf");
+        expect(result.pdfName).toBe("paper-2024.pdf");
+    });
+
+    it("keeps the page's PDF even when the DOI answers for the fields", async () => {
+        const context = deps({
+            "https://example.org/": {
+                body: `<meta name="citation_doi" content="10.1038/nature12373">
+                       <meta name="citation_pdf_url" content="https://example.org/x.pdf">`
+            },
+            "https://doi.org/": { body: "@article{real2013, title={The real record}}" }
+        });
+        const result = await lookup("https://example.org/a-paper", context);
+        expect(result.pdfUrl).toBe("https://example.org/x.pdf");
+    });
+
+    it("offers nothing for a DOI or an ISBN", async () => {
+        const context = deps({ "https://doi.org/": { body: "@article{k, title={T}}" } });
+        expect((await lookup("10.1038/nature12373", context)).pdfUrl).toBeUndefined();
+    });
+
+    it("ignores a tag that is not an address it could fetch", async () => {
+        const context = deps({
+            "https://example.org/": {
+                body: `<meta name="citation_title" content="A paper">
+                       <meta name="citation_pdf_url" content="javascript:alert(1)">`
+            }
+        });
+        expect((await lookup("https://example.org/a-paper", context)).pdfUrl).toBeUndefined();
+    });
+});
+
+describe("downloadPdf", () => {
+    const pdf = new TextEncoder().encode("%PDF-1.7\nnot really, but enough of one");
+
+    function bytes(body: BodyInit, headers: Record<string, string> = {}) {
+        const fetcher = (async () => new Response(body, { headers })) as unknown as typeof globalThis.fetch;
+        return { fetch: fetcher, assertFetchable: async () => {} } satisfies LookupDeps;
+    }
+
+    it("returns the bytes when they are a PDF", async () => {
+        const result = await downloadPdf("https://arxiv.org/pdf/1706.03762v5", bytes(pdf), 10_000);
+        expect(result.contentType).toBe("application/pdf");
+        expect(result.bytes.byteLength).toBe(pdf.byteLength);
+    });
+
+    /**
+     * The one that matters. A sign-in page answers `200` with a perfectly good body, and storing it
+     * as `attention.pdf` is a file that opens as a broken document some weeks later.
+     */
+    it("refuses a login page dressed as a PDF", async () => {
+        const login = '<!doctype html><title>Sign in</title><meta name="citation_pdf_url" content="x">';
+        await expect(downloadPdf("https://example.org/x.pdf", bytes(login), 10_000)).rejects.toThrow(/not a PDF/);
+    });
+
+    it("refuses one that says it is too large before reading any of it", async () => {
+        const deps = bytes(pdf, { "content-length": "99000000" });
+        await expect(downloadPdf("https://example.org/x.pdf", deps, 1_000_000)).rejects.toThrow(/more than this/);
+    });
+
+    it("stops reading one that lies about its size", async () => {
+        let sent = 0;
+        const stream = new ReadableStream<Uint8Array>({
+            pull(controller) {
+                sent += 1;
+                controller.enqueue(new Uint8Array(1024));
+                if (sent > 1000) {
+                    controller.close();
+                }
+            }
+        });
+        await expect(downloadPdf("https://example.org/x.pdf", bytes(stream), 4096)).rejects.toThrow(/larger than/);
+        // Not the whole megabyte: the read gives up a chunk after the bound rather than at the end.
+        expect(sent).toBeLessThan(10);
     });
 });
 

@@ -53,6 +53,17 @@ export const manifest = {
             referencable: true,
             copyable: true,
             requiresConfiguration: false,
+            // An import fetches the paper as it goes (`attachPdf`). This is the same thing for a
+            // source that arrived some other way — typed in, seeded, imported before this existed —
+            // and it works out where to look from the record's own `eprint` or `url`.
+            actions: [
+                {
+                    id: "fetchPdf",
+                    name: "Fetch the PDF",
+                    icon: "file-down",
+                    description: "Downloads the paper from arXiv, or from the page this record links to."
+                }
+            ],
             capabilities: [
                 {
                     name: "literature.fromBibtex",

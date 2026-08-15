@@ -790,6 +790,39 @@
 /* --- the composer ------------------------------------------------------------------------------ */
 
 /*
+ * Reply, reply all, forward: the end of the conversation, not the bottom of the window.
+ *
+ * These used to stand on the pane's floor, where the composer stands, and it was wrong in two ways at
+ * once — on a short thread they sat alone at the bottom of a screen of nothing with the last message
+ * far above them, and they stayed there while a reply was open below, offering to start what was
+ * already started. They are the last block of the scroller now, under the mail they answer.
+ */
+.mail-reply-actions {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+    padding-top: 0.25rem;
+}
+
+/*
+ * The unsent replies: the pane's floor.
+ *
+ * A composer is where you write, and the eye goes to the bottom of the window to find one — which is
+ * where every mail client and every chat window puts it. Left in the scroller it floated wherever the
+ * conversation happened to end, halfway up an empty pane after a short one.
+ *
+ * `max-height` because there can be more than one — a reply and a forward are two unsent mails about
+ * the same conversation — and two composers, each as tall as a mail deserves, would leave no room to
+ * read what is being answered. Past that the drafts scroll among themselves.
+ */
+.mail-drafts {
+    flex: none;
+    max-height: 70%;
+    overflow-y: auto;
+}
+
+/*
  * The composer: the pane's floor, not its last paragraph.
  *
  * `flex: none` and a border are the whole of it — the scroller above ends where this begins. In an
@@ -846,12 +879,16 @@
 }
 
 /*
- * The box is as tall as what is in it, and stops.
+ * The box is as tall as what is in it, between a floor and a ceiling.
  *
  * It used to be a fixed 8rem slab that grew with every line typed and had no ceiling — a reply three
  * paragraphs long pushed the Send button off the bottom of the pane. `note-composer` (the editor's own
- * box mode) grows to its content up to 12rem and scrolls after that, which is what the chat composer
- * has always done. The two are now the same control.
+ * box mode) grows to its content and scrolls after that, which is what the chat composer does.
+ *
+ * A mail is not a chat message, though, and the shared floor of one line is a box that says "type a
+ * sentence" to somebody about to write five paragraphs. So this one starts at about six lines — room
+ * for a real answer, and for an embedded table to be dropped in without the box having to grow to
+ * hold it first — and goes on to half the pane before it starts scrolling.
  */
 .mail-compose-editor {
     width: 100%;
@@ -859,6 +896,14 @@
     border-radius: var(--radius);
     background: var(--background);
     overflow: hidden;
+}
+
+.mail-compose-editor .cm-note-host.note-composer .cm-content {
+    min-block-size: 9rem;
+}
+
+.mail-compose-editor .cm-note-host.note-composer .cm-scroller {
+    max-block-size: 50vh;
 }
 
 .mail-compose-actions {
@@ -875,19 +920,12 @@
 /*
  * "This has not been sent."
  *
- * The one thing a draft has to say that a message does not, said in the two places somebody will be
- * looking: at the top of the composer, and on the folder row that leads back to it. A badge rather
- * than a sentence on the row, because a row is one line and the sentence would push the sender out.
+ * The one thing a draft has to say that a message does not — and only where the two look alike,
+ * which is the folder row that leads back to it. Not in the composer: a box with a To field and a
+ * Send button under it does not need a badge explaining that it is a box with a To field and a Send
+ * button. A badge rather than a sentence on the row, because a row is one line and the sentence
+ * would push the sender out.
  */
-.mail-draft-mark {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    margin: 0;
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
-}
-
 .mail-draft-badge {
     padding: 0.05rem 0.4rem;
     border-radius: 999px;

@@ -3,10 +3,18 @@ import { ancestorOfType, draftConfig, readDraft } from "./draft";
 import { parseAddresses } from "./compose";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { CONTENT, NoteEditor, containerCommands, containerDrop, exportEmbeds } from "@note/editor-document";
+import {
+    CONTENT,
+    NoteEditor,
+    blockSource,
+    containerCommands,
+    containerDrop,
+    exportEmbeds,
+    tableCommand
+} from "@note/editor-document";
 import type { DocumentHandle } from "@note/plugin-api";
 import type { RenderMode } from "@note/protocol";
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
  * An unsent mail (§7.6) — the composer, and the view of a `mail-draft` container.
@@ -36,6 +44,15 @@ const props = defineProps<{
     ctx: ContainerContext;
     /** The draft container. Its own view passes `ctx.container.value`; a thread passes its child. */
     draft: Container;
+    /**
+     * Whether to put the caret in the body as soon as it is ready.
+     *
+     * Set by the thread for a draft that was *just started* — pressing Reply is somebody saying they
+     * want to write, and a composer that appears with the focus still on the button they pressed
+     * makes them click a second time to begin. Not set for a draft they came back to: opening a
+     * conversation to read it must not hijack the keyboard.
+     */
+    autofocus?: boolean;
 }>();
 
 const emit = defineEmits<{ sent: []; discarded: [] }>();
@@ -55,7 +72,20 @@ const showCc = ref(fields.value.cc.length > 0);
 
 const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
     props.ctx.ui.embed(containerId, element, options);
-const extensions = [containerDrop(props.ctx)];
+
+/**
+ * The editor's container gestures, aimed at the **draft** rather than at `ctx`.
+ *
+ * A reply is drawn inside the conversation it belongs to, so the context this component is handed is
+ * the thread's: left alone, a table made with `/table` would become a child of the conversation and
+ * outlive the mail it was written for. Everything a container gesture needs to know about "here" is
+ * the draft, which is why it is passed to all three (`editor/containers.ts`).
+ */
+const here = { containerId: props.draft.id };
+const commands = [tableCommand(props.ctx, here), ...containerCommands(props.ctx, here)];
+// `sections: false`: the grips are here to move a paragraph or a table around inside the reply, not
+// to drag a heading of an unsent mail into somebody's sidebar.
+const extensions = [containerDrop(props.ctx, here), blockSource(props.ctx, { ...here, sections: false })];
 
 /**
  * The shell floats the agent's button over the bottom right corner of the pane, which is where Send
@@ -63,6 +93,7 @@ const extensions = [containerDrop(props.ctx)];
  * reaches, so in a wide pane the corner beside a narrow composer stays the shell's.
  */
 const box = useTemplateRef<HTMLElement>("box");
+const editor = useTemplateRef<{ focus: () => void }>("editor");
 let release: (() => void) | undefined;
 onMounted(() => {
     if (box.value) {
@@ -82,6 +113,12 @@ watch(
         const opened = await props.ctx.document(id);
         await opened.ready;
         handle.value = opened;
+        if (props.autofocus) {
+            // After the `v-if` above has actually built the editor: the exposed `focus` is
+            // CodeMirror's, and there is no view to give the caret to until it exists.
+            await nextTick();
+            editor.value?.focus();
+        }
     },
     { immediate: true }
 );
@@ -225,13 +262,13 @@ async function discard(): Promise<void> {
          the agent's button further from this composer than from the one next to it. -->
     <section class="mail-compose" data-slot="mail-draft">
         <div ref="box" class="mail-compose-body">
-            <!-- Said once, plainly, at the top: this is not a message, it has not gone anywhere, and
-                 it will still be here tomorrow. The tree says the same thing with a pencil. -->
-            <p class="mail-draft-mark">
-                <span class="mail-draft-badge">Draft</span>
-                <span>Not sent yet.</span>
-            </p>
-
+            <!--
+                No "Draft — not sent yet" banner here. A box with a To field, a Subject field and a
+                Send button under it is a reply being written; saying so in a badge on top of it is
+                the interface reading its own label out. Where it *is* worth saying is where the mail
+                is a row among mails that did go — the folder listing and the tree, which both mark
+                it — because that is where the two are otherwise indistinguishable.
+            -->
             <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
 
             <label class="mail-field">
@@ -288,11 +325,12 @@ async function discard(): Promise<void> {
             <div class="mail-compose-editor">
                 <NoteEditor
                     v-if="handle"
+                    ref="editor"
                     :doc="handle.doc"
                     :presence="handle.presence"
                     :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
                     :embed="embed"
-                    :commands="containerCommands(ctx)"
+                    :commands="commands"
                     :extensions="extensions"
                     :readonly="!canEdit"
                     class="note-composer"

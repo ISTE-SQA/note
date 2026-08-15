@@ -62,6 +62,19 @@ export interface OpenTabOptions {
      * whether it replaces a preview or a start tab instead.
      */
     index?: number;
+    /**
+     * The id of a tab this one takes the place of, whatever kind it is.
+     *
+     * For the case where the thing in the tab has *become* something else: answering a mail that was
+     * sitting on its own in a folder turns it into a conversation (§7.6), and the reader has to be
+     * moved to the conversation because the message they were looking at is now one level inside it.
+     * Opening it as a new tab leaves the old one behind showing the same mail under a second copy of
+     * the same title, which reads as the shell having lost track of what is on screen.
+     *
+     * Stronger than the preview and start-tab rules below, which are about tabs somebody passed
+     * *through*; this is a tab whose subject moved.
+     */
+    replace?: string;
 }
 
 // --- reading ----------------------------------------------------------------------------------------
@@ -211,11 +224,12 @@ export function openTab(layout: Layout, containerId: string, options: OpenTabOpt
     // went to belongs in its place rather than beside it. Only the one on screen, though: a start tab
     // parked further along the strip is one somebody kept. The agent's empty tab looks identical in
     // the layout and must survive: it is a half-written question, not a page you passed through.
+    const named = options.replace ? pane.tabs.findIndex((candidate) => candidate.id === options.replace) : -1;
     const previewIndex = tab.preview ? pane.tabs.findIndex((candidate) => candidate.preview) : -1;
     const startIndex = pane.tabs.findIndex(
         (candidate) => blankKindOf(candidate) === "start" && candidate.id === pane.activeTabId
     );
-    const replacing = previewIndex >= 0 ? previewIndex : startIndex;
+    const replacing = named >= 0 ? named : previewIndex >= 0 ? previewIndex : startIndex;
     if (options.index !== undefined) {
         // An asked-for place beats both rules: somebody dropped this tab between two others, and
         // swallowing a preview tab elsewhere in the strip is not what they pointed at.

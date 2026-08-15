@@ -996,6 +996,27 @@ function createPluginContext(pluginId: string, containerId?: string, disposers: 
     };
 }
 
+/**
+ * `ui` for one mounted instance: the shell's, plus the tab it is being drawn in.
+ *
+ * Everything else in `ui` is the same for every plugin on the page and is a module-level object
+ * shared by all of them. Only `open` has a question that depends on the caller — "replace *what*?" —
+ * and the answer is the view key, which is `tab:<id>` for a tab and something else for an embed, an
+ * export or a screenshot. Those have no tab to replace, so they get the shared object unchanged.
+ */
+function viewUi(viewKey: string | undefined): UiApi {
+    const tabId = viewKey?.startsWith("tab:") ? viewKey.slice("tab:".length) : undefined;
+    if (!tabId) {
+        return ui;
+    }
+    return {
+        ...ui,
+        open(containerId, openOptions) {
+            void openContainer(containerId, openOptions?.replace ? { replace: tabId } : {});
+        }
+    };
+}
+
 export interface ContainerContextOptions {
     pluginId: string;
     containerId: string;
@@ -1051,6 +1072,9 @@ export function createContainerContext(options: ContainerContextOptions): {
 
     const ctx: ContainerContext = {
         ...createPluginContext(options.pluginId, options.containerId, disposers),
+        // The shared `ui` with one thing added that only a *mounted view* can answer: which tab this
+        // instance is in, so that `open(id, { replace: true })` can put something in its place.
+        ui: viewUi(options.viewKey),
         containerId: options.containerId,
         container,
         permission: computed(() => (options.readonly === true ? "view" : container.value.permission)),

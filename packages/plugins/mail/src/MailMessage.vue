@@ -51,10 +51,16 @@ watchEffect(() => {
             <h1 v-if="ctx.mode === 'full'" class="mail-subject">{{ ctx.container.value.title }}</h1>
 
             <MailEntry :ctx="ctx" :container="ctx.container.value" :info="info" :open="true" detailed />
-        </div>
 
-        <!-- Answering this makes it a conversation: the draft has to live somewhere, and where a
-             reply lives is a thread (`draft.ts`). The reader is taken to it. -->
-        <MailActions :ctx="ctx" :container="ctx.container.value" :info="info" :subject="ctx.container.value.title" />
+            <!-- Answering this makes it a conversation: the draft has to live somewhere, and where a
+                 reply lives is a thread (`draft.ts`). The reader is taken to it, and the caret with
+                 them. Under the message rather than on the floor of the pane: see `MailThread.vue`. -->
+            <MailActions
+                :ctx="ctx"
+                :container="ctx.container.value"
+                :info="info"
+                :subject="ctx.container.value.title"
+            />
+        </div>
     </div>
 </template>

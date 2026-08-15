@@ -20,8 +20,10 @@ export const manifest = {
             name: "Table",
             icon: "table",
             // A table belongs to the page it is on. One sitting loose in a directory is a
-            // spreadsheet nobody named, and the tree fills up with them.
-            creatableIn: ["document"],
+            // spreadsheet nobody named, and the tree fills up with them. An unsent mail and an
+            // unsent chat message are pages too (`document@1`): "here are the numbers" is a table,
+            // and it is made in the reply rather than somewhere else and dragged in.
+            creatableIn: ["document", "mail-draft", "rocketchat-draft"],
             // Cells are content, not a place to hang containers.
             contains: [],
             referencable: false,

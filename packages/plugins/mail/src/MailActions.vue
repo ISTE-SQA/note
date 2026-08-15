@@ -26,8 +26,6 @@ const props = defineProps<{
     info: MessageInfo;
     /** The conversation's subject, which is the thread's title and not necessarily this message's. */
     subject: string;
-    /** Whether a draft is already open below. The buttons still work: a second reply is a second draft. */
-    hasDraft?: boolean;
 }>();
 
 const emit = defineEmits<{ started: [Container] }>();
@@ -68,8 +66,11 @@ async function begin(mode: ComposeMode): Promise<void> {
         });
         emit("started", started.draft);
         if (wasLoose) {
-            // The mail has just been moved into the conversation this draft is in. Follow it.
-            props.ctx.ui.open(started.thread.id);
+            // The mail has just been moved into the conversation this draft is in. Follow it — *in
+            // this tab*, because the mail that was in it is what became the conversation, and a
+            // second tab with the same subject beside the first one is the shell losing track of
+            // what is on screen rather than the mail turning into a thread.
+            props.ctx.ui.open(started.thread.id, { replace: true });
         }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
@@ -80,12 +81,10 @@ async function begin(mode: ComposeMode): Promise<void> {
 </script>
 
 <template>
-    <div class="mail-compose-actions" data-slot="mail-actions">
+    <div class="mail-reply-actions" data-slot="mail-actions">
         <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
         <template v-if="canEdit">
-            <button class="mail-button" type="button" :disabled="busy" @click="begin('reply')">
-                {{ hasDraft ? "Another reply" : "Reply" }}
-            </button>
+            <button class="mail-button" type="button" :disabled="busy" @click="begin('reply')">Reply</button>
             <button class="mail-button" type="button" :disabled="busy" @click="begin('replyAll')">Reply all</button>
             <button class="mail-button" type="button" :disabled="busy" @click="begin('forward')">Forward</button>
         </template>

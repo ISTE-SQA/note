@@ -269,8 +269,19 @@ export interface SettingsApi {
 export interface UiApi {
     toast(message: string, options?: { description?: string; kind?: "info" | "success" | "warning" | "error" }): void;
     confirm(question: string, options?: { description?: string; confirmLabel?: string }): Promise<boolean>;
-    /** Opens a container in the shell — a tab today, a pane once the layout engine lands. */
-    open(containerId: string): void;
+    /**
+     * Opens a container in the shell — a tab today, a pane once the layout engine lands.
+     *
+     * `replace` puts it in the place of the view this plugin is being drawn in, instead of beside it.
+     * For the case where the thing on screen has *become* something else: answering a mail that was
+     * sitting on its own in a folder makes it a conversation (§7.6), so the message the reader was
+     * looking at is now one level inside the thing they should be looking at. Opened as a new tab,
+     * the old one stays behind showing the same mail under a second copy of the same title.
+     *
+     * Ignored where there is no view to replace — an embed, an export, a screenshot — which open as
+     * they always did.
+     */
+    open(containerId: string, options?: { replace?: boolean }): void;
     /**
      * Renders another container inline, in the `embed` mode of the container contract (§5), into an
      * element the caller owns. Resolves to a disposer.

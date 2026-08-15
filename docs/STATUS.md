@@ -3015,7 +3015,7 @@ a new suite for `exportEmbeds`; lint, format and typecheck clean.
 A row of tabs has nothing above or below it, so the one gesture most mice can make was the one it
 ignored: tabs that had run off the edge of a pane were reachable only by dragging the thin bar under
 the strip, or by knowing that the browser turns the wheel sideways when shift is held. `lib/wheel.ts`
-is the whole of it, and the two things it deliberately does *not* do are the interesting half — a
+is the whole of it, and the two things it deliberately does _not_ do are the interesting half — a
 gesture that already has a horizontal component is left alone, because a trackpad swipe is already
 scrolling the viewport and acting on it here would move the strip twice; and a strip with nothing
 left to give does not cancel the event, so a row that fits, or an end that has been reached, hands
@@ -3032,3 +3032,86 @@ leaves the strip alone. `shell.spec.ts` pins the user-visible half — the last 
 window, a wheel brings it in and takes the first one out, and a wheel back returns to the start —
 and `client/test/wheel.test.ts` covers the arithmetic, including a delta reported in lines (Firefox)
 or screens.
+
+## The mail reader after the drafts landed (2026-08-15, later)
+
+Six things the user reported the moment drafts became containers, all of them about where things sit
+rather than about what they do.
+
+**Reply, reply all and forward are the end of the conversation now, not the floor of the pane.** They
+were pinned below the scroller, which put three buttons on the bottom edge of the window with a screen
+of nothing above them, and left them there offering to start a reply that was already open below. They
+are the last block of the scroller and they disappear while a draft is open (`MailThread.vue`,
+`MailMessage.vue`). The **composer** takes the floor instead — `.mail-drafts`, `flex: none`, capped at
+70% of the pane so two of them cannot fill it — because that is where the eye goes to write, and a
+short thread used to leave the box floating halfway up an empty pane.
+
+**The box is a mail's height.** `note-composer` grows to its content from one line, which is right for
+chat and says "type a sentence" to somebody about to write five paragraphs; the mail composer starts at
+about six lines and scrolls at half the pane.
+
+**The "Draft — not sent yet" banner is gone.** A box with a To field and a Send button under it does not
+need a label saying what it is. The folder row and the tree still mark it, which is where a draft and a
+sent mail otherwise look alike.
+
+**Answering a lone mail takes the tab with it.** Promotion moves the message into a new thread, so the
+reader has to be moved too, and `ui.open(id)` opened a _second_ tab with the same subject beside the
+first. `ui.open(id, { replace: true })` puts it in the place of the view that asked; the plumbing is
+`OpenTabOptions.replace` (layout-tree) and a per-instance `ui` in `state/plugins.ts` that knows its own
+`tab:<id>` view key. The caret lands in the new draft as well: `MailThread` passes `autofocus` for a
+draft younger than twenty seconds, which is the one signal that survives a container move, a navigation
+and a remount.
+
+**`/table` works in a reply and in a chat message.** `tableCommand` moved into `@note/editor-document`
+beside `containerCommands`, and all three take an optional `containerId` — the container the _text_
+belongs to, which for a draft drawn inside a thread is the draft and not `ctx.containerId`. So the
+table is a child of the unsent mail and goes out as a picture with it. `table.creatableIn` gained the
+two draft types; both draft types now `contain` a table.
+
+**The grips were being clipped, everywhere the editor was narrow.** The block handle stands 1.25rem to
+the left of its line, which works only when the pane is wider than the 56rem measure and the centring
+leaves a margin. In a split pane, and in a record's prose field (ADR 0024), the content filled the
+scroller and the grip landed at a negative offset that the scroller clipped — so the drag was
+implemented and the only thing that starts it was invisible. `max-width: min(var(--note-measure), 100%
+
+- 3rem)`reserves the gutter where there is no room for it and changes nothing where there is.
+Composers get the same margin explicitly and now carry the grips at all:`blockSource`moved into the
+editor package with a`sections: false` option, because an unsent mail's headings are not containers
+  anybody wants to drag into their sidebar, but a table you cannot move above the paragraph you wrote
+  after it is a table you delete and make again.
+
+### `vite build --watch` republishes a stale manifest for as long as it runs
+
+The bug behind two "this was working an hour ago" moments. A plugin's `vite.config.ts` imports
+`./manifest` and hands the object to `notePlugin()`, which writes it into `dist/plugin.json` on every
+rebuild — and Vite reads its config **once, at startup**. So a watcher started before a manifest was
+edited goes on emitting the old one, and does it on every rebuild, including rebuilds triggered by an
+unrelated change to `editor-document`. A manifest edited, built by hand and synced correctly is
+silently reverted minutes later; `plugins:sync` then publishes the stale pair, the bundle implements a
+container type the manifest no longer declares, and the shell refuses to load the plugin with an error
+naming a type whose declaration is right there in the file. That is how the calendar plugin, and then
+RocketChat, stopped loading in the running instance today.
+
+`scripts/plugin-dev.mjs` is the fix: it runs the watcher and restarts it when `manifest.ts` or
+`vite.config.ts` changes. Every plugin's `dev` script points at it. **A running dev stack has to be
+restarted for this to take effect** — the children were spawned with the old command.
+
+### The dev mailbox was rebuilt
+
+GreenMail is in-memory and its INBOX was empty (a previous run's purge), so the mirror reconciled the
+local mail away on the next pass and the fixtures went with it. `node scripts/seed-mail.mjs` put them
+back; the folder container is a new one, so any hard-coded id in a scratch script is stale. Restarting
+GreenMail was worth doing anyway: one of its IMAP handler threads had been spinning at 100% of a core
+for hours with no client connected — 36 minutes of CPU in an 8-hour session, and the only symptom is a
+warm laptop.
+
+### How it was tested
+
+`verify-mailui.mjs` (11 checks) drives the reported walk in a real browser: where the buttons are
+relative to the message and the pane, that they scroll with the conversation, that answering a lone
+mail makes a thread _in the same tab_, that the caret is in the composer without a second click, that
+the buttons are gone while a draft is open, the composer's height and its position on the floor, `/table`
+in the slash menu, the table landing inside the draft, and a grip on the block it made.
+`verify-prose-grip.mjs` does the same for a literature source's comment: a heading written there has a
+grip, inside the box rather than clipped off its edge, drawn when the pointer is on the line. Every
+container either script makes is deleted afterwards.

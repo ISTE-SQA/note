@@ -177,8 +177,9 @@ export const manifest = {
             name: "Draft message",
             icon: "pencil-line",
             creatableIn: ["rocketchat-channel"],
-            // What an embedded container is rendered into on the way out.
-            contains: ["file"],
+            // What an embedded container is rendered into on the way out, and a table because a
+            // message can make one (`/table`) rather than being sent somewhere else to do it.
+            contains: ["file", "table"],
             offered: true,
             referencable: true,
             copyable: false,

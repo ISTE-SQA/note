@@ -21,8 +21,58 @@ import type { SlashCommand, SlashResult } from "./slash.js";
  * does with it on the way out is the sending plugin's business (`outbound.ts`).
  */
 
+export interface ContainerCommandOptions {
+    /**
+     * The container whose text is being edited, when it is not the one the plugin was mounted for.
+     *
+     * A page is its own editor and needs none of this. A **draft** does: a reply is drawn inside the
+     * conversation it belongs to, so `ctx` is the thread, while the text is the draft's. Everything
+     * that asks "where does this container go" — the parent of a new table, whether an embed would
+     * close a ring, which container to leave out of the search results — means the draft.
+     */
+    containerId?: string;
+}
+
+/**
+ * The slash command that makes a **table** where the caret is.
+ *
+ * It cannot live in the editor's own list with the headings and the divider, because those insert
+ * text and this one creates a *container* — so it needs a context. It is here rather than in the
+ * document plugin because a mail reply and a chat message want it just as much: "I'll send you the
+ * numbers" is a table, and having to leave the reply, make one on a page and drag it back in is the
+ * kind of detour that ends in somebody pasting tab-separated text.
+ */
+export function tableCommand(ctx: ContainerContext, options: ContainerCommandOptions = {}): SlashCommand {
+    return {
+        id: "table",
+        label: "Table",
+        keywords: ["grid", "rows", "columns"],
+        /**
+         * The container is a child of whatever holds the text, so it is carried along by the tree — a
+         * table has no life of its own away from the thing it was made on, and leaving it at the root
+         * would fill the sidebar with orphans named "Table".
+         */
+        async apply(view, from, to) {
+            view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
+            const container = await ctx.containers.create({
+                type: "table",
+                parentId: options.containerId ?? ctx.containerId,
+                title: "Table"
+            });
+            const text = `${encodeEmbed({ containerId: container.id, mode: "embed" })}\n`;
+            view.dispatch({
+                changes: { from, insert: text },
+                selection: { anchor: from + text.length },
+                scrollIntoView: true
+            });
+            view.focus();
+        }
+    };
+}
+
 /** "Embed a container" and "Reference a container", for any editor with a context behind it. */
-export function containerCommands(ctx: ContainerContext): SlashCommand[] {
+export function containerCommands(ctx: ContainerContext, options: ContainerCommandOptions = {}): SlashCommand[] {
+    const into = options.containerId ?? ctx.containerId;
     return [
         {
             id: "embed",
@@ -40,10 +90,10 @@ export function containerCommands(ctx: ContainerContext): SlashCommand[] {
                 view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
                 const containerId = await ctx.ui.pickContainer({ title: "Embed a container" });
                 if (containerId) {
-                    await insertRef(ctx, view, from, from, containerId, "embed");
+                    await insertRef(ctx, into, view, from, from, containerId, "embed");
                 }
             },
-            search: (query) => findContainers(ctx, query, "embed")
+            search: (query) => findContainers(ctx, into, query, "embed")
         },
         {
             id: "reference",
@@ -54,10 +104,10 @@ export function containerCommands(ctx: ContainerContext): SlashCommand[] {
                 view.dispatch({ changes: { from, to, insert: "" }, selection: { anchor: from } });
                 const containerId = await ctx.ui.pickContainer({ title: "Reference a container" });
                 if (containerId) {
-                    await insertRef(ctx, view, from, from, containerId, "link");
+                    await insertRef(ctx, into, view, from, from, containerId, "link");
                 }
             },
-            search: (query) => findContainers(ctx, query, "link")
+            search: (query) => findContainers(ctx, into, query, "link")
         }
     ];
 }
@@ -69,15 +119,20 @@ export function containerCommands(ctx: ContainerContext): SlashCommand[] {
  * reference is a badge naming it (§7.1). Both are `!embed[…]` in the source — one syntax, one
  * backlink table, one thing for the server to mirror.
  */
-async function findContainers(ctx: ContainerContext, query: string, mode: EmbedMode): Promise<SlashResult[]> {
+async function findContainers(
+    ctx: ContainerContext,
+    into: string,
+    query: string,
+    mode: EmbedMode
+): Promise<SlashResult[]> {
     const hits = await ctx.containers.search(query, { limit: 8 });
     return hits
-        .filter((hit) => hit.id !== ctx.containerId)
+        .filter((hit) => hit.id !== into)
         .map((hit) => ({
             id: hit.id,
             label: hit.title || "Untitled",
             detail: hit.type,
-            apply: (view: EditorView, from: number, to: number) => insertRef(ctx, view, from, to, hit.id, mode)
+            apply: (view: EditorView, from: number, to: number) => insertRef(ctx, into, view, from, to, hit.id, mode)
         }));
 }
 
@@ -94,8 +149,13 @@ async function findContainers(ctx: ContainerContext, query: string, mode: EmbedM
  * badge that opens it is a smaller version of that; a refusal is nothing, plus a message explaining
  * that nothing happened.
  */
-async function resolveMode(ctx: ContainerContext, containerId: string, mode: EmbedMode): Promise<EmbedMode> {
-    if (mode === "link" || (await ctx.containers.canEmbed(ctx.containerId, containerId))) {
+async function resolveMode(
+    ctx: ContainerContext,
+    into: string,
+    containerId: string,
+    mode: EmbedMode
+): Promise<EmbedMode> {
+    if (mode === "link" || (await ctx.containers.canEmbed(into, containerId))) {
         return mode;
     }
     ctx.ui.toast("Added as a reference instead", {
@@ -107,13 +167,14 @@ async function resolveMode(ctx: ContainerContext, containerId: string, mode: Emb
 
 async function insertRef(
     ctx: ContainerContext,
+    into: string,
     view: EditorView,
     from: number,
     to: number,
     containerId: string,
     requested: EmbedMode
 ): Promise<void> {
-    const mode = await resolveMode(ctx, containerId, requested);
+    const mode = await resolveMode(ctx, into, containerId, requested);
     // An embed is a block and goes on a line of its own; a reference is a word and stays in the
     // sentence it was typed into.
     const encoded = encodeEmbed({ containerId, mode });
@@ -126,7 +187,7 @@ async function insertRef(
     view.focus();
 }
 
-export interface ContainerDropOptions {
+export interface ContainerDropOptions extends ContainerCommandOptions {
     /**
      * Refuses a drag this editor should handle itself. The document editor passes one: a block
      * dragged out of *this* page and dropped back into it is a move within one document, which
@@ -152,6 +213,7 @@ export interface ContainerDropOptions {
  * effect you can only discover by letting go is a modifier nobody presses.
  */
 export function containerDrop(ctx: ContainerContext, options: ContainerDropOptions = {}): Extension {
+    const into = options.containerId ?? ctx.containerId;
     return EditorView.domEventHandlers({
         dragover(event) {
             if (event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE)) {
@@ -178,7 +240,7 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
             const requested: EmbedMode = event.shiftKey ? "link" : "embed";
 
             void (async () => {
-                const mode = await resolveMode(ctx, containerId, requested);
+                const mode = await resolveMode(ctx, into, containerId, requested);
                 const line = view.state.doc.lineAt(at);
                 // An embed is a block: it goes on a line of its own rather than into the middle of a
                 // sentence, which is also what makes the live-preview widget render full width. A

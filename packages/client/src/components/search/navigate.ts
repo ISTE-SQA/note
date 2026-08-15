@@ -19,7 +19,7 @@ import { toast } from "vue-sonner";
  */
 export async function openContainer(
     containerId: string,
-    options: { preview?: boolean; keepSelection?: boolean } = {}
+    options: { preview?: boolean; keepSelection?: boolean; replace?: string } = {}
 ): Promise<void> {
     let container;
     try {
@@ -70,5 +70,9 @@ export async function openContainer(
     }
 
     await ensureViewGroupsLoaded();
-    openInLayout(containerId, { preview: options.preview === true });
+    // `replace` names a tab whose subject has moved — see `OpenTabOptions.replace`.
+    openInLayout(containerId, {
+        preview: options.preview === true,
+        ...(options.replace ? { replace: options.replace } : {})
+    });
 }

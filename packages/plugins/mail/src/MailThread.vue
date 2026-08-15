@@ -49,6 +49,23 @@ const opened = props.ctx.view.ref<string[]>("opened", []);
 const last = computed(() => entries.value.at(-1));
 
 /**
+ * Whether this draft was just started, and so should have the caret in it.
+ *
+ * Pressing Reply on a mail that was sitting on its own in a folder *moves* it: the mail becomes a
+ * conversation, and the reader is taken from the message they were looking at to the thread it is now
+ * in (`MailActions.vue`). The view they were in is gone, so there is no piece of view state that can
+ * carry "focus what I just made" across — and a module-level flag would be a second answer to a
+ * question the container already answers. Its age is the signal: a draft made seconds ago is the one
+ * the person is about to type in, whichever route they arrived by.
+ *
+ * The window is generous because the gap it spans is a container move, a navigation and a mount over
+ * a websocket, and short because a draft opened tomorrow must not steal the keyboard.
+ */
+function fresh(draft: Container): boolean {
+    return Date.now() - Date.parse(draft.createdAt) < 20_000;
+}
+
+/**
  * `quiet` for a reload nobody asked for — the mirror storing a reply, or this conversation being
  * marked read a moment after it was opened. Putting "Loading…" up in place of a mail somebody has
  * just clicked on is the whole of what "it reloads when I open it" looked like.
@@ -167,32 +184,43 @@ onMounted(() => {
             />
 
             <!--
-                Every unsent reply, inside the conversation it belongs to and below the messages it
-                answers. It is a container, so it is still here tomorrow and in the tree meanwhile.
+                Answering the *last* message, because that is the state of the conversation: a reply to
+                the first mail of a thread that has moved on answers something everybody stopped talking
+                about, and threads it under the wrong parent at the far end.
+
+                Under the conversation and scrolling with it, not pinned to the floor of the pane: three
+                buttons standing on the bottom edge of a window with a hand's width of nothing above
+                them belong to the window rather than to the mail, and read as chrome. And not at all
+                once a reply is open below — the answer to "reply to this" is already on screen.
             -->
+            <MailActions
+                v-if="last && drafts.length === 0"
+                :ctx="ctx"
+                :container="last.container"
+                :info="last.info"
+                :subject="ctx.container.value.title"
+                @started="load({ quiet: true })"
+            />
+        </div>
+
+        <!--
+            Every unsent reply, inside the conversation it belongs to. It is a container, so it is still
+            here tomorrow and in the tree meanwhile.
+
+            The pane's floor rather than the last block of the scroller: a composer is where you write,
+            and a short conversation left it floating halfway up an empty pane with the reader's eye
+            nowhere near it. This is where every mail client and every chat window puts the box.
+        -->
+        <div v-if="drafts.length > 0" class="mail-drafts">
             <MailDraft
                 v-for="draft in drafts"
                 :key="draft.id"
                 :ctx="ctx"
                 :draft="draft"
+                :autofocus="fresh(draft)"
                 @sent="load({ quiet: true })"
                 @discarded="load({ quiet: true })"
             />
         </div>
-
-        <!--
-            Answering the *last* message, because that is the state of the conversation: a reply to the
-            first mail of a thread that has moved on answers something everybody stopped talking about,
-            and threads it under the wrong parent at the far end.
-        -->
-        <MailActions
-            v-if="last"
-            :ctx="ctx"
-            :container="last.container"
-            :info="last.info"
-            :subject="ctx.container.value.title"
-            :has-draft="drafts.length > 0"
-            @started="load({ quiet: true })"
-        />
     </div>
 </template>

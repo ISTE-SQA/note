@@ -664,7 +664,7 @@ async function patchGroup(
  */
 export function openInLayout(
     containerId: string,
-    options: { preview?: boolean; paneId?: string; index?: number } = {}
+    options: { preview?: boolean; paneId?: string; index?: number; replace?: string } = {}
 ): void {
     if (!activeGroup.value) {
         // Either the shell has not finished loading — a deep link, or a sidebar click on a fast
@@ -679,7 +679,10 @@ export function openInLayout(
         return;
     }
     mutate(activeId.value, (layout) => {
-        const paneId = options.paneId ?? tree.paneShowing(layout, containerId)?.id;
+        // The pane of the tab being replaced, when there is one: that tab is where the reader is
+        // looking, and taking its place from another pane would be opening somewhere else entirely.
+        const holding = options.replace ? tree.findTab(layout, options.replace)?.pane.id : undefined;
+        const paneId = options.paneId ?? holding ?? tree.paneShowing(layout, containerId)?.id;
         return tree.openTab(layout, containerId, { ...options, ...(paneId !== undefined && { paneId }) }).layout;
     });
 }

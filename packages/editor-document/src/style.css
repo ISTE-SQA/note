@@ -70,8 +70,23 @@
     --note-measure: 56rem;
 }
 
+/*
+ * The measure, and the margin the grips live in.
+ *
+ * The block handle stands `1.25rem` to the left of the line it belongs to (`.cm-note-block-handle`),
+ * outside the text but inside the scroller — which works as long as there is something out there for
+ * it to stand in. In a pane wider than the measure the centring provides it; in a **narrow** one the
+ * content filled the scroller edge to edge, the grip landed at a negative offset, and the scroller
+ * clipped it. Every heading, table and embed in a document read in a split pane or mounted in a
+ * record's prose field (ADR 0024) therefore had no grip at all — the drag was implemented, but the
+ * only thing that starts it was invisible.
+ *
+ * `min()` keeps the measure where there is room for it and reserves the gutter where there is not, in
+ * one declaration and with no breakpoint: 1.5rem either side, because `margin-inline: auto` splits
+ * what is left evenly and the grip needs a little over one of those to itself.
+ */
 .cm-note-host .cm-content {
-    max-width: var(--note-measure);
+    max-width: min(var(--note-measure), 100% - 3rem);
     margin-inline: auto;
     padding: 1.25rem 0 40vh;
     caret-color: var(--foreground, currentColor);
@@ -1284,6 +1299,13 @@
 .cm-note-host.note-composer .cm-content {
     max-width: none;
     margin-inline: 0;
-    padding: 0.45rem 0.65rem;
+    /*
+     * Asymmetric on purpose: the extra room on the left is the grips' margin. A composer holds
+     * containers now — a table made with `/table`, a page dropped in from the sidebar — and a block
+     * you cannot move above the sentence you wrote after it is a block you delete and make again.
+     * The handle stands 1.25rem out from the text (`.cm-note-block-handle`), so anything less here
+     * is a handle the scroller clips.
+     */
+    padding: 0.45rem 0.65rem 0.45rem 1.6rem;
     min-block-size: 1.5rem;
 }

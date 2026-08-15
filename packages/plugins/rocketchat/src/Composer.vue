@@ -4,10 +4,12 @@ import { createDraft, dropEmptyDraft, findDraft } from "./draft";
 import {
     CONTENT,
     NoteEditor,
+    blockSource,
     containerCommands,
     containerDrop,
     exportEmbeds,
-    sendOnEnter
+    sendOnEnter,
+    tableCommand
 } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
@@ -76,7 +78,21 @@ const embed = (containerId: string, element: HTMLElement, options?: { mode?: Ren
 // this editor behaves differently from a page. The drop handler is the editor's own, so a container
 // dropped here becomes an embed (shift for a reference) exactly as it would in a document — this
 // plugin used to have a handler of its own that could only make references.
-const extensions = [containerDrop(props.ctx), sendOnEnter(() => void send())];
+/**
+ * Both aimed at the **draft** rather than at the room: a table made with `/table` belongs to the
+ * message being written, and goes with it when it is sent or thrown away. Computed because the draft
+ * does not exist until somebody clicks the box — the editor is built after that, which is when these
+ * are read (`NoteEditor.vue` takes them at mount).
+ */
+const here = computed(() => ({ containerId: draft.value?.id ?? props.roomId }));
+const commands = computed(() => [tableCommand(props.ctx, here.value), ...containerCommands(props.ctx, here.value)]);
+const extensions = computed(() => [
+    containerDrop(props.ctx, here.value),
+    // The grips, so a table can be moved around a message being written. `sections: false`: a chat
+    // message has no headings worth dragging out of it.
+    blockSource(props.ctx, { ...here.value, sections: false }),
+    sendOnEnter(() => void send())
+]);
 
 function text(): string {
     return handle.value ? handle.value.doc.getText(CONTENT).toString() : "";
@@ -247,7 +263,7 @@ async function send(): Promise<void> {
                     :presence="handle.presence"
                     :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
                     :embed="embed"
-                    :commands="containerCommands(ctx)"
+                    :commands="commands"
                     :extensions="extensions"
                     class="note-composer"
                     :placeholder="placeholder ?? 'Write a message…'"

@@ -173,8 +173,9 @@ export const manifest = {
             icon: "pencil-line",
             creatableIn: ["mail-thread", "mail-folder"],
             // Attachments: what a forward carries, and what an embedded container is rendered into on
-            // the way out.
-            contains: ["file"],
+            // the way out. A table because a reply can make one (`/table`), the same way a page can —
+            // it lives in the draft until the draft is sent as a picture of itself.
+            contains: ["file", "table"],
             offered: true,
             referencable: true,
             // A copy of an unsent mail is a second unsent mail, which is a way to send something twice.

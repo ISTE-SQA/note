@@ -1,6 +1,7 @@
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import type { ContainerTypeDescriptor } from "@/lib/api";
+import type { ContainerAction } from "@note/protocol";
 import { api } from "@/state/auth";
 import { computed, ref, watch, type ComputedRef } from "vue";
 
@@ -84,6 +85,17 @@ export function isReferencable(type: string | undefined): boolean {
 /** Whether a container of this type may be duplicated by copy-paste. */
 export function isCopyable(type: string | undefined): boolean {
     return describeType(type)?.copyable ?? false;
+}
+
+/**
+ * The plugin-declared context-menu items for a type (ADR 0023), and who to call for them.
+ *
+ * Empty for a type whose plugin declares none, and for one whose listing has not landed yet — a menu
+ * that has to wait for a fetch to know its own contents is a menu that opens empty and then jumps.
+ */
+export function actionsFor(type: string | undefined): { pluginId: string; actions: ContainerAction[] } {
+    const descriptor = describeType(type);
+    return { pluginId: descriptor?.pluginId ?? "", actions: descriptor?.actions ?? [] };
 }
 
 let inFlight: Promise<void> | undefined;

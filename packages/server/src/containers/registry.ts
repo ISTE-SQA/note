@@ -4,6 +4,7 @@ import { plugins } from "../db/schema.js";
 import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import { manifestOf } from "../plugins/registry.js";
+import type { ContainerAction } from "@note/protocol";
 
 /**
  * What container types exist, and where each may be created (Note.md §2.3).
@@ -59,6 +60,11 @@ export interface ContainerTypeDescriptor {
      * instead of opening them. Declared per type in the manifest — see `containerTypeManifestSchema`.
      */
     structural: boolean;
+    /**
+     * Context-menu items the owning plugin adds to this type (ADR 0023). Empty for the built-in
+     * floor: the platform's own types have no service to forward an action to.
+     */
+    actions: ContainerAction[];
 }
 
 /**
@@ -87,7 +93,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         copyable: false,
         requiresConfiguration: false,
         secrets: [],
-        structural: true
+        structural: true,
+        actions: []
     },
     {
         type: "chat",
@@ -107,7 +114,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         copyable: false,
         requiresConfiguration: false,
         secrets: [],
-        structural: false
+        structural: false,
+        actions: []
     },
     {
         type: "document.section",
@@ -134,7 +142,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         secrets: [],
         // Not structural: a section has something to show — the slice of the document under its
         // heading — so clicking one opens it rather than merely expanding it.
-        structural: false
+        structural: false,
+        actions: []
     },
     {
         type: "link",
@@ -151,7 +160,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         copyable: false,
         requiresConfiguration: false,
         secrets: [],
-        structural: false
+        structural: false,
+        actions: []
     }
 ];
 
@@ -220,7 +230,8 @@ export class ContainerTypeRegistry {
                     structural: declared.structural,
                     crdtSchema: declared.crdt?.schema,
                     configSchema: declared.configSchema,
-                    secrets: declared.secrets
+                    secrets: declared.secrets,
+                    actions: declared.actions
                 });
             }
         }

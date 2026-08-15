@@ -12,12 +12,21 @@ import {
     ContextMenuTrigger
 } from "@/components/ui/context-menu";
 import type { LabelColor } from "@note/protocol";
-import { updateUserSettings, userSettings } from "@/state/auth";
+import { api, updateUserSettings, userSettings } from "@/state/auth";
 import { vTooltip } from "@/state/tooltip";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ContainerTypeDescriptor } from "@/lib/api";
-import { canContain, describeType, isCopyable, isReferencable, isStructural } from "@/state/container-types";
+import {
+    actionsFor,
+    canContain,
+    describeType,
+    isCopyable,
+    isReferencable,
+    isStructural
+} from "@/state/container-types";
+import { requestConfirmation } from "@/state/confirm";
+import { toast } from "vue-sonner";
 import {
     canPaste,
     canPasteLink,
@@ -45,7 +54,7 @@ import {
 } from "@/state/containers";
 import { openContainer } from "@/components/search/navigate";
 import { wouldCreateCycle } from "@note/container-model";
-import { permissionAtLeast, type Container } from "@note/protocol";
+import { permissionAtLeast, type Container, type ContainerAction } from "@note/protocol";
 import {
     ChevronRight,
     ClipboardPaste,
@@ -287,6 +296,46 @@ const configurable = computed(
 
 async function configureFromMenu(): Promise<void> {
     await configureExisting(props.container);
+}
+
+/**
+ * The owning plugin's own menu items for this type (ADR 0023).
+ *
+ * Read from the **subject**, so a link to a wiki offers the wiki's actions and runs them against the
+ * wiki: an action is about a container, and a link is a second name for one rather than a thing with
+ * actions of its own.
+ */
+const pluginActions = computed(() => actionsFor(subject.value.type));
+
+function mayRun(action: ContainerAction): boolean {
+    return permissionAtLeast(subject.value.permission, action.permission);
+}
+
+/**
+ * Running one: ask if it says to, then hand it to the plugin's service through the platform.
+ *
+ * Everything expensive lives on the other side of this call and is expected to *keep* living there —
+ * fetching a wiki takes minutes, and the answer here is "it started", not "it finished". So the toast
+ * says what began rather than reporting a result the service has not got yet, and the work shows up
+ * where it belongs: as rows appearing in the tree.
+ */
+async function runPluginAction(action: ContainerAction): Promise<void> {
+    if (action.confirm && !(await requestConfirmation(action.name, { description: action.confirm }))) {
+        return;
+    }
+    try {
+        const result = (await api.callPlugin(pluginActions.value.pluginId, {
+            containerId: subject.value.id,
+            action: action.id,
+            permission: action.permission
+        })) as { message?: unknown } | undefined;
+        const message = typeof result?.message === "string" ? result.message : action.name;
+        toast.success(message);
+    } catch (error) {
+        toast.error(`${action.name} failed`, {
+            description: error instanceof Error ? error.message : String(error)
+        });
+    }
 }
 /**
  * Whether new chats land here, and the toggle for it.
@@ -799,6 +848,24 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         </div>
                     </ContextMenuSubContent>
                 </ContextMenuSub>
+                <!--
+                    The plugin's own items (ADR 0023), directly under "New…" because they are the
+                    reason somebody opened this menu on a mirrored container: cut, copy and rename are
+                    what a row can always do, and "fetch the whole history" is what *this* row does.
+                -->
+                <template v-if="pluginActions.actions.length > 0">
+                    <ContextMenuSeparator />
+                    <ContextMenuItem
+                        v-for="action in pluginActions.actions"
+                        :key="action.id"
+                        v-tooltip="action.description"
+                        :disabled="!mayRun(action)"
+                        @select="runPluginAction(action)"
+                    >
+                        <component :is="resolveIcon(action.icon)" class="size-4 text-muted-foreground" />
+                        {{ action.name }}
+                    </ContextMenuItem>
+                </template>
                 <ContextMenuSeparator />
                 <ContextMenuItem :disabled="!canEdit" @select="cutToClipboard(container.id)">
                     <Scissors class="size-4 text-muted-foreground" />

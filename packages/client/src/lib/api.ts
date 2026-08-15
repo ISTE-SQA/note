@@ -6,6 +6,7 @@ import type {
     ChatSummary,
     ChatTranscript,
     Container,
+    ContainerAction,
     ContainerPage,
     CopyContainerRequest,
     CreateChatRequest,
@@ -105,6 +106,8 @@ export interface ContainerTypeDescriptor {
     referencable: boolean;
     /** Whether a container of this type may be duplicated. */
     copyable: boolean;
+    /** The owning plugin's own context-menu items for this type (ADR 0023); empty for core types. */
+    actions: ContainerAction[];
 }
 
 export interface ApiClientOptions {

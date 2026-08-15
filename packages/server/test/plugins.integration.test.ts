@@ -54,7 +54,13 @@ let fixtureManifest: () => unknown = () => ({
             name: "Test note",
             icon: "file",
             creatableIn: ["directory"],
-            requiresConfiguration: false
+            requiresConfiguration: false,
+            // One with everything spelled out and one relying on the defaults, because the sidebar
+            // draws both from this listing and a missing default is a menu item nobody can press.
+            actions: [
+                { id: "fetchAll", name: "Fetch everything", icon: "download", confirm: "Sure?" },
+                { id: "refresh", name: "Check now", permission: "view" }
+            ]
         }
     ]
 });
@@ -525,6 +531,41 @@ describe("the container-type registry", () => {
         // A manifest that says nothing about it is not structural: a plugin has to opt a type out of
         // having a view, and the fixture's manifest — written before the field existed — does not.
         expect(declared.structural).toBe(false);
+    });
+
+    it("passes a type's declared actions through to the listing the sidebar draws its menu from", async () => {
+        await install();
+        const response = await app.server.inject({
+            method: "GET",
+            url: "/api/container-types",
+            headers: auth(member.token)
+        });
+        const declared = response.json().find((type: { type: string }) => type.type === "ptest-note");
+        expect(declared.actions).toEqual([
+            {
+                id: "fetchAll",
+                name: "Fetch everything",
+                icon: "download",
+                confirm: "Sure?",
+                // The default, applied by the manifest schema: an action that does not say what it
+                // needs needs `edit`, which is the level everything expensive is behind.
+                permission: "edit"
+            },
+            // And the other way round: an action that names its permission but not its icon gets the
+            // fallback glyph rather than an empty square in the menu.
+            { id: "refresh", name: "Check now", icon: "play", permission: "view" }
+        ]);
+    });
+
+    it("gives a type that declares no actions an empty list rather than nothing at all", async () => {
+        await install();
+        const response = await app.server.inject({
+            method: "GET",
+            url: "/api/container-types",
+            headers: auth(member.token)
+        });
+        const builtIn = response.json().find((type: { type: string }) => type.type === "directory");
+        expect(builtIn.actions).toEqual([]);
     });
 
     it("drops a plugin's types again when it is disabled", async () => {

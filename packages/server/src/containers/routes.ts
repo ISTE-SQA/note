@@ -2,6 +2,7 @@ import {
     apiErrorSchema,
     childrenQuerySchema,
     containerAclSchema,
+    containerActionSchema,
     containerPageSchema,
     containerSchema,
     contentsQuerySchema,
@@ -513,7 +514,10 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         contains: z.array(z.string()),
         offered: z.boolean(),
         referencable: z.boolean(),
-        copyable: z.boolean()
+        copyable: z.boolean(),
+        // The plugin's own context-menu items for this type (ADR 0023). Sent with the listing the
+        // sidebar already has, so a row can draw its menu without a request per right-click.
+        actions: z.array(containerActionSchema)
     });
 
     routes.get(
@@ -543,7 +547,8 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 contains: descriptor.contains,
                 offered: descriptor.offered,
                 referencable: descriptor.referencable,
-                copyable: descriptor.copyable
+                copyable: descriptor.copyable,
+                actions: descriptor.actions
             }));
         }
     );

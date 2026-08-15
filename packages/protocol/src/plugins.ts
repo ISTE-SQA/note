@@ -45,6 +45,45 @@ export const capabilityDeclarationSchema = z.object({
 
 export type CapabilityDeclaration = z.infer<typeof capabilityDeclarationSchema>;
 
+/**
+ * A menu item a plugin adds to one of its own container types (ADR 0023).
+ *
+ * The shell draws it in the container's context menu and, when it is chosen, calls the plugin's
+ * service with {@link pluginRpcRequestSchema} — `id` *is* the action name. Nothing else about it is
+ * the platform's business: what "Fetch the whole history" does is the plugin's, and the platform's
+ * job is the same one it does for every other RPC, which is to check the caller's permission on the
+ * container before forwarding.
+ *
+ * It exists because the useful actions of a mirror are the expensive ones — read this room to its
+ * beginning, fetch every page of this wiki — and those must be *asked for*, by the person looking at
+ * the container, rather than done on a timer. A view of one's own is not where they belong either: a
+ * room is fetched from the tree, where it is one row among forty.
+ */
+export const containerActionSchema = z.object({
+    /** The `action` sent to the plugin's service. Same shape as an RPC action, because it is one. */
+    id: z
+        .string()
+        .min(1)
+        .max(120)
+        .regex(/^[a-z][a-zA-Z0-9.]*$/, "Actions look like `send` or `folder.refresh`"),
+    /** The menu label, in the imperative: "Fetch the whole history". */
+    name: z.string().min(1).max(120),
+    /** Lucide icon name, as everywhere else in a manifest. */
+    icon: z.string().min(1).max(120).default("play"),
+    /** The tooltip. Where an expensive action says what it will cost. */
+    description: z.string().max(500).optional(),
+    /**
+     * The question to ask before running it, when it should be asked at all. Present on anything
+     * that makes a long series of requests to somebody else's server: the confirmation is the
+     * difference between a menu item and an accident.
+     */
+    confirm: z.string().max(500).optional(),
+    /** The permission the caller must hold on the container. Checked by the platform, as ever. */
+    permission: z.enum(permissionLevels).default("edit")
+});
+
+export type ContainerAction = z.infer<typeof containerActionSchema>;
+
 export const containerTypeManifestSchema = z.object({
     type: z
         .string()
@@ -140,7 +179,9 @@ export const containerTypeManifestSchema = z.object({
             edit: jsonSchemaSchema.optional()
         })
         .optional(),
-    capabilities: z.array(capabilityDeclarationSchema).default([])
+    capabilities: z.array(capabilityDeclarationSchema).default([]),
+    /** Context-menu items for containers of this type; see {@link containerActionSchema}. */
+    actions: z.array(containerActionSchema).default([])
 });
 
 export type ContainerTypeManifest = z.infer<typeof containerTypeManifestSchema>;

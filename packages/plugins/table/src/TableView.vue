@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
+import { Checkbox } from "@note/ui/checkbox";
+import { Label } from "@note/ui/label";
 import TableCell, { type Step } from "./TableCell.vue";
 import {
     addColumn,
@@ -420,76 +423,123 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
 
         <div v-if="editable" class="note-table-footer">
             <button v-tip="'Add a row'" type="button" aria-label="Add a row" @click="addRow(doc())">+</button>
-            <label>
-                <input type="checkbox" :checked="headerRow" @change="setHeaderRow(doc(), !headerRow)" />
+            <Label class="flex items-center gap-2 font-normal">
+                <Checkbox :model-value="headerRow" @update:model-value="setHeaderRow(doc(), !headerRow)" />
                 Header row
-            </label>
+            </Label>
         </div>
 
         <!-- One menu for both axes; the labels are the only difference. -->
         <div v-if="menu" class="note-table-menu" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }">
             <template v-if="menu.kind === 'row'">
-                <button type="button" @click="run((open) => addRow(doc(), open.index))">Insert above</button>
-                <button type="button" @click="run((open) => addRow(doc(), open.index + 1))">Insert below</button>
-                <button
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    class="justify-start"
+                    type="button"
+                    @click="run((open) => addRow(doc(), open.index))"
+                    >Insert above</Button
+                >
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    class="justify-start"
+                    type="button"
+                    @click="run((open) => addRow(doc(), open.index + 1))"
+                    >Insert below</Button
+                >
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    class="justify-start"
                     type="button"
                     :disabled="menu.index === 0"
                     @click="run((open) => moveRow(doc(), open.index, open.index - 1))"
                 >
                     Move up
-                </button>
-                <button
+                </Button>
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    class="justify-start"
                     type="button"
                     :disabled="menu.index === rows.length - 1"
                     @click="run((open) => moveRow(doc(), open.index, open.index + 1))"
                 >
                     Move down
-                </button>
+                </Button>
                 <div class="note-table-menu-sep"></div>
-                <button
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    class="note-table-menu-danger justify-start"
                     type="button"
-                    class="note-table-menu-danger"
                     @click="run((open) => confirmRemove('row', open.id, open.index))"
                 >
                     Delete row
-                </button>
+                </Button>
             </template>
 
             <template v-else>
-                <button type="button" @click="run((open) => addColumn(doc(), open.index))">Insert left</button>
-                <button type="button" @click="run((open) => addColumn(doc(), open.index + 1))">Insert right</button>
-                <button
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    class="justify-start"
+                    type="button"
+                    @click="run((open) => addColumn(doc(), open.index))"
+                    >Insert left</Button
+                >
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    class="justify-start"
+                    type="button"
+                    @click="run((open) => addColumn(doc(), open.index + 1))"
+                    >Insert right</Button
+                >
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    class="justify-start"
                     type="button"
                     :disabled="menu.index === 0"
                     @click="run((open) => moveColumn(doc(), open.index, open.index - 1))"
                 >
                     Move left
-                </button>
-                <button
+                </Button>
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    class="justify-start"
                     type="button"
                     :disabled="menu.index === columns.length - 1"
                     @click="run((open) => moveColumn(doc(), open.index, open.index + 1))"
                 >
                     Move right
-                </button>
+                </Button>
                 <div class="note-table-menu-sep"></div>
-                <button
+                <Button
                     v-for="option in ALIGNMENTS"
                     :key="option.value"
+                    variant="ghost"
+                    size="sm"
                     type="button"
+                    class="justify-start"
                     :class="{ 'note-table-menu-on': (menuColumn?.align ?? 'left') === option.value }"
                     @click="run((open) => setAlign(doc(), open.id, option.value))"
                 >
                     {{ option.label }}
-                </button>
+                </Button>
                 <div class="note-table-menu-sep"></div>
-                <button
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    class="note-table-menu-danger justify-start"
                     type="button"
-                    class="note-table-menu-danger"
                     @click="run((open) => confirmRemove('column', open.id, open.index))"
                 >
                     Delete column
-                </button>
+                </Button>
             </template>
         </div>
     </div>

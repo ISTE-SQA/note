@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
 import type { ContainerContext } from "@note/plugin-api";
 import { ref } from "vue";
 import { probeExternalFetch, probeExternalWebSocket } from "./probes";
@@ -87,16 +88,16 @@ async function runWebSocketProbe(): Promise<void> {
             see this panel outside development.
         -->
         <div class="probe-row">
-            <button type="button" class="probe-button" data-testid="run-external-fetch" @click="runFetchProbe">
+            <Button variant="outline" size="sm" type="button" data-testid="run-external-fetch" @click="runFetchProbe">
                 Try external fetch
-            </button>
+            </Button>
             <span class="probe-result" data-testid="external-fetch-result">{{ fetchResult }}</span>
         </div>
 
         <div class="probe-row">
-            <button type="button" class="probe-button" data-testid="run-external-ws" @click="runWebSocketProbe">
+            <Button variant="outline" size="sm" type="button" data-testid="run-external-ws" @click="runWebSocketProbe">
                 Try external WebSocket
-            </button>
+            </Button>
             <span class="probe-result" data-testid="external-ws-result">{{ wsResult }}</span>
         </div>
     </div>

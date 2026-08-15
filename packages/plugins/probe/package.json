@@ -11,7 +11,8 @@
     },
     "dependencies": {
         "@note/plugin-api": "^0.1.0",
-        "@note/protocol": "^0.1.0"
+        "@note/protocol": "^0.1.0",
+        "@note/ui": "^0.1.0"
     },
     "devDependencies": {
         "@vitejs/plugin-vue": "^6.0.8",

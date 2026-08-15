@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
 import WikiBody from "./WikiBody.vue";
 import { editedLabel, isMirrored, normaliseTitle, readPage, readRedirects, wikiUrl } from "./config";
 import { documentText } from "@note/editor-document";
@@ -169,8 +170,10 @@ onMounted(() => {
                 site on its own timer with nothing open, so this is "do it now" rather than the way a
                 page arrives. A labelled button beside the title read as the way to get the content.
             -->
-            <button
-                class="wiki-icon-button"
+            <Button
+                class="wiki-icon-button size-8 text-muted-foreground"
+                variant="ghost"
+                size="icon"
                 type="button"
                 :disabled="refreshing"
                 :data-busy="refreshing || undefined"
@@ -189,7 +192,7 @@ onMounted(() => {
                         stroke-linejoin="round"
                     />
                 </svg>
-            </button>
+            </Button>
         </header>
 
         <p v-if="failure" class="wiki-note wiki-note-bad">{{ failure }}</p>

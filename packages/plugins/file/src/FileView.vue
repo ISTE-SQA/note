@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
 import FileDropZone from "./FileDropZone.vue";
 import { formatSize, isImage, isPdf, readFileConfig, type FileConfig } from "./config";
 import { objectUrlForBlob } from "./image";
@@ -296,15 +297,30 @@ async function upload(file: File): Promise<void> {
                      file nobody has vouched for is what a reader does *instead* of opening it here,
                      so making it look like the lesser of the two buttons had it backwards. -->
                 <div class="note-file-unsafe-actions">
-                    <button type="button" data-testid="file-reveal" @click="revealed = true">Show it anyway</button>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        type="button"
+                        data-testid="file-reveal"
+                        @click="revealed = true"
+                    >
+                        Show it anyway
+                    </Button>
                     <!-- The durable answer, and until 2026-08-15 the one thing this panel would not
                          let anybody give: vouching lived on the caution strip, which only a picture
                          ever reached. A PDF, a spreadsheet, a zip — everything that waits behind this
                          gate — could be revealed once and never marked, so the gate came back on the
                          next open, for ever. -->
-                    <button v-if="canVouch" type="button" data-testid="file-gate-mark-safe" @click="markSafe">
+                    <Button
+                        v-if="canVouch"
+                        variant="outline"
+                        size="sm"
+                        type="button"
+                        data-testid="file-gate-mark-safe"
+                        @click="markSafe"
+                    >
                         Mark it safe
-                    </button>
+                    </Button>
                     <a
                         class="note-file-action"
                         :href="downloadUrl"
@@ -326,9 +342,16 @@ async function upload(file: File): Promise<void> {
                      is back the next time anybody opens the file. -->
                 <p v-if="unsafe" class="note-file-caution" data-testid="file-caution">
                     <span>This file has not been marked safe.</span>
-                    <button v-if="canVouch" type="button" data-testid="file-mark-safe" @click="markSafe">
+                    <Button
+                        v-if="canVouch"
+                        variant="outline"
+                        size="sm"
+                        type="button"
+                        data-testid="file-mark-safe"
+                        @click="markSafe"
+                    >
                         Mark it safe
-                    </button>
+                    </Button>
                 </p>
                 <img
                     v-if="kind === 'image' && imageUrl"

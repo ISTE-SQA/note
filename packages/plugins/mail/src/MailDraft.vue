@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
+import { Input } from "@note/ui/input";
 import { ancestorOfType, demote, draftConfig, readDraft } from "./draft";
 import { parseAddresses } from "./compose";
 import type { ContainerContext } from "@note/plugin-api";
@@ -284,7 +286,7 @@ async function discard(): Promise<void> {
 
             <label class="mail-field">
                 <span class="mail-field-label">To</span>
-                <input
+                <Input
                     v-model="toField"
                     class="mail-filter"
                     type="text"
@@ -293,18 +295,13 @@ async function discard(): Promise<void> {
                     :readonly="!canEdit"
                     @input="scheduleHeaders"
                 />
-                <button
-                    v-if="!showCc && canEdit"
-                    class="mail-button mail-button-quiet"
-                    type="button"
-                    @click="showCc = true"
-                >
+                <Button v-if="!showCc && canEdit" variant="ghost" size="sm" type="button" @click="showCc = true">
                     Cc
-                </button>
+                </Button>
             </label>
             <label v-if="showCc" class="mail-field">
                 <span class="mail-field-label">Cc</span>
-                <input
+                <Input
                     v-model="ccField"
                     class="mail-filter"
                     type="text"
@@ -315,7 +312,7 @@ async function discard(): Promise<void> {
             </label>
             <label class="mail-field">
                 <span class="mail-field-label">Subject</span>
-                <input
+                <Input
                     v-model="subjectField"
                     class="mail-filter"
                     type="text"
@@ -350,23 +347,12 @@ async function discard(): Promise<void> {
             </div>
 
             <div class="mail-compose-actions">
-                <button
-                    class="mail-button mail-button-primary"
-                    type="button"
-                    :disabled="sending || !canEdit"
-                    @click="send"
-                >
+                <Button size="sm" type="button" :disabled="sending || !canEdit" @click="send">
                     {{ sending ? "Sending…" : "Send" }}
-                </button>
-                <button
-                    v-if="canEdit"
-                    class="mail-button mail-button-quiet"
-                    type="button"
-                    :disabled="sending"
-                    @click="discard"
-                >
+                </Button>
+                <Button v-if="canEdit" variant="ghost" size="sm" type="button" :disabled="sending" @click="discard">
                     Discard
-                </button>
+                </Button>
                 <span v-if="progress" class="mail-hint">{{ progress }}</span>
             </div>
         </div>

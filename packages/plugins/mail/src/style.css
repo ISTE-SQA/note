@@ -274,74 +274,12 @@
     outline-offset: -1px;
 }
 
-.mail-button {
-    height: 2rem;
-    padding: 0 0.75rem;
-    border: 1px solid var(--border);
-    border-radius: calc(var(--radius) - 2px);
-    background: var(--secondary);
-    color: var(--secondary-foreground);
-    font: inherit;
-    cursor: pointer;
-}
-
-.mail-button:hover:not(:disabled) {
-    background: var(--accent);
-    color: var(--accent-foreground);
-}
-
-.mail-button:disabled {
-    opacity: 0.6;
-    cursor: default;
-}
-
-.mail-button-quiet {
-    background: transparent;
-    border-color: transparent;
-}
-
-.mail-button-primary {
-    background: var(--primary);
-    border-color: transparent;
-    color: var(--primary-foreground);
-}
-
-.mail-button-primary:hover:not(:disabled) {
-    background: var(--primary);
-    color: var(--primary-foreground);
-    filter: brightness(1.05);
-}
-
 /*
- * The manual "check now".
- *
- * An icon, because the mirror is not waiting to be told: the service polls every account on its own
- * timer with nothing open (`main.ts`), so this is a "do it now" rather than the way mail arrives. A
- * full-width labelled button said the opposite.
+ * The skin is `@note/ui`'s ghost icon button. What belongs here is what is this button's own: it must
+ * not shrink in the header's flex row beside the search field, and its arrow turns while a check runs.
  */
 .mail-icon-button {
-    display: grid;
-    place-items: center;
-    width: 2rem;
-    height: 2rem;
     flex: none;
-    /* Plain until pointed at: an icon this quiet is a tool beside the search field, not a second
-       control competing with it for the eye. */
-    border: 0;
-    border-radius: calc(var(--radius) - 2px);
-    background: transparent;
-    color: var(--muted-foreground);
-    cursor: pointer;
-}
-
-.mail-icon-button:hover:not(:disabled) {
-    background: var(--accent);
-    color: var(--accent-foreground);
-}
-
-.mail-icon-button:disabled {
-    opacity: 0.6;
-    cursor: default;
 }
 
 .mail-icon-button[data-busy] svg {
@@ -788,23 +726,6 @@
 
 .mail-invite-guess {
     font-style: italic;
-}
-
-.mail-invite-button {
-    flex: none;
-    padding: 0.25rem 0.65rem;
-    font: inherit;
-    font-size: 0.8125rem;
-    color: var(--primary-foreground);
-    cursor: pointer;
-    background: var(--primary);
-    border: 1px solid transparent;
-    border-radius: calc(var(--radius) - 2px);
-}
-
-.mail-invite-button:disabled {
-    cursor: default;
-    opacity: 0.7;
 }
 
 /* --- the composer ------------------------------------------------------------------------------ */

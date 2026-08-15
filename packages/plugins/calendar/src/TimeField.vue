@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Input } from "@note/ui/input";
 import { dismissible, keepOnScreen, type Anchor } from "./interaction";
 import { usesTwelveHourClock } from "./locale";
 import { computed, nextTick, ref, watch } from "vue";
@@ -216,7 +217,7 @@ watch(
 
 <template>
     <div class="field-wrap">
-        <input
+        <Input
             ref="field"
             v-model="typed"
             class="field"

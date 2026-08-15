@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
+import { Input } from "@note/ui/input";
 import { avatarColours, initialsOf } from "./avatar";
 import { startMailDrag } from "./drag";
 import { readDraft } from "./draft";
@@ -576,7 +578,7 @@ onMounted(() => {
             @scroll.passive="onScroll"
         >
             <header class="mail-list-head">
-                <input
+                <Input
                     v-model="filter"
                     class="mail-filter"
                     type="search"
@@ -584,8 +586,10 @@ onMounted(() => {
                     aria-label="Search this folder"
                 />
                 <span v-if="checkedLabel" class="mail-checked">checked {{ checkedLabel }}</span>
-                <button
-                    class="mail-icon-button"
+                <Button
+                    class="mail-icon-button size-8 text-muted-foreground"
+                    variant="ghost"
+                    size="icon"
                     type="button"
                     :disabled="refreshing"
                     :data-busy="refreshing || undefined"
@@ -604,7 +608,7 @@ onMounted(() => {
                             stroke-linejoin="round"
                         />
                     </svg>
-                </button>
+                </Button>
             </header>
 
             <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
@@ -686,8 +690,10 @@ onMounted(() => {
                 <span v-if="(readingRow?.count ?? 0) > 1" class="mail-reader-count">
                     {{ readingRow?.count }} messages
                 </span>
-                <button
-                    class="mail-icon-button"
+                <Button
+                    class="mail-icon-button size-8 text-muted-foreground"
+                    variant="ghost"
+                    size="icon"
                     type="button"
                     aria-label="Open this conversation in a tab"
                     data-tip="Open in a tab"
@@ -703,9 +709,11 @@ onMounted(() => {
                             stroke-linejoin="round"
                         />
                     </svg>
-                </button>
-                <button
-                    class="mail-icon-button"
+                </Button>
+                <Button
+                    class="mail-icon-button size-8 text-muted-foreground"
+                    variant="ghost"
+                    size="icon"
                     type="button"
                     aria-label="Close this conversation"
                     data-tip="Close"
@@ -720,7 +728,7 @@ onMounted(() => {
                             stroke-linecap="round"
                         />
                     </svg>
-                </button>
+                </Button>
             </header>
             <!-- The shell mounts the thread in here, in a shadow root of its own. -->
             <div ref="readerEl" class="mail-reader-body"></div>

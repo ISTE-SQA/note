@@ -3,6 +3,15 @@
     "include": ["src/**/*", "src/**/*.vue"],
     "compilerOptions": {
         "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.ui.tsbuildinfo",
-        "types": ["node"]
+        "types": ["node"],
+        // Mirrors the `exports` map in package.json. Runtime resolution does not need these — Node and
+        // Vite both honour a package self-reference — but the shadcn-vue CLI resolves its configured
+        // aliases through tsconfig, and refuses to add a component without them.
+        "paths": {
+            "@note/ui": ["./src/index.ts"],
+            "@note/ui/lib/*": ["./src/lib/*"],
+            "@note/ui/components/*": ["./src/components/*"],
+            "@note/ui/*": ["./src/components/ui/*"]
+        }
     }
 }

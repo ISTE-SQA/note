@@ -19,28 +19,6 @@
     background: var(--background);
 }
 
-/* The one button left: "try again" on a listing that failed. */
-.directory-button {
-    padding: 0.375rem 0.75rem;
-    font: inherit;
-    font-size: 0.8125rem;
-    color: var(--foreground);
-    cursor: pointer;
-    background: transparent;
-    border: 1px solid var(--border);
-    border-radius: calc(var(--radius) - 2px);
-}
-
-.directory-button:hover {
-    background: var(--accent);
-    color: var(--accent-foreground);
-}
-
-.directory-button:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-}
-
 .directory-list {
     display: flex;
     flex-direction: column;

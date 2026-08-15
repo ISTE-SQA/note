@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
 import MailHtmlView from "./MailHtmlView.vue";
 import { startMailDrag } from "./drag";
 import { addToCalendar, detectEvent, invitationAttachments, type DetectedEvent } from "./invitation";
@@ -183,10 +184,12 @@ watch(
                     <span v-if="detected.source === 'text'" class="mail-invite-guess">— found in the message</span>
                 </p>
             </div>
-            <button v-if="!added" class="mail-invite-button" type="button" :disabled="adding" @click="onAddToCalendar">
+            <Button v-if="!added" variant="outline" size="sm" type="button" :disabled="adding" @click="onAddToCalendar">
                 {{ adding ? "Adding…" : "Add to calendar" }}
-            </button>
-            <button v-else class="mail-invite-button" type="button" @click="ctx.ui.open(added!)">Open the event</button>
+            </Button>
+            <Button v-else variant="outline" size="sm" type="button" @click="ctx.ui.open(added!)"
+                >Open the event</Button
+            >
         </div>
 
         <!--

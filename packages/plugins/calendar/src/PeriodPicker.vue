@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
 import { dismissible, keepOnScreen, type Anchor } from "./interaction";
 import MiniMonth from "./MiniMonth.vue";
 import { addMonths, sameMonth } from "./model";
@@ -161,14 +162,15 @@ onMounted(async () => {
         aria-label="Go to a day"
     >
         <div class="picker-head">
-            <button
-                class="calendar-button"
+            <Button
+                variant="outline"
+                size="sm"
                 type="button"
                 :aria-label="pane === 'days' ? 'Previous month' : 'Previous year'"
                 @click="pane === 'days' ? stepMonth(-1) : goToYear(shown.getFullYear() - 1)"
             >
                 ‹
-            </button>
+            </Button>
 
             <input
                 v-if="editing"
@@ -202,14 +204,15 @@ onMounted(async () => {
                 {{ shown.getFullYear() }}
             </button>
 
-            <button
-                class="calendar-button"
+            <Button
+                variant="outline"
+                size="sm"
                 type="button"
                 :aria-label="pane === 'days' ? 'Next month' : 'Next year'"
                 @click="pane === 'days' ? stepMonth(1) : goToYear(shown.getFullYear() + 1)"
             >
                 ›
-            </button>
+            </Button>
         </div>
 
         <div class="picker-stage">

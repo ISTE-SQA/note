@@ -12,6 +12,7 @@
     "dependencies": {
         "@note/plugin-api": "^0.1.0",
         "@note/protocol": "^0.1.0",
+        "@note/ui": "^0.1.0",
         "pdfjs-dist": "^6.2.108"
     },
     "devDependencies": {

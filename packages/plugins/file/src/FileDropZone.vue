@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
 import { ref, useTemplateRef } from "vue";
 
 /**
@@ -61,7 +62,9 @@ function onDrop(event: DragEvent): void {
     >
         <p class="note-file-drop-title">Drop a file here</p>
         <p class="note-file-message">or</p>
-        <button type="button" :disabled="busy" data-testid="file-choose" @click="choose">Choose a file…</button>
+        <Button variant="outline" size="sm" type="button" :disabled="busy" data-testid="file-choose" @click="choose">
+            Choose a file…
+        </Button>
         <!-- Visually hidden rather than `display: none`: a hidden input still opens the picker on
              `click()`, and keeping it in the layout tree keeps it reachable from the button's label. -->
         <input

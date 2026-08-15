@@ -16,6 +16,7 @@
         "@note/plugin-api": "^0.1.0",
         "@note/plugin-sdk-server": "^0.1.0",
         "@note/protocol": "^0.1.0",
+        "@note/ui": "^0.1.0",
         "imapflow": "^1.0.194",
         "mailparser": "^3.7.4",
         "nodemailer": "^7.0.9",

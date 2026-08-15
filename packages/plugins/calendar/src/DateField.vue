@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
 import { dismissible, keepOnScreen, type Anchor } from "./interaction";
 import MiniMonth from "./MiniMonth.vue";
 import { addMonths, formatDay, sameMonth } from "./model";
@@ -134,9 +135,10 @@ watch(
 
 <template>
     <div class="field-wrap">
-        <button
+        <Button
             ref="field"
-            class="field"
+            variant="outline"
+            class="field justify-start font-normal"
             :class="{ 'is-open': showing }"
             type="button"
             :disabled="disabled"
@@ -148,7 +150,7 @@ watch(
             @keydown="onKey"
         >
             {{ display }}
-        </button>
+        </Button>
 
         <div
             v-if="showing"
@@ -159,11 +161,13 @@ watch(
             :aria-label="props.label"
         >
             <div class="picker-head">
-                <button class="calendar-button" type="button" aria-label="Previous month" @click="stepMonth(-1)">
+                <Button variant="outline" size="sm" type="button" aria-label="Previous month" @click="stepMonth(-1)">
                     ‹
-                </button>
+                </Button>
                 <span class="picker-title is-static">{{ monthLabel }}</span>
-                <button class="calendar-button" type="button" aria-label="Next month" @click="stepMonth(1)">›</button>
+                <Button variant="outline" size="sm" type="button" aria-label="Next month" @click="stepMonth(1)"
+                    >›</Button
+                >
             </div>
             <div class="picker-stage is-compact">
                 <Transition :name="transition">

@@ -340,26 +340,11 @@
     text-align: left;
 }
 
-.note-table-menu button {
-    border: none;
-    background: none;
-    color: inherit;
-    font: inherit;
-    font-size: 0.85rem;
-    text-align: left;
-    padding: 0.3rem 0.45rem;
-    border-radius: calc(var(--radius, 0.625rem) / 2);
-    cursor: pointer;
-}
-
-.note-table-menu button:hover:not(:disabled) {
-    background: var(--muted, rgb(0 0 0 / 8%));
-}
-
-.note-table-menu button:disabled {
-    opacity: 0.4;
-    cursor: default;
-}
+/*
+ * The items are `@note/ui` ghost buttons now, so their skin, hover and disabled states are not here.
+ * What stays is what belongs to *this* menu: the popover box it lives in, the tick on the chosen
+ * alignment, the separator, and the one item that is destructive.
+ */
 
 .note-table-menu-on::after {
     content: " ✓";

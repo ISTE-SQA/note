@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { Checkbox } from "@note/ui/checkbox";
+import { Input } from "@note/ui/input";
+import { Label } from "@note/ui/label";
+import { Button } from "@note/ui/button";
 import DateField from "./DateField.vue";
 import TimeField from "./TimeField.vue";
 import { weekStartsOn as weekStartFor } from "./locale";
@@ -206,19 +210,18 @@ const summary = computed(() => formatWhen(fields.value, locale));
         <p class="event-summary">{{ summary }}</p>
 
         <div class="event-fields">
-            <label class="event-check">
-                <input
-                    type="checkbox"
-                    :checked="fields.allDay"
+            <Label class="event-check font-normal">
+                <Checkbox
+                    :model-value="fields.allDay"
                     :disabled="!canEdit"
-                    @change="toggleAllDay(($event.target as HTMLInputElement).checked)"
+                    @update:model-value="toggleAllDay(!fields.allDay)"
                 />
                 All day
-            </label>
+            </Label>
 
             <div class="event-row">
                 <span class="event-label">
-                    Starts
+                    <span class="event-caption">Starts</span>
                     <DateField
                         v-model="startDay"
                         :today="today"
@@ -241,7 +244,7 @@ const summary = computed(() => formatWhen(fields.value, locale));
 
             <div class="event-row">
                 <span class="event-label">
-                    Ends
+                    <span class="event-caption">Ends</span>
                     <DateField
                         v-model="endDay"
                         :today="today"
@@ -263,8 +266,8 @@ const summary = computed(() => formatWhen(fields.value, locale));
             </div>
 
             <label class="event-label">
-                Where
-                <input
+                <span class="event-caption">Where</span>
+                <Input
                     v-model="fields.location"
                     type="text"
                     :readonly="!canEdit"
@@ -277,7 +280,7 @@ const summary = computed(() => formatWhen(fields.value, locale));
                  (ADR 0024): an agenda, a list of what to bring, the paper being discussed embedded
                  where it is being discussed. It appears in the tree once there is something on it. -->
             <div class="event-label">
-                Notes
+                <span class="event-caption">Notes</span>
                 <ProseField
                     :ctx="ctx"
                     title="Notes"
@@ -292,9 +295,9 @@ const summary = computed(() => formatWhen(fields.value, locale));
 
         <p v-if="fields.source" class="event-source">
             From
-            <button class="calendar-button" type="button" @click="ctx.ui.open(fields.source!)">
+            <Button variant="outline" size="sm" type="button" @click="ctx.ui.open(fields.source!)">
                 the message it came from
-            </button>
+            </Button>
         </p>
     </div>
 </template>

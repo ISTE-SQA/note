@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
 import DateField from "./DateField.vue";
 import TimeField from "./TimeField.vue";
 import { dismissible, keepOnScreen, untitled, type Anchor } from "./interaction";
@@ -179,10 +180,10 @@ onMounted(async () => {
         </div>
 
         <div class="quick-actions">
-            <button class="calendar-button" type="button" @click="emit('more', draft())">More options</button>
+            <Button variant="outline" size="sm" type="button" @click="emit('more', draft())">More options</Button>
             <span class="quick-spacer"></span>
-            <button class="calendar-button" type="button" @click="emit('cancel')">Cancel</button>
-            <button class="calendar-button is-primary" type="button" @click="emit('save', draft())">Save</button>
+            <Button variant="outline" size="sm" type="button" @click="emit('cancel')">Cancel</Button>
+            <Button size="sm" type="button" @click="emit('save', draft())">Save</Button>
         </div>
     </div>
 </template>

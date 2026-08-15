@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { ref } from "vue";
@@ -91,7 +92,7 @@ function open(child: Container): void {
 
         <div v-else-if="status === 'failed'" class="directory-notice" data-testid="directory-error">
             <p class="directory-notice-text">This directory's contents could not be loaded.</p>
-            <button type="button" class="directory-button" @click="load">Try again</button>
+            <Button variant="outline" size="sm" type="button" @click="load">Try again</Button>
         </div>
 
         <div v-else-if="children.length === 0" class="directory-notice" data-testid="directory-empty">

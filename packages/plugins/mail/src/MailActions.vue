@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
 import { startDraft } from "./draft";
 import { inReadingPane } from "./host";
 import type { MessageInfo } from "./config";
@@ -104,9 +105,13 @@ async function begin(mode: ComposeMode): Promise<void> {
     <div class="mail-reply-actions" data-slot="mail-actions">
         <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
         <template v-if="canEdit">
-            <button class="mail-button" type="button" :disabled="busy" @click="begin('reply')">Reply</button>
-            <button class="mail-button" type="button" :disabled="busy" @click="begin('replyAll')">Reply all</button>
-            <button class="mail-button" type="button" :disabled="busy" @click="begin('forward')">Forward</button>
+            <Button variant="outline" size="sm" type="button" :disabled="busy" @click="begin('reply')">Reply</Button>
+            <Button variant="outline" size="sm" type="button" :disabled="busy" @click="begin('replyAll')"
+                >Reply all</Button
+            >
+            <Button variant="outline" size="sm" type="button" :disabled="busy" @click="begin('forward')"
+                >Forward</Button
+            >
         </template>
     </div>
 </template>

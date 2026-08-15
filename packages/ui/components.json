@@ -15,7 +15,7 @@
     "aliases": {
         "components": "@note/ui/components",
         "utils": "@note/ui/lib/utils",
-        "ui": "@note/ui",
+        "ui": "@note/ui/components/ui",
         "lib": "@note/ui/lib"
     },
     "registries": {}

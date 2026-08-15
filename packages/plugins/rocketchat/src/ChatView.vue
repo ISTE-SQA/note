@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
+import { Input } from "@note/ui/input";
 import Conversation from "./Conversation.vue";
 import RoomMark from "./RoomMark.vue";
 import { sectionsOf, unreadIn, type GroupedRooms } from "./rooms";
@@ -194,15 +196,17 @@ onMounted(() => {
              whole pane where there is not. -->
         <nav class="chat-rail" :style="canSplit ? { flex: `0 0 ${railWidth}px` } : undefined" aria-label="Rooms">
             <header class="chat-rail-head">
-                <input
+                <Input
                     v-model="filter"
                     class="chat-filter"
                     type="search"
                     placeholder="Search rooms"
                     aria-label="Search rooms"
                 />
-                <button
-                    class="chat-icon-button"
+                <Button
+                    class="chat-icon-button size-8 text-muted-foreground"
+                    variant="ghost"
+                    size="icon"
                     type="button"
                     :disabled="refreshing"
                     :data-busy="refreshing || undefined"
@@ -220,7 +224,7 @@ onMounted(() => {
                             stroke-linejoin="round"
                         />
                     </svg>
-                </button>
+                </Button>
             </header>
 
             <p v-if="failure" class="chat-note chat-note-bad">{{ failure }}</p>
@@ -251,9 +255,11 @@ onMounted(() => {
                     </button>
                     <!-- A section is a container: it can be opened, and then it is this view again
                          with only these rooms in it. -->
-                    <button
+                    <Button
                         v-if="!isSection && sectionContainer(section.group)"
-                        class="chat-icon-button chat-section-open"
+                        class="chat-icon-button chat-section-open size-8 text-muted-foreground"
+                        variant="ghost"
+                        size="icon"
                         type="button"
                         :aria-label="`Open ${section.title} in a tab`"
                         :data-tip="`Open ${section.title} in a tab`"
@@ -269,7 +275,7 @@ onMounted(() => {
                                 stroke-linejoin="round"
                             />
                         </svg>
-                    </button>
+                    </Button>
                 </div>
 
                 <ul v-if="!isCollapsed(section.group)" class="chat-rooms">

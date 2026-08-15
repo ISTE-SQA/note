@@ -368,6 +368,7 @@
     white-space: nowrap;
 }
 
+.chat-head /* The skin is `@note/ui`'s ghost icon button; where it sits in the head is this stylesheet's. */
 .chat-head .chat-icon-button {
     margin-left: auto;
 }
@@ -800,34 +801,6 @@
 }
 
 /* --- shared bits ---------------------------------------------------------------------------------- */
-
-.chat-icon-button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.85rem;
-    height: 1.85rem;
-    border: 1px solid transparent;
-    border-radius: calc(var(--radius) - 2px);
-    background: none;
-    color: var(--muted-foreground);
-    cursor: pointer;
-}
-
-.chat-icon-button:hover:not(:disabled) {
-    border-color: var(--border);
-    background: var(--accent);
-    color: var(--accent-foreground);
-}
-
-.chat-icon-button:disabled {
-    opacity: 0.6;
-    cursor: default;
-}
-
-.chat-icon-button[data-busy] svg {
-    animation: chat-spin 900ms linear infinite;
-}
 
 @keyframes chat-spin {
     to {

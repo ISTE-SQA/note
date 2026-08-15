@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
 import CalendarMenu, { type MenuItem } from "./CalendarMenu.vue";
 import QuickCreate from "./QuickCreate.vue";
 import { loadEntries, type CalendarEntries, type CalendarEntry, type Window } from "./events";
@@ -498,9 +499,9 @@ function agendaDay(entry: CalendarEntry): string {
     <div class="calendar" :class="{ 'is-embed': isEmbed }">
         <header v-if="!isEmbed" class="calendar-bar">
             <div class="calendar-nav">
-                <button class="calendar-button" type="button" aria-label="Previous" @click="step(-1)">‹</button>
-                <button class="calendar-button" type="button" @click="goToday">Today</button>
-                <button class="calendar-button" type="button" aria-label="Next" @click="step(1)">›</button>
+                <Button variant="outline" size="sm" type="button" aria-label="Previous" @click="step(-1)">‹</Button>
+                <Button variant="outline" size="sm" type="button" @click="goToday">Today</Button>
+                <Button variant="outline" size="sm" type="button" aria-label="Next" @click="step(1)">›</Button>
             </div>
             <h2 class="calendar-heading">
                 <button class="calendar-jump" type="button" data-tip="Go to month" @click="openPicker">
@@ -508,25 +509,25 @@ function agendaDay(entry: CalendarEntry): string {
                 </button>
             </h2>
             <div class="calendar-modes">
-                <button
+                <!-- The view you are on is the button that is filled, which is what `secondary` is
+                     for. It used to be a `.is-active` class on a hand-written skin. -->
+                <Button
                     v-for="option in ['month', 'week', 'day'] as Mode[]"
                     :key="option"
-                    class="calendar-button"
-                    :class="{ 'is-active': mode === option }"
+                    :variant="mode === option ? 'secondary' : 'outline'"
+                    size="sm"
                     type="button"
                     @click="setMode(option)"
                 >
                     {{ option[0].toUpperCase() + option.slice(1) }}
-                </button>
-                <button v-if="canEdit" class="calendar-button is-primary" type="button" @click="draftFromBar">
-                    New event
-                </button>
+                </Button>
+                <Button v-if="canEdit" size="sm" type="button" @click="draftFromBar"> New event </Button>
             </div>
         </header>
 
         <p v-if="status === 'failed'" class="calendar-note">
             The entries could not be read.
-            <button class="calendar-button" type="button" @click="load()">Try again</button>
+            <Button variant="outline" size="sm" type="button" @click="load()">Try again</Button>
         </p>
         <p v-else-if="truncated" class="calendar-note">
             This calendar has more entries than one view reads; the most recent are shown.

@@ -62,28 +62,12 @@
 /*
  * The manual "check now" — the same control the mail toolbar has, drawn the same way, because it is
  * the same promise: the mirror runs on its own timer and this only brings the next pass forward.
+ *
+ * The skin is `@note/ui`'s ghost icon button; what is left here is the one thing that is this
+ * button's own — the arrow turning while the check runs.
  */
 .wiki-icon-button {
-    display: grid;
-    place-items: center;
-    width: 2rem;
-    height: 2rem;
     flex: none;
-    border: 0;
-    border-radius: calc(var(--radius) - 2px);
-    background: transparent;
-    color: var(--muted-foreground);
-    cursor: pointer;
-}
-
-.wiki-icon-button:hover:not(:disabled) {
-    background: var(--accent);
-    color: var(--accent-foreground);
-}
-
-.wiki-icon-button:disabled {
-    opacity: 0.6;
-    cursor: default;
 }
 
 .wiki-icon-button[data-busy] svg {

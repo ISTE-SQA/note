@@ -3115,3 +3115,31 @@ in the slash menu, the table landing inside the draft, and a grip on the block i
 `verify-prose-grip.mjs` does the same for a literature source's comment: a heading written there has a
 grip, inside the box rather than clipped off its edge, drawn when the pointer is on the line. Every
 container either script makes is deleted afterwards.
+
+### "Cannot create inside a deleted container"
+
+Reported straight after the above, on Reply. The cause was the rebuilt mailbox — the mirror had
+deleted the old folder and its messages hours earlier — but the _reason it was still on screen_ is a
+shell bug worth the four lines it took to fix, because a mirror deletes containers on its own schedule
+and any reader can be holding one.
+
+Three holes, all closed:
+
+- **`cache()` kept soft-deleted rows.** Deletion is soft and such a row stays readable on purpose
+  (restore, and exports that outlive what they exported), so every refetch — a change frame, a
+  reconnect — put it straight back. It is dropped now, the same way the delete frame drops it.
+- **A reconnect only reloaded open tree _levels_.** A container reached by its own link, or one whose
+  parent is collapsed, has no listing standing behind it, so nothing ever asked about it again — which
+  is exactly the tab that had a mail open. The reconnect now also refreshes those, bounded by what is
+  actually open.
+- **`/c/:id` went straight into the layout**, bypassing `openContainer` and therefore every question
+  about whether the container can be opened at all. It goes through the one door now, which also means
+  a deep link to a _link_ follows it and a deep link to a directory reveals it.
+
+And `MailActions` says something about the mail — "This mail is no longer in the mailbox. Reload to
+see what is there now." — instead of passing the platform's conflict through.
+
+`verify-gone.mjs` covers all three in a browser, including the state that produced the report: the tab
+is made **deaf** with `page.routeWebSocket` while the container is deleted, then its socket is cut, so
+the client reconnects having missed the frame. Checked both ways — the ghost survives without the
+reconnect refresh and does not with it.

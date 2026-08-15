@@ -54,9 +54,21 @@ async function begin(mode: ComposeMode): Promise<void> {
     busy.value = true;
     failure.value = "";
     try {
-        const wasLoose = props.container.parentId
-            ? (await props.ctx.containers.get(props.container.parentId)).type !== "mail-thread"
-            : false;
+        const parent = props.container.parentId ? await props.ctx.containers.get(props.container.parentId) : undefined;
+        /**
+         * The mail is not there any more.
+         *
+         * Reachable whenever a mirror is: this plugin removes what the server no longer has, so a
+         * message expunged, moved or filed by a rule upstream is deleted here while somebody is
+         * reading it — and answering it would try to make a conversation inside a folder that is
+         * gone. The platform refuses that with "Cannot create inside a deleted container", which is
+         * true and tells the reader nothing about the mail in front of them.
+         */
+        if (props.container.deletedAt ?? parent?.deletedAt) {
+            failure.value = "This mail is no longer in the mailbox. Reload to see what is there now.";
+            return;
+        }
+        const wasLoose = parent ? parent.type !== "mail-thread" : false;
         const started = await startDraft(props.ctx, {
             message: props.container,
             info: props.info,
@@ -73,7 +85,12 @@ async function begin(mode: ComposeMode): Promise<void> {
             props.ctx.ui.open(started.thread.id, { replace: true });
         }
     } catch (error) {
-        failure.value = error instanceof Error ? error.message : String(error);
+        const message = error instanceof Error ? error.message : String(error);
+        // The same thing found a moment later: the check above reads the rows this view already has,
+        // and a mail deleted between that read and this write fails at the server instead.
+        failure.value = message.includes("deleted container")
+            ? "This mail is no longer in the mailbox. Reload to see what is there now."
+            : message;
     } finally {
         busy.value = false;
     }

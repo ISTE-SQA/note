@@ -575,6 +575,22 @@ watch(connection.state, (state, previous) => {
                 await loadChildren(id, true);
             }
         }
+        /**
+         * And everything the levels above did not cover.
+         *
+         * A container reached by its own link, or one whose parent is collapsed, is cached without
+         * any listing standing behind it — so no reload ever asks about it again, and a **tab**
+         * showing one went on showing it long after it had been deleted. That is how a mail read in
+         * one tab kept offering Reply two hours after the mirror had removed it, and answering it
+         * failed with "Cannot create inside a deleted container".
+         *
+         * Bounded by what is open rather than by the tree: containers that came from a listing have
+         * their level reloaded above, which is the same question asked once for all of them.
+         */
+        const orphans = [...containersById.values()].filter(
+            (container) => container.parentId && !loadedChildren.has(container.parentId)
+        );
+        await Promise.all(orphans.map((container) => refresh(container.id)));
     })();
 });
 
@@ -596,6 +612,26 @@ function resolve(ids: readonly string[]): Container[] {
  * a fetch that does not know about it must not clear what we already learned.
  */
 function cache(container: Container): void {
+    /**
+     * A soft-deleted container is **not** part of this user's tree, however it was fetched.
+     *
+     * Deleting is soft and the server keeps such a row *readable* on purpose (restore, and an export
+     * that outlives what it exported), so every path that refetches one — `refresh` after a change
+     * frame, the reload after a reconnect — used to put it straight back in the cache. A row deleted
+     * while this tab was not listening therefore lived on in the sidebar and in whatever tab was
+     * showing it, and the first write against it failed with the platform's own words: "Cannot
+     * create inside a deleted container".
+     *
+     * That is not a rare state. A **mirror** deletes containers on its own schedule: a mail expunged
+     * or filed upstream, a chat room archived, a wiki page moved. `forget` is what the delete frame
+     * itself does, so this is the same answer arriving by a different road.
+     */
+    if (container.deletedAt) {
+        if (containersById.has(container.id)) {
+            forget(container.id);
+        }
+        return;
+    }
     const existing = containersById.get(container.id);
     if (existing && existing.title !== container.title) {
         // Announced from here rather than from `rename` so that a rename in another tab — which

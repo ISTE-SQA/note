@@ -34,6 +34,17 @@ export async function openContainer(
         forgetOpened(containerId);
         return;
     }
+    /**
+     * Deleted, but still readable — which is what soft deletion means on the server (restore, and the
+     * exports that outlive what they exported). Nothing can be *done* with it, so opening it would be
+     * a tab that fails on the first write, and the answer is the one above.
+     */
+    if (container.deletedAt) {
+        logger.warn("refusing to open a deleted container", containerId);
+        toast.error("That container is no longer available");
+        forgetOpened(containerId);
+        return;
+    }
     // Keeps the sidebar's highlight in step. The layout owns what is *shown*; the selection is still
     // what the tree draws a highlight on and what its context menu acts on.
     if (!options.keepSelection) {

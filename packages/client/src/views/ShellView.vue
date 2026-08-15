@@ -6,7 +6,8 @@ import SettingsDialog from "@/components/settings/SettingsDialog.vue";
 import ContainerTree from "@/components/sidebar/ContainerTree.vue";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { connection } from "@/lib/connection";
-import { activeGroup, agentVisible, ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
+import { openContainer } from "@/components/search/navigate";
+import { activeGroup, agentVisible, ensureViewGroupsLoaded } from "@/state/layout";
 import { ensurePluginsLoaded } from "@/state/plugins";
 import { clearanceAbove, observeLayout, remeasureReserved, reservedBoxes } from "@/state/reserved";
 import { agentBlank, openAgent } from "@/state/agent";
@@ -75,6 +76,12 @@ watch(activeContainerId, (containerId) => {
  * `/c/:id` — a link to a container, pasted into a chat window or restored by a reload. It opens as a
  * permanent tab rather than a preview: somebody followed a link to it deliberately, and a preview tab
  * is what a glance in the sidebar produces.
+ *
+ * Through the shell's one door (`openContainer`) rather than straight into the layout, because every
+ * question about *whether* a container can be opened is answered there: a link is followed to its
+ * target, a structural container is revealed in the tree instead of opening an empty pane, and one
+ * that has been deleted — which the server still answers with, because deletion is soft — is refused
+ * rather than turned into a tab that fails on the first write.
  */
 async function openDeepLink(): Promise<void> {
     const id = typeof route.params.id === "string" ? route.params.id : undefined;
@@ -86,7 +93,7 @@ async function openDeepLink(): Promise<void> {
         return;
     }
     await ensureViewGroupsLoaded();
-    openInLayout(id, { preview: false });
+    await openContainer(id);
 }
 
 watch(() => route.params.id, openDeepLink);

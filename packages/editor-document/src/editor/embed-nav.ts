@@ -1,7 +1,7 @@
-import { EditorSelection, Prec, type Extension } from "@codemirror/state";
+import { Prec, type Extension } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { ViewPlugin, keymap } from "@codemirror/view";
-import { blockEmbedLine, selectEmbed, selectedEmbed } from "./embed-select.js";
+import { blockEmbedLine, land, selectEmbed, selectedEmbed } from "./embed-select.js";
 import { decodeEmbed } from "@note/editor-model";
 import { EMBED_ENTRY_ATTRIBUTE, EMBED_EXIT_EVENT, type EmbedEdge, type EmbedExitDetail } from "@note/plugin-api";
 
@@ -148,36 +148,6 @@ function enter(view: EditorView): boolean {
     if (host) {
         focusEntry(host, "start");
     }
-    return true;
-}
-
-/**
- * Lands the caret on a line, or *selects* it when that line is another block embed.
- *
- * Two embedded tables on consecutive lines are the case this exists for. Leaving the first one
- * downwards put the caret at the start of the line below — which is the second table's line, a line
- * replaced by a block widget and therefore not a place a caret can be. It looked like it worked, and
- * the next ↓ then failed `nextLine`'s edge test (the caret was at `line.from`, never `line.to`), so
- * the default keymap moved on and the second table was stepped over without ever being entered.
- *
- * The selection is now what `noCaretOnEmbeds` would have made of that caret anyway; doing it here
- * keeps the scroll and the focus in one place.
- */
-function land(view: EditorView, number: number, edge: EmbedEdge): boolean {
-    if (number < 1 || number > view.state.doc.lines) {
-        return false;
-    }
-    const line = view.state.doc.line(number);
-    const embed = blockEmbedLine(view.state.doc, line.from);
-    if (embed) {
-        selectEmbed(view, embed);
-        return true;
-    }
-    view.dispatch({
-        selection: EditorSelection.cursor(edge === "start" ? line.from : line.to),
-        scrollIntoView: true
-    });
-    view.focus();
     return true;
 }
 

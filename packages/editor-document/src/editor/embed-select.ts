@@ -1,9 +1,12 @@
 import {
     EditorSelection,
-    EditorState,
-    Prec,
+    type EditorState,
     type Extension,
     type Line,
+    MapMode,
+    Prec,
+    StateEffect,
+    StateField,
     type Text,
     type TransactionSpec
 } from "@codemirror/state";
@@ -11,36 +14,75 @@ import { EditorView, ViewPlugin, keymap, type ViewUpdate } from "@codemirror/vie
 import { decodeEmbed } from "@note/editor-model";
 
 /**
- * A block embed is **one object**, and the selection says so (§7.1).
+ * A block embed is **one object**, and this is the state that says which one is selected (§7.1).
  *
  * The card in the middle of a document is not text, but the line under it is: `!embed[<uuid>]` is
- * fourteen characters plus a uuid, and every one of them is a position a caret can be at. Live
- * preview replaces the line with an atomic range, so the caret crosses it in a single press — but it
- * still *stops* on it, at `line.from` or `line.to`, which is a caret to the left or the right of a
- * card with nothing between them. It was drawn as tall as the embed until a stylesheet cut it back
- * (see `caretOnBlock`), and it meant nothing either way: there is no "before the embed" on that line
- * to type into.
+ * fourteen characters plus a uuid. Live preview replaces the whole line with an atomic block widget,
+ * so the caret crosses it in one press — and it used to *stop* at either end, which was drawn as a
+ * two-pixel line down the side of a card with nothing between them. There is no "before the embed" on
+ * that line to type into, so that caret never meant anything.
  *
- * So the caret does not go there any more. Anything that would put an empty cursor on a block
- * embed's line — an arrow key, a click beside the card, a mapped remote edit — is turned into a
- * **selection of the whole line**, which is the state every editor with a node selection has: the
- * embed is highlighted, the arrow keys move off it, and Backspace removes it.
+ * Now the card is selected instead: a ring round it, no caret in sight, arrow keys off it, Backspace
+ * to remove it, typing to replace it.
  *
- * Deriving it from the selection rather than storing it in a `StateField` is what makes it survive
- * the rest of the system for free. Undo restores a selection; the CRDT maps one through a remote
- * splice; a collaborator's cursor is a selection in the same document. A field holding "the selected
- * embed" would have to be taught about all three, and would disagree with the document the first
- * time it was not.
+ * ## Why this is a `StateField` and not just the selection
+ *
+ * Because **no editor selection can stay on that line.** The line is replaced by a block widget, so
+ * none of its positions exist in the DOM; CodeMirror syncs the DOM selection to the state, the browser
+ * resolves what it was handed to the nearest position it *can* hold — the start of the line after the
+ * card — its observer reads that back, and CodeMirror faithfully adopts it (`userEvent: "select"`) a
+ * few milliseconds later. Both a range over the line and a caret on it were tried, and both were gone
+ * within 100ms. Re-asserting either against the DOM is a livelock: write, collapse, read back, write.
+ *
+ * So the caret is parked where the browser was going to put it anyway — the start of the line below
+ * the card — the drawn cursor is hidden while a card is selected, and *this field* is what remembers
+ * which card that is. The field is mapped through every change, so it survives a collaborator's edit
+ * and an undo; it is dropped the moment its line stops being an embed, and by any selection the user
+ * makes that this file did not make itself.
  */
 
-/** The class on a block embed's wrapper while the selection covers it. See `style.css`. */
+/** The class on a block embed's wrapper while it is selected, or inside a range. See `style.css`. */
 const SELECTED = "cm-note-embed-selected";
+
+/** Selects the embed whose line starts here, or clears the selection with null. */
+const setSelected = StateEffect.define<number | null>();
+
+/**
+ * Which card is selected: the document position its line starts at, or null.
+ *
+ * Cleared by any transaction that sets a selection without saying so through {@link setSelected} —
+ * a click, a command from the default keymap, the DOM read-back described above. Everything in this
+ * file that moves the caret on purpose carries the effect, so "the user went somewhere else" and "we
+ * put the caret where we wanted it" cannot be confused.
+ */
+const selectedEmbedField = StateField.define<number | null>({
+    create: () => null,
+    update(value, transaction) {
+        for (const effect of transaction.effects) {
+            if (effect.is(setSelected)) {
+                return effect.value;
+            }
+        }
+        if (value === null) {
+            return null;
+        }
+        if (transaction.docChanged) {
+            const mapped = transaction.changes.mapPos(value, -1, MapMode.TrackDel);
+            // Deleted, or edited into something that is no longer a card: there is nothing to select.
+            if (mapped === null || blockEmbedLine(transaction.newDoc, mapped)?.from !== mapped) {
+                return null;
+            }
+            value = mapped;
+        }
+        return transaction.selection ? null : value;
+    }
+});
 
 /**
  * The line at `pos`, when that line is one block embed and nothing else.
  *
  * The same test live preview uses to decide a line is a card (`blockEmbed`), phrased against the text
- * instead of the syntax tree, because a transaction filter has a document and no tree. `decodeEmbed`
+ * instead of the syntax tree, because the callers here have a document and no tree. `decodeEmbed`
  * returns null unless the trimmed line is exactly one embed, so "a paragraph mentioning an embed" and
  * "a line that is an embed" cannot be confused — and a reference (`{mode=link}`) is a badge inside a
  * sentence, never a card, so it is text like the sentence around it.
@@ -54,19 +96,36 @@ export function blockEmbedLine(doc: Text, pos: number): Line | null {
     return ref && ref.mode !== "link" ? line : null;
 }
 
-/** The embed the selection *is*, when the selection is exactly one embed's line and nothing else. */
+/** The selected card, if there is one. */
 export function selectedEmbed(state: EditorState): Line | null {
-    const range = state.selection.main;
-    if (range.empty || state.selection.ranges.length !== 1) {
-        return null;
-    }
-    const line = blockEmbedLine(state.doc, range.from);
-    return line && range.from === line.from && range.to === line.to ? line : null;
+    const at = state.field(selectedEmbedField, false);
+    return at === null || at === undefined ? null : blockEmbedLine(state.doc, at);
 }
 
-/** Selects one, and takes the keyboard: the next Backspace has to reach the editor, not the page. */
+/**
+ * Where the caret goes while a card is selected: the start of the line after it, or the end of the
+ * line before it when the card is last.
+ *
+ * It is not a detail — it is what stops the browser from having an opinion. Both of those are real
+ * text positions that survive a round trip through the DOM, so CodeMirror writes the selection, reads
+ * the same thing back, and nothing dispatches over the top of us. The cursor itself is not drawn (see
+ * `selectionClass`), so where exactly it rests is invisible; that it rests *somewhere the DOM can
+ * hold* is the whole trick.
+ */
+function park(state: EditorState, line: Line): number {
+    if (line.to < state.doc.length) {
+        return line.to + 1;
+    }
+    return line.from > 0 ? line.from - 1 : line.from;
+}
+
+/** Selects a card, and takes the keyboard: the next Backspace has to reach the editor, not the page. */
 export function selectEmbed(view: EditorView, line: Line): void {
-    view.dispatch({ selection: EditorSelection.range(line.from, line.to), scrollIntoView: true });
+    view.dispatch({
+        selection: EditorSelection.cursor(park(view.state, line)),
+        effects: setSelected.of(line.from),
+        scrollIntoView: true
+    });
     view.focus();
 }
 
@@ -82,76 +141,54 @@ export function removeEmbed(state: EditorState, line: Line): TransactionSpec {
     const last = line.to === state.doc.length;
     const from = last ? Math.max(0, line.from - 1) : line.from;
     const to = last ? line.to : line.to + 1;
-    return { changes: { from, to }, selection: EditorSelection.cursor(from), scrollIntoView: true };
+    return {
+        changes: { from, to },
+        selection: EditorSelection.cursor(from),
+        effects: setSelected.of(null),
+        scrollIntoView: true
+    };
 }
 
 /**
- * The rule that keeps the caret off an embed's line, applied to every transaction rather than to the
- * keymap.
+ * Lands the caret on a line — or selects that line, when it is another card.
  *
- * A caret gets there in more ways than there are keys: a click in the margin beside the card, a drag
- * that ends on it, `land` after a container hands the caret back, a remote edit that maps a
- * collaborator's cursor onto the line, the paste that created the embed in the first place. Filtering
- * the transaction catches all of them at the one place they have in common, and means nothing else in
- * this file has to remember to check.
- *
- * Non-empty ranges are left alone, which is what makes a sweep of the mouse across a card still a
- * range selection — see `covered`.
+ * Shared with `embed-nav`, which needs the same answer when a container hands the caret back out of
+ * itself: two cards on consecutive lines are the case both callers exist for, and neither of them
+ * should have to know that "the line below" might be another object rather than somewhere to type.
  */
-function noCaretOnEmbeds(): Extension {
-    return EditorState.transactionFilter.of((transaction) => {
-        const selection = transaction.newSelection;
-        let expanded = false;
-        const ranges = selection.ranges.map((range) => {
-            if (!range.empty) {
-                return range;
-            }
-            const line = blockEmbedLine(transaction.newDoc, range.head);
-            if (!line) {
-                return range;
-            }
-            expanded = true;
-            return EditorSelection.range(line.from, line.to);
-        });
-        if (!expanded) {
-            return transaction;
-        }
-        // As a second spec rather than a rewritten one: the transaction keeps its changes, its
-        // effects and its annotations — `userEvent`, the CRDT's own marks — and only the selection
-        // that would have landed on the card is replaced.
-        //
-        // `sequential` is what makes those offsets mean what they say. Combined specs are otherwise
-        // read against the document the transaction *started* from and mapped forward through its
-        // changes, and these were measured on `newDoc` — so without it, deleting an embed above
-        // another one mapped the new selection straight through the deletion and collapsed it to a
-        // caret on the card, which is the one state this filter exists to prevent.
-        return [transaction, { selection: EditorSelection.create(ranges, selection.mainIndex), sequential: true }];
+export function land(view: EditorView, number: number, edge: "start" | "end"): boolean {
+    if (number < 1 || number > view.state.doc.lines) {
+        return false;
+    }
+    const target = view.state.doc.line(number);
+    const embed = blockEmbedLine(view.state.doc, target.from);
+    if (embed) {
+        selectEmbed(view, embed);
+        return true;
+    }
+    view.dispatch({
+        selection: EditorSelection.cursor(edge === "start" ? target.from : target.to),
+        effects: setSelected.of(null),
+        scrollIntoView: true
     });
+    view.focus();
+    return true;
 }
 
-/** Off the selected embed and onto the text: the far edge of the line above, or the start of the one below. */
+/** Off the selected card and onto the text: the far edge of the line above, or the start of the one below. */
 function moveOut(view: EditorView, direction: -1 | 1): boolean {
     const line = selectedEmbed(view.state);
     if (!line) {
         return false;
     }
-    const number = line.number + direction;
-    if (number < 1 || number > view.state.doc.lines) {
-        // Nowhere to go, and still consumed: falling through to the default keymap would collapse
-        // the selection onto the card, which is the state this file exists to make impossible.
-        return true;
-    }
-    const target = view.state.doc.line(number);
-    // If that line is another embed the filter turns this cursor into a selection of it, so two cards
-    // in a row are two presses and neither of them is a caret.
-    view.dispatch({
-        selection: EditorSelection.cursor(direction === 1 ? target.from : target.to),
-        scrollIntoView: true
-    });
+    // Measured from the *card*, not from the caret: the caret is parked below it, so asking where it
+    // would go next would step one line too far every time. Consumed even when there is nowhere to
+    // go, because the default keymap would move the parked caret and silently drop the selection.
+    land(view, line.number + direction, direction === 1 ? "start" : "end");
     return true;
 }
 
-/** Backspace and Delete, when an embed is what is selected. */
+/** Backspace and Delete, when a card is what is selected. */
 function removeSelected(view: EditorView): boolean {
     const line = selectedEmbed(view.state);
     if (!line || view.state.readOnly) {
@@ -172,7 +209,7 @@ function removeSelected(view: EditorView): boolean {
  */
 function selectNeighbour(view: EditorView, direction: -1 | 1): boolean {
     const range = view.state.selection.main;
-    if (!range.empty || view.state.readOnly) {
+    if (!range.empty || view.state.readOnly || selectedEmbed(view.state)) {
         return false;
     }
     const line = view.state.doc.lineAt(range.head);
@@ -185,6 +222,30 @@ function selectNeighbour(view: EditorView, direction: -1 | 1): boolean {
     }
     selectEmbed(view, neighbour);
     return true;
+}
+
+/**
+ * Typing over a selected card replaces it, the way typing over any selection does.
+ *
+ * Without this the character would land wherever the caret happens to be parked — on the line below
+ * the card — which is a keystroke going somewhere the user was not looking. Replacing is also the one
+ * thing that cannot corrupt the embed: its source is a uuid, and half a uuid is a paragraph.
+ */
+function typeOverEmbed(): Extension {
+    return EditorView.inputHandler.of((view, _from, _to, text) => {
+        const line = selectedEmbed(view.state);
+        if (!line || view.state.readOnly) {
+            return false;
+        }
+        view.dispatch({
+            changes: { from: line.from, to: line.to, insert: text },
+            selection: EditorSelection.cursor(line.from + text.length),
+            effects: setSelected.of(null),
+            userEvent: "input.type",
+            scrollIntoView: true
+        });
+        return true;
+    });
 }
 
 /**
@@ -225,12 +286,12 @@ const showSelected = ViewPlugin.fromClass(
 );
 
 /**
- * Whether the selection covers this card — the whole of it, since half of an embed is not a thing to
- * be half-selected.
+ * Whether this card is selected, or inside a selection.
  *
- * This is also the answer for an ordinary range selection dragged across a card, which is the point:
- * a sweep from a paragraph above to a paragraph below leaves the embed wearing the same ring the
- * arrow keys give it, instead of a rectangle painted over someone else's plugin.
+ * Two answers in one, and they are the same statement drawn the same way: the card this file has
+ * selected, or a range that contains the whole of it. The second is the point — a sweep from a
+ * paragraph above to a paragraph below leaves the embed wearing the ring the arrow keys give it,
+ * instead of a rectangle of accent colour painted over someone else's plugin.
  */
 function covered(state: EditorState, element: HTMLElement, view: EditorView): boolean {
     let line: Line;
@@ -240,20 +301,22 @@ function covered(state: EditorState, element: HTMLElement, view: EditorView): bo
         // The element is on its way out of the view; it will not be asked again.
         return false;
     }
+    if (selectedEmbed(state)?.from === line.from) {
+        return true;
+    }
     return state.selection.ranges.some((range) => !range.empty && range.from <= line.from && range.to >= line.to);
 }
 
 /**
- * The class that hides the drawn caret and the selection rectangle while an embed is what is selected.
+ * The class that hides the drawn caret while a card is selected.
  *
- * `drawSelection` paints a rectangle for the range and a caret at its head, and over a block widget
- * both are wrong: the rectangle is a slab of accent colour across a plugin's own rendering, and the
- * caret is the line down the side of the card that started all this. The ring on the widget says
- * "selected" instead. Only in this exact state — one range, exactly one embed — so a range selection
- * running through a card keeps its rectangles, which are what say where the selection began and ended.
+ * The caret is parked on the line below the card, where it would be a text cursor sitting in a
+ * paragraph nobody is typing in. The ring on the card is the statement; a second one, in the wrong
+ * place, is noise. The selection layer goes with it — a selected card has nothing to shade, and a
+ * range running *through* a card keeps both, because those are what say where it began and ended.
  */
 function selectionClass(): Extension {
-    return EditorView.editorAttributes.compute(["selection", "doc"], (state) => {
+    return EditorView.editorAttributes.compute([selectedEmbedField, "doc"], (state) => {
         const attributes: Record<string, string> = selectedEmbed(state) ? { class: "cm-note-embed-selection" } : {};
         return attributes;
     });
@@ -261,11 +324,12 @@ function selectionClass(): Extension {
 
 export function embedSelection(): Extension {
     return [
-        noCaretOnEmbeds(),
+        selectedEmbedField,
         showSelected,
         selectionClass(),
-        // Above the default keymap, which would otherwise collapse the selection to a caret on the
-        // card (the arrows) or replace it with nothing but an empty line (Backspace).
+        typeOverEmbed(),
+        // Above the default keymap, which would otherwise move the parked caret — clearing the
+        // selection — or eat the line break above the card.
         Prec.high(
             keymap.of([
                 { key: "ArrowLeft", run: (view) => moveOut(view, -1) },

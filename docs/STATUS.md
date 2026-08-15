@@ -2882,3 +2882,52 @@ passed, 6 skipped across `agent`, `shell` and `containers`. 1025 unit tests, esl
 Two flakes seen while running the whole suite against the second stack, both artefacts of that setup
 rather than of the tests: the PDF export needs the render service, whose `PUBLIC_ORIGIN` points at the
 _first_ stack's client, and the service-worker asset test wants the plugin origin the first stack owns.
+
+## 2026-08-15 — the selected embed had to become state of its own
+
+The reported walk — open "Weekly review", click the **Next week** heading, hold ↓ — skipped the Notes
+card every time, on a build where every check in `verify-embeds.mjs` passed. Two separate causes, and
+the second one invalidates how the feature was built this morning.
+
+**The plugin registration was stale.** The document plugin was 404ing: the manifest in the database
+pointed at `index-D-jU880U.js` while the dist held `index-D6Zwhepv.js`, because another session's build
+re-hashed every plugin that bundles `@note/editor-document` (document, mail, rocketchat) without
+re-registering them. A tab opened before that goes on running the *previous* bundle with nothing in the
+console to say so, which reads as "my change did not take". `npm run plugins:sync`, then reload.
+
+**No editor selection can stay on a block widget's line.** With the correct bundle the card was still
+skipped, and instrumenting the handler showed the selection being made and then destroyed ~40ms later:
+
+```
+[tr] {was: 1493-1493, now: 1494-1550, userEvent: undefined}   ← ours
+[tr] {was: 1494-1550, now: 1551-1551, userEvent: select}      ← the browser's, via the DOM observer
+```
+
+The line is replaced by an atomic block widget, so **none of its positions exist in the DOM**.
+CodeMirror syncs the DOM selection to the state; the nearest inline positions are in the lines either
+side; Chromium collapses that to a caret after the card; `DOMObserver` reads it back and CodeMirror
+adopts it. A caret on the line goes the same way. Re-asserting either is a livelock — write, collapse,
+read back, write.
+
+It only ever worked by accident. In `!embed[…]\n\ntext` the read-back landed *on* the widget's line and
+the transaction filter that turned a caret there into a range silently repaired it; in
+`!embed[…]\ntext` — the shape of the sample document, and of anything the agent writes — it landed past
+the card and the embed was skipped. Every scratch document used to verify this feature had the first
+shape.
+
+So the selection is now a `StateField` holding the card's line start, mapped through every change,
+dropped when its line stops being an embed or when any selection arrives that this file did not make
+itself. The caret is **parked on the line below the card** — a position the DOM can hold, so nothing
+is written, normalised or read back — and hidden by the same class that hides the selection layer.
+Typing over a selected card replaces it (an `inputHandler`), because the caret is parked somewhere the
+keystroke should not land.
+
+### How it was tested
+
+`verify-embeds.mjs`, now 19 checks and a scratch document whose second card is followed **straight by
+text**, which is the shape that broke: three cards, select-all marking all three as a range, a click
+beside one selecting it with both layers gone, Enter into a table cell, ↑ off / ↓ on / ↓ past,
+Backspace selecting then removing, the ⋯ menu removing another, and typing replacing the last. Plus
+`probe-weekly.mjs`, which drives the reported walk on the real "Weekly review" and now shows the card
+selected at ↓×7 and left behind at ↓×8. 15 unit tests over a real `EditorView` in jsdom (1026 total),
+lint, format and typecheck clean.

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import CalendarMenu, { type MenuItem } from "./CalendarMenu.vue";
 import QuickCreate from "./QuickCreate.vue";
-import { loadEntries, type CalendarEntries, type CalendarEntry } from "./events";
+import { loadEntries, type CalendarEntries, type CalendarEntry, type Window } from "./events";
 import { anchorOf, type Anchor, type Draft, type MenuRequest } from "./interaction";
 import { weekStartsOn as weekStartFor } from "./locale";
 import MonthGrid from "./MonthGrid.vue";
@@ -15,6 +15,7 @@ import {
     eventConfig,
     formatDay,
     formatWhen,
+    monthGrid,
     movedToToday,
     startOfDay,
     startsAt,
@@ -22,6 +23,7 @@ import {
     weekDays,
     type EventFields
 } from "./model";
+import { fileFor, periodOf, refile } from "./periods";
 import type { ContainerContext } from "@note/plugin-api";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
@@ -98,12 +100,41 @@ const agenda = computed(() => {
 
 // --- loading -------------------------------------------------------------------------------------
 
+/**
+ * What is on screen, which is also all that is read.
+ *
+ * Entries live under `year / month` (see `periods.ts`), so a view that knows its own dates can ask
+ * for three folders instead of a calendar's whole history. Embedded, the question is not "this
+ * month" but "what is coming up", so the window is today and the quarter after it.
+ */
+const visible = computed<Window>(() => {
+    if (isEmbed) {
+        const from = startOfDay(now.value);
+        return { from, to: new Date(from.getFullYear(), from.getMonth() + 3, 1) };
+    }
+    if (mode.value === "month") {
+        const weeks = monthGrid(anchor.value, weekStartsOn);
+        return { from: weeks[0][0], to: weeks[weeks.length - 1][6] };
+    }
+    return { from: days.value[0], to: days.value[days.value.length - 1] };
+});
+
+/**
+ * Which *months* are on screen. Reloading is keyed to this rather than to the window itself: paging
+ * a week inside one month needs no new entries, and refetching on every step would put a request
+ * behind every arrow press.
+ */
+const windowKey = computed(() => {
+    const { from, to } = visible.value;
+    return `${from.getFullYear()}-${from.getMonth()}:${to.getFullYear()}-${to.getMonth()}`;
+});
+
 let generation = 0;
 
 async function load(): Promise<void> {
     const mine = ++generation;
     try {
-        const result: CalendarEntries = await loadEntries(props.ctx.containers, props.ctx.containerId);
+        const result: CalendarEntries = await loadEntries(props.ctx.containers, props.ctx.containerId, visible.value);
         if (mine !== generation) {
             return;
         }
@@ -144,6 +175,10 @@ watch(
     () => props.ctx.containerId,
     () => void load()
 );
+
+// Moving to a month that has not been read yet is the other reason to load. The entries already on
+// screen stay there until the new ones arrive, so paging does not blink through an empty grid.
+watch(windowKey, () => void load());
 
 // --- moving about --------------------------------------------------------------------------------
 
@@ -286,12 +321,29 @@ function draftFromBar(event: MouseEvent): void {
  * Writes the draft. `andOpen` is "More options": the container is created with what has been typed
  * so far and the full editor is opened on it, rather than the popup growing a second half.
  */
+/**
+ * Where an entry goes: `calendar / 2026 / August`, made on the way if this is the first thing that
+ * month.
+ *
+ * A calendar that cannot be filed into still takes the event — loose, as its direct child, which is
+ * where everything used to live and which every reader still handles. Filing is how the tree stays
+ * legible; it is not a condition of being allowed to keep an appointment.
+ */
+async function fileInto(fields: EventFields): Promise<string> {
+    try {
+        return await fileFor(props.ctx.containers, props.ctx.containerId, periodOf(fields), locale);
+    } catch (error) {
+        props.ctx.log.warn("could not file the entry under its month", { error: String(error) });
+        return props.ctx.containerId;
+    }
+}
+
 async function create(input: { title: string; fields: EventFields }, andOpen: boolean): Promise<void> {
     draft.value = null;
     try {
         const container = await props.ctx.containers.create({
             type: "calendar-event",
-            parentId: props.ctx.containerId,
+            parentId: await fileInto(input.fields),
             title: input.title,
             config: eventConfig(input.fields)
         });
@@ -361,15 +413,17 @@ async function act(id: string, request: MenuRequest): Promise<void> {
             } else if (id === "duplicate") {
                 await props.ctx.containers.create({
                     type: "calendar-event",
-                    parentId: props.ctx.containerId,
+                    parentId: await fileInto(entry.fields),
                     title: `${entry.title} (copy)`,
                     config: eventConfig(entry.fields)
                 });
                 await load();
             } else if (id === "today") {
-                await props.ctx.containers.update(entry.container.id, {
-                    config: eventConfig(movedToToday(entry.fields, new Date()))
-                });
+                const moved = movedToToday(entry.fields, new Date());
+                await props.ctx.containers.update(entry.container.id, { config: eventConfig(moved) });
+                // Today is very often a different month from wherever it was, and an entry that keeps
+                // its old folder after its date changes is what makes the filing stop meaning anything.
+                await refile(props.ctx.containers, entry.container, moved, locale);
                 await load();
             } else if (id === "delete") {
                 if (await props.ctx.ui.confirm(`Delete “${entry.title}”?`)) {

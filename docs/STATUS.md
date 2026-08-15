@@ -2270,3 +2270,74 @@ no requests at all — its pages already held the current revision, so the first
 - The mediawiki and literature services ran `tsx` without `watch`, so editing their service code did
   nothing until a restart — three sessions' worth of "the fix did not apply". Both say `tsx watch`
   now, like mail and rocketchat.
+
+## 2026-08-15 — the calendar files its own entries
+
+A calendar's entries are its children, so a year in, the tree row for one opens into a thousand
+appointments in no order anybody can use. Entries are now filed under `calendar / year / month`.
+
+- **A third container type, `calendar-period`**, for the year and the month. **Structural**, exactly
+  as a directory is — a month *is* the entries under it, so the shell expands it rather than opening
+  it, and it needs no `render` at all. It is in no "New…" menu: `creatableIn` names only the two
+  places the plugin itself puts one, because these are made as entries land, not chosen.
+- **The truth is in `config`, never the title.** A folder carries `{ period, year, month }`, so
+  matching, sorting and re-filing never parse a name — the title is a label in whatever locale first
+  needed the folder, and renaming it must not break where the next event goes.
+- **Position is computed, not appended.** Entries do not arrive in order: importing last year after
+  this year, or a January after a March, would otherwise leave the tree in creation order, which is
+  the disorder the folders exist to remove. Creating appends (the create contract carries no index),
+  so a folder that is not last is created and then moved — once, on the first entry of a month.
+- **Everything that writes a date files it**: the grid, the quick-create popup, Duplicate, and the
+  `calendar.createEvent` capability, which mail and the agent reach the calendar through and which
+  should not have to know the folders exist.
+- **Changing a date re-files.** The editor after a write, and "Move to today", both call `refile` —
+  an entry that keeps March's folder after being moved to April is how the filing would quietly stop
+  meaning anything.
+
+### The unexpected half: it made reading cheap
+
+A view that knows its own dates asks for the three folders it can see instead of a calendar's whole
+history. `loadEntries` takes a window and skips year and month subtrees outside it; `CalendarView`
+reloads on the *months* on screen rather than on the anchor, so paging inside one month is free.
+`toText` asks for the quarter it prints. The export is the one reader that still walks everything, on
+purpose — an export missing the years either side of today would be worse than a slow one.
+
+### What that costs, said plainly
+
+An entry is filed by the month it **starts** in, so the fetch widens by two months back. An entry
+longer than that, beginning before the window, is not drawn. Two months is where cheap stops and
+guessing starts; it is a real limit, not a rare case explained away.
+
+### Migration is offered, not done
+
+`calendar.organise` ("File loose entries") files what is lying directly in a calendar, behind a
+confirm that says how many. Moving a hundred of somebody's containers while they are looking at a
+month is not a thing to do on sight — and every reader handles loose entries anyway, so nothing is
+broken until it is run.
+
+### Sample data
+
+`node scripts/seed-calendar.mjs` now writes **fourteen months of history** as well as this month —
+a weekly team meeting, a monthly close, quarterly reviews and trips, ~110 entries across 18 folders —
+all filed, so the structure has something to organise. It also files anything an earlier run left
+loose in its own fixture calendar, which is the one place doing that silently is right.
+
+### How it was tested
+
+11 checks against the running instance: the shape straight from the API (years in order, months in
+order inside them, entries inside those), the tree expanded to `Work calendar → 2025 → June →
+Team-Meeting`, the month view drawing entries read out of folders, paging ten months back loading a
+folder it had never read, a new entry landing in its own year and month, and "Move to today" carrying
+an entry from `2025/October` to `2026/August`. The earlier suites still pass — 41 browser checks in
+all — after their own assumption that entries are direct children was corrected.
+
+### Not done
+
+- **Two tabs can race a folder into existence twice.** Nothing is cached between calls precisely so
+  that another browser's new month is seen, but two creates in the same instant would make two
+  Augusts. A unique constraint on `(parent, config)` is not a thing the platform offers, and the
+  honest fix is for the plugin to re-read and merge, which is not written.
+- **Weeks and days are not folders.** A month with two hundred entries in it is the next version of
+  this problem, and it is not one this instance can produce yet.
+- **Nothing rebalances after a rename.** A person who renames "August" to "Sommer" keeps the folder
+  and everything still files into it — the config decides — but the label is theirs from then on.

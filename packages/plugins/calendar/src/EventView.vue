@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { refile } from "./periods";
 import {
     endsAt,
     eventConfig,
@@ -89,6 +90,10 @@ async function write(): Promise<void> {
             title: title.value.trim() || "Untitled event",
             config: eventConfig(fields.value)
         });
+        // Changing the date changes where the entry belongs. Filing is done here, after the write,
+        // rather than as part of it: the value is saved either way, and a move that fails must not
+        // look like an edit that was lost.
+        await refile(props.ctx.containers, props.ctx.container.value, fields.value, locale);
     } catch (error) {
         props.ctx.ui.toast("Could not save the event", { kind: "error", description: String(error) });
     } finally {

@@ -4,8 +4,19 @@ import EventEmbed from "./EventEmbed.vue";
 import EventExport from "./EventExport.vue";
 import EventView from "./EventView.vue";
 import { calendarToText, eventType, loadEntries, toEntry } from "./events.js";
+import {
+    allChildren,
+    comparePeriods,
+    fileFor,
+    periodOf,
+    periodType,
+    readPeriod,
+    refile,
+    type Period
+} from "./periods.js";
 import { findEventInText, looksLikeIcs, parseIcs, type ParsedEvent } from "./ics.js";
 import {
+    compareEvents,
     eventConfig,
     eventToText,
     formatWhen,
@@ -17,16 +28,21 @@ import {
 import "./style.css";
 import { createEventArgs, manifest, readInvitationArgs } from "../manifest.js";
 import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
-import type { RenderMode } from "@note/protocol";
+import type { Container, RenderMode } from "@note/protocol";
 import type { Component } from "vue";
 
 /**
  * The calendar plugin (`Note.md` §7.9).
  *
- * Two types: a `calendar`, which is where entries live and what the three views draw, and a
- * `calendar-event`, which is one entry. Everything else in the platform reaches an event through
- * the capability below rather than through this module — mail does, the agent will (M10), and a
- * workflow will after that.
+ * Three types: a `calendar`, which is what the three views draw; a `calendar-period`, which is the
+ * year or month an entry is filed under; and a `calendar-event`, which is one entry. Everything else
+ * in the platform reaches an event through the capability below rather than through this module —
+ * mail does, the agent will (M10), and a workflow will after that.
+ *
+ * The periods exist because a calendar accumulates without limit and its entries are its children:
+ * a year in and the tree row for a calendar opens into a thousand appointments. They also make the
+ * reading cheap, which was the unexpected half — a view that knows its own dates asks for three
+ * folders rather than for everything (`events.ts`).
  */
 
 const calendar: ContainerTypeImpl = {
@@ -38,12 +54,19 @@ const calendar: ContainerTypeImpl = {
     },
 
     async toText(ctx) {
-        const { entries } = await loadEntries(ctx.containers, ctx.containerId);
+        // The same window the text itself is trimmed to, asked for rather than filtered after the
+        // fact: reading four years of folders to print one quarter of them is the cost the filing
+        // exists to avoid.
+        const now = new Date();
+        const { entries } = await loadEntries(ctx.containers, ctx.containerId, {
+            from: new Date(now.getFullYear(), now.getMonth() - 1, 1),
+            to: new Date(now.getFullYear(), now.getMonth() + 3, 0)
+        });
         return calendarToText(
             ctx.container.value.title,
             entries,
             ctx.platform.locale,
-            new Date(),
+            now,
             (entry) =>
                 `- ${entry.title} — ${formatWhen(entry.fields, ctx.platform.locale)}` +
                 (entry.fields.location ? ` — ${entry.fields.location}` : "")
@@ -53,6 +76,57 @@ const calendar: ContainerTypeImpl = {
     async toExportable(): Promise<Component> {
         return CalendarExport;
     },
+
+    actions: [
+        {
+            id: "calendar.organise",
+            label: "File loose entries",
+            icon: "folder-clock",
+            requires: "edit",
+            /**
+             * Files whatever is sitting directly in the calendar under its year and month.
+             *
+             * Offered rather than done on sight. Everything created since the folders exist is filed
+             * already, so this is for a calendar that predates them — and moving a hundred of
+             * somebody's containers is not a thing to do silently while they are looking at a month.
+             * The readers handle loose entries either way, so nothing is broken until this is run.
+             */
+            async run(ctx: ContainerContext) {
+                const loose = (await allChildren(ctx.containers, ctx.containerId)).filter(
+                    (child) => child.type === eventType
+                );
+                if (loose.length === 0) {
+                    ctx.ui.toast("Everything is filed already");
+                    return;
+                }
+                if (!(await ctx.ui.confirm(`File ${loose.length} entries under their months?`))) {
+                    return;
+                }
+
+                let filed = 0;
+                for (const container of loose) {
+                    try {
+                        const entry = toEntry(container);
+                        const parentId = await fileFor(
+                            ctx.containers,
+                            ctx.containerId,
+                            periodOf(entry.fields),
+                            ctx.platform.locale
+                        );
+                        await ctx.containers.move(container.id, { parentId });
+                        filed += 1;
+                    } catch (error) {
+                        ctx.log.warn("could not file an entry", { id: container.id, error: String(error) });
+                    }
+                }
+                ctx.ui.toast(
+                    filed === loose.length
+                        ? `Filed ${filed} entries`
+                        : `Filed ${filed} of ${loose.length}; the rest were left where they were`
+                );
+            }
+        }
+    ],
 
     capabilities: [
         {
@@ -102,9 +176,19 @@ const calendar: ContainerTypeImpl = {
                     new Date()
                 );
 
+                // Filed under its year and month like anything the views make. A caller reaching
+                // this from a mail or from the agent has no idea the folders exist, and should not
+                // have to: "put this in that calendar" is the whole of what it asked for.
+                let parentId = calendarId;
+                try {
+                    parentId = await fileFor(ctx.containers, calendarId, periodOf(fields), ctx.platform.locale);
+                } catch (error) {
+                    ctx.log.warn("could not file the entry under its month", { error: String(error) });
+                }
+
                 const container = await ctx.containers.create({
                     type: eventType,
-                    parentId: calendarId,
+                    parentId,
                     title,
                     config: eventConfig(fields)
                 });
@@ -157,6 +241,38 @@ const calendar: ContainerTypeImpl = {
     ]
 };
 
+/**
+ * A year, or a month in one (§7.9): the shelf, not a view.
+ *
+ * No `render`, which the contract allows for a **structural** type and which is the honest answer
+ * here: a month *is* the entries under it, the shell expands it in the tree, and a pane showing the
+ * folder's contents under the folder's own name would be the sidebar again, one level deep. What a
+ * month looks like as a picture is the calendar's month view.
+ */
+const period: ContainerTypeImpl = {
+    type: periodType,
+
+    /** What the agent is told a folder is: the period, and what is in it, in order. */
+    async toText(ctx) {
+        const children = await allChildren(ctx.containers, ctx.containerId);
+        const nested = children
+            .map((child) => ({ child, period: readPeriod(child) }))
+            .filter((row): row is { child: Container; period: Period } => row.period !== null)
+            .sort((a, b) => comparePeriods(a.period, b.period))
+            .map((row) => `- ${row.child.title}`);
+        const entries = children
+            .filter((child) => child.type === eventType)
+            .map(toEntry)
+            .sort(compareEvents)
+            .map((entry) => `- ${entry.title} — ${formatWhen(entry.fields, ctx.platform.locale)}`);
+
+        const lines = [...nested, ...entries];
+        return [`${ctx.container.value.title} (${lines.length === 0 ? "empty" : `${lines.length} entries`})`, ...lines]
+            .join("\n")
+            .trim();
+    }
+};
+
 const event: ContainerTypeImpl = {
     type: eventType,
 
@@ -182,6 +298,8 @@ const event: ContainerTypeImpl = {
             async run(ctx: ContainerContext) {
                 const moved = movedToToday(readEvent(ctx.container.value.config), new Date());
                 await ctx.containers.update(ctx.containerId, { config: eventConfig(moved) });
+                // Today is usually a different month from wherever this was.
+                await refile(ctx.containers, ctx.container.value, moved, ctx.platform.locale);
             }
         }
     ]
@@ -189,7 +307,7 @@ const event: ContainerTypeImpl = {
 
 const plugin: NotePlugin = {
     id: manifest.id,
-    containerTypes: [calendar, event]
+    containerTypes: [calendar, period, event]
 };
 
 export default plugin;

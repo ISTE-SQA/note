@@ -10,6 +10,11 @@ import { ref } from "vue";
  * Not the month grid. A grid printed to A4 is six rows of cells with three words in each and the
  * rest of the appointment cut off — the picture survives and the information does not. An agenda
  * prints what an agenda is for: everything, in order, in full.
+ *
+ * **Everything**, which is why this is the one reader that asks for no window: it walks every year
+ * and month folder there is. That is the right cost here — an export of a calendar that quietly
+ * omitted the years either side of today would be a worse thing than a slow one — and it is the
+ * reason it belongs in the render service's browser rather than in somebody's tab.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 

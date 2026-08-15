@@ -71,7 +71,11 @@ export const manifest = {
             icon: "calendar",
             // A calendar is a place a person keeps somewhere, like a directory or a mail account.
             creatableIn: ["directory"],
-            contains: ["calendar-event"],
+            // Entries are filed under a year and a month rather than heaped directly in here — see
+            // `calendar-period` below. A loose event is still allowed, because one that was made
+            // before the folders existed, or by a caller that did not file it, must not be a
+            // container the tree refuses to hold.
+            contains: ["calendar-period", "calendar-event"],
             // Not structural: it has a view of its own — the month, week and day grids are the whole
             // point — and its children are also listed under it in the tree.
             structural: false,
@@ -104,10 +108,42 @@ export const manifest = {
             }
         },
         {
+            /**
+             * A year, or a month inside one: the shelf the entries stand on.
+             *
+             * A calendar accumulates for ever, and everything in it is a child of it — so a tree row
+             * for a two-year-old calendar opens into a thousand appointments in no useful order, and
+             * the sidebar stops being a way to find anything. The folders are the fix, and they are
+             * made by the plugin as entries land rather than by anybody choosing to make them, which
+             * is why this type is not offered in any "New…" menu (`creatableIn` names only the two
+             * places the plugin itself puts them).
+             *
+             * **Structural**, exactly as a directory is: a month *is* the entries in it, so opening
+             * one in a tab could only redraw the sidebar one level deep. Clicking expands it. What a
+             * month looks like as a picture is the calendar's own month view, which is a click on the
+             * calendar away and already knows how to draw it.
+             */
+            type: "calendar-period",
+            name: "Period",
+            icon: "folder-clock",
+            creatableIn: ["calendar", "calendar-period"],
+            contains: ["calendar-period", "calendar-event"],
+            structural: true,
+            // Nothing points at "August 2026"; it points at the event in it.
+            referencable: false,
+            // A copy would be an empty second August. The entries are the thing, and copy is shallow.
+            copyable: false,
+            requiresConfiguration: false,
+            capabilities: [],
+            // Not in the agent's vocabulary: it creates *events*, and where they are filed is this
+            // plugin's business, not a decision to be handed to a model.
+            agentSchema: {}
+        },
+        {
             type: "calendar-event",
             name: "Event",
             icon: "calendar-clock",
-            creatableIn: ["calendar"],
+            creatableIn: ["calendar", "calendar-period"],
             // A leaf. What an event is about may be *referenced* from its notes; it does not hold
             // containers of its own.
             contains: [],

@@ -72,7 +72,16 @@ import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vu
 import { configureExisting, creatableTypes, createInto } from "./create";
 import { resolveIcon } from "./icons";
 import { clearRenameRequest, pointerLeftRecently, renameRequestId, type DropPosition } from "./state";
-import { activeDrag, beginDrag, cancelSpring, dragPayload, endDrag, leftElement, springLoaded } from "@/state/drag";
+import {
+    activeDrag,
+    beginDrag,
+    cancelSpring,
+    dragging,
+    dragPayload,
+    endDrag,
+    leftElement,
+    springLoaded
+} from "@/state/drag";
 import { carriesExternalFiles, uploadFilesInto } from "./uploads";
 
 /**
@@ -394,6 +403,31 @@ async function deleteSelf(): Promise<void> {
 
 const dropPosition = ref<DropPosition | undefined>(undefined);
 
+/**
+ * **How far out of its own box a row answers a drag.**
+ *
+ * A row does not fill the strip it is drawn in. There is a 2px gap above and below it, the gutter its
+ * level is indented by, and one such gutter again for every level above that — all of it space the
+ * *boxes* own rather than the rows. So a pointer crossing from one row to the next, or drifting a few
+ * pixels to the left of a nested one, left the rows entirely, and the level it landed in offered the
+ * only thing a level can offer: "inside this container", drawn as a ring around the whole indented
+ * box. Between two rows that lasts two pixels. The result was a drag down the tree flashing a large
+ * outline on and off between every pair of rows, and never showing the insertion line at the one place
+ * a person aims for — the boundary between two things.
+ *
+ * The strips are given back to the rows: while something is being carried, each row's hit area grows
+ * by a pixel top and bottom and reaches left across every gutter to the edge of the tree, so that every
+ * point beside a row belongs to it and answers with a line. Nothing moves and nothing is drawn — the
+ * reach is a transparent pseudo-element, and it is inert unless a drag is in flight, so clicking and
+ * right-clicking in the indentation still mean what they meant.
+ *
+ * The two numbers are the layout below: `px-1.5` on the tree, and `ml-3.5` + the rule + `pl-1.5` on
+ * each level's box.
+ */
+const GUTTER = 6;
+const INDENT = 21;
+const reach = computed(() => `${-(GUTTER + INDENT * props.depth)}px`);
+
 function onDragStart(event: DragEvent): void {
     if (renaming.value) {
         event.preventDefault();
@@ -640,15 +674,19 @@ async function place(outcome: { parentId: string; link: boolean }, dragged: stri
 // --- dropping in the space this row's children occupy -------------------------------------------
 
 /**
- * An open row's children sit in an indented box, and that box is wider than they are: the rule down
- * its left edge, the gutter beside it, the "Empty" line when there is nothing in it. That strip is
- * the inside of *this* container, the same way the run below the last row is the inside of the top
- * level — but it is not a row, so `ContainerTree` used to read a drag over it as "the empty space of
- * the tree" and offer the top level, however deep the strip belonged. Dropping beside a
+ * An open row's children sit in an indented box, and that box is wider and taller than they are. That
+ * space is the inside of *this* container, the same way the run below the last row is the inside of
+ * the top level — but it is not a row, so `ContainerTree` used to read a drag over it as "the empty
+ * space of the tree" and offer the top level, however deep the space belonged. Dropping beside a
  * six-levels-down child moved it to the root.
  *
  * So the box takes its own drops, at the level it is actually drawn: into this container, never past
  * it. `ContainerTree` skips anything inside one of these for the same reason.
+ *
+ * What is left for it to answer is smaller than it sounds. The strips *beside* the rows are the rows'
+ * own during a drag ({@link reach}), because a point level with a row means that row and not its
+ * parent. This is the rest: chiefly the "Empty" line of a level that is open and has nothing in it,
+ * which is the one place a deep, empty folder can be dropped into at all.
  */
 const droppingInChildren = ref(false);
 
@@ -746,8 +784,13 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                     :class="[
                         isSelected && 'bg-accent text-accent-foreground',
                         isDragging && 'opacity-50',
-                        (dropPosition === 'inside' || droppingFiles) && 'ring-1 ring-brand ring-inset'
+                        (dropPosition === 'inside' || droppingFiles) && 'ring-1 ring-brand ring-inset',
+                        // The strips around the row are its own only while something is being carried:
+                        // no drag, no pseudo-element, and a click in the indentation still misses.
+                        dragging &&
+                            `before:absolute before:-inset-y-px before:-right-1.5 before:left-(--row-reach) before:content-['']`
                     ]"
+                    :style="{ '--row-reach': reach }"
                     :data-container-id="container.id"
                     :data-dropping-files="droppingFiles || undefined"
                     draggable="true"

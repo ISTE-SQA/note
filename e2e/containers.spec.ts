@@ -208,6 +208,11 @@ test.describe("the container tree", () => {
      * it now falls back to an insert directly beside that row. And the indented gutter beside a
      * nested child is not a row, so the top level used to claim it — dropping there moved a container
      * from six levels down to the root, which is the one outcome the gesture never meant.
+     *
+     * The gutter then belonged to the *level*, which was right about the container and wrong about
+     * the gesture: it offered "inside this folder", drawn as a ring round the whole indented box, at
+     * every point beside a row and in every two-pixel gap between two of them. It is now the row's,
+     * and answers with the insert its own edge would.
      */
     test("offers a drop beside a row that cannot hold it, and never at a level the pointer is not on", async ({
         page
@@ -238,18 +243,64 @@ test.describe("the container tree", () => {
         ).toBeVisible();
         await page.mouse.up();
 
-        // The gutter beside the folder's children — three pixels in, on the rule down its left edge.
+        // The gutter beside the folder's children — three pixels in, on the rule down its left edge,
+        // level with the top of the child's row.
         await expand(page, folder, child);
         const group = page.getByRole("treeitem", { name: folder, exact: true }).getByRole("group").first();
         const box = (await group.boundingBox())!;
-        await dragOver(page, moved, { x: box.x + 3, y: box.y + box.height / 2 });
+        const nested = (await row(page, child).boundingBox())!;
+        await dragOver(page, moved, { x: box.x + 3, y: nested.y + 2 });
         await expect(page.getByTestId("container-tree")).not.toHaveAttribute("data-dropping", "true");
+        await expect(group).not.toHaveAttribute("data-dropping", "true");
+        await expect(
+            page.getByRole("treeitem", { name: child, exact: true }).locator("[data-slot=drop-line]").first()
+        ).toBeVisible();
+
+        await page.mouse.up();
+        // Beside the child, in the folder whose gutter it was — not at the top level, and not inside
+        // the child either: the line was drawn above it, not around it.
+        await expect(
+            page.getByRole("treeitem", { name: folder, exact: true }).getByRole("treeitem", { name: moved })
+        ).toBeVisible();
+        await expect(
+            page.getByRole("treeitem", { name: child, exact: true }).getByRole("treeitem", { name: moved })
+        ).toHaveCount(0);
+    });
+
+    /**
+     * The one thing a level still answers for itself: a folder that is open and has nothing in it.
+     *
+     * Its rows own the space beside them, so what is left of the indented box is the "Empty" line —
+     * and that is the whole point of the box taking drops at all, since a folder six levels down with
+     * nothing in it has no row of its own to aim at below its header.
+     */
+    test("drops into an open, empty level", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const empty = `Empty folder ${stamp}`;
+        const moved = `Filed ${stamp}`;
+        const testsId = await testsRootId(admin);
+        await createContainer(admin, testsId, "directory", empty);
+        await createContainer(admin, testsId, "document", moved);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await expand(page, testsRoot, empty);
+
+        // No chevron on a directory the server says has no children, and none is wanted: clicking a
+        // row that is a place rather than a thing is the gesture that opens it.
+        await row(page, empty).click();
+        const group = page.getByRole("treeitem", { name: empty, exact: true }).getByRole("group").first();
+        await expect(group).toBeVisible();
+
+        const box = (await group.boundingBox())!;
+        await dragOver(page, moved, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
         await expect(group).toHaveAttribute("data-dropping", "true");
 
         await page.mouse.up();
-        // One level down, in the folder whose gutter it was — not at the top level.
         await expect(
-            page.getByRole("treeitem", { name: folder, exact: true }).getByRole("treeitem", { name: moved })
+            page.getByRole("treeitem", { name: empty, exact: true }).getByRole("treeitem", { name: moved })
         ).toBeVisible();
     });
 

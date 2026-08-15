@@ -14,8 +14,9 @@ import {
     startsAt,
     type EventFields
 } from "./model";
-import type { ContainerContext } from "@note/plugin-api";
-import { computed, ref, watch } from "vue";
+import { appendProse, createProse, type ContainerContext } from "@note/plugin-api";
+import { ProseField } from "@note/editor-document/prose";
+import { computed, onMounted, ref, watch } from "vue";
 
 /**
  * One event, as a tab (§7.9). Six fields and nothing else — the whole point of an entry is that it
@@ -114,6 +115,54 @@ props.ctx.onDispose(() => {
         void write();
     }
 });
+
+// --- the notes, which are a page (ADR 0024) -------------------------------------------------------
+
+/**
+ * Carrying the old inline notes into the document.
+ *
+ * Two callers write `config.notes` and neither of them has an editor: the invitation reader, which
+ * files a mail's description with the event it made, and the agent, whose `edit` schema still names
+ * the field. Plus every event written before the notes were a page. So on opening, anything left in
+ * there is moved — appended to the document if there is one, seeded into a new one if there is not —
+ * and the field is cleared, which is what makes this run once per event rather than on every open.
+ *
+ * A failure leaves both halves as they were, so the next opening tries again. What must not happen is
+ * the clear landing without the write, and that is why the order is what it is.
+ */
+async function carryOldNotes(): Promise<void> {
+    const stale = fields.value.notes.trim();
+    if (!stale || !canEdit.value) {
+        return;
+    }
+    try {
+        let notesId = fields.value.notesId;
+        if (notesId) {
+            await appendProse(props.ctx, notesId, stale);
+        } else {
+            notesId = (
+                await createProse(props.ctx, {
+                    containerId: props.ctx.containerId,
+                    title: "Notes",
+                    seed: stale
+                })
+            ).id;
+        }
+        fields.value.notes = "";
+        fields.value.notesId = notesId;
+        await write();
+    } catch (error) {
+        props.ctx.log.warn("could not move this event's notes into a document", { error: String(error) });
+    }
+}
+
+onMounted(() => void carryOldNotes());
+
+/** The page was made, or emptied and taken away: either way the event records where it is. */
+function rememberNotes(id: string | null): void {
+    fields.value.notesId = id;
+    void write();
+}
 
 /** Re-reads the four inputs into the stored shape. All-day events keep dates and drop the clock. */
 function gather(): void {
@@ -224,10 +273,21 @@ const summary = computed(() => formatWhen(fields.value, locale));
                 />
             </label>
 
-            <label class="event-label">
+            <!-- The one field of an appointment that is prose, and therefore a page of its own
+                 (ADR 0024): an agenda, a list of what to bring, the paper being discussed embedded
+                 where it is being discussed. It appears in the tree once there is something on it. -->
+            <div class="event-label">
                 Notes
-                <textarea v-model="fields.notes" rows="6" :readonly="!canEdit" @input="schedule"></textarea>
-            </label>
+                <ProseField
+                    :ctx="ctx"
+                    title="Notes"
+                    :known-id="fields.notesId ?? undefined"
+                    :editable="canEdit"
+                    add-label="Add notes"
+                    @created="rememberNotes"
+                    @removed="rememberNotes(null)"
+                />
+            </div>
         </div>
 
         <p v-if="fields.source" class="event-source">

@@ -97,6 +97,53 @@
     resize: vertical;
 }
 
+/*
+ * The abstract's scrollbar — the one native scroller on this page, and it looked it.
+ *
+ * A `<textarea>` four rows tall holding a paragraph of a paper scrolls, and it scrolled with the
+ * platform's default bar: a fat grey trough against a form drawn in the shell's own tokens. Every
+ * other scroller in the product is reka-ui's `ScrollArea` — a 10px overlay, no track, a rounded
+ * `--border` thumb — and this is that bar restated, because a stylesheet is adopted per shadow root
+ * and cannot be inherited from the page. The matching blocks are in `editor-document/src/style.css`
+ * and `table/src/style.css`, and the `@supports` split is explained in the first of them: Chromium
+ * turns the pseudo-elements off for any element that sets a standard scrollbar property, so declaring
+ * both unconditionally leaves nothing but `thin`.
+ */
+@supports not selector(::-webkit-scrollbar) {
+    .literature,
+    .literature * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--border, currentColor) transparent;
+    }
+}
+
+.literature::-webkit-scrollbar,
+.literature ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+.literature::-webkit-scrollbar-track,
+.literature ::-webkit-scrollbar-track,
+.literature::-webkit-scrollbar-corner,
+.literature ::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+/* A transparent border with `background-clip: content-box` is the inset — a thumb cannot have padding. */
+.literature::-webkit-scrollbar-thumb,
+.literature ::-webkit-scrollbar-thumb {
+    background-color: var(--border, currentColor);
+    background-clip: content-box;
+    border: 1px solid transparent;
+    border-radius: 9999px;
+}
+
+.literature::-webkit-scrollbar-thumb:hover,
+.literature ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted-foreground, currentColor);
+}
+
 .literature input:focus-visible,
 .literature select:focus-visible,
 .literature textarea:focus-visible {
@@ -257,6 +304,28 @@
     max-width: 52rem;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 0.75rem;
+}
+
+/*
+ * The entry as a fenced block. `MarkdownView` brings its own `.note-markdown` rules with it — the
+ * padded `--muted` box, the monospace, the copy button in the corner — so all this has to do is stop
+ * a long `url` field stretching the form and give the block the width of everything else on the page.
+ */
+.literature-bibtex-block {
+    max-width: 52rem;
+    font-size: 0.8125rem;
+}
+
+.literature-bibtex-block pre {
+    width: 100%;
+}
+
+/* --- the comment ------------------------------------------------------------------------------------ */
+
+.literature-comment {
+    display: flex;
+    flex-direction: column;
+    max-width: 52rem;
 }
 
 .literature-actions {

@@ -13,13 +13,18 @@ import type { PluginManifestInput } from "@note/protocol";
  * last-write-wins (CLAUDE.md §4.3); a `LoroText` per field would buy character-level merging of a
  * date nobody types collaboratively, and would cost the thing that actually matters here — being
  * able to read every event of a month out of one `children` page instead of opening one CRDT
- * document per entry to find out when it is. The notes field is markdown but is stored the same way,
- * for the same reason: it is the one field of an event that is prose, and splitting the storage of
- * one container across two mechanisms to gain live editing of the smaller half is not worth it.
+ * document per entry to find out when it is.
+ *
+ * **The notes are the exception, and they are a container rather than a field** (ADR 0024). They are
+ * the one part of an appointment that is prose — an agenda, what to bring, the paper being discussed
+ * — so they are an ordinary `document` filed under the event, made the first time somebody writes
+ * one and visible in the tree from then on. That is not the "two mechanisms in one container" ADR
+ * 0021 turned down: the event's own storage is still one row of configuration, and the page beside it
+ * is a page like any other, searched and indexed by the platform because it is a document.
  *
  * What that costs is written down where it bites: the server indexes an event by **title only**
- * (`SearchService.body` knows `document@1`, files and chats), so "the invitation that mentioned the
- * annex" is not findable by its notes. The agent reads the fields through `toText()` in the browser.
+ * (`SearchService.body` knows `document@1`, files and chats), so a location or a date written into a
+ * field is not findable. The agent reads the fields through `toText()` in the browser.
  */
 /**
  * The argument shape of `calendar.createEvent`, declared once: the manifest advertises it to the
@@ -144,9 +149,16 @@ export const manifest = {
             name: "Event",
             icon: "calendar-clock",
             creatableIn: ["calendar", "calendar-period"],
-            // A leaf. What an event is about may be *referenced* from its notes; it does not hold
-            // containers of its own.
-            contains: [],
+            /**
+             * One document: the notes (ADR 0024).
+             *
+             * This used to be a leaf, because an event's fields are configuration and the notes were
+             * a line of characters in with them. They are the one part of an appointment that is
+             * prose, though — an agenda, a list of what to bring, a link to the paper being
+             * discussed — so they are a page now, filed under the event and visible in the tree once
+             * there is something on it. `document` and nothing else: an event is not a folder.
+             */
+            contains: ["document"],
             structural: false,
             // An event is a natural thing to link to from the document that is about it.
             referencable: true,

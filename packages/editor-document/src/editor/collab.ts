@@ -1,4 +1,4 @@
-import type { PresenceHandle } from "@note/plugin-api";
+import { DOCUMENT_CONTENT, type PresenceHandle } from "@note/plugin-api";
 import { EphemeralStore, type LoroDoc, type LoroText } from "loro-crdt";
 import { watch } from "vue";
 
@@ -11,8 +11,14 @@ import { watch } from "vue";
  * connection: local ephemeral updates go out as one opaque field, remote ones are applied verbatim.
  */
 
-/** The document's text container. Everything — client, server, export — agrees on this one name. */
-export const CONTENT = "content";
+/**
+ * The document's text container. Everything — client, server, export — agrees on this one name.
+ *
+ * Re-exported from `@note/plugin-api` rather than spelled again: a plugin that stores prose without
+ * an editor in sight needs the same name (`prose.ts`), and two constants that must be equal are one
+ * constant with a second chance to be wrong.
+ */
+export const CONTENT = DOCUMENT_CONTENT;
 
 export function documentText(doc: LoroDoc): LoroText {
     return doc.getText(CONTENT);

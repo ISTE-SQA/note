@@ -14,6 +14,8 @@ import {
 import { parseBibtex } from "./bibtex";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
+import { MarkdownView } from "@note/editor-document/render";
+import { ProseField } from "@note/editor-document/prose";
 import { computed, ref, shallowRef, watch } from "vue";
 
 /**
@@ -191,48 +193,72 @@ function setField(name: string, value: string): void {
 
 /** What the import box produced, applied to this container. */
 async function onImported(imported: SourceFields, importedTitle: string): Promise<void> {
-    source.value = imported;
+    // The comment is ours and not the record's: filling a half-typed source in from its DOI must not
+    // throw away the page somebody had already started writing about it.
+    source.value = { ...imported, commentId: source.value.commentId };
     title.value = importedTitle || title.value;
     showImport.value = false;
     await write();
 }
 
+/** The comment page was made, or emptied and taken away: either way the source records where it is. */
+function rememberComment(id: string | null): void {
+    source.value.commentId = id;
+    void write();
+}
+
 // --- BibTeX ------------------------------------------------------------------------------------------
 
+/**
+ * The record as a `.bib` entry — **shown as a code block, edited only when asked**.
+ *
+ * It used to be a permanent `<textarea>`, which said the wrong thing about what this box is for. A
+ * BibTeX entry is a rendering of the fields above it: it is generated on every keystroke, it is what
+ * you take away to put in a paper, and the overwhelmingly common thing to do with it is copy it. A
+ * text box invites typing into, and a text box that rewrites itself under the caret whenever the form
+ * above changes is a text box that will eat somebody's edit.
+ *
+ * So the default is the same fenced block the rest of the product renders, with the same copy button
+ * (`@note/editor-document/render`) — and hand-editing is one press away, behind a button, where it
+ * cannot be started by accident.
+ */
 const bibtex = ref("");
+const draft = ref("");
 const editingBibtex = ref(false);
 
 watch(
     [source, title],
     () => {
-        if (!editingBibtex.value) {
-            bibtex.value = toBibtex(source.value, title.value);
-        }
+        bibtex.value = toBibtex(source.value, title.value);
     },
     { deep: true, immediate: true }
 );
 
+/** The block, as markdown, so the renderer draws it exactly as a fenced block anywhere else. */
+const bibtexBlock = computed(() => `\`\`\`bibtex\n${bibtex.value}\n\`\`\``);
+
+function editBibtex(): void {
+    draft.value = bibtex.value;
+    editingBibtex.value = true;
+}
+
 async function applyBibtex(): Promise<void> {
-    const entries = parseBibtex(bibtex.value);
+    const entries = parseBibtex(draft.value);
     if (entries.length === 0) {
         props.ctx.ui.toast("That is not a BibTeX entry", { kind: "warning" });
         return;
     }
     const [first] = entries;
     title.value = first.fields.title ?? title.value;
-    source.value = { entryType: first.type, citationKey: first.key, fields: { ...first.fields, title: title.value } };
+    source.value = {
+        entryType: first.type,
+        citationKey: first.key,
+        fields: { ...first.fields, title: title.value },
+        // The comment is not a BibTeX field and is not in what was pasted; it stays where it was.
+        commentId: source.value.commentId
+    };
     editingBibtex.value = false;
     await write();
-}
-
-async function copyBibtex(): Promise<void> {
-    try {
-        await navigator.clipboard.writeText(toBibtex(source.value, title.value));
-        props.ctx.ui.toast("BibTeX copied", { kind: "success" });
-    } catch {
-        // Clipboard permission is the browser's to refuse; the text is on screen and selectable.
-        props.ctx.ui.toast("The clipboard is not available — select the text instead", { kind: "warning" });
-    }
 }
 </script>
 
@@ -326,20 +352,38 @@ async function copyBibtex(): Promise<void> {
             </div>
         </details>
 
-        <details class="literature-details">
+        <!-- What you actually came here to write: the reading notes, the argument with the paper,
+             the figure worth stealing. A page of its own (ADR 0024), so it can hold an embed. -->
+        <section class="literature-comment">
+            <h2 class="literature-heading">Comment</h2>
+            <ProseField
+                :ctx="ctx"
+                title="Comment"
+                :known-id="source.commentId ?? undefined"
+                :editable="canEdit"
+                add-label="Write a comment"
+                @created="rememberComment"
+                @removed="rememberComment(null)"
+            />
+        </section>
+
+        <details class="literature-details literature-bibtex">
             <summary class="literature-heading">BibTeX</summary>
-            <textarea
-                v-model="bibtex"
-                rows="10"
-                spellcheck="false"
-                :readonly="!canEdit"
-                aria-label="BibTeX"
-                @focus="editingBibtex = true"
-            ></textarea>
-            <div class="literature-actions">
-                <button v-if="canEdit" class="literature-button" type="button" @click="applyBibtex">Apply</button>
-                <button class="literature-button" type="button" @click="copyBibtex">Copy</button>
-            </div>
+            <!-- A rendering of the fields above, not a second place to keep them: copied far more
+                 often than it is edited, so it is a code block first and a text box on request. -->
+            <template v-if="!editingBibtex">
+                <MarkdownView class="literature-bibtex-block" :source="bibtexBlock" />
+                <div v-if="canEdit" class="literature-actions">
+                    <button class="literature-button" type="button" @click="editBibtex">Edit</button>
+                </div>
+            </template>
+            <template v-else>
+                <textarea v-model="draft" rows="10" spellcheck="false" aria-label="BibTeX"></textarea>
+                <div class="literature-actions">
+                    <button class="literature-button is-primary" type="button" @click="applyBibtex">Apply</button>
+                    <button class="literature-button" type="button" @click="editingBibtex = false">Cancel</button>
+                </div>
+            </template>
         </details>
     </div>
 </template>

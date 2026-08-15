@@ -52,8 +52,10 @@ export const manifest = {
             // how a reader (and a client with no registry loaded) concludes that a paper inside a
             // paper is a thing this plugin meant.
             creatableIn: ["directory"],
-            // The PDF, the supplementary material, the scan of a page. Nothing else.
-            contains: ["file"],
+            // The PDF, the supplementary material, the scan of a page — and one `document`, which is
+            // the comment (ADR 0024): what *we* think about this source, as a page that can hold an
+            // embed, as opposed to BibTeX's `note` field, which goes out in the `.bib` file.
+            contains: ["file", "document"],
             structural: false,
             // Cited from the document that is about it — this is the type referencing exists for.
             referencable: true,

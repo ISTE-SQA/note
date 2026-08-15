@@ -21,6 +21,15 @@ export interface SourceFields {
     citationKey: string;
     /** BibTeX field names to values. `title` is kept in step with the container's own title. */
     fields: Record<string, string>;
+    /**
+     * The `document` container holding what *we* think about this source, once anybody has written
+     * any of it (ADR 0024).
+     *
+     * Deliberately not a BibTeX field. `note` is one, and it goes out in the `.bib` file to whoever
+     * receives it; this is the reading notes, the argument with the paper, the figure worth stealing
+     * — a page of your own, which is why it is a document and why it has embeds.
+     */
+    commentId: string | null;
 }
 
 /** The fields the form gives a labelled box to, in the order it draws them. */
@@ -69,12 +78,18 @@ export function readSource(config: unknown, title = ""): SourceFields {
     return {
         entryType: typeof raw.entryType === "string" && raw.entryType ? raw.entryType.toLowerCase() : "misc",
         citationKey: typeof raw.citationKey === "string" ? raw.citationKey : "",
-        fields
+        fields,
+        commentId: typeof raw.commentId === "string" && raw.commentId.length > 0 ? raw.commentId : null
     };
 }
 
 export function sourceConfig(source: SourceFields): Record<string, unknown> {
-    return { entryType: source.entryType, citationKey: source.citationKey, fields: source.fields };
+    return {
+        entryType: source.entryType,
+        citationKey: source.citationKey,
+        fields: source.fields,
+        commentId: source.commentId
+    };
 }
 
 /** A BibTeX entry read into this shape. The title becomes the container's title. */
@@ -86,7 +101,8 @@ export function fromBibtex(entry: BibtexEntry): { title: string; source: SourceF
         source: {
             entryType: entry.type || "misc",
             citationKey: entry.key || suggestKey(fields, title),
-            fields
+            fields,
+            commentId: null
         }
     };
 }

@@ -1042,6 +1042,67 @@
     font-size: 0.9em;
 }
 
+/*
+ * The copy button of a rendered code block, in the corner of the block rather than in a header.
+ *
+ * The editor puts one in the fence line's own widget, because that line is real text with somewhere
+ * to sit. Rendered markdown has no fence — it has been consumed by the parser — so the button is
+ * positioned against the block, and `.note-code` is the only reason that wrapper exists.
+ *
+ * It fades in on hover and on keyboard focus, and it is `tabindex="-1"`: a page of ten code blocks
+ * should not be ten tab stops on the way to the link underneath them. Hidden when printed, because a
+ * sheet of paper has nothing to paste onto — and that is also what keeps it out of an export, which
+ * is a screenshot of this page taken by a browser with no pointer in it.
+ */
+.note-code {
+    position: relative;
+    width: fit-content;
+    max-width: 100%;
+}
+
+.note-code-copy {
+    position: absolute;
+    top: 0.35rem;
+    right: 0.35rem;
+    display: grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    color: var(--muted-foreground, inherit);
+    cursor: pointer;
+    background: var(--background, transparent);
+    border: 1px solid var(--border, currentColor);
+    border-radius: calc(var(--radius, 0.625rem) / 2);
+    opacity: 0;
+    transition: opacity 120ms ease-out;
+}
+
+.note-code-copy svg {
+    width: 0.875rem;
+    height: 0.875rem;
+}
+
+.note-code:hover > .note-code-copy,
+.note-code-copy:focus-visible {
+    opacity: 1;
+}
+
+.note-code-copy:hover {
+    color: var(--foreground, inherit);
+}
+
+.note-code-copy[data-copied] {
+    opacity: 1;
+    color: var(--primary, inherit);
+}
+
+@media print {
+    .note-code-copy {
+        display: none;
+    }
+}
+
 .note-markdown :not(pre) > code {
     background: var(--muted, rgb(0 0 0 / 6%));
     border-radius: calc(var(--radius, 0.625rem) / 2);

@@ -2892,7 +2892,7 @@ the second one invalidates how the feature was built this morning.
 **The plugin registration was stale.** The document plugin was 404ing: the manifest in the database
 pointed at `index-D-jU880U.js` while the dist held `index-D6Zwhepv.js`, because another session's build
 re-hashed every plugin that bundles `@note/editor-document` (document, mail, rocketchat) without
-re-registering them. A tab opened before that goes on running the *previous* bundle with nothing in the
+re-registering them. A tab opened before that goes on running the _previous_ bundle with nothing in the
 console to say so, which reads as "my change did not take". `npm run plugins:sync`, then reload.
 
 **No editor selection can stay on a block widget's line.** With the correct bundle the card was still
@@ -2909,7 +2909,7 @@ side; Chromium collapses that to a caret after the card; `DOMObserver` reads it 
 adopts it. A caret on the line goes the same way. Re-asserting either is a livelock — write, collapse,
 read back, write.
 
-It only ever worked by accident. In `!embed[…]\n\ntext` the read-back landed *on* the widget's line and
+It only ever worked by accident. In `!embed[…]\n\ntext` the read-back landed _on_ the widget's line and
 the transaction filter that turned a caret there into a range silently repaired it; in
 `!embed[…]\ntext` — the shape of the sample document, and of anything the agent writes — it landed past
 the card and the embed was skipped. Every scratch document used to verify this feature had the first

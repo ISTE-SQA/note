@@ -27,7 +27,7 @@ import {
 } from "./model.js";
 import "./style.css";
 import { createEventArgs, manifest, readInvitationArgs } from "../manifest.js";
-import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import { proseText, type ContainerContext, type ContainerTypeImpl, type NotePlugin } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
 import type { Component } from "vue";
 
@@ -280,9 +280,19 @@ const event: ContainerTypeImpl = {
         return mode === "embed" ? EventEmbed : EventView;
     },
 
+    /**
+     * The event, and the page under it if somebody has written one (ADR 0024).
+     *
+     * The notes are the half of an event the agent is usually being asked about — "what did we agree
+     * for this meeting" — so a projection that stopped at the location would be a projection of the
+     * calendar rather than of the appointment. The old inline field is still read for events written
+     * before the notes were a document.
+     */
     async toText(ctx) {
         const entry = toEntry(ctx.container.value);
-        return eventToText(entry.title, entry.fields, ctx.platform.locale);
+        const head = eventToText(entry.title, entry.fields, ctx.platform.locale);
+        const notes = entry.fields.notesId ? await proseText(ctx, entry.fields.notesId) : "";
+        return notes.trim() ? `${head}\n\n${notes.trim()}` : head;
     },
 
     async toExportable(): Promise<Component> {

@@ -4,7 +4,7 @@ import LiteratureView from "./LiteratureView.vue";
 import { parseSources, readSource, sourceConfig, sourceToText, toBibtex } from "./model.js";
 import "./style.css";
 import { bibtexArgs, manifest } from "../manifest.js";
-import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import { proseText, type ContainerTypeImpl, type NotePlugin } from "@note/plugin-api";
 import type { RenderMode } from "@note/protocol";
 import type { Component } from "vue";
 
@@ -26,9 +26,19 @@ const literature: ContainerTypeImpl = {
     /** A citation is a line of text, not a card in a box: it belongs in the sentence quoting it. */
     embedChrome: "none",
 
+    /**
+     * The record, and then what we wrote about it (ADR 0024).
+     *
+     * "What did I think of this paper" is a question about the comment and not about the citation, so
+     * a projection that stopped at the abstract would answer with the publisher's words and never
+     * with the reader's.
+     */
     async toText(ctx) {
         const container = ctx.container.value;
-        return sourceToText(readSource(container.config, container.title), container.title);
+        const source = readSource(container.config, container.title);
+        const record = sourceToText(source, container.title);
+        const comment = source.commentId ? await proseText(ctx, source.commentId) : "";
+        return comment.trim() ? `${record}\n\nComment:\n${comment.trim()}` : record;
     },
 
     async toExportable(): Promise<Component> {

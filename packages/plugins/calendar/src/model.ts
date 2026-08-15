@@ -22,8 +22,22 @@ export interface EventFields {
     end: string;
     allDay: boolean;
     location: string;
-    /** Markdown, in practice a line or two. Rendered as plain text everywhere for now. */
+    /**
+     * The notes, as characters, from before they were a page.
+     *
+     * Still read — an event mirrored from an invitation arrives with its description here, and every
+     * event written before ADR 0024 has its notes here — and no longer written by the editor. The
+     * first time such an event is opened, this is carried into {@link notesId}'s document and
+     * cleared; until then it is what {@link eventToText} shows the agent.
+     */
     notes: string;
+    /**
+     * The `document` container holding this event's notes, once somebody has written any (ADR 0024).
+     *
+     * A pointer rather than "the first document under here", because an event may end up holding
+     * more than one page and picking one at random is not a behaviour worth having.
+     */
+    notesId: string | null;
     /** The container this event was made from — the mail that carried the invitation, usually. */
     source: string | null;
 }
@@ -34,6 +48,7 @@ export const emptyFields: EventFields = {
     allDay: false,
     location: "",
     notes: "",
+    notesId: null,
     source: null
 };
 
@@ -70,6 +85,7 @@ export function readEvent(config: unknown, fallbackNow: Date = new Date()): Even
         allDay,
         location: string(raw.location),
         notes: string(raw.notes),
+        notesId: typeof raw.notesId === "string" && raw.notesId.length > 0 ? raw.notesId : null,
         source: typeof raw.source === "string" && raw.source.length > 0 ? raw.source : null
     };
 }
@@ -82,6 +98,7 @@ export function eventConfig(fields: EventFields): Record<string, unknown> {
         allDay: fields.allDay,
         location: fields.location,
         notes: fields.notes,
+        notesId: fields.notesId,
         source: fields.source
     };
 }

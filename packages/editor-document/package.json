@@ -12,6 +12,10 @@
             "types": "./src/render/index.ts",
             "import": "./src/render/index.ts"
         },
+        "./prose": {
+            "types": "./src/prose/index.ts",
+            "import": "./src/prose/index.ts"
+        },
         "./style.css": "./src/style.css"
     },
     "files": [

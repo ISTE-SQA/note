@@ -1,0 +1,69 @@
+/**
+ * The prose field of a record (ADR 0024) — the box a calendar event's notes and a literature
+ * source's comment are drawn in.
+ *
+ * Almost nothing: what is inside the host is the document plugin, in its own shadow root, and it
+ * brings its own everything. This is the frame around it and the button that stands where it will be.
+ */
+
+.note-prose {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+/**
+ * The mount point — a box of a fixed height that the reader can pull taller.
+ *
+ * What is inside it is the document plugin in its own tab layout: it fills its host and reserves 40vh
+ * of scroll room under the last line, so left to grow it made a two-line note into half a screen of
+ * blank paper and pushed everything below it out of sight. A height is the answer rather than a
+ * `max-height`, because the editor scrolls *itself* — give it a definite box and its own scroller
+ * takes over, which is the behaviour it has in a pane and the one it is built for.
+ *
+ * `resize` is not decoration: a note that turns into three paragraphs should not have to be opened in
+ * a tab to be read, and the browser's own grip is the cheapest possible way to say so. It needs
+ * `overflow` other than `visible` to appear at all.
+ */
+.note-prose-host {
+    min-width: 0;
+    height: 18rem;
+    min-height: 6rem;
+    overflow: hidden;
+    resize: vertical;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--background);
+}
+
+.note-prose-add {
+    align-self: flex-start;
+    padding: 0.35rem 0.7rem;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--muted-foreground);
+    font: inherit;
+    cursor: pointer;
+}
+
+.note-prose-add:hover:not(:disabled) {
+    border-style: solid;
+    color: var(--foreground);
+    background: var(--muted);
+}
+
+.note-prose-add:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
+
+.note-prose-empty {
+    color: var(--muted-foreground);
+    font-size: 0.875rem;
+}
+
+.note-prose-error {
+    color: var(--destructive, #b91c1c);
+    font-size: 0.875rem;
+}

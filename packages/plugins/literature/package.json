@@ -11,6 +11,7 @@
         "clean": "rm -rf dist node_modules/.tmp"
     },
     "dependencies": {
+        "@note/editor-document": "^0.1.0",
         "@note/plugin-api": "^0.1.0",
         "@note/plugin-sdk-server": "^0.1.0",
         "@note/protocol": "^0.1.0"

@@ -20,7 +20,17 @@ export const manifest = {
             type: "document",
             name: "Document",
             icon: "file-text",
-            creatableIn: ["directory", "document"],
+            /**
+             * Anywhere the parent will take one — the same answer the `file` type gives, and for the
+             * same reason: a page written *about* something belongs under that something, and the
+             * list of things that turns out to be true of is not the document plugin's to keep.
+             *
+             * The gate is the other half of the rule (`registry.ts`): a parent's `contains` still has
+             * to name `document`, so this widens nothing on its own. It is what lets a calendar event
+             * hold its notes and a literature source hold its comment (ADR 0024) without either type
+             * being named here.
+             */
+            creatableIn: ["*"],
             // What a document holds is what is embedded in it, and that is anything.
             contains: ["*"],
             referencable: true,

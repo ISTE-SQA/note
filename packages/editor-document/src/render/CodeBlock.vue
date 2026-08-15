@@ -15,6 +15,7 @@ export function highlightsSettled(): Promise<void> {
 </script>
 
 <script setup lang="ts">
+import { iconPaths } from "../editor/icons.js";
 import { onMounted, ref, watch } from "vue";
 
 /**
@@ -104,8 +105,63 @@ function run(): void {
 
 onMounted(run);
 watch(() => [props.code, props.language], run);
+
+/**
+ * The copy button, which the *editor* has had since fenced blocks got a header and rendered markdown
+ * has not — so the same block offered one in a document and none in an embed, an agent answer or a
+ * literature record's BibTeX. It writes the block's **source**: what is on screen has had its fence
+ * hidden and, once a grammar has loaded, been cut into token spans.
+ *
+ * Chrome, so it is out of the tab order and hidden from print: a page that has been exported has
+ * nothing to copy onto, and a screenshot of one should not have a button in the corner.
+ */
+const copied = ref(false);
+const failed = ref(false);
+let settle: ReturnType<typeof setTimeout> | undefined;
+
+async function copy(): Promise<void> {
+    clearTimeout(settle);
+    try {
+        await navigator.clipboard.writeText(props.code);
+        copied.value = true;
+        failed.value = false;
+    } catch {
+        // The clipboard is the browser's to refuse. The text is on screen and selectable.
+        failed.value = true;
+        copied.value = false;
+    }
+    settle = setTimeout(() => {
+        copied.value = false;
+        failed.value = false;
+    }, 1200);
+}
+
+const icon = () => (copied.value ? iconPaths.check : failed.value ? iconPaths.x : iconPaths.copy);
 </script>
 
 <template>
-    <pre><code ref="target" :class="language ? `language-${language}` : undefined">{{ code }}</code></pre>
+    <div class="note-code">
+        <pre><code ref="target" :class="language ? `language-${language}` : undefined">{{ code }}</code></pre>
+        <button
+            class="note-code-copy"
+            type="button"
+            tabindex="-1"
+            :data-copied="copied || undefined"
+            :aria-label="copied ? 'Copied' : 'Copy this code'"
+            data-tip="Copy"
+            @click="copy"
+        >
+            <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+            >
+                <path v-for="(d, index) in icon()" :key="index" :d="d" />
+            </svg>
+        </button>
+    </div>
 </template>

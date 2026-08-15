@@ -66,10 +66,23 @@ export function creatableIn(parentType: string): ContainerTypeDescriptor[] {
  * the drop happens. The server checks the same thing on create and on move; a disagreement here shows
  * up as a drop that is offered and then refused, never as a tree that breaks the rule.
  *
- * An unknown type on either end is permitted rather than refused: the listing may not have landed
- * yet, and a shell that has not finished loading should not start telling people where things go.
+ * An unknown type on either end is permitted rather than refused. That is for the container whose
+ * plugin is *gone* — disabled, uninstalled, never installed here — which still has to be movable, or
+ * a missing plugin would strand everything it ever made.
+ *
+ * **No registry at all is a different answer, and it is no.** Both halves of the rule read the
+ * listing, so an empty one turns every question into "unknown on both ends" and therefore into yes:
+ * the sidebar offered a publication dropped inside another publication, a chat inside a document,
+ * anything anywhere, and the server refused each one after the fact with a toast. The listing is a
+ * fetch, so it is missing for a moment on every cold start and for the whole session if that fetch
+ * ever failed — which is why {@link load} now keeps trying. Until it lands the client does not know
+ * the rules and must not pretend to; the cost is that a drop cannot be *offered* in the first
+ * moments, and nothing else in the shell asks this question that early.
  */
 export function canContain(parentType: string | undefined, childType: string | undefined): boolean {
+    if (!loaded.value) {
+        return false;
+    }
     const parent = describeType(parentType);
     const child = describeType(childType);
     const goes = !child || child.creatableIn.includes("*") || child.creatableIn.includes(parentType ?? "");
@@ -114,27 +127,52 @@ export function refreshContainerTypes(): Promise<void> {
     return load();
 }
 
+/**
+ * The wait before trying again, doubling to a minute. There is no cap on the *number* of attempts
+ * because there is no sensible number: the registry is what the sidebar's rules are made of, and a
+ * shell that has given up on it looks perfectly well and quietly cannot say where anything goes.
+ */
+const FIRST_RETRY_MS = 1_000;
+const LONGEST_RETRY_MS = 60_000;
+
+let retry: ReturnType<typeof setTimeout> | undefined;
+let wait = FIRST_RETRY_MS;
+
 async function load(): Promise<void> {
     try {
         const descriptors = await api.listContainerTypes();
         byType.value = new Map(descriptors.map((descriptor) => [descriptor.type, descriptor]));
         loaded.value = true;
+        clearTimeout(retry);
+        retry = undefined;
+        wait = FIRST_RETRY_MS;
     } catch (error) {
-        // Deliberately quiet: nothing on screen is broken by this — rows keep their icons, and the
-        // only thing lost is a "New…" menu's contents, which the next refresh restores. A toast here
-        // would fire behind the login view on a cold start.
+        // Deliberately quiet: nothing on screen is broken by this — rows keep their icons, and what
+        // is lost is a "New…" menu's contents and, until it lands, the ability to offer a drop. A
+        // toast here would fire behind the login view on a cold start.
         logger.warn("could not load the container type registry", error);
+        // A failed *first* load used to be permanent: both refreshes below were gated on having
+        // loaded once, so the one case that needed them was the one case they skipped, and the
+        // session ran without any containment rules at all.
+        if (!loaded.value && retry === undefined) {
+            retry = setTimeout(() => {
+                retry = undefined;
+                void load();
+            }, wait);
+            wait = Math.min(wait * 2, LONGEST_RETRY_MS);
+        }
     }
 }
 
 connection.on((message) => {
-    if (message.channel === "system" && message.type === "pluginChanged" && loaded.value) {
+    if (message.channel === "system" && message.type === "pluginChanged") {
         void load();
     }
 });
 
+// Every connect, not only a *re*connect: if the first fetch failed, this is the earliest good news.
 watch(connection.state, (state, previous) => {
-    if (state === "open" && previous !== "open" && loaded.value) {
+    if (state === "open" && previous !== "open") {
         void load();
     }
 });

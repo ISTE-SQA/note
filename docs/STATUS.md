@@ -2780,7 +2780,7 @@ Two things had to be true and neither was:
 - **`.cm-note-host` is a flex row, so `.cm-editor` is a flex item on the main axis**, where
   `min-width: auto` resolves to min-content — the widest thing inside that cannot be made narrower.
   Prose can always be made narrower; a table cannot. `min-width: 0` is the fix, and it is what stops
-  *any* wide embed pushing the editor past the pane.
+  _any_ wide embed pushing the editor past the pane.
 - **A card must not be sized by what is in it.** `contain: inline-size` on the block embed's card says
   exactly that: its inline size comes from its parent, and the container inside stops contributing to
   the width of everything above it. Without it the table's `width: max-content` propagated up through
@@ -2798,5 +2798,49 @@ Half an hour of "my change is not in the browser" was the document plugin **404i
 the database pointed at `index-D-jU880U.js` while the dist held `index-D6Zwhepv.js`. Another session
 ran a build in the same working tree, which rewrote the dists of every plugin that bundles
 `@note/editor-document` (document, mail, rocketchat) and did not re-register them. `npm run plugins:sync`
-fixes it, and a browser tab opened before that keeps running the *old* bundle without any sign that it
+fixes it, and a browser tab opened before that keeps running the _old_ bundle without any sign that it
 is doing so — which is exactly what "↓ still skips the embed" turned out to be.
+
+## Containment — the client stopped answering a question it could not answer (2026-08-15)
+
+Reported: "for some reason I was able to drag a publication into another, that does not make any
+sense". It does not: a literature source declares `contains: ["file"]`, and the server refuses the
+move with `A Literature source cannot be put inside a Literature source`.
+
+**Where the yes came from.** Both halves of the containment rule read the client's copy of the
+container-type registry, and both treat an unknown type as permitted — which is right for a container
+whose plugin is gone, and catastrophic when the registry itself is empty, because then _every_
+question is unknown on both ends and the answer to all of them is yes. The registry is one fetch. It
+is empty for a moment on every cold start, and it was empty for the whole session if that fetch ever
+failed: `load()` logged a warning, and both refresh paths — `pluginChanged` and reconnect — were gated
+on having loaded once, so the one case that needed a retry was the one case that never got one.
+
+Measured with the fetch aborted: the middle of another publication's row offered the ring for "inside
+it", the drop went to the server, and the answer was a toast. With the registry loaded the same point
+offers the line beside it, which is correct and always was.
+
+**Two changes.** `canContain` returns false while the registry has not landed — the client does not
+know the rules and stops pretending to; an unknown type in a _loaded_ registry keeps its permissive
+meaning, so an uninstalled plugin still does not strand what it made. And `load()` retries on failure,
+1s doubling to a minute, with the two refreshes ungated so that the first socket to open is also a
+chance to recover.
+
+`packages/plugins/literature/manifest.ts` said `creatableIn: ["directory", "literature"]` while
+declaring `contains: ["file"]` — "the PDF, the supplementary material. Nothing else". Both halves must
+agree, so nothing was ever permitted by it, but a manifest that contradicts itself is how a reader
+concludes a paper inside a paper was meant. It now says `["directory"]`. Rebuilt and `plugins:sync`ed
+locally; a deployed instance needs the same, since the stored manifest is what the registry answers
+from.
+
+### How it was tested
+
+`packages/client/test/container-types.test.ts`, 5 unit tests: nothing is placeable before the registry
+lands, both halves once it has, an unknown type in a loaded registry still movable, a failed first
+load retried on its timer, and again when the socket first opens. One e2e test, which drives the
+sidebar with `/api/container-types` aborted and asserts no ring, no line and nothing moved — it fails
+against the previous build. The whole suite: 1026 unit tests, 50 of 52 e2e, eslint, prettier and
+`vue-tsc` clean.
+
+The two e2e failures are `agent.spec.ts`'s "answers a question" and "references a container dropped
+into a prompt", both waiting on an answer from the model; they fail identically with this change
+reverted, so they are the LLM gateway rather than this.

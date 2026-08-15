@@ -268,6 +268,43 @@ test.describe("the container tree", () => {
     });
 
     /**
+     * And nothing at all before it knows the rules.
+     *
+     * Both halves of the containment rule read the container-type registry, so an empty registry
+     * turns every question into "unknown on both ends" and therefore into yes. That is one fetch, and
+     * it is missing for a moment on every cold start — so the sidebar spent that moment offering a
+     * document dropped inside a file, a publication inside another publication, anything anywhere,
+     * with the server refusing each one afterwards as a toast. Refusing the *offer* until the listing
+     * lands costs nothing: nobody drags in the first hundred milliseconds of a session.
+     */
+    test("offers no placement while the container-type registry has not landed", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const attachment = `Attachment ${stamp}`;
+        const moved = `Moved ${stamp}`;
+        const testsId = await testsRootId(admin);
+        // A file's manifest says `contains: []`: nothing may ever be put inside one.
+        await createContainer(admin, testsId, "file", attachment);
+        await createContainer(admin, testsId, "document", moved);
+        await admin.api.dispose();
+
+        await page.route("**/api/container-types**", (route) => route.abort());
+        await signIn(page);
+        await expand(page, testsRoot, attachment);
+
+        const target = (await row(page, attachment).boundingBox())!;
+        await dragOver(page, moved, { x: target.x + target.width / 2, y: target.y + target.height / 2 });
+        await expect(row(page, attachment)).not.toHaveClass(/ring-brand/);
+        await expect(page.locator("[data-slot=drop-line]")).toHaveCount(0);
+
+        await page.mouse.up();
+        await expect(
+            page.getByRole("treeitem", { name: attachment, exact: true }).getByRole("treeitem", { name: moved })
+        ).toHaveCount(0);
+    });
+
+    /**
      * The one thing a level still answers for itself: a folder that is open and has nothing in it.
      *
      * Its rows own the space beside them, so what is left of the indented box is the "Empty" line —

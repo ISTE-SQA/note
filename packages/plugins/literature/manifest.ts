@@ -45,7 +45,13 @@ export const manifest = {
             type: "literature",
             name: "Literature source",
             icon: "book-marked",
-            creatableIn: ["directory", "literature"],
+            // A directory, and only a directory. This used to say `["directory", "literature"]`,
+            // which contradicted the line below: a source declared it goes inside a source, and
+            // sources declared they hold nothing but files. Both halves have to agree, so the
+            // placement was refused anyway — but the two ends of one rule disagreeing in writing is
+            // how a reader (and a client with no registry loaded) concludes that a paper inside a
+            // paper is a thing this plugin meant.
+            creatableIn: ["directory"],
             // The PDF, the supplementary material, the scan of a page. Nothing else.
             contains: ["file"],
             structural: false,

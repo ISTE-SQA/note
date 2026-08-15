@@ -2099,3 +2099,57 @@ Reported straight after: "mail behaves now very weird, it seems to reload once I
   not to this.
 - **No e2e spec**, for the reason recorded above: the suite deletes the `Tests` directory in the shared
   database, so it stays unrun while the development stack is up.
+
+## 2026-08-15 — the calendar gets its gestures
+
+Five things asked for by hand, plus the heading.
+
+- **A multi-day event is one bar.** It was a chip repeated in every cell it touched, so nothing on
+  screen distinguished one conference from three meetings with the same name. A week is now laid out
+  in lanes (`layOutWeek` in `model.ts`) and an entry spans the columns it covers, cut only at the week
+  boundary — the halves are drawn flat against that edge to say they continue. The lane is what makes
+  it possible: a run reserves one row for its whole width, so a cell can no longer own its own list,
+  which is why `MonthGrid` is now two layers (cells for the pointer, lanes for the bars).
+- **How many lanes fit is measured**, not fixed at three: the rows share whatever height the pane has,
+  and a maximised month was hiding two thirds of itself behind "+n more".
+- **Clicking a slot no longer creates anything.** It opens a quick-create popup — title, when, all-day
+  — and nothing is written until Save. "More options" hands what has been typed to the full editor.
+- **Dragging draws a span**: down a column for a time (quarter-hour snap, with a ghost block showing
+  what it currently means), across days for an all-day run. The hour boxes became lines
+  (`pointer-events: none`) so a drag can stop at half past.
+- **Every surface has a context menu.** An event offers Open, Duplicate, Move to today, Delete; empty
+  space offers to create where it was opened. One component for all of them, so the same event does
+  not offer different things in the month and in the week. Items are disabled rather than hidden
+  without permission, so nothing moves about.
+- **The wheel pages the month**, borrowed only once the rows have finished scrolling natively, with a
+  threshold and a cooldown so a trackpad's stream of small deltas is one month rather than five.
+- **The heading is a control**: it opens a year of months with arrows for the year, keeping the day of
+  the month (clamped to the target month's length).
+
+`movedToToday` came out of the container action on the way past — it rebuilt an all-day event from a
+default, which silently turned a three-day workshop into a one-day one.
+
+### How it was tested
+
+23 measured checks in a real browser against the running instance (a standalone Playwright script,
+not the suite — see below), including: a three-day event is *one* element three columns wide; a
+nine-day one is two halves carrying `is-continued-before`/`after`; no two bars overlap; clicking
+creates nothing and Escape leaves no trace; a dragged span saves the times it drew. 49 unit tests
+cover the lane packing, the range arithmetic and `movedToToday`.
+
+**The bug that justifies measuring rather than screenshotting.** The month picker shipped `static`
+instead of `fixed` at first. It opened, listed twelve months, and navigated correctly — every
+functional check passed — while being drawn at the bottom of the pane, because a static element
+ignores `left` and `top`. Only its bounding box said so. The checks now assert that the quick popup
+and the context menu are drawn *at the pointer*, not merely that they are visible.
+
+### Not done
+
+- **No e2e spec**, for the reason recorded above: the suite deletes the `Tests` directory in the shared
+  database, and another session was working in this tree at the time.
+- **Nothing can be moved or resized by dragging** — a drag creates, it does not edit. Moving an event
+  to another day still means opening it, or "Move to today".
+- **The month picker offers months only.** Reaching 2031 is five presses of the year arrow; a year
+  grid behind the year number would fix it and was not worth it yet.
+- **Timed events in the month still do not overlap-pack** within a lane: two meetings at the same hour
+  take two lanes, which is correct but spends vertical room a side-by-side split would not.

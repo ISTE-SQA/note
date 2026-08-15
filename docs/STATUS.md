@@ -2665,3 +2665,105 @@ Every one of these scripts had been leaving its fixture calendar in the develope
 cleanup `DELETE` sent `content-type: application/json` with no body, Fastify answered 400, and the
 `.catch(() => {})` around it swallowed that. Twelve stray calendars had accumulated; they are
 removed, and the header is now only sent when there is a body.
+
+## Sidebar — the strips between the rows belong to the rows (2026-08-15)
+
+Reported: dragging something in the sidebar, in a nested level where it cannot be placed, outlines the
+whole indented box at certain points instead of showing where it would be inserted — "weird and
+flickery".
+
+**What was actually under the pointer.** A row does not fill the strip it is drawn in: there is a 2px
+gap above and below it, the 7px gutter its level is indented by, and another 21px for every level
+above that. None of it is the row, so a pointer crossing between two rows, or drifting a few pixels
+left of a nested one, left the rows entirely — and the only thing a _level_ can offer is "inside this
+container", drawn as a ring around the whole box. Measured with `elementFromPoint`, a slow drag down
+the far-left column of the tree hit a box outline at **165 of 165 sample points**, and one straight
+down the middle of the rows flashed one for two pixels between every pair.
+
+**The fix is a hit area, not a rule change.** While something is being carried, each row grows a
+transparent pseudo-element: a pixel above and below, and leftwards across every gutter to the edge of
+the tree (`-(6 + 21 × depth)`, the tree's `px-1.5` and each level's `ml-3.5` + rule + `pl-1.5`). Every
+point level with a row is now that row's, and answers the way its own edge does — the insertion line
+between two things, which is where a person aims. Nothing moves and nothing is drawn, and the reach
+does not exist unless a drag is in flight, so clicking and right-clicking in the indentation still mean
+what they meant.
+
+What the indented box still answers for itself is the "Empty" line of an open level with nothing in
+it — the only way into a deep, empty folder, and now the only thing it rings.
+
+### Not done
+
+The run below the last row still rings the _whole_ tree, which is honest — it is the top level's own
+space — but it is a large outline for a small intention. Left alone; it was not what was reported.
+
+### How it was tested
+
+`verify-tree-drag.mjs`, 12 checks driven through `elementFromPoint` so that hit testing is what is
+being measured: each strip in turn (the gap between two rows, the gutter, the indentation one level
+out, the far edge of the tree), then two 165-point crawls down the tree asserting no box outline and
+no point offering nothing, then a real drop in the gutter landing where the line was drawn. Seven of
+the twelve fail against the previous build. The two e2e drag tests were rewritten to the new
+behaviour and a third added for the empty level; `e2e/containers.spec.ts` and `e2e/shell.spec.ts` pass
+(17 tests) along with 1021 unit tests, eslint, prettier and `vue-tsc`.
+
+One pre-existing failure on the way through, not from this change: `shell.spec.ts`'s plugin-editor
+test could not mount the document editor until `npm run plugins:sync` was run against the rebuilt
+bundle. There is uncommitted work in `packages/editor-document/` that is not part of this commit.
+
+## 2026-08-15 — a block embed is a thing you can select
+
+Five complaints about embeds in the document editor, all of them the same complaint underneath: a
+card in the middle of a page was a line of markdown wearing a picture, and the editor kept treating
+it as the line.
+
+- **The caret cannot land on an embed's line any more.** A `transactionFilter` turns any empty cursor
+  on one into a selection of the whole line — so an arrow key onto a card, a click in the margin
+  beside it, a drag that ends on it, and a remote edit that maps a collaborator's cursor onto it all
+  produce the same visible state. There is no caret to the left or the right of a card, because there
+  was never anything there to type. The state is _derived_ from the selection rather than kept in a
+  field, which is what makes undo, the CRDT and a collaborator's cursor work on it for free.
+- **Selected looks selected**: a `--brand` ring on the card and a tenth of the same colour behind it,
+  drawn on the card so it traces a table's own edge (which asks for no card at all). While exactly one
+  embed is selected, `drawSelection`'s rectangle and caret are hidden — the ring says it better.
+- **The same ring is the range-selection rendering.** A sweep from a paragraph above to one below
+  marks every card it fully covers, instead of painting a slab of accent colour over someone else's
+  plugin.
+- **Backspace below a card selects it; the next Backspace removes it** — and removing takes the line,
+  not just the text, so the paragraphs around it close up. Delete does the mirror image from above.
+- **A ⋯ menu in the card's corner** does the same for the mouse (one item: Remove). It is on the
+  wrapper rather than in the container's own DOM, absolutely positioned so it adds no height to a line
+  CodeMirror has measured, and it is not built at all in a read-only editor.
+- **↓ no longer walks into a table; Enter does.** Entering on the arrow key was right for the one
+  container type that has an inside and wrong for every other — a PDF, an image, a calendar has
+  nowhere for a caret to be, so ↓ either landed you in someone else's text field or skipped the card
+  with no way to tell which. Now the arrow key selects, and Enter enters whatever declares an entry
+  (`@note/plugin-api`'s `data-note-embed-entry`). Enter is consumed either way: falling through would
+  replace the selection — the whole embed — with a line break.
+
+### Two bugs found on the way
+
+- **Every item on the editor's right-click menu was dead.** The dismiss listener is on `document` and
+  the menu lives in the plugin's shadow root, so a mousedown on one of its own buttons arrived with
+  `target` retargeted to the shadow host, the menu closed itself in the capture phase, and the button
+  was detached before its click could fire. Cut, copy and paste opened, closed and did nothing.
+  `event.composedPath().includes(menu)` is the fix, and it is now written once: `menu.ts` draws both
+  menus, since two of them must never be open at once.
+- **The format bar came up over a selected embed.** Every button on it would have wrapped
+  `!embed[…]` in markers that stop it being an embed.
+
+### How it was tested
+
+`verify-embeds.mjs` against the running instance: a scratch document holding an embedded table and an
+embedded document, 17 checks — both cards unselected and their ⋯ hidden; select-all marking both as a
+_range_ rather than a node selection; a click beside a card selecting it with the caret and selection
+layers gone; Enter landing in `textarea.note-table-field`; ↑ off, ↓ back on, ↓ past; Backspace
+selecting then removing; the ⋯ menu offering one item and that item removing the card; and the
+document's markdown afterwards. All 17 pass, plus 15 new unit tests (`embed-select.test.ts`, 1021
+total), lint, format and typecheck.
+
+**A note for the next browser test**: the restored layout keeps other documents' tabs mounted, so a
+bare `.cm-note-embed-block` query finds _their_ cards at plausible coordinates. Scope every deep query
+by container id — the first run of this script measured a different document's editor and failed
+twelve checks that were all fine.
+
+`npm run test:e2e` skipped as usual: it attaches to the running dev stack and deletes its fixtures.

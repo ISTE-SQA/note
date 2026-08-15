@@ -1,0 +1,119 @@
+import { showIcon, type IconName } from "./icons.js";
+
+/**
+ * The little menu the editor draws for itself, and the one place that draws it.
+ *
+ * There are two callers — the right-click menu (`context-menu.ts`) and the ⋯ button on a block embed
+ * (`widgets.ts`) — and they have to be the same object on screen: same padding, same hover, same
+ * dismissal, and never two of them open at once. That last part is the reason this is a module with
+ * state rather than a builder function. The two menus are opened by unrelated code paths, so "close
+ * whatever is open" cannot be a promise each of them keeps to itself.
+ *
+ * It is deliberately not a reka-ui `DropdownMenu`, which is what the shell uses everywhere else. This
+ * package has no Vue in its editor half — it is CodeMirror extensions and plain DOM, mounted inside
+ * the host's shadow root — and reaching for a component library here would make the editor core
+ * depend on the shell's.
+ */
+
+export interface MenuItem {
+    label: string;
+    icon: IconName;
+    /** Shown greyed rather than hidden, so the menu is the same shape every time it opens. */
+    disabled?: boolean;
+    run(): void | Promise<void>;
+}
+
+let dismiss: (() => void) | undefined;
+
+export function closeMenu(): void {
+    dismiss?.();
+    dismiss = undefined;
+}
+
+/**
+ * Opens a menu inside `parent`, at a point given in **viewport** coordinates — which is what both
+ * callers have: one has a mouse event, the other a button's `getBoundingClientRect`.
+ *
+ * `parent` should be the editor's own element. It is positioned rather than the scroller on purpose:
+ * a menu that scrolls with the text would go under the pane's edge, and it is dismissed by the next
+ * mousedown anyway.
+ */
+export function openMenu(parent: HTMLElement, x: number, y: number, items: MenuItem[]): void {
+    closeMenu();
+
+    const menu = document.createElement("div");
+    menu.className = "cm-note-menu";
+    menu.setAttribute("role", "menu");
+
+    for (const item of items) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "cm-note-menu-item";
+        button.setAttribute("role", "menuitem");
+        button.disabled = item.disabled === true;
+
+        const icon = document.createElement("span");
+        icon.className = "cm-note-menu-icon";
+        showIcon(icon, item.icon, "");
+        icon.removeAttribute("aria-label");
+        const label = document.createElement("span");
+        label.textContent = item.label;
+        button.append(icon, label);
+
+        // The selection has to survive the click that acts on it, so nothing here takes focus.
+        button.addEventListener("mousedown", (event) => event.preventDefault());
+        button.addEventListener("click", () => {
+            closeMenu();
+            void item.run();
+        });
+        menu.appendChild(button);
+    }
+
+    const box = parent.getBoundingClientRect();
+    menu.style.left = `${x - box.left}px`;
+    menu.style.top = `${y - box.top}px`;
+    parent.appendChild(menu);
+
+    // Measured after mounting, then nudged back inside: a menu opened near the bottom of the pane
+    // would otherwise hang off it, and the editor is the scrolling element, so it cannot be seen.
+    if (menu.offsetTop + menu.offsetHeight > box.height) {
+        menu.style.top = `${Math.max(0, menu.offsetTop - menu.offsetHeight)}px`;
+    }
+    const overflowX = menu.offsetLeft + menu.offsetWidth - box.width;
+    if (overflowX > 0) {
+        menu.style.left = `${Math.max(0, menu.offsetLeft - overflowX - 4)}px`;
+    }
+
+    /**
+     * `composedPath`, and the menu did not work without it.
+     *
+     * This listener is on the document and the menu is inside the editor's shadow root, so by the
+     * time a mousedown on one of these very buttons reaches here its `target` has been retargeted to
+     * the shadow host — an element the menu does not contain. The menu therefore dismissed itself on
+     * the way *down* to its own item, in the capture phase, and the item was detached before the
+     * click that would have run it ever fired. Every entry on the editor's right-click menu was dead
+     * for exactly this reason: cut, copy and paste opened, closed, and did nothing.
+     *
+     * The composed path is the real one, shadow roots and all, and the menu is on it whenever the
+     * click was inside it.
+     */
+    const onPointer = (event: Event): void => {
+        if (!event.composedPath().includes(menu)) {
+            closeMenu();
+        }
+    };
+    const onKey = (event: KeyboardEvent): void => {
+        if (event.key === "Escape") {
+            closeMenu();
+        }
+    };
+    // Captured, and on the document: a click anywhere — including inside another shadow root — closes
+    // it, which is what every other menu in the product does.
+    document.addEventListener("mousedown", onPointer, true);
+    document.addEventListener("keydown", onKey, true);
+    dismiss = () => {
+        document.removeEventListener("mousedown", onPointer, true);
+        document.removeEventListener("keydown", onKey, true);
+        menu.remove();
+    };
+}

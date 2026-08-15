@@ -3,6 +3,7 @@ import { clipboard } from "./clipboard.js";
 import { contextMenu } from "./context-menu.js";
 import { codeHover } from "./code-hover.js";
 import { embedNavigation } from "./embed-nav.js";
+import { embedSelection } from "./embed-select.js";
 import { formatBar } from "./format-bar.js";
 import { livePreview } from "./live-preview.js";
 import { defaultSlashCommands, slashCommands, type SlashCommand } from "./slash.js";
@@ -99,6 +100,7 @@ export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
         markdown({ extensions: noteMarkdownExtensions, codeLanguages: languages }),
         syntaxHighlighting(markdownHighlight),
         livePreview(options.embed ? { embed: options.embed } : {}),
+        embedSelection(),
         embedNavigation(),
         clipboard(),
         contextMenu(),

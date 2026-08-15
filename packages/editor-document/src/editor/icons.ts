@@ -32,7 +32,11 @@ export const iconPaths = {
     clipboard: [
         "M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2",
         "M15 2H9a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V3a1 1 0 0 0-1-1z"
-    ]
+    ],
+    // Lucide's three dots are filled circles rather than strokes; at `stroke-width: 2` a zero-length
+    // stroked path with a round cap draws the same dot, which keeps every icon here one shape family.
+    ellipsis: ["M12 12h.01", "M19 12h.01", "M5 12h.01"],
+    trash: ["M3 6h18", "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"]
 } as const;
 
 export type IconName = keyof typeof iconPaths;

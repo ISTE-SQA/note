@@ -2,6 +2,7 @@ import { EditorSelection, type Extension } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { activeFormats, toggleFormat, type InlineFormat } from "@note/editor-model";
+import { selectedEmbed } from "./embed-select.js";
 import { showIcon, type IconName } from "./icons.js";
 
 /**
@@ -105,7 +106,11 @@ class FormatBar {
     private render(): void {
         const { state } = this.view;
         const range = state.selection.main;
-        const wanted = !state.readOnly && !range.empty && this.view.hasFocus;
+        // Not over a selected embed. There is a range there, but it is a card rather than a sentence,
+        // and every button on this bar would wrap `!embed[…]` in markers that stop it being an embed
+        // at all — bolding a container is not a thing, and the source it would edit is not text
+        // anybody typed. See `embed-select.ts`.
+        const wanted = !state.readOnly && !range.empty && this.view.hasFocus && !selectedEmbed(state);
         this.bar.hidden = !wanted;
         if (!wanted) {
             return;

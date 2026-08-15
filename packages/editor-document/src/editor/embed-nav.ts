@@ -1,20 +1,30 @@
 import { EditorSelection, Prec, type Extension } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { ViewPlugin, keymap } from "@codemirror/view";
+import { blockEmbedLine, selectEmbed, selectedEmbed } from "./embed-select.js";
 import { decodeEmbed } from "@note/editor-model";
 import { EMBED_ENTRY_ATTRIBUTE, EMBED_EXIT_EVENT, type EmbedEdge, type EmbedExitDetail } from "@note/plugin-api";
 
 /**
- * Arrow keys walk **into** an embedded container, and back out of it (§7.1).
+ * Arrow keys walk **onto** an embedded container, Enter walks into it, and it hands the caret back
+ * when the caret leaves it (§7.1).
  *
  * A block embed replaces its whole line, and a replaced line is one atomic step — so ↓ used to jump
  * clean over an embedded table as if it were a horizontal rule. It is not a rule: it is a grid full
  * of text, and the line above it is where you are when you want to be in its first cell.
  *
- * Both directions go through the DOM contract in `@note/plugin-api`: the container marks its first
- * and last caret stop, and announces when the caret leaves. A container that marks nothing is stepped
- * over exactly as before, so this is an improvement where it is implemented and nothing where it is
- * not.
+ * ## The arrow key stops on the card; Enter goes inside it
+ *
+ * ↓ used to put the caret straight into the first cell, which is one keystroke fewer and wrong for
+ * every other kind of container. A table has somewhere for a caret to be; a PDF, an image and a
+ * calendar do not, so walking down a document either landed you in someone else's text field or
+ * skipped the card entirely, with no way to tell which from the outside. Now the arrow key **selects**
+ * the embed (`embed-select.ts`), which is a thing every card can be, and Enter enters the ones that
+ * have an inside. The keystroke that removes it is then Backspace, on a selection you can see.
+ *
+ * Entering and leaving both go through the DOM contract in `@note/plugin-api`: the container marks
+ * its first and last caret stop, and announces when the caret leaves. A container that marks nothing
+ * simply cannot be entered, and stays selected.
  */
 
 /** Which line an arrow key is about to reach, or null when the movement stays on this one. */
@@ -108,17 +118,41 @@ function focusEntry(host: HTMLElement, edge: EmbedEdge): boolean {
     return true;
 }
 
-function enter(view: EditorView, direction: -1 | 1): boolean {
+/** ↑/↓ onto the card: it becomes the selection, and the caret stays out of a line it cannot be on. */
+function step(view: EditorView, direction: -1 | 1): boolean {
     const line = nextLine(view, direction);
     if (!line) {
         return false;
     }
-    const host = embedHostAt(view, line.text);
-    return host ? focusEntry(host, direction === 1 ? "start" : "end") : false;
+    const embed = blockEmbedLine(view.state.doc, line.from);
+    if (!embed) {
+        return false;
+    }
+    selectEmbed(view, embed);
+    return true;
 }
 
 /**
- * Lands the caret on a line, or *inside* it when that line is another block embed.
+ * Enter, on a selected embed: the caret goes inside it, at the first stop the container declared.
+ *
+ * Consumed either way, including by a container with no inside. The default binding would replace the
+ * selection — which is the whole embed — with a line break, so an unhandled Enter is not "nothing
+ * happens", it is the card silently disappearing.
+ */
+function enter(view: EditorView): boolean {
+    const line = selectedEmbed(view.state);
+    if (!line) {
+        return false;
+    }
+    const host = embedHostAt(view, line.text);
+    if (host) {
+        focusEntry(host, "start");
+    }
+    return true;
+}
+
+/**
+ * Lands the caret on a line, or *selects* it when that line is another block embed.
  *
  * Two embedded tables on consecutive lines are the case this exists for. Leaving the first one
  * downwards put the caret at the start of the line below — which is the second table's line, a line
@@ -126,16 +160,17 @@ function enter(view: EditorView, direction: -1 | 1): boolean {
  * the next ↓ then failed `nextLine`'s edge test (the caret was at `line.from`, never `line.to`), so
  * the default keymap moved on and the second table was stepped over without ever being entered.
  *
- * Chaining the entry here makes the two cases one: the caret goes where the arrow key would have put
- * it, unless something at that position is willing to take it instead.
+ * The selection is now what `noCaretOnEmbeds` would have made of that caret anyway; doing it here
+ * keeps the scroll and the focus in one place.
  */
 function land(view: EditorView, number: number, edge: EmbedEdge): boolean {
     if (number < 1 || number > view.state.doc.lines) {
         return false;
     }
     const line = view.state.doc.line(number);
-    const host = embedHostAt(view, line.text);
-    if (host && focusEntry(host, edge)) {
+    const embed = blockEmbedLine(view.state.doc, line.from);
+    if (embed) {
+        selectEmbed(view, embed);
         return true;
     }
     view.dispatch({
@@ -189,8 +224,9 @@ export function embedNavigation(): Extension {
         // Above the default keymap, which would otherwise move the caret past the embed first.
         Prec.high(
             keymap.of([
-                { key: "ArrowDown", run: (view) => enter(view, 1) },
-                { key: "ArrowUp", run: (view) => enter(view, -1) }
+                { key: "ArrowDown", run: (view) => step(view, 1) },
+                { key: "ArrowUp", run: (view) => step(view, -1) },
+                { key: "Enter", run: enter }
             ])
         ),
         exitPlugin()

@@ -709,6 +709,92 @@
 }
 
 /*
+ * A **selected** embed (`embed-select.ts`).
+ *
+ * The caret never lands on a card's line any more, so this is what standing on an embed looks like:
+ * the ring the drop indicator and the focus ring are already drawn in, and a wash of the same colour
+ * behind whatever the container renders. It is drawn on the *card*, not the wrapper, so it traces the
+ * shape the reader sees — including a table's, which has asked for no card at all and gets the ring
+ * around its own edge.
+ *
+ * `outline` rather than `border`, because a border would be a second frame two pixels inside the
+ * first and would move the container's content when it appeared. An outline is drawn outside the box
+ * and takes no space, which is also why `overflow: hidden` on the card does not clip it.
+ *
+ * The same class is set for an ordinary range selection that runs across a card, which is the point:
+ * dragging from a paragraph above to a paragraph below shows the embed as part of what is selected,
+ * rather than as a rectangle of accent colour painted over a plugin's own rendering.
+ */
+.cm-note-embed-block.cm-note-embed-selected > .cm-note-embed {
+    outline: 2px solid var(--brand, currentColor);
+    outline-offset: 1px;
+    /*
+     * A tenth rather than `--brand-tint`, which is the token for a *surface* that is brand-coloured
+     * and is far too much behind one: at 18% it washed an embedded table's own rows blue and the grid
+     * stopped being legible. The ring is what says "selected"; the fill only has to say that the ring
+     * belongs to everything inside it.
+     */
+    background: color-mix(in oklch, var(--brand, currentColor) 10%, transparent);
+}
+
+/*
+ * While the selection *is* one embed, there is nothing for `drawSelection` to usefully draw: its
+ * rectangle is the card's own footprint, which the ring above already states, and its caret is the
+ * two-pixel line down the side of the card that made a selected embed look like a text cursor in the
+ * first place. Both layers go, and only in this state — a selection that merely runs *through* a card
+ * keeps its rectangles, because those are what say where it began and ended.
+ */
+.cm-note-host .cm-editor.cm-note-embed-selection .cm-selectionLayer,
+.cm-note-host .cm-editor.cm-note-embed-selection .cm-cursorLayer {
+    display: none;
+}
+
+/*
+ * The ⋯ button, in the corner every other card in the product keeps its menu in.
+ *
+ * Absolutely positioned over the card rather than laid out beside it, for the same reason the drag
+ * grip is: the wrapper's height is the height CodeMirror's map has for this line, and a control that
+ * added to it would put every click below the embed a line low. It fades in on hover like the grip,
+ * and stays visible while the embed is selected — the selection is what the menu acts on, so the two
+ * should be on screen together.
+ */
+.cm-note-embed-menu {
+    position: absolute;
+    top: 0.9rem;
+    right: 0.4rem;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    color: var(--muted-foreground, inherit);
+    background: var(--background, white);
+    border: 1px solid var(--border, currentColor);
+    border-radius: calc(var(--radius, 0.625rem) - 4px);
+    opacity: 0;
+    cursor: pointer;
+    transition: opacity 120ms ease;
+}
+
+.cm-note-embed-menu svg {
+    width: 0.875rem;
+    height: 0.875rem;
+}
+
+.cm-note-embed-block:hover > .cm-note-embed-menu,
+.cm-note-embed-block.cm-note-embed-selected > .cm-note-embed-menu,
+.cm-note-embed-menu:focus-visible {
+    opacity: 1;
+}
+
+.cm-note-embed-menu:hover {
+    color: var(--foreground, inherit);
+    border-color: var(--muted-foreground, currentColor);
+}
+
+/*
  * A reference (`{mode=link}`) is a badge, not a window: the host mounts a chip naming the container
  * and nothing of the container itself, so a card around it is a frame around a frame — and a
  * reference written mid-sentence has to stay *in* the sentence. The editor never gets this wrong

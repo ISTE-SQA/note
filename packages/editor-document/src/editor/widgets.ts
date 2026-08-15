@@ -1,6 +1,9 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
+import type { Line } from "@codemirror/state";
 import { findEntry } from "./embed-nav.js";
+import { removeEmbed, selectEmbed } from "./embed-select.js";
 import { showIcon } from "./icons.js";
+import { openMenu } from "./menu.js";
 import type { EmbedRef } from "@note/editor-model";
 
 /**
@@ -331,6 +334,100 @@ function alignGripToFirstRow(wrapper: HTMLElement, host: HTMLElement): () => voi
     };
 }
 
+/**
+ * Which line a mounted embed is on, asked of the DOM rather than remembered.
+ *
+ * A widget outlives none of the transactions around it — the decoration set is rebuilt on every
+ * keystroke — so a position captured when the card was built is stale by the time anyone clicks it.
+ * `posAtDOM` answers from the current view, and throws for an element on its way out of it.
+ */
+function lineOf(view: EditorView, element: HTMLElement): Line | null {
+    try {
+        return view.state.doc.lineAt(view.posAtDOM(element));
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The ⋯ button in the card's top-right corner, and the one thing on its menu.
+ *
+ * Removing an embed had no gesture that did not involve knowing it was a line of markdown: put the
+ * caret somewhere beside it and press Backspace, and hope that was the right line. A control on the
+ * card itself is where a person looks for it, and it is the same corner every other card in the
+ * product keeps its menu in.
+ *
+ * The menu is opened from `menu.ts`, which is also what draws the editor's right-click menu, so the
+ * two are one object with one dismissal rather than two that drift apart.
+ */
+function createEmbedMenu(view: EditorView, wrapper: HTMLElement): HTMLElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "cm-note-embed-menu";
+    // Out of the tab order: the document's tab stop is the text, and a document with twenty embeds in
+    // it should not be twenty presses deep. The menu is reachable from the keyboard through the
+    // selection instead — Backspace on a selected embed is the same command.
+    button.tabIndex = -1;
+    showIcon(button, "ellipsis", "Embed options");
+    // The card is selected as the menu opens, so the menu and the document agree about what it acts
+    // on — and `preventDefault` keeps that selection from being undone by the browser's own focus.
+    button.addEventListener("mousedown", (event) => event.preventDefault());
+    button.addEventListener("click", (event) => {
+        event.preventDefault();
+        const line = lineOf(view, wrapper);
+        if (!line) {
+            return;
+        }
+        selectEmbed(view, line);
+        const box = button.getBoundingClientRect();
+        openMenu(view.dom, box.left, box.bottom + 4, [
+            {
+                label: "Remove",
+                icon: "trash",
+                disabled: view.state.readOnly,
+                run: () => {
+                    // Read again rather than closed over: the menu was open while the document could
+                    // have changed under it, from this editor or from a collaborator.
+                    const at = lineOf(view, wrapper);
+                    if (at) {
+                        view.dispatch(removeEmbed(view.state, at));
+                        view.focus();
+                    }
+                }
+            }
+        ]);
+    });
+    return button;
+}
+
+/**
+ * Clicking the card — but not what is mounted inside it — selects it.
+ *
+ * The wrapper is full width and the card is as tall as the container in it, so there is real estate
+ * around a narrow table or a short image that belongs to the embed and to nothing else. A click there
+ * used to reach CodeMirror and put a caret on the line, which is exactly what `embed-select.ts` is
+ * for; now it says so directly, and gets the scroll and the focus right on the way.
+ *
+ * `composedPath()[0]` rather than `target`, because the host element *is* the shadow host of whatever
+ * is mounted: every click inside the container retargets to it, and `target` cannot tell the two
+ * apart. The composed path is the real innermost element, and it is only the host or the wrapper when
+ * the click landed on our own chrome.
+ */
+function selectOnClick(view: EditorView, wrapper: HTMLElement, host: HTMLElement): void {
+    wrapper.addEventListener("mousedown", (event) => {
+        const innermost = event.composedPath()[0];
+        if (innermost !== wrapper && innermost !== host) {
+            return;
+        }
+        const line = lineOf(view, wrapper);
+        if (!line) {
+            return;
+        }
+        event.preventDefault();
+        selectEmbed(view, line);
+    });
+}
+
 export class EmbedWidget extends WidgetType {
     private dispose: Promise<() => void> | undefined;
     private unalign: (() => void) | undefined;
@@ -366,7 +463,13 @@ export class EmbedWidget extends WidgetType {
             // Before the host, so the grip is the first thing in the wrapper and CSS can put it in the
             // margin beside the card's first line without it being inside the container's own DOM.
             root.appendChild(createBlockGrip());
+            // Nothing on the menu applies to a surface that cannot be edited — an export, a preview,
+            // a mail body — and a button that opens one disabled item is worse than no button.
+            if (!view.state.readOnly) {
+                root.appendChild(createEmbedMenu(view, root));
+            }
             root.appendChild(host);
+            selectOnClick(view, root, host);
         }
 
         if (!this.render) {

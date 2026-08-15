@@ -1,7 +1,8 @@
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { FRAGMENT_MIME, readFragment } from "@note/editor-model";
-import { showIcon, type IconName } from "./icons.js";
+import type { IconName } from "./icons.js";
+import { openMenu } from "./menu.js";
 
 /**
  * The editor's own right-click menu: cut, copy, paste (§7.1).
@@ -93,85 +94,18 @@ export function contextMenu(): Extension {
                 return false;
             }
             event.preventDefault();
-            open(view, event.clientX, event.clientY);
+            openMenu(
+                view.dom,
+                event.clientX,
+                event.clientY,
+                COMMANDS.map((command) => ({
+                    label: command.label,
+                    icon: command.icon,
+                    disabled: !command.enabled(view),
+                    run: () => command.run(view)
+                }))
+            );
             return true;
         }
     });
-}
-
-function open(view: EditorView, x: number, y: number): void {
-    close(view);
-
-    const menu = document.createElement("div");
-    menu.className = "cm-note-menu";
-    menu.setAttribute("role", "menu");
-
-    for (const command of COMMANDS) {
-        const item = document.createElement("button");
-        item.type = "button";
-        item.className = "cm-note-menu-item";
-        item.setAttribute("role", "menuitem");
-        const enabled = command.enabled(view);
-        item.disabled = !enabled;
-
-        const icon = document.createElement("span");
-        icon.className = "cm-note-menu-icon";
-        showIcon(icon, command.icon, "");
-        icon.removeAttribute("aria-label");
-        const label = document.createElement("span");
-        label.textContent = command.label;
-        item.append(icon, label);
-
-        // The selection has to survive the click that acts on it, so nothing here takes focus.
-        item.addEventListener("mousedown", (event) => event.preventDefault());
-        item.addEventListener("click", () => {
-            close(view);
-            void command.run(view);
-        });
-        menu.appendChild(item);
-    }
-
-    const box = view.dom.getBoundingClientRect();
-    menu.style.left = `${x - box.left}px`;
-    menu.style.top = `${y - box.top}px`;
-    view.dom.appendChild(menu);
-
-    // Measured after mounting, then nudged back inside: a menu opened near the bottom of the pane
-    // would otherwise hang off it, and the editor is the scrolling element, so it cannot be seen.
-    const overflowY = menu.offsetTop + menu.offsetHeight - box.height;
-    if (overflowY > 0) {
-        menu.style.top = `${Math.max(0, menu.offsetTop - menu.offsetHeight)}px`;
-    }
-    const overflowX = menu.offsetLeft + menu.offsetWidth - box.width;
-    if (overflowX > 0) {
-        menu.style.left = `${Math.max(0, menu.offsetLeft - overflowX - 4)}px`;
-    }
-
-    const dismiss = (event: Event): void => {
-        if (!menu.contains(event.target as Node)) {
-            close(view);
-        }
-    };
-    const onKey = (event: KeyboardEvent): void => {
-        if (event.key === "Escape") {
-            close(view);
-        }
-    };
-    // Captured, and on the document: a click anywhere — including inside another shadow root — closes
-    // it, which is what every other menu in the product does.
-    document.addEventListener("mousedown", dismiss, true);
-    document.addEventListener("keydown", onKey, true);
-    openMenus.set(view, () => {
-        document.removeEventListener("mousedown", dismiss, true);
-        document.removeEventListener("keydown", onKey, true);
-        menu.remove();
-    });
-}
-
-/** One menu per editor, closed before another opens and when the editor goes away. */
-const openMenus = new WeakMap<EditorView, () => void>();
-
-function close(view: EditorView): void {
-    openMenus.get(view)?.();
-    openMenus.delete(view);
 }

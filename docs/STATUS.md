@@ -3302,3 +3302,71 @@ shadow root, matches the product, and follows the theme.
 
 `npm run check` minus nothing: typecheck, lint, format, 1034 unit tests, and the full e2e suite
 (48 passed, 6 skipped) — the last of which is what covers the 106 rewritten imports in the shell.
+
+## Every plugin's controls are `@note/ui` now (2026-08-16)
+
+The follow-through on ADR 0026. Literature was the pilot; this is the rest — calendar, mail,
+RocketChat, table, file, directory, MediaWiki and probe. **784 lines of CSS out, 334 in**, and most of
+that difference is eight hand-written button skins that all said roughly the same thing slightly
+differently.
+
+`Checkbox` joined the package, added with the shadcn-vue CLI as §3 of CLAUDE.md requires. Two things
+had to exist first, and both are worth knowing before adding the next component:
+
+- **tsconfig `paths` mirroring the exports map.** The CLI resolves its configured aliases through
+  TypeScript, not through Node, and fails with `resolvedPaths: Required` without them. Runtime does
+  not need them — a package self-reference is resolved by both Node and Vite from `exports` alone.
+- **A `./components/ui/*` export beside the short `./*` one.** The CLI writes into, and imports from,
+  a directory; the repo uses the short subpath. Both now resolve to the same file, so CLI output never
+  needs hand-editing.
+
+### What was deliberately left alone
+
+List rows and section toggles (RocketChat's rooms, directory's entries, literature's files), table
+chrome (the grips, add-row and add-column), the PDF toolbar, and the table cell editor. These are
+bespoke affordances rather than form controls and `Button` would be wrong for them — a row that fills
+its container and a button that sits in a toolbar are not the same object wearing different paint.
+
+The hand-rolled menus (`.calendar-menu`, `.note-table-menu`) keep their own positioning; only their
+_items_ are `@note/ui`. Turning them into a real `DropdownMenu` changes focus handling, arrow keys and
+dismissal, which is a behavioural change and wants its own pass. It is still worth doing: that is the
+class of bug no screenshot shows.
+
+### The trap this migration is built on, stated once
+
+**shadcn's `Input` and `Textarea` set no text colour.** They inherit. So any plugin rule that paints a
+_wrapper_ — `.literature-label`, `.event-label` — silently claims the value as well as the caption,
+and the form goes grey. It was invisible for as long as the hand-written `.literature input` rule set
+the colour back; the migration is what exposed it. The fix in both places is structural: the caption
+gets a span of its own and carries the muted colour, the wrapper carries none.
+
+`Button` is immune (it names a colour), `Checkbox` is immune (it draws with border and background),
+which is why this only bites the two.
+
+### Three regressions, all found by looking
+
+Every one of them was a stylesheet rule that read as decoration and turned out to be load-bearing, and
+none of them broke a test:
+
+- the calendar's selected view stopped being marked at all — `.calendar-button.is-active` went with the
+  skin. It is a `secondary` Button variant now, which is the state living in the component rather than
+  in a class the stylesheet has to remember.
+- mail's refresh arrow stopped turning: `[data-busy] svg` was inside the block that was removed.
+- RocketChat's check-now button stopped sitting at the end of the head: `.chat-head .chat-icon-button`
+  matched the regex that was removing `.chat-icon-button`.
+
+The lesson is narrow and worth repeating: when a skin is deleted, read what else was in the rule. The
+spinner, the alignment and the active state were all sitting in the same blocks as the padding.
+
+A fourth was self-inflicted and caught in a screenshot: migrating `TimeField` but not `DateField` left
+a date box shorter than the time box beside it. `.field` is shared by both, so it now carries layout
+and tabular figures only — never a skin — and the date trigger is an outline `Button`.
+
+### How it was tested
+
+`npm run check` in full: typecheck, lint, format, 1034 unit tests, 48 e2e (6 skipped). Then each
+migrated plugin opened in a browser and every `@note/ui` control on screen measured against the
+`--muted-foreground` of its own shadow root, because the colour bug above is exactly the kind that
+passes every assertion. A structural container (a mail account, a wiki) only _expands_ when its row is
+clicked, so the first version of that check found no controls and passed without looking at anything;
+it asserts a minimum count now.

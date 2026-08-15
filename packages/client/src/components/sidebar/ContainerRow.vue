@@ -12,7 +12,7 @@ import {
     ContextMenuTrigger
 } from "@/components/ui/context-menu";
 import type { LabelColor } from "@note/protocol";
-import { api, updateUserSettings, userSettings } from "@/state/auth";
+import { api, userSettings } from "@/state/auth";
 import { vTooltip } from "@/state/tooltip";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -66,7 +66,6 @@ import {
     Scissors,
     Palette,
     Settings2,
-    Sparkles,
     Trash2
 } from "@lucide/vue";
 import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vue";
@@ -328,8 +327,15 @@ async function runPluginAction(action: ContainerAction): Promise<void> {
             containerId: subject.value.id,
             action: action.id,
             permission: action.permission
-        })) as { message?: unknown } | undefined;
+        })) as { message?: unknown; ok?: unknown } | undefined;
         const message = typeof result?.message === "string" ? result.message : action.name;
+        // A service that answers `ok: false` did the asking and found something in the way — no PDF
+        // behind that record, nothing to fetch — which is neither an error to throw nor a success to
+        // announce. It is the one convention this contract has beyond "say something".
+        if (result?.ok === false) {
+            toast.warning(message);
+            return;
+        }
         toast.success(message);
     } catch (error) {
         toast.error(`${action.name} failed`, {
@@ -337,24 +343,11 @@ async function runPluginAction(action: ContainerAction): Promise<void> {
         });
     }
 }
-/**
- * Whether new chats land here, and the toggle for it.
- *
- * A preference rather than a container type: the folder is an ordinary directory, and this is the
- * only thing that makes it the default. Offered on any folder, so a user can keep their chats
- * wherever they already keep the work those chats are about.
- */
+
 const appearanceOpen = ref(false);
 
 async function saveAppearance(patch: { icon?: string | null; color?: LabelColor | null }): Promise<void> {
     await setAppearance(props.container.id, patch);
-}
-
-const isFolder = computed(() => linkTo.value === null && props.container.type === "directory");
-const isChatDefault = computed(() => userSettings.value.defaultChatFolderId === props.container.id);
-
-async function toggleChatDefault(): Promise<void> {
-    await updateUserSettings({ defaultChatFolderId: isChatDefault.value ? null : props.container.id });
 }
 
 async function createChild(descriptor: ContainerTypeDescriptor): Promise<void> {
@@ -897,10 +890,6 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                 <ContextMenuItem :disabled="!canEdit || linkTo !== null" @select="appearanceOpen = true">
                     <Palette class="size-4 text-muted-foreground" />
                     Appearance…
-                </ContextMenuItem>
-                <ContextMenuItem v-if="isFolder" @select="toggleChatDefault">
-                    <Sparkles class="size-4 text-muted-foreground" />
-                    {{ isChatDefault ? "Stop putting new chats here" : "New chats go here" }}
                 </ContextMenuItem>
                 <ContextMenuItem variant="destructive" :disabled="!canEdit" @select="deleteSelf">
                     <Trash2 class="size-4" />

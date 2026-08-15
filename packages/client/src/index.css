@@ -267,6 +267,40 @@
 }
 
 /**
+ * **The bite a sidebar row's glyph takes out of itself to make room for the expand badge.**
+ *
+ * A row that is opened by a click and expanded only by its chevron (a document with sections, a mail
+ * account) wears that chevron as a badge in the bottom-right corner of its own icon while it is closed
+ * — see `ContainerRow.vue`. A chevron laid straight on top of a glyph is two drawings in one 16px
+ * square and reads as neither, so the glyph gives up a disc slightly larger than the badge and the
+ * badge sits in the hole.
+ *
+ * The radius is a registered custom property rather than two mask images, because it has to *animate*:
+ * opening the row sends the chevron back to its own column, and the hole has to close behind it in the
+ * same movement. Gradients do not interpolate, registered `<length>` properties do — this is the whole
+ * reason for the `@property` block.
+ *
+ * The geometry is all here so it stays in step: the centre matches the badge's centre in the template
+ * (a 16px icon box, badge centred at 13,13), and the radius clears the glyph it holds by about a pixel
+ * and a half. At `0px` the gradient is degenerate and renders as its last stop — an untouched icon —
+ * which is what an open row wants and what every row that never badges gets for free.
+ */
+@property --note-bite {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+}
+
+.note-icon-bite {
+    mask-image: radial-gradient(circle var(--note-bite) at 13px 13px, transparent 90%, #000 100%);
+    transition: --note-bite 200ms ease-out;
+}
+
+.note-icon-bite--taken {
+    --note-bite: 6px;
+}
+
+/**
  * **Every divider you can pull looks the same**, and this is where that is decided.
  *
  * There are three of them and they had three appearances: the sidebar's and the agent panel's edge

@@ -3171,3 +3171,33 @@ so answering one there still opens the conversation in a tab.
 `verify-reader.mjs`: reading a lone mail in the split, answering it, and then — with the tab count
 measured before and after — that no tab was opened, that the draft is in the pane, that the composer
 sits on the reader's floor, and that the conversation above it scrolls.
+
+### Discarding the reply un-makes the conversation
+
+The last of the reports: answering a lone mail turns it into a thread, so throwing that reply away
+should turn it back. `demote` in `draft.ts` is the inverse of `promote` — the mail goes back into the
+folder and the thread is deleted — and it is deliberately narrow, because the shape it looks for is
+exactly the one `promote` leaves and nothing else has it: **one message, nothing else**. Two messages
+is a conversation somebody really had; a second draft is a forward still being written; a thread the
+mirror built always has at least two messages in it. Sending does _not_ collapse anything, because a
+mail that was answered is a conversation and the reply comes back into it.
+
+The view the draft was in is then looking at a container that has gone, so `discarded` carries the
+mail's id: a tab becomes the mail (`ui.open(…, { replace: true })`), and the folder's split moves its
+own selection instead — `MailList.follow()` finds the mail by the `threadKey` the deleted thread
+carried. `inReadingPane` moved to `host.ts`, since three components now need to know which of the two
+they are.
+
+A draft deleted from the _tree_ rather than through Discard still leaves the one-message thread
+behind. Collapsing those in the mirror was considered and rejected: the UI creates the thread and the
+draft in two steps, and a pass landing between them would delete the thread the draft is about to go
+into.
+
+`verify-unthread.mjs` drives both halves — in a tab and in the split — and checks the mail is back in
+its folder, the thread is deleted, no tab was gained or lost, and the reader is looking at the mail
+again.
+
+**A probe deleted the dev INBOX three times before that landed.** Its cleanup deleted "the container
+the mail ended up in", which is the _folder_ when the promotion it was testing failed. The mirror
+rebuilt the folder within the minute, with new ids for every message — which is also the answer to
+"why did the ids change again": nothing in the product, a scratch script with a bad assumption.

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import MailActions from "./MailActions.vue";
+import { inReadingPane } from "./host";
 import MailDraft from "./MailDraft.vue";
 import MailEntry from "./MailEntry.vue";
 import { readMessage, type MessageInfo } from "./config";
@@ -119,6 +120,23 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
     }
 }
 
+/**
+ * The reply was thrown away — and with it, sometimes, this conversation.
+ *
+ * A thread that existed only because somebody started a reply is un-made when the reply goes
+ * (`demote`), so this view is looking at a container that no longer exists and the mail it held is
+ * back in its folder. Following it is the same move as the promotion that created it, in reverse:
+ * this tab becomes the mail. In the folder's split the reader is already there — `MailList` moves its
+ * own selection when the listing changes — so nothing is opened.
+ */
+function discarded(mail: string | undefined): void {
+    if (mail && !inReadingPane(props.ctx)) {
+        props.ctx.ui.open(mail, { replace: true });
+        return;
+    }
+    void load({ quiet: true });
+}
+
 function toggle(entry: Entry): void {
     entry.open = !entry.open;
     opened.value = entry.open
@@ -219,7 +237,7 @@ onMounted(() => {
                 :draft="draft"
                 :autofocus="fresh(draft)"
                 @sent="load({ quiet: true })"
-                @discarded="load({ quiet: true })"
+                @discarded="discarded"
             />
         </div>
     </div>

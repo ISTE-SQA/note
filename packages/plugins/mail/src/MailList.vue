@@ -2,7 +2,7 @@
 import { avatarColours, initialsOf } from "./avatar";
 import { startMailDrag } from "./drag";
 import { readDraft } from "./draft";
-import { readMessage, senderLabel, whenLabel, type MessageInfo } from "./config";
+import { readMessage, senderLabel, text, whenLabel, type MessageInfo } from "./config";
 import { previewOf } from "./preview";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -353,6 +353,20 @@ async function follow(): Promise<void> {
         const container = await props.ctx.containers.get(id);
         if (container.parentId && rows.value.some((row) => row.container.id === container.parentId)) {
             selected.value = container.parentId;
+            return;
+        }
+        /**
+         * And the same thing in reverse: a conversation that existed only to hold a reply is un-made
+         * when the reply is thrown away (`demote`), so this pane is reading a thread that has been
+         * deleted and the mail that was in it is a row again. It is found by its `threadKey`, which
+         * is what the thread was keyed by and what the mail still carries.
+         */
+        if (container.deletedAt) {
+            const key = text(container, "threadKey");
+            const row = key
+                ? rows.value.find((candidate) => text(candidate.container, "threadKey") === key)
+                : undefined;
+            selected.value = row?.container.id;
         }
     } catch {
         // Gone, or no longer readable: leave the selection alone. The reader draws what it can and

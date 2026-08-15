@@ -12,9 +12,19 @@ import type { ContainerContext } from "@note/plugin-api";
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
-/** Sent or discarded from here, there is nothing left to draw. The shell closes a deleted tab. */
-function gone(): void {
+/**
+ * Sent or discarded from here, there is nothing left to draw: the shell drops a deleted container and
+ * this view with it.
+ *
+ * Discarding can take the conversation as well — a thread that existed only to hold this reply is
+ * un-made when it goes (`demote`) — and then there is somewhere to go: the mail, back in its folder.
+ * Without that this tab would be left on a container that has stopped existing.
+ */
+function gone(mail?: string): void {
     props.ctx.log.debug("the draft is gone", { containerId: props.ctx.containerId });
+    if (mail) {
+        props.ctx.ui.open(mail, { replace: true });
+    }
 }
 </script>
 

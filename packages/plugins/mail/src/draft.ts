@@ -125,6 +125,36 @@ async function promote(ctx: ContainerContext, message: Container): Promise<Conta
     return thread;
 }
 
+/**
+ * The other direction: a conversation that was only ever one, and has just stopped being it.
+ *
+ * Answering a lone mail promotes it into a thread. Throwing that reply away should leave the mailbox
+ * as it was found — a mail on its own in its folder — rather than a conversation of one message that
+ * nobody ever had, sitting in the tree with a chevron and one thing under it.
+ *
+ * Deliberately narrow, because the shape it is looking for is exactly the shape `promote` leaves and
+ * nothing else has it: **one message, nothing else**. Two messages is a conversation somebody really
+ * had, and a second draft is a forward still being written. A thread the mirror built always has at
+ * least two messages in it, so the only way to reach this state is through the promotion above.
+ *
+ * Returns where the reader should be looking afterwards: the mail, now back in its folder.
+ */
+export async function demote(ctx: ContainerContext, threadId: string): Promise<string | undefined> {
+    const thread = await ctx.containers.get(threadId).catch(() => undefined);
+    if (!thread || thread.type !== "mail-thread" || !thread.parentId) {
+        return undefined;
+    }
+    const children = await ctx.containers.children(threadId, { limit: 50 });
+    const [message] = children.items;
+    if (children.items.length !== 1 || message?.type !== "mail-message") {
+        return undefined;
+    }
+    await ctx.containers.move(message.id, { parentId: thread.parentId });
+    // The thread is empty now, and an empty conversation is not a record of anything.
+    await ctx.containers.remove(threadId);
+    return message.id;
+}
+
 /** The conversation a reply to `message` belongs in — promoting the mail into one if it is on its own. */
 export async function conversationFor(ctx: ContainerContext, message: Container): Promise<Container> {
     const parent = message.parentId ? await ctx.containers.get(message.parentId).catch(() => undefined) : undefined;

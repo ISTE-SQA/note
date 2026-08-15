@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ancestorOfType, draftConfig, readDraft } from "./draft";
+import { ancestorOfType, demote, draftConfig, readDraft } from "./draft";
 import { parseAddresses } from "./compose";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -55,7 +55,14 @@ const props = defineProps<{
     autofocus?: boolean;
 }>();
 
-const emit = defineEmits<{ sent: []; discarded: [] }>();
+/**
+ * `discarded` carries where the reader should be looking now.
+ *
+ * Throwing away the reply that *made* a conversation un-makes it (`demote`), so the container this
+ * composer was drawn inside can be gone by the time the host hears about it — with the mail it held
+ * back in its folder. The id is that mail; absent means the conversation is still there.
+ */
+const emit = defineEmits<{ sent: []; discarded: [string | undefined] }>();
 
 const handle = shallowRef<DocumentHandle>();
 const fields = ref(readDraft(props.draft));
@@ -248,8 +255,12 @@ async function discard(): Promise<void> {
         return;
     }
     try {
+        const threadId = props.draft.parentId;
         await props.ctx.containers.remove(props.draft.id);
-        emit("discarded");
+        // Only after the draft is actually gone: `demote` counts what is left in the conversation,
+        // and a draft still in it is a reply somebody is in the middle of writing.
+        const mail = threadId ? await demote(props.ctx, threadId) : undefined;
+        emit("discarded", mail);
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     }

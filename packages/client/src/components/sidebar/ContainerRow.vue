@@ -156,6 +156,29 @@ const isDragging = computed(() => activeDrag.value?.containerId === props.contai
  */
 const structural = computed(() => isStructural(subject.value.type));
 
+/**
+ * **Where the chevron is drawn**, which follows from what a click on the row already does.
+ *
+ * A row that is a *place* is toggled by clicking it anywhere, so the chevron is that gesture written
+ * down and belongs in a column of its own at the left, where the eye reads the shape of the tree off a
+ * stack of them. A row that is a *thing* with something inside it — a document with sections, a mail
+ * account with folders — is opened by a click and expanded **only** by the chevron. Giving that
+ * chevron the same column indents the row 20px past every leaf beside it and puts the loudest mark on
+ * the row at the one control the row is not mainly about.
+ *
+ * So while such a row is closed the chevron is a badge in the bottom-right corner of the row's own
+ * glyph, with a disc bitten out of the glyph behind it (`.note-icon-bite`) so that two drawings never
+ * share one square. The row then lines up with its leaf siblings, and the badge says what it says
+ * where a person is already looking.
+ *
+ * Opening it walks the chevron back into the column, unrotating the badge into the arrow an open row
+ * has always worn while the bite closes behind it and the glyph and title slide across to make room.
+ * That movement is the point: it is what makes the badge and the column chevron legible as one control
+ * in two places rather than two controls that happen to look alike.
+ */
+const carriesBadge = computed(() => expandable.value && !structural.value);
+const badged = computed(() => carriesBadge.value && !isOpen.value);
+
 // --- opening and expanding --------------------------------------------------------------------
 
 function open(): void {
@@ -809,22 +832,54 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         :side="dropPosition === 'before' ? 'start' : 'end'"
                     />
 
-                    <!-- Only a row that has something in it gets a chevron, and only that row pays for
-                         one: a blank square holding the column open on every leaf indents the whole
-                         tree by a chevron it does not have. Rows at one level line up by their text
-                         when they are all leaves, which is the common case. -->
-                    <button
-                        v-if="expandable"
-                        type="button"
-                        class="-mx-0.5 flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground"
-                        :aria-label="isOpen ? `Collapse ${title}` : `Expand ${title}`"
-                        @click.stop="toggle"
-                        @dblclick.stop
-                    >
-                        <ChevronRight class="size-4 transition-transform" :class="isOpen && 'rotate-90'" />
-                    </button>
+                    <!--
+                        The glyph, and the chevron that lives on it.
 
-                    <component :is="icon" class="size-4 shrink-0 text-muted-foreground" :style="tint" />
+                        Only a row that has something in it gets a chevron, and only that row pays for
+                        one: a blank square holding the column open on every leaf indents the whole
+                        tree by a chevron it does not have. Rows at one level line up by their text
+                        when they are all leaves, which is the common case.
+
+                        The chevron is positioned against the glyph rather than laid out beside it, so
+                        that the badge and the column arrow are one element that moves (see
+                        {@link badged}) instead of two that swap. `ml-5` is the column it moves into —
+                        20px, which is the 16px button less its old half-pixel-out margins either side,
+                        plus the row's `gap-2`; and `-left-5` is that same column measured back from
+                        the glyph, so the arrow lands exactly where it has always been drawn.
+
+                        Its hit area stays a full 16px square in both states. The badge is drawn at
+                        two-thirds, but a 10px target in a 32px row is a target that gets missed, and
+                        the square it keeps overlaps the corner of the glyph — which is where the hand
+                        aims anyway once the chevron is sitting there.
+                    -->
+                    <span
+                        class="relative flex size-4 shrink-0 items-center justify-center transition-[margin] duration-200 ease-out"
+                        :class="expandable && !badged && 'ml-5'"
+                    >
+                        <component
+                            :is="icon"
+                            class="size-4 shrink-0 text-muted-foreground"
+                            :class="[carriesBadge && 'note-icon-bite', badged && 'note-icon-bite--taken']"
+                            :style="tint"
+                        />
+
+                        <button
+                            v-if="expandable"
+                            type="button"
+                            class="absolute top-0 -left-5 flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-transform duration-200 ease-out hover:text-foreground"
+                            :class="badged && 'translate-x-[25px] translate-y-[5px]'"
+                            :aria-label="isOpen ? `Collapse ${title}` : `Expand ${title}`"
+                            @click.stop="toggle"
+                            @dblclick.stop
+                        >
+                            <!-- `stroke-width` climbs as the glyph shrinks, so the badge keeps the
+                                 weight of the arrow it came from instead of thinning to a hairline. -->
+                            <ChevronRight
+                                class="size-4 transition-[rotate,scale,stroke-width] duration-200 ease-out"
+                                :class="[isOpen && 'rotate-90', badged && 'scale-[0.68] [stroke-width:3]']"
+                            />
+                        </button>
+                    </span>
 
                     <Input
                         v-if="renaming"

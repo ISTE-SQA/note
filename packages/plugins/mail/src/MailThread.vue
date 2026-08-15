@@ -38,8 +38,15 @@ const opened = props.ctx.view.ref<string[]>("opened", []);
 
 const last = computed(() => entries.value.at(-1));
 
-async function load(): Promise<void> {
-    loading.value = true;
+/**
+ * `quiet` for a reload nobody asked for — the mirror storing a reply, or this conversation being
+ * marked read a moment after it was opened. Putting "Loading…" up in place of a mail somebody has
+ * just clicked on is the whole of what "it reloads when I open it" looked like.
+ */
+async function load(options: { quiet?: boolean } = {}): Promise<void> {
+    if (!options.quiet) {
+        loading.value = true;
+    }
     failure.value = "";
     try {
         const page = await props.ctx.containers.children(props.ctx.containerId, { limit: 200 });
@@ -108,7 +115,7 @@ onMounted(() => {
             return;
         }
         clearTimeout(pending);
-        pending = setTimeout(() => void load(), 200);
+        pending = setTimeout(() => void load({ quiet: true }), 200);
     });
     props.ctx.onDispose(() => {
         clearTimeout(pending);

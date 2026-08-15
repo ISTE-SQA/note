@@ -2069,6 +2069,28 @@ through.
   "Nik 1" badge gone the moment the room was clicked, and a folder row drawn in normal weight while
   every other row stayed bold — 7 unread rows before the click, 6 after.
 
+### Two follow-ups, from looking at it
+
+Reported straight after: "mail behaves now very weird, it seems to reload once I click on a mail" and
+"the read and unread ones have no visual distinction (do this like on gmail)". Both fair.
+
+- **The list and the reader reloaded themselves when a mail was opened.** Marking a conversation read
+  writes a revision per message, and both views answered every one of them by _listing again_ — which
+  puts "Loading…" up in place of the thing that was just clicked and sends the list back to the top.
+  The list now redraws **one row** for anything that happened inside a conversation already on screen
+  or to a row's own container, and only lists the folder again when the set of rows can actually have
+  changed (a mail arriving, a conversation deleted). A reload it did not ask for is `quiet`: no
+  loading state, no scroll restore. Measured by sampling the DOM every 40ms for two seconds after a
+  click — "Loading…" never appears, the row count never dips, the reader is up in 40ms and its three
+  entries never flicker.
+- **Read and unread looked the same.** The only difference was `font-weight: 600` on the sender and
+  subject, at 14px, in the same near-black as everything else — which at a glance is no difference at
+  all. Drawn the way Gmail draws it now: an unread row sits on the page's own background in
+  full-strength type; a read one recedes into a faint band with its sender, subject and date in the
+  muted colour. The tint is a third of `--muted` on purpose — that token is also `--accent`, so a read
+  row at full strength would look permanently hovered. The three states are now ordered: plain, faint,
+  accent. Checked in both themes.
+
 ### Not done
 
 - **Nothing learns that a mail was read somewhere else.** The mirror only ever visits messages above

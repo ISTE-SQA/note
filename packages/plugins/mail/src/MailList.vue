@@ -132,8 +132,17 @@ async function describeThread(thread: Container): Promise<Row> {
     };
 }
 
-async function load(): Promise<void> {
-    loading.value = true;
+/**
+ * The whole folder, listed again.
+ *
+ * `quiet` for a reload nobody asked for — one the mirror or a read receipt set off. Without it the
+ * list puts up "Loading…" in place of itself and comes back at the top, which is the right thing when
+ * somebody has just opened the folder and a jarring one when they have just clicked a mail in it.
+ */
+async function load(options: { quiet?: boolean } = {}): Promise<void> {
+    if (!options.quiet) {
+        loading.value = true;
+    }
     failure.value = "";
     try {
         const page = await props.ctx.containers.children(props.ctx.containerId, { limit: 200 });
@@ -146,11 +155,38 @@ async function load(): Promise<void> {
         // do: the sidebar orders by sort key, and a thread's position there is where it was created.
         rows.value = described.sort((left, right) => right.at - left.at);
         void backfill();
-        void restoreScroll();
+        if (!options.quiet) {
+            void restoreScroll();
+        }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
         loading.value = false;
+    }
+}
+
+/**
+ * One row, drawn again — for a change that cannot have altered *which* rows there are.
+ *
+ * Which is nearly all of them: a mail being marked read, a reply landing in a conversation already
+ * listed, a thread renamed. Re-listing the folder for those costs a listing per conversation in it
+ * (a thread's row is summarised from its messages) and puts the list back at the top; this costs one
+ * request and moves nothing. It is what the list does when you click a mail in it.
+ *
+ * A row that has gone is left alone rather than removed. Its disappearance is a change to the folder,
+ * and the folder's own reload is what answers for it.
+ */
+async function refreshRow(containerId: string): Promise<void> {
+    if (!rows.value.some((row) => row.container.id === containerId)) {
+        return;
+    }
+    try {
+        const container = await props.ctx.containers.get(containerId);
+        const described = await describe(container);
+        rows.value = rows.value.map((row) => (row.container.id === containerId ? described : row));
+    } catch {
+        // Gone, or no longer readable. The row stays as it was until the folder is listed again,
+        // which is better than a hole in the list and much better than an error over one line of it.
     }
 }
 
@@ -377,28 +413,60 @@ const checkedLabel = computed(() =>
 
 onMounted(() => {
     void load();
+
     /**
-     * The service creates containers as it mirrors; the list follows without a reload.
+     * Following the tree, in the smallest redraw each change actually needs.
      *
-     * A row is redrawn for a change to the folder **or to one of its conversations**, which is the
-     * second half and was missing: a thread's messages are children of the *thread*, so a mail being
-     * marked read inside one is a change this folder never heard about — and the bold row it was
-     * drawing stayed bold until something else happened to reload the list.
+     * Three kinds arrive here, and only the last of them can change which rows exist:
      *
-     * Coalesced for the same reason as everywhere else here: reading a conversation of fifteen writes
-     * fifteen revisions, and the list wants to be redrawn once when they have all landed.
+     * 1. **inside a conversation on screen** — a mail marked read, a reply mirrored into a thread.
+     *    A thread's messages are children of the *thread*, so this folder used to hear nothing at all
+     *    about them and drew a row that stayed bold after it had been read.
+     * 2. **a row's own container**, renamed or marked read: the same, for a mail still sitting on its
+     *    own in the folder.
+     * 3. **anything else in the folder** — a mail arriving, a conversation deleted, a mail promoted
+     *    into a thread. Only then is the folder listed again.
+     *
+     * Both of the first two redraw one row (see {@link refreshRow}) and neither touches the scroll.
+     * Coalesced, because they arrive in bursts: reading a conversation of fifteen writes fifteen
+     * revisions, and the list wants to be redrawn once when they have all landed.
      */
+    const dirty = new Set<string>();
     let pending: ReturnType<typeof setTimeout> | undefined;
+    let reloading = false;
+
+    function later(): void {
+        clearTimeout(pending);
+        pending = setTimeout(() => {
+            const ids = [...dirty];
+            dirty.clear();
+            if (reloading) {
+                reloading = false;
+                void load({ quiet: true });
+                return;
+            }
+            for (const id of ids) {
+                void refreshRow(id);
+            }
+        }, 200);
+    }
+
     const stop = props.ctx.containers.onChanged((event) => {
-        const mine =
-            event.parentId === props.ctx.containerId ||
-            rows.value.some((row) => row.container.id === event.parentId || row.container.id === event.containerId);
-        if (!mine) {
+        const inside = rows.value.find((row) => row.container.id === event.parentId);
+        const itself =
+            event.change === "updated" ? rows.value.find((row) => row.container.id === event.containerId) : undefined;
+        const row = inside ?? itself;
+        if (row) {
+            dirty.add(row.container.id);
+            later();
             return;
         }
-        clearTimeout(pending);
-        pending = setTimeout(() => void load(), 200);
+        if (event.parentId === props.ctx.containerId) {
+            reloading = true;
+            later();
+        }
     });
+
     props.ctx.onDispose(() => {
         clearTimeout(pending);
         stop();

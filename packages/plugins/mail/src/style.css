@@ -386,14 +386,55 @@
     cursor: pointer;
 }
 
-.mail-row:hover {
+/*
+ * Read and unread, which is the one distinction a folder listing exists to make.
+ *
+ * Drawn the way Gmail draws it, because it is the shape everyone already reads: an **unread** row is
+ * on the paper the list is printed on, in full-strength type at 600; a **read** one recedes into a
+ * faint band with its sender and subject in the muted colour. Weight alone — which is what this had —
+ * is not enough at this size in a dense list, and a folder where everything is the same near-black is
+ * a folder with no unread state at all.
+ *
+ * The tint is deliberately about a third of `--muted`. That token is also `--accent`, so a read row
+ * drawn at full strength would be a row that looks permanently hovered, and hovering one would say
+ * nothing. At this strength the three states are ordered: plain, faint, accent.
+ */
+.mail-row {
+    background: color-mix(in oklab, var(--muted) 35%, transparent);
+}
+
+.mail-row[data-unread] {
+    background: transparent;
+}
+
+.mail-row .mail-row-from,
+.mail-row .mail-row-subject {
+    color: var(--muted-foreground);
+}
+
+.mail-row[data-unread] .mail-row-from,
+.mail-row[data-unread] .mail-row-subject,
+.mail-row[data-unread] .mail-row-when {
+    color: var(--foreground);
+    font-weight: 600;
+}
+
+.mail-row:hover,
+.mail-row[data-selected] {
     background: var(--accent);
     color: var(--accent-foreground);
 }
 
-.mail-row[data-selected] {
-    background: var(--accent);
-    color: var(--accent-foreground);
+/*
+ * Under the pointer, or open beside the list, the row is one colour again — the read/unread greys
+ * would otherwise fight the accent background they are sitting on. The weight stays, so an unread row
+ * is still an unread row while it is being hovered.
+ */
+.mail-row:hover .mail-row-from,
+.mail-row:hover .mail-row-subject,
+.mail-row[data-selected] .mail-row-from,
+.mail-row[data-selected] .mail-row-subject {
+    color: inherit;
 }
 
 .mail-avatar {
@@ -435,11 +476,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-
-.mail-row[data-unread] .mail-row-from,
-.mail-row[data-unread] .mail-row-subject {
-    font-weight: 600;
 }
 
 .mail-row-count {

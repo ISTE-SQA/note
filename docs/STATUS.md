@@ -2844,3 +2844,41 @@ against the previous build. The whole suite: 1026 unit tests, 50 of 52 e2e, esli
 The two e2e failures are `agent.spec.ts`'s "answers a question" and "references a container dropped
 into a prompt", both waiting on an answer from the model; they fail identically with this change
 reverted, so they are the LLM gateway rather than this.
+
+## The e2e suite stopped needing a language model (2026-08-15)
+
+Asked for: the end-to-end tests must not depend on an agent being available.
+
+`agent.spec.ts` was written against the mock provider and says so — it asserts that the model always
+searches once before answering, which is the mock's behaviour and nobody else's. What it never did was
+_check_. `playwright.config.ts` reuses a stack that is already running, a development stack is normally
+pointed at a real model, and the result was two tests failing because a GPU somewhere was busy.
+
+**Two halves.** The API server the suite starts now gets `LLM_PROVIDER=mock` in its `env`, beside the
+rate limits that are there for the same kind of reason. And because a reused server keeps whatever it
+was started with, the spec asks `GET /api/agent/models` in `beforeAll` and skips itself when the answer
+is not `mock` — including when the request fails, since a gateway that cannot answer _is_ the answer.
+The skip names the provider it found and how to get the other one.
+
+### And a real bug behind one of the failures
+
+With the mock provider the suite was still one test down: a container dropped into the agent's
+composer was filed **twice**. `chatDrop()`'s CodeMirror handler called `preventDefault` and returned
+`true`, which tells CodeMirror the event is dealt with and says nothing to the DOM — so the
+whole-page drop target underneath it (`useChatDropTarget`, which stops its own events for exactly this
+reason) inserted a second reference. Two badges look almost like one, and then the next click lands on
+the second one and opens the container instead of putting the caret after it, which is why the test
+failed on a prompt that was never sent rather than on the badge count. The handler now stops the
+event, and the test asserts `toHaveCount(1)`.
+
+### How it was tested
+
+A second stack on 8085/4243 with `LLM_PROVIDER=mock` (the shape in `note-second-stack-with-mock-llm`),
+against which all six agent tests pass — the sixth only after the fix above. Against the development
+stack on litellm the same six skip with their reason, and the rest of the suite is unaffected: 18
+passed, 6 skipped across `agent`, `shell` and `containers`. 1025 unit tests, eslint, prettier and
+`vue-tsc` clean.
+
+Two flakes seen while running the whole suite against the second stack, both artefacts of that setup
+rather than of the tests: the PDF export needs the render service, whose `PUBLIC_ORIGIN` points at the
+_first_ stack's client, and the service-worker asset test wants the plugin origin the first stack owns.

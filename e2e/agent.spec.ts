@@ -15,10 +15,15 @@ import {
  * Milestone 6's acceptance criterion, as far as a browser can see it: *a question reaches the agent,
  * the agent uses a tool, and the answer and its tool calls end up in a transcript that survives.*
  *
- * The model is the mock provider (`LLM_PROVIDER=mock`, the development default), which always searches
- * once before answering. That is deliberate: what is being tested is the wiring — the WS channel, the
- * streaming, the tool round, the tree, the persistence — and a real model would make every assertion
- * here a coin flip while testing none of it.
+ * The model is the mock provider, which always searches once before answering. That is deliberate:
+ * what is being tested is the wiring — the WS channel, the streaming, the tool round, the tree, the
+ * persistence — and a real model would make every assertion here a coin flip while testing none of it.
+ *
+ * `playwright.config.ts` starts the server with `LLM_PROVIDER=mock` for exactly that reason, but
+ * `reuseExistingServer` means the run may instead be attached to a stack somebody already had up, and
+ * a development stack is usually pointed at a real model. So this file **asks** which provider is
+ * running and skips itself if it is not the mock: a suite that fails because a GPU somewhere is busy
+ * is reporting on the weather, and none of these assertions were ever about a model's answers.
  *
  * The tree is the part worth the most care, because it is what a chat UI is usually missing: editing a
  * prompt must *branch* rather than overwrite, the switcher must bring a whole conversation back, and a
@@ -84,14 +89,45 @@ async function ask(page: Page, text: string): Promise<void> {
 
 let admin: Admin;
 let fixtureParent: string;
+let provider: string;
+
+/**
+ * Which provider the server under test is actually running.
+ *
+ * Anything other than a plain answer counts as "not the mock", including the request itself failing:
+ * `/api/agent/models` asks the provider for its model list, so a gateway that is down or slow answers
+ * this question by not answering it, and that is the same news.
+ */
+async function providerName(): Promise<string> {
+    try {
+        const response = await admin.api.get("/api/agent/models", {
+            headers: { authorization: `Bearer ${admin.token}` },
+            timeout: 10_000
+        });
+        if (!response.ok()) {
+            return `unavailable (${response.status()})`;
+        }
+        return ((await response.json()) as { provider: string }).provider;
+    } catch (error) {
+        return `unavailable (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`;
+    }
+}
 
 test.beforeAll(async () => {
     admin = await adminApi();
     fixtureParent = await testsRootId(admin);
+    provider = await providerName();
 });
 
 test.afterAll(async () => {
     await admin.api.dispose();
+});
+
+test.beforeEach(() => {
+    test.skip(
+        provider !== "mock",
+        `the agent specs describe the mock provider; this server runs "${provider}". Start it with LLM_PROVIDER=mock.`
+    );
 });
 
 test.describe("the agent", () => {
@@ -246,6 +282,10 @@ test.describe("the agent", () => {
         const badge = panel(page).getByTestId("note-reference").first();
         await expect(badge).toBeVisible({ timeout: 15_000 });
         await expect(badge).toContainText(target);
+        // Exactly one. The page is a drop target for this too, and the composer is inside the page,
+        // so a drop that both of them take files the same container twice — which looks almost right
+        // and then eats the next click, because it lands on the second badge.
+        await expect(panel(page).getByTestId("note-reference")).toHaveCount(1);
         await expect(panel(page).locator(".cm-note-embed-block")).toHaveCount(0);
         await page.screenshot({
             path: "/home/devbox/.vmdev/tmp/claude-1000/-home-devbox-workspace/32d746d4-ead8-4f82-a8cb-2a7cb9f47161/scratchpad/shots/20-composer.png"

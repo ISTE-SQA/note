@@ -103,7 +103,17 @@ export default defineConfig({
                 ...process.env,
                 LOGIN_RATE_LIMIT: "1000",
                 REFRESH_RATE_LIMIT: "50000",
-                PLUGIN_ASSET_RATE_LIMIT: "50000"
+                PLUGIN_ASSET_RATE_LIMIT: "50000",
+                /**
+                 * And no language model. `agent.spec.ts` tests the wiring — the socket, the
+                 * streaming, the tool round, the transcript — against a provider that always does
+                 * the same thing; a real one turns those assertions into a coin flip on a machine
+                 * that has to be up, which is not a stronger test but a flakier one with an external
+                 * dependency. The same caveat as the limits above applies: a server that was already
+                 * running keeps the provider it was started with, and the spec asks before it
+                 * assumes.
+                 */
+                LLM_PROVIDER: "mock"
             }
         },
         {

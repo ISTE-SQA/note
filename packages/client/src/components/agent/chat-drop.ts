@@ -46,6 +46,13 @@ export function chatDrop(): Extension {
                 return false;
             }
             event.preventDefault();
+            // And stopped, for the reason {@link useChatDropTarget} stops its own: the whole page is
+            // a drop target for this, the composer is inside the page, and a drop on the composer is
+            // therefore two drops. Returning `true` tells CodeMirror the event is dealt with and says
+            // nothing to the DOM, so the reference was inserted twice — visible only as a second
+            // badge, and quietly fatal to the click that comes next, which lands on it and opens the
+            // container instead of putting the caret after it.
+            event.stopPropagation();
             endDrag();
 
             const at = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;

@@ -2571,3 +2571,45 @@ unit tests, eslint, prettier and `vue-tsc` clean.
   the arrows do not walk the options once it is up.
 - **`MiniMonth` has no keyboard navigation either** — the days are buttons, so Tab reaches them, but
   arrow keys do not move between them the way a date grid should.
+
+## 2026-08-15 — the month grid, broken by a long title
+
+Reported by eye, and obvious in a screenshot: bars in the wrong columns, titles running across
+neighbouring days and off the right-hand edge of the grid.
+
+**A chip could not be narrower than its text.** A flex item's `min-width` is `auto`, so
+"Interview (overlaps the review on purpose)" made the bar as wide as its own title and it overflowed
+the day it belonged to and everything after it. The ellipsis on `.chip-title` never had a chance,
+because nothing above it was ever narrower than the text. `min-width: 0` and `overflow: hidden` on
+the chip, the title and the "n more" button.
+
+**And the grids were declared with a bare `1fr`.** `1fr` is `minmax(auto, 1fr)`: a track that refuses
+to shrink below the widest thing in it. It was not what bit here — both layers are width-constrained,
+so the tracks stayed even and only the items overflowed — but it is the same bug waiting for a
+container that is *not* constrained, and the two layers of a week have to agree about where Thursday
+is. Every seven-column grid is `minmax(0, 1fr)` now: the month's weekdays, both week layers, the
+week view's heading, all-day band and body, and the agenda row.
+
+### Why nothing caught it
+
+Every fixture title was short. "Conference", "Standup", "Long haul" — none of them wider than a day
+cell at 1400px, so 67 passing browser checks all drew inside their columns by luck. The check added
+here uses a title nobody would shorten, and it fails against the old stylesheet on two of its six
+assertions: a bar hanging outside the grid, and a title whose `scrollWidth` equals its `clientWidth`
+because it never needed clipping.
+
+The lesson is the same one this file keeps recording in different words: measure the thing that would
+be wrong, and give it something to be wrong *with*. A fixture that is comfortable proves nothing.
+
+### Also
+
+Five `Filed by the check …` entries from an earlier verification run were sitting in `Work calendar`
+and are in the screenshot that reported this. Removed. A check that writes into a calendar somebody
+is looking at should make its own, which the other five suites do.
+
+### How it was tested
+
+6 checks: day cells equal with a long title on the grid, both layers agreeing on their column widths,
+no bar outside the grid, the title clipped with an ellipsis, and the same two for the week view's
+all-day band and headings. Confirmed failing before the fix and passing after. All six suites now
+pass — 73 browser checks — with 49 unit tests, eslint, prettier and `vue-tsc` clean.

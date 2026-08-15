@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button } from "@/components/ui/button";
+import { Button } from "@note/ui/button";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -7,8 +7,8 @@ import {
     DropdownMenuLabel,
     DropdownMenuSeparator,
     DropdownMenuTrigger
-} from "@/components/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+} from "@note/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import { newChat, recentChats, refreshRecentChats, showChat } from "@/state/agent";
 import { updateUserSettings, userSettings } from "@/state/auth";
 import { containersById, ensureContainer } from "@/state/containers";

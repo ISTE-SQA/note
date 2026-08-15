@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
+import { Button } from "@note/ui/button";
+import { Input } from "@note/ui/input";
+import { Label } from "@note/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
+import { Switch } from "@note/ui/switch";
 import { parseSettingsSchema, toDraft, toSettings, type FormDraft } from "@/lib/json-schema-form";
 import { logger } from "@/lib/logger";
 import { api } from "@/state/auth";

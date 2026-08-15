@@ -1,4 +1,6 @@
 <script lang="ts">
+import uiCss from "@note/ui/styles.css?inline";
+
 /**
  * The platform's base sheet for every plugin shadow root, constructed once for the page.
  *
@@ -21,11 +23,26 @@ baseSheet.replaceSync(`
         box-sizing: border-box;
     }
 `);
+
+/**
+ * The shared component library's stylesheet (ADR 0026), constructed once for the page.
+ *
+ * This is the *whole* of `@note/ui` compiled ahead of time, not the shell's own output: it carries
+ * Tailwind's preflight, the theme and the utilities those components use, and nothing about the
+ * shell's layout. Adoption is by reference, so this one object serves every plugin root and the
+ * ~7 kB it costs is paid once for the page rather than once per plugin.
+ *
+ * It is adopted *before* a plugin's own sheet, which is what keeps the escape hatch open: a plugin
+ * that wants to look nothing like this can simply say so and win on order, and a plugin that imports
+ * nothing from `@note/ui` pays only the bytes, which it would have paid anyway.
+ */
+const uiSheet = new CSSStyleSheet();
+uiSheet.replaceSync(uiCss);
 </script>
 
 <script setup lang="ts">
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@note/ui/button";
+import { Skeleton } from "@note/ui/skeleton";
 import { logger } from "@/lib/logger";
 import { theme } from "@/lib/theme";
 import { coreViewFor } from "@/components/plugin/core-views";
@@ -44,6 +61,7 @@ import {
 } from "@/state/plugins";
 import type { ContainerContext } from "@note/plugin-api";
 import type { RenderMode } from "@note/protocol";
+import { ConfigProvider } from "reka-ui";
 import { FolderTree, Puzzle, RotateCcw, TriangleAlert } from "@lucide/vue";
 import {
     computed,
@@ -189,7 +207,7 @@ function mountInstance(): void {
 
     // Constructed sheets, adopted — never a `<style>` tag (blocked by `style-src`, and rewritable by
     // the plugin) and never a `<link>` (a second network round trip per instance).
-    shadow.adoptedStyleSheets = [baseSheet, ...stylesheetsFor(pluginId)];
+    shadow.adoptedStyleSheets = [baseSheet, uiSheet, ...stylesheetsFor(pluginId)];
 
     const point = document.createElement("div");
     point.className = "note-plugin-root";
@@ -223,7 +241,20 @@ function mountInstance(): void {
                 // only produces a second report from a tree that no longer exists.
                 return false;
             });
-            return () => h(view, { ctx });
+            /**
+             * `teleportTo` is what makes a `@note/ui` popover work in here at all (ADR 0026).
+             *
+             * reka-ui portals a select's list, a dropdown's menu and a dialog's content out of the
+             * component and into `body` by default — which is outside this shadow root, where the
+             * sheet adopted above does not reach, so the popup would render as unstyled text in the
+             * top-left of the page. Pointing it at the mount element instead keeps the whole tree
+             * inside the boundary.
+             *
+             * Set here rather than by each plugin because it is a property of *being mounted by the
+             * platform*, not a choice a plugin should have to know to make. A plugin that renders its
+             * own reka-ui components gets it for free.
+             */
+            return () => h(ConfigProvider, { teleportTo: point }, () => h(view, { ctx }));
         }
     });
 

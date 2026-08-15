@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import NotificationRow from "@/components/notifications/NotificationRow.vue";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@note/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@note/ui/dialog";
+import { ScrollArea } from "@note/ui/scroll-area";
+import { Skeleton } from "@note/ui/skeleton";
 import {
     centreOpen,
     ensureNotificationsLoaded,

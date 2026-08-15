@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import DropLine from "@/components/DropLine.vue";
 import { activeDrag, beginDrag, cancelSpring, endDrag, isContainerDrag, leftElement, springLoaded } from "@/state/drag";
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
+import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { logger } from "@/lib/logger";
 import { containersById, ensureContainer } from "@/state/containers";
 import { activateTab, closeTab, draggingTabId, moveTab, openBlankTab, openInLayout, promoteTab } from "@/state/layout";
 import { scrollSideways } from "@/lib/wheel";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
 import { Compass, Plus, Sparkles, X } from "@lucide/vue";
 import { computed, ref, watch } from "vue";

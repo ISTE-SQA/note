@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Button } from "@/components/ui/button";
+import { Button } from "@note/ui/button";
 import { containersById, ensureContainer } from "@/state/containers";
 import { requestContainer } from "@/state/picker";
 import { X } from "@lucide/vue";

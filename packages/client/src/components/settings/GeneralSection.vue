@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ComingLater from "@/components/settings/ComingLater.vue";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Label } from "@note/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { bindings, formatKeys, shellOwnerId, type Keybinding } from "@/lib/keybindings";
 import { colorMode } from "@/lib/theme";
 

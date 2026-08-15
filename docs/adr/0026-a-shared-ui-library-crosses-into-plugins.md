@@ -57,9 +57,12 @@ invisible to plugins and revisable without touching them.
 
 Mechanically this rests on three things the repo already has:
 
-- `stylesheet(url)` in `state/plugins.ts` caches constructed `CSSStyleSheet` objects by URL, and
-  `ContainerHost` adopts them **by reference**. One shared sheet is fetched once and adopted into all
-  eleven roots at no marginal cost, so Tailwind's fixed floor is paid once, not per plugin.
+- `ContainerHost` adopts constructed `CSSStyleSheet` objects **by reference**, so one shared sheet
+  serves all eleven roots at no marginal cost and Tailwind's fixed floor is paid once, not per plugin.
+  The shell gets that sheet by importing `@note/ui/styles.css?inline` — its own Tailwind compiles the
+  package's entry and returns the finished CSS as a string. A `dist/` in `@note/ui` was tried first and
+  rejected: it has to be built before the client, so it is missing in a fresh clone and stale after an
+  edit. Measured at ~38 kB minified, ~7 kB gzipped.
 - `scripts/vite-note-plugin.mjs` already externalises shared runtime modules through
   `globalThis.__noteRuntime`. `reka-ui` and `@note/ui` join `vue` and `loro-crdt` there, so the page
   holds one copy of the component code rather than eleven.

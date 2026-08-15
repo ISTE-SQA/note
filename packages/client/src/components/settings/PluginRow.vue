@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import PluginSettingsForm from "@/components/settings/PluginSettingsForm.vue";
-import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
+import { Button } from "@note/ui/button";
+import { Switch } from "@note/ui/switch";
 import { logger } from "@/lib/logger";
 import { api } from "@/state/auth";
 import { requestConfirmation } from "@/state/confirm";

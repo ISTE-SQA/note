@@ -7,9 +7,9 @@ import {
     ContextMenuSubContent,
     ContextMenuSubTrigger,
     ContextMenuTrigger
-} from "@/components/ui/context-menu";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Skeleton } from "@/components/ui/skeleton";
+} from "@note/ui/context-menu";
+import { ScrollArea } from "@note/ui/scroll-area";
+import { Skeleton } from "@note/ui/skeleton";
 import type { ContainerTypeDescriptor } from "@/lib/api";
 import { canContain, ensureContainerTypesLoaded, isReferencable } from "@/state/container-types";
 import { canPaste, canPasteLink, clipboardTitle, paste, pasteLink } from "@/state/clipboard";

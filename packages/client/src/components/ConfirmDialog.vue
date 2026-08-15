@@ -7,8 +7,8 @@ import {
     AlertDialogFooter,
     AlertDialogHeader,
     AlertDialogTitle
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
+} from "@note/ui/alert-dialog";
+import { Button } from "@note/ui/button";
 import { answerConfirmation, pendingConfirmation } from "@/state/confirm";
 import { computed } from "vue";
 

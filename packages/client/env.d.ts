@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 import type * as loroRuntime from "loro-crdt";
+import type * as rekaRuntime from "reka-ui";
 import type * as vueRuntime from "vue";
 
 declare global {
@@ -24,6 +25,13 @@ declare global {
          * corrupt data rather than merely fail to mount.
          */
         loro: typeof loroRuntime;
+        /**
+         * The primitives behind `@note/ui` (ADR 0026). Shared for the same reason as Loro rather than
+         * for size: reka-ui keeps its open dismissable layers in a module-level `Set`, so two copies
+         * would each believe theirs is the topmost — and a select opened inside a plugin would stop
+         * dismissing correctly above a dialog opened by the shell.
+         */
+        reka: typeof rekaRuntime;
     }
 
     // `var` is the only declaration form that adds a property to `globalThis`.

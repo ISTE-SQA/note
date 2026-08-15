@@ -2,11 +2,11 @@
 import ContainerTreePicker from "@/components/ContainerTreePicker.vue";
 import FilterBadge from "@/components/search/FilterBadge.vue";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { cn } from "@/lib/utils";
+import { Button } from "@note/ui/button";
+import { Input } from "@note/ui/input";
+import { Label } from "@note/ui/label";
+import { ScrollArea } from "@note/ui/scroll-area";
+import { cn } from "@note/ui/lib/utils";
 import { containersById, ensureContainer } from "@/state/containers";
 import { containerTypes, ensureContainerTypes } from "@/state/search";
 import { Check } from "@lucide/vue";

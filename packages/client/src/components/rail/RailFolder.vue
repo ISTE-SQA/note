@@ -2,17 +2,17 @@
 import DropLine from "@/components/DropLine.vue";
 import ViewGroupButton from "@/components/rail/ViewGroupButton.vue";
 import { resolveIcon } from "@/components/sidebar/icons";
-import { Button } from "@/components/ui/button";
+import { Button } from "@note/ui/button";
 import {
     ContextMenu,
     ContextMenuContent,
     ContextMenuItem,
     ContextMenuSeparator,
     ContextMenuTrigger
-} from "@/components/ui/context-menu";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+} from "@note/ui/context-menu";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
+import { Input } from "@note/ui/input";
+import { cn } from "@note/ui/lib/utils";
 import { activeGroupId, renameViewGroupFolder, setViewGroupFolder } from "@/state/layout";
 import {
     FOLDER_PREVIEW,

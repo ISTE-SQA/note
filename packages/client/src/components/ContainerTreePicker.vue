@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import SearchSnippet from "@/components/search/SearchSnippet.vue";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
-import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { cn } from "@/lib/utils";
+import { Input } from "@note/ui/input";
+import { ScrollArea } from "@note/ui/scroll-area";
+import { cn } from "@note/ui/lib/utils";
 import {
     childrenOf,
     containersById,

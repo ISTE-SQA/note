@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
+import { Button } from "@note/ui/button";
+import { Switch } from "@note/ui/switch";
 import {
     ensureMutesLoaded,
     ensureNotificationsLoaded,

@@ -1,0 +1,22 @@
+{
+    "$schema": "https://shadcn-vue.com/schema.json",
+    "style": "new-york",
+    "typescript": true,
+    "tailwind": {
+        "config": "",
+        "css": "src/styles.css",
+        "baseColor": "neutral",
+        "cssVariables": true,
+        "prefix": ""
+    },
+    "iconLibrary": "lucide",
+    "rtl": false,
+    "pointer": true,
+    "aliases": {
+        "components": "@note/ui/components",
+        "utils": "@note/ui/lib/utils",
+        "ui": "@note/ui",
+        "lib": "@note/ui/lib"
+    },
+    "registries": {}
+}

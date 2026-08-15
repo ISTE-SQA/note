@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import LayoutNode from "@/components/layout/LayoutNode.vue";
 import StartPage from "@/components/start/StartPage.vue";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@note/ui/skeleton";
 import { rootOf } from "@/lib/layout-tree";
 import { activeGroupId, activeLayout, ensureViewGroupsLoaded, layoutReady } from "@/state/layout";
 import { computed, onMounted } from "vue";

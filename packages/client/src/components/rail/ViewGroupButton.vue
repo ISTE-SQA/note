@@ -2,20 +2,20 @@
 import DropLine from "@/components/DropLine.vue";
 import IconPickerDialog from "@/components/IconPickerDialog.vue";
 import ColorSwatches from "@/components/ColorSwatches.vue";
-import { Label } from "@/components/ui/label";
+import { Label } from "@note/ui/label";
 import type { LabelColor } from "@note/protocol";
 import { resolveIcon } from "@/components/sidebar/icons";
-import { Button } from "@/components/ui/button";
+import { Button } from "@note/ui/button";
 import {
     ContextMenu,
     ContextMenuContent,
     ContextMenuItem,
     ContextMenuSeparator,
     ContextMenuTrigger
-} from "@/components/ui/context-menu";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+} from "@note/ui/context-menu";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
+import { Input } from "@note/ui/input";
+import { cn } from "@note/ui/lib/utils";
 import { Bookmark, FolderMinus, Settings2, Trash2, X } from "@lucide/vue";
 import { requestConfirmation } from "@/state/confirm";
 import { vTooltip } from "@/state/tooltip";

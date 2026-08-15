@@ -12,6 +12,7 @@ import {
     type SourceFields
 } from "./model";
 import { parseBibtex } from "./bibtex";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { MarkdownView } from "@note/editor-document/render";
@@ -311,12 +312,30 @@ async function applyBibtex(): Promise<void> {
         <details class="literature-details" :open="!isEmpty">
             <summary class="literature-heading">Fields</summary>
             <div class="literature-fields">
-                <label class="literature-label">
-                    Type
-                    <select v-model="source.entryType" :disabled="!canEdit" @change="schedule">
-                        <option v-for="type in entryTypes" :key="type" :value="type">{{ type }}</option>
-                    </select>
-                </label>
+                <!--
+                    Not a `<label>`: the control below is a button and a portalled listbox, not a
+                    native `<select>`, so wrapping it would put a label around a trigger that already
+                    labels itself. `SelectTrigger` carries the association instead.
+                -->
+                <div class="literature-label">
+                    <span id="literature-type-label">Type</span>
+                    <Select v-model="source.entryType" :disabled="!canEdit" @update:model-value="schedule">
+                        <!--
+                            `text-foreground` because `.literature-label` paints its contents muted —
+                            which is right for the caption above and wrong for the value itself. The
+                            neighbouring `<input>`s get the same correction from `.literature input`;
+                            a trigger is a button, so it does not match that rule.
+                        -->
+                        <SelectTrigger class="w-full text-foreground" aria-labelledby="literature-type-label">
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem v-for="type in entryTypes" :key="type" :value="type">
+                                {{ type }}
+                            </SelectItem>
+                        </SelectContent>
+                    </Select>
+                </div>
                 <label class="literature-label">
                     Citation key
                     <input v-model="source.citationKey" type="text" :readonly="!canEdit" @input="schedule" />

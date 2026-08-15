@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import { useTimeAgo } from "@vueuse/core";
 import { computed, toRef } from "vue";
 

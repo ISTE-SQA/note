@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
+import { Popover, PopoverContent, PopoverTrigger } from "@note/ui/popover";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
+import { cn } from "@note/ui/lib/utils";
 import { ChevronDown, X } from "@lucide/vue";
 import { computed } from "vue";
 

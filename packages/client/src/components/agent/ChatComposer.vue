@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ModelSelect from "@/components/agent/ModelSelect.vue";
-import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Button } from "@note/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import { chatDrop } from "@/components/agent/chat-drop";
 import { encodeEmbed } from "@note/editor-model";
 import { embedRenderer } from "@/state/plugins";

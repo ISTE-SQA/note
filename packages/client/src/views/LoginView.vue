@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import BrandMark from "@/components/BrandMark.vue";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Button } from "@note/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@note/ui/card";
+import { Input } from "@note/ui/input";
+import { Label } from "@note/ui/label";
 import { ApiRequestError } from "@/lib/api";
 import { login } from "@/state/auth";
 import { nextTick, ref, useTemplateRef } from "vue";

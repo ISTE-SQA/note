@@ -1,14 +1,7 @@
 <script setup lang="ts">
 import ContainerTreePicker from "@/components/ContainerTreePicker.vue";
-import { Button } from "@/components/ui/button";
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle
-} from "@/components/ui/dialog";
+import { Button } from "@note/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
 import { answerPick, pendingPick } from "@/state/picker";
 import { computed, nextTick, useTemplateRef, watch } from "vue";
 

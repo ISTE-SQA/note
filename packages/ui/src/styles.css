@@ -1,0 +1,28 @@
+/*
+ * The stylesheet adopted into every plugin shadow root (ADR 0026).
+ *
+ * The shell imports this file as `@note/ui/styles.css?inline`, so the client's own Tailwind compiles
+ * it and hands back the finished CSS as a string, which becomes one constructed `CSSStyleSheet`.
+ * Deliberately not a separate build artifact: a `dist/` here would have to be built before the client,
+ * and would be missing in a fresh clone and stale after an edit. Adoption is by reference, so that one
+ * object serves all eleven plugin roots and Tailwind's fixed floor — preflight, the theme, the
+ * `@property` registrations — is paid once for the page rather than once per plugin.
+ *
+ * Two things make this work inside a shadow root, and neither needs help:
+ *
+ *  - Tailwind 4 compiles its theme layer to `:root, :host` and preflight to `html, :host`, so both
+ *    apply here. mdeo-cloud scopes the equivalent output with `important: ".editor-model"`; that is
+ *    unnecessary when the shadow boundary is already the scope.
+ *  - The design *token values* are deliberately absent. They are declared on `:root` in the shell's
+ *    `index.css` and inherit across the boundary, which is what makes one compiled sheet correct in
+ *    both trees and in both themes.
+ *
+ * A plugin's own stylesheet is adopted *after* this one, so a plugin can always override it — and a
+ * plugin that imports nothing from `@note/ui` is unaffected by any of it.
+ */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./theme.css";
+
+/* The components this sheet has to cover: everything the package ships. */
+@source "./components/ui";

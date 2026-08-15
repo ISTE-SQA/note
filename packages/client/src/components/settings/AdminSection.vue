@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import RelativeTime from "@/components/RelativeTime.vue";
 import ComingLater from "@/components/settings/ComingLater.vue";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@note/ui/button";
+import { Input } from "@note/ui/input";
+import { Label } from "@note/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
+import { Skeleton } from "@note/ui/skeleton";
 import { logger } from "@/lib/logger";
 import { api } from "@/state/auth";
 import type { Invite, UserRole } from "@note/protocol";

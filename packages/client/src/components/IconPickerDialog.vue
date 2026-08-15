@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { vTooltip } from "@/state/tooltip";
 import { iconNames, iconsReady, resolveIcon } from "@/components/sidebar/icons";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { cn } from "@/lib/utils";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@note/ui/dialog";
+import { Input } from "@note/ui/input";
+import { ScrollArea } from "@note/ui/scroll-area";
+import { cn } from "@note/ui/lib/utils";
 import { Ban } from "@lucide/vue";
 import { useIntersectionObserver } from "@vueuse/core";
 import { computed, ref, useTemplateRef, watch, type ComponentPublicInstance } from "vue";

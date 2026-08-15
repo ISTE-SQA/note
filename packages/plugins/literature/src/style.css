@@ -64,7 +64,6 @@
 }
 
 .literature input,
-.literature select,
 .literature textarea {
     padding: 0.3125rem 0.5rem;
     font: inherit;
@@ -145,7 +144,6 @@
 }
 
 .literature input:focus-visible,
-.literature select:focus-visible,
 .literature textarea:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: -1px;

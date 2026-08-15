@@ -4,7 +4,7 @@ import PanelResizer from "@/components/layout/PanelResizer.vue";
 import SideRail from "@/components/rail/SideRail.vue";
 import SettingsDialog from "@/components/settings/SettingsDialog.vue";
 import ContainerTree from "@/components/sidebar/ContainerTree.vue";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import { connection } from "@/lib/connection";
 import { openContainer } from "@/components/search/navigate";
 import { activeGroup, agentVisible, ensureViewGroupsLoaded } from "@/state/layout";

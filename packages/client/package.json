@@ -16,6 +16,7 @@
         "@note/editor-document": "^0.1.0",
         "@note/plugin-api": "^0.1.0",
         "@note/protocol": "^0.1.0",
+        "@note/ui": "^0.1.0",
         "@tailwindcss/vite": "^4.3.3",
         "@vueuse/core": "^14.4.0",
         "class-variance-authority": "^0.7.1",

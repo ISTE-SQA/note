@@ -10,12 +10,12 @@ import {
     ContextMenuSubContent,
     ContextMenuSubTrigger,
     ContextMenuTrigger
-} from "@/components/ui/context-menu";
+} from "@note/ui/context-menu";
 import type { LabelColor } from "@note/protocol";
 import { api, userSettings } from "@/state/auth";
 import { vTooltip } from "@/state/tooltip";
-import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Input } from "@note/ui/input";
+import { Skeleton } from "@note/ui/skeleton";
 import type { ContainerTypeDescriptor } from "@/lib/api";
 import {
     actionsFor,

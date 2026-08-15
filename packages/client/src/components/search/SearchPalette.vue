@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { openContainer } from "@/components/search/navigate";
 import SearchHitRow from "@/components/search/SearchHitRow.vue";
-import { Command, CommandGroup, CommandItem, CommandList } from "@/components/ui/command";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { Command, CommandGroup, CommandItem, CommandList } from "@note/ui/command";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@note/ui/dialog";
+import { ScrollArea } from "@note/ui/scroll-area";
 import { logger } from "@/lib/logger";
 import { commands, type ShellCommand } from "@/state/commands";
 import { createSearchController, ensureContainerTypes, paletteOpen, paletteSeed } from "@/state/search";

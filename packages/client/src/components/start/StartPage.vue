@@ -3,7 +3,7 @@ import BrandMark from "@/components/BrandMark.vue";
 import { openContainer } from "@/components/search/navigate";
 import SearchFilters from "@/components/search/SearchFilters.vue";
 import SearchHitRow from "@/components/search/SearchHitRow.vue";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { ScrollArea } from "@note/ui/scroll-area";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { containersById, ensureContainer } from "@/state/containers";
 import { recentContainers } from "@/state/recents";

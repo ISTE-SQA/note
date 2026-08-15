@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { agentModels, agentProvider, defaultModel, ensureAgentModelsLoaded } from "@/state/agent";
 import { computed, onMounted } from "vue";
 

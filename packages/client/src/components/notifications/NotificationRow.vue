@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import RelativeTime from "@/components/RelativeTime.vue";
-import { Button } from "@/components/ui/button";
+import { Button } from "@note/ui/button";
 import { dismiss, openNotification, runAction } from "@/state/notifications";
 import type { Notification, NotificationAction } from "@note/protocol";
 import { X } from "@lucide/vue";

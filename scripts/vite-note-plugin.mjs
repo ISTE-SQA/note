@@ -27,7 +27,12 @@ const require = createRequire(import.meta.url);
 /** Modules the shell owns. Anything else a plugin imports is bundled into the plugin. */
 const shared = {
     vue: "vue",
-    "loro-crdt": "loro"
+    "loro-crdt": "loro",
+    // The primitives behind `@note/ui` (ADR 0026). Shared for correctness, not only for size: reka-ui
+    // tracks its open dismissable layers in a module-level Set, and two copies would disagree about
+    // which layer is on top. `@note/ui` itself is *not* here — it ships Vue SFCs, which this file
+    // cannot introspect with `await import()`, so plugins bundle its (small) wrappers around this.
+    "reka-ui": "reka"
 };
 
 const virtualPrefix = "\0note-runtime:";

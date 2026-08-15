@@ -1,4 +1,5 @@
 import * as loro from "loro-crdt";
+import * as reka from "reka-ui";
 import * as vue from "vue";
 
 /**
@@ -16,6 +17,11 @@ import * as vue from "vue";
  * copy would disagree about peer identity and corrupt a document rather than fail to mount, which
  * makes it strictly worse than a second Vue.
  *
+ * `reka-ui` is shared for the same shape of reason (ADR 0026). It tracks open dismissable layers in a
+ * module-level `Set`, so two copies would each think theirs was on top: a select opened inside a
+ * plugin would stop dismissing in the right order against a dialog opened by the shell. Sharing it is
+ * also what makes `@note/ui` cheap for a plugin to import — the primitives are already in the page.
+ *
  * This module therefore has to be evaluated **before** the first `import()` of a plugin entry. It is
  * a module side effect rather than a function the loader might forget to call, and `state/plugins.ts`
  * imports it at the top of the module graph so the ordering is a static guarantee, not a convention.
@@ -25,7 +31,8 @@ const runtime: NoteRuntime = {
     // The module *namespaces*, not hand-picked subsets: the plugin shim's export list is generated
     // from the real packages, so anything they export must be reachable here too.
     vue,
-    loro
+    loro,
+    reka
 };
 
 globalThis.__noteRuntime = runtime;

@@ -3,11 +3,11 @@ import BrandMark from "@/components/BrandMark.vue";
 import RailFolder from "@/components/rail/RailFolder.vue";
 import ViewGroupButton from "@/components/rail/ViewGroupButton.vue";
 import { ensureIcons } from "@/components/sidebar/icons";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Separator } from "@/components/ui/separator";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ScrollArea } from "@note/ui/scroll-area";
+import { Separator } from "@note/ui/separator";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import { theme, toggleTheme } from "@/lib/theme";
-import { cn } from "@/lib/utils";
+import { cn } from "@note/ui/lib/utils";
 import {
     activeGroupId,
     ensureViewGroupsLoaded,

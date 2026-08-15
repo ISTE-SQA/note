@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import PluginRow from "@/components/settings/PluginRow.vue";
 import PluginSettingsForm from "@/components/settings/PluginSettingsForm.vue";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@note/ui/button";
+import { Input } from "@note/ui/input";
+import { Label } from "@note/ui/label";
+import { Skeleton } from "@note/ui/skeleton";
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import { api, currentUser } from "@/state/auth";

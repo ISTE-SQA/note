@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { ScrollArea } from "@note/ui/scroll-area";
 import { logger } from "@/lib/logger";
 import { documents } from "@/lib/document";
 import { containersById, ensureContainer } from "@/state/containers";

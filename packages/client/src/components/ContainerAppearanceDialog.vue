@@ -2,10 +2,10 @@
 import ColorSwatches from "@/components/ColorSwatches.vue";
 import IconPickerDialog from "@/components/IconPickerDialog.vue";
 import { resolveIcon } from "@/components/sidebar/icons";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
+import { Button } from "@note/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
+import { Label } from "@note/ui/label";
+import { Switch } from "@note/ui/switch";
 import { describeType } from "@/state/container-types";
 import { updateUserSettings, userSettings } from "@/state/auth";
 import type { Container, LabelColor } from "@note/protocol";

@@ -1,17 +1,10 @@
 <script setup lang="ts">
 import ContainerField from "@/components/ContainerField.vue";
-import { Button } from "@/components/ui/button";
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
+import { Button } from "@note/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
+import { Input } from "@note/ui/input";
+import { Label } from "@note/ui/label";
+import { Switch } from "@note/ui/switch";
 import { parseSettingsSchema, toDraft, toSettings, type FormDraft, type SchemaForm } from "@/lib/json-schema-form";
 import { answerConfiguration, pendingConfigure } from "@/state/configure";
 import { createConfigured, reconfigure } from "@/state/containers";

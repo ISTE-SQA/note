@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ComingLater from "@/components/settings/ComingLater.vue";
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
+import { Button } from "@note/ui/button";
+import { Label } from "@note/ui/label";
 import { connection } from "@/lib/connection";
 import { currentUser, logout } from "@/state/auth";
 import { settingsOpen } from "@/state/settings";

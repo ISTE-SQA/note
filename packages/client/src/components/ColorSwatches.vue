@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { vTooltip } from "@/state/tooltip";
-import { cn } from "@/lib/utils";
+import { cn } from "@note/ui/lib/utils";
 import { labelColors, type LabelColor } from "@note/protocol";
 import { Ban } from "@lucide/vue";
 

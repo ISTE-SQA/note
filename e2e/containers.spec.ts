@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
     adminApi,
     adminEmail,
@@ -196,6 +196,69 @@ test.describe("the container tree", () => {
         // that would still pass if the flag were simply "the sidebar ignores clicks".
         await row(page, place).click();
         await row(page, thing).click();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+    });
+
+    /**
+     * The other half of that split, drawn where a person can see it: **a row that a click opens wears
+     * its chevron on its icon.**
+     *
+     * A document with sections is expandable, but expanding is not what clicking it does. Giving that
+     * chevron a column of its own indented the row 20px past every leaf beside it and put the loudest
+     * mark on the row at the one control the row is not mainly about. Closed, it is now a badge in the
+     * corner of the row's own glyph, and the glyph is the button — so the two gestures are the two
+     * halves of the row: the icon expands, the title opens.
+     *
+     * Both alignments are asserted, because both are the point. Closed, the row lines up with its leaf
+     * siblings; open, its chevron stands in the same column a directory's does, which is what makes
+     * the badge and the arrow legible as one control rather than two.
+     */
+    test("expands a document from its icon, and lines it up with its leaf siblings", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const folder = `Badged ${stamp}`;
+        const parted = `Parted ${stamp}`;
+        const plain = `Plain ${stamp}`;
+        const part = `Part ${stamp}`;
+        const folderId = await createContainer(admin, await testsRootId(admin), "directory", folder);
+        const partedId = await createContainer(admin, folderId, "document", parted);
+        // Something inside the document, which is what gives the row a chevron at all.
+        await createContainer(admin, partedId, "table", part);
+        await createContainer(admin, folderId, "document", plain);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await expand(page, testsRoot, folder);
+        await expand(page, folder, parted);
+
+        const box = async (locator: Locator) => (await locator.boundingBox())!;
+        // The row's own glyph: the first svg in it, the chevron being drawn after it.
+        const glyph = (title: string) => row(page, title).locator("svg").first();
+        const chevron = row(page, parted).getByRole("button").first();
+
+        // Closed, the chevron costs the row no width at all.
+        expect(Math.round((await box(glyph(parted))).x)).toBe(Math.round((await box(glyph(plain))).x));
+
+        // And the whole glyph is the target. The badge is drawn at two-thirds — a 10px target in a
+        // 32px row is a target that gets missed — so the button keeps its full square over the icon.
+        const icon = await box(glyph(parted));
+        const hit = await box(chevron);
+        expect(Math.round(hit.x)).toBe(Math.round(icon.x));
+        expect(Math.round(hit.width)).toBe(Math.round(icon.width));
+
+        // A click in the icon's far corner, as far from the badge as the icon reaches, expands it —
+        // and opens nothing, which is the half that separates this from an ordinary row click.
+        await page.mouse.click(icon.x + 2, icon.y + 2);
+        await expect(row(page, part)).toBeVisible();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(0);
+
+        // Open, the chevron has moved into the column, and the glyph has moved over to make room. The
+        // poll is the 200ms it takes to travel there.
+        await expect.poll(async () => Math.round((await box(glyph(parted))).x - (await box(chevron)).x)).toBe(20);
+
+        // The title still opens the document. Expanding is the icon's gesture, opening is the row's.
+        await row(page, parted).locator("span.truncate").click();
         await expect(page.getByTestId("layout-tab")).toHaveCount(1);
     });
 

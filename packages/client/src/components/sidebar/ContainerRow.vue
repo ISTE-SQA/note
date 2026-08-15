@@ -847,10 +847,13 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         plus the row's `gap-2`; and `-left-5` is that same column measured back from
                         the glyph, so the arrow lands exactly where it has always been drawn.
 
-                        Its hit area stays a full 16px square in both states. The badge is drawn at
-                        two-thirds, but a 10px target in a 32px row is a target that gets missed, and
-                        the square it keeps overlaps the corner of the glyph — which is where the hand
-                        aims anyway once the chevron is sitting there.
+                        **The whole glyph is the button** while the badge is on it. The badge is drawn
+                        at two-thirds — a 10px target in a 32px row is a target that gets missed — so
+                        the button keeps its full 16px square and lays it over the icon rather than
+                        over the badge alone. The glyph and the mark in its corner are one thing to the
+                        eye and are one thing to the hand: clicking the icon expands, clicking the
+                        title opens, which is the split the row was already making, drawn where a
+                        person can see it.
                     -->
                     <span
                         class="relative flex size-4 shrink-0 items-center justify-center transition-[margin] duration-200 ease-out"
@@ -867,16 +870,21 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                             v-if="expandable"
                             type="button"
                             class="absolute top-0 -left-5 flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-transform duration-200 ease-out hover:text-foreground"
-                            :class="badged && 'translate-x-[25px] translate-y-[5px]'"
+                            :class="badged && 'translate-x-5'"
                             :aria-label="isOpen ? `Collapse ${title}` : `Expand ${title}`"
                             @click.stop="toggle"
                             @dblclick.stop
                         >
-                            <!-- `stroke-width` climbs as the glyph shrinks, so the badge keeps the
+                            <!-- The badge's own place in the corner, then: the button covers the
+                                 glyph, and the arrow inside it moves to the corner of what the button
+                                 covers. `stroke-width` climbs as it shrinks, so the badge keeps the
                                  weight of the arrow it came from instead of thinning to a hairline. -->
                             <ChevronRight
-                                class="size-4 transition-[rotate,scale,stroke-width] duration-200 ease-out"
-                                :class="[isOpen && 'rotate-90', badged && 'scale-[0.68] [stroke-width:3]']"
+                                class="size-4 transition-[rotate,scale,translate,stroke-width] duration-200 ease-out"
+                                :class="[
+                                    isOpen && 'rotate-90',
+                                    badged && 'translate-x-[5px] translate-y-[5px] scale-[0.68] [stroke-width:3]'
+                                ]"
                             />
                         </button>
                     </span>

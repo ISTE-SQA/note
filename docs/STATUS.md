@@ -3201,3 +3201,37 @@ again.
 the mail ended up in", which is the _folder_ when the promotion it was testing failed. The mirror
 rebuilt the folder within the minute, with new ids for every message — which is also the answer to
 "why did the ids change again": nothing in the product, a scratch script with a bad assumption.
+
+## The sidebar wears a document's chevron on its icon
+
+A row that a click **opens** and a chevron **expands** — a document with sections, a mail account with
+folders — used to spend a whole 20px column on that chevron, which indented it past every leaf beside
+it and put the loudest mark on the row at the one control the row is not mainly about. Closed, the
+chevron is now a badge in the bottom-right corner of the row's own glyph, with a disc bitten out of
+the glyph behind it so that two drawings never share one 16px square. Rows that are a _place_ — a
+directory, anything `structural` — are unchanged: a click anywhere on one already toggles it, so its
+chevron is that gesture written down and keeps the column.
+
+**The whole glyph is the button.** The badge is drawn at two-thirds, and a 10px target in a 32px row
+is a target that gets missed, so the button keeps its full square and lays it over the icon rather
+than over the badge. That is also the clearer rule: the icon expands, the title opens, which is the
+split the row was already making.
+
+Opening it is one movement rather than a swap. The same element travels — the arrow slides out of the
+corner, unrotates into the chevron an open row has always worn, grows back to full size, and the bite
+closes behind it while glyph and title slide across to make room. Without that, the badge and the
+column arrow read as two controls that happen to look alike.
+
+The bite is a `radial-gradient` mask whose radius is a **registered** custom property (`@property
+--note-bite` in `index.css`), and that registration is the whole reason it can animate: gradients do
+not interpolate, registered `<length>`s do. At `0px` the gradient is degenerate and renders as its
+last stop, an untouched icon, which is what an open row wants and what every row that never badges
+gets for nothing. Its geometry lives beside the mask so it stays in step with the badge's own
+placement in `ContainerRow.vue` — a 16px icon box, badge centred at 13,13, radius 6.
+
+Measured in a browser before any assertion was written: closed, the badged row's glyph sits at exactly
+the same x as the plain document below it, and the button's box is exactly the glyph's box; open, its
+chevron sits at exactly the same x as a sibling directory's, 20px left of its own glyph. Sampled
+mid-flight, the bite runs 6px → 0 and the arrow 0.68 → 1 over ~200ms rather than snapping. Both
+alignments, the far-corner click, and "the title still opens it" are pinned by _expands a document
+from its icon, and lines it up with its leaf siblings_ in `containers.spec.ts`.

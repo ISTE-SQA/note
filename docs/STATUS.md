@@ -2419,3 +2419,77 @@ vouch. The scratch source was deleted afterwards.
   and no PDFs — each of them can be asked individually from its menu, which is forty menus. A bulk
   job like the wiki's (ADR 0023) is the obvious shape if this turns out to matter.
 - **The agent cannot ask for a paper.** `fetchPdf` is a context-menu action, not a capability.
+
+## 2026-08-15 — the PDF viewer becomes a reader
+
+The old one showed one page at a time behind Previous and Next, zoomed by button in 25% steps, and
+left finding anything to the browser — which could only ever search the single page in the DOM. The
+user's word for it was "shit", and the instruction was to be highly inspired by the volz-tool, whose
+reader is a Vue/pdf.js component solving exactly this. So this is a port of `PdfDocumentView` +
+`PdfPage` from `workspace/volz-tool/volz-tool/web`, adapted to a plugin: plain CSS instead of
+Tailwind, no vueuse, no reka-ui, a shadow root, and pdf.js running **without a worker** (see
+`pdf.ts`), which makes laziness load-bearing rather than a nicety.
+
+**What it does now.** Every page in one scroller. Page navigation, a page box you can type into, and
+a counter that follows the scroll. Zoom by button, by Ctrl+wheel and by trackpad pinch (which arrives
+as a wheel event with `ctrlKey`, so one handler covers both), plus fit-to-width — which is also what
+a document opens at, capped at 150% so a wide pane and a small page do not open at 300%. Ctrl+F opens
+find-in-document: every hit in the _document_ counted, boxed over the text layer, walked with Enter
+and Shift+Enter, the current one emphasised and scrolled to.
+
+**The three ideas worth naming**, all of them the volz-tool's:
+
+- **A page renders when it comes near** (`IntersectionObserver`, 150% of the viewport as slack) and
+  resolves its own `PDFPageProxy` at the same moment. Until then it is a box sized from page one's
+  dimensions, so the scrollbar is honest without three hundred pages having been parsed.
+- **Zoom reflows before it re-rasters.** The page box is sized by arithmetic at the target scale
+  immediately, and the bitmap already on screen is CSS-scaled to fill it; a fresh raster lands on a
+  150ms cadence and snaps the transform back to 1. Without it, a wheel zoom on the main thread is a
+  freeze per tick.
+- **The new bitmap is blitted, not painted in place.** Rendering into a detached canvas and drawing
+  it in one step means the visible page never blanks, which is what resizing a live canvas does.
+
+**Search is two halves that must agree.** The counter walks text extracted from the whole document;
+the painter walks one page's rendered text layer. `pdf-search.ts` is the pure matcher both use, and
+it joins text items the same way in both places so that "hit 3 of 97" boxes the same words the
+counter counted. Extraction is deferred to the first Ctrl+F — on this thread it is a stutter, and one
+nobody asked for if they only wanted to read.
+
+**Ctrl+F and several open readers.** The shell mounts plugin instances for panes and for tabs that
+have scrolled out of the live window, so a keystroke reaches all of them. The reader holding focus
+wins; if none does, the only one on screen takes it; if two are on screen the key goes to the browser
+rather than being guessed at. The registry is a module-level `Set` in the component's plain `<script>`
+block — the bundle is loaded once and mounted many times, so module scope is exactly "this tab".
+
+One thing the port got wrong on the first pass and is worth remembering: the volz-tool's wheel
+handler feeds `deltaY` straight into `Math.exp(-deltaY * 0.01)`, which is right for a trackpad's
+stream of small deltas and wildly wrong for a mouse wheel's notch of 120 — one notch tripled the
+scale and four hit the ceiling. It is normalised by `deltaMode` and capped at a notch now, so a wheel
+click is about an eighth either way.
+
+### How it was tested
+
+Nine unit tests on the matcher (joining, overlap, the split of a match across text items — the case
+that matters, since PDFs break words across items constantly). Then in a browser against the running
+instance, on the fifteen-page arXiv paper: 15 page boxes in the DOM with 2 painted, 5 painted and the
+counter reading 6 after scrolling a third of the way down, one Ctrl+wheel notch moving 150% → 169%
+and a plain wheel scrolling instead, Ctrl+F finding **97** occurrences of "attention", Enter walking
+to 3/97 with the active hit boxed and centred, Escape closing it, and Fit landing on 171%. The
+`preview` half was checked separately, in a document embedding the PDF (one canvas, no toolbar) and
+through an actual export job — the render service's own Chromium waits for `data-export-ready`, which
+is the viewer's `ready` emit, and it came back a PDF.
+
+`npm run test:e2e` was **not** run: `e2e/files.spec.ts` covers this component, but the suite attaches
+to whatever stack is listening and deletes its fixtures, and the user's is up.
+
+### Not done
+
+- **No text selection across pages.** Each page's text layer is its own; dragging from one page into
+  the next selects only where the pointer started, which is also what the browser's built-in viewer
+  does with its own layers.
+- **Nothing is remembered.** Page and zoom reset when the tab is rebuilt. `ctx.view` exists for
+  exactly this and the viewer does not take a `ctx`.
+- **No outline, no thumbnails, no rotation, no annotations.** `getOutline` is one call away and would
+  be the obvious next thing for a long report.
+- **Search is literal.** No regex, no whole-word, no diacritic folding; a query spanning a hyphenated
+  line break does not match, because the text items do not contain the hyphen the eye sees.

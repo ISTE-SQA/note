@@ -1,150 +1,553 @@
+<script lang="ts">
+/**
+ * Every reader open in this tab, shared by all instances of this component — the plugin bundle is
+ * loaded once and mounted many times, so module scope is exactly "the whole shell".
+ *
+ * It exists for one question, asked in `addressed()` below: when Ctrl+F arrives, is it for me?
+ */
+const readers = new Set<() => HTMLElement | undefined>();
+</script>
+
 <script setup lang="ts">
-import { openPdf, renderPage, type PDFDocumentProxy } from "./pdf";
-import { onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
+import PdfPage from "./PdfPage.vue";
+import { openPdf, type PDFDocumentProxy } from "./pdf";
+import { findMatches, joinTextItems } from "./pdf-search";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
- * A PDF, drawn page by page into a canvas.
+ * A PDF, as a reader rather than as a slide projector.
  *
  * There is no `<iframe>` and no `<embed>` here, and there will not be one: the shell's CSP says
  * `frame-src 'none'` precisely so that a plugin cannot put a browsing context on the page, and the
- * built-in PDF viewer is a browsing context. Rendering it ourselves is the price of that, and it also
- * means the viewer inherits the shell's theme and lives inside the plugin's shadow root like
- * everything else.
+ * browser's built-in PDF viewer is a browsing context. Everything a reader expects has to be built,
+ * and the volz-tool had already built it, so this is a port of that reader adapted to Note's shadow
+ * roots, its plain CSS and its workerless pdf.js:
  *
- * `preview` is the compact form used by `embed` and by the export projection: the first page only,
- * scaled to the width its host gives it, no toolbar and no text layer.
+ * - **every page in one scroller**, drawn as it comes near (see `PdfPage`) rather than a page at a
+ *   time behind a Next button;
+ * - **zoom** with Ctrl+wheel and trackpad pinch as well as the buttons, plus fit-to-width, which is
+ *   also what a document opens at;
+ * - **Ctrl+F searches the document**, not the rendered page: every hit is counted, boxed over the
+ *   text layer, and walked with Enter, which the browser's own find cannot do because only the pages
+ *   that have been drawn are in the DOM at all;
+ * - the pages carry a **text layer**, so selecting and copying still work.
+ *
+ * `preview` is the compact form used by `embed` and by the export projection: page one only, fit to
+ * whatever width the host gives it, no toolbar, no text layer, nothing to interact with.
  */
 const props = withDefaults(defineProps<{ bytes: ArrayBuffer; preview?: boolean }>(), { preview: false });
 
 const emit = defineEmits<{ ready: []; failed: [message: string] }>();
 
 const frame = useTemplateRef<HTMLElement>("frame");
-const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
-const textLayer = useTemplateRef<HTMLElement>("textLayer");
+const scroller = useTemplateRef<HTMLElement>("scroller");
+const searchInput = useTemplateRef<HTMLInputElement>("searchInput");
 
 const doc = shallowRef<PDFDocumentProxy>();
 const pageCount = ref(0);
-const pageNumber = ref(1);
+const currentPage = ref(1);
 const scale = ref(1);
 const failure = ref<string>();
-const busy = ref(true);
+const loading = ref(true);
 
-/**
- * Renders are serialised through one promise chain. pdf.js refuses two concurrent render operations
- * on the same canvas, and a user holding down the zoom button produces exactly that.
- */
-let chain: Promise<void> = Promise.resolve();
-let disposed = false;
+/** Page one's size at scale 1: what fit-to-width divides into, and what sizes an undrawn page. */
+const estimate = ref({ width: 612, height: 792 });
 
-function enqueue(job: () => Promise<void>): void {
-    chain = chain.then(async () => {
-        if (disposed) {
+const MIN_SCALE = 0.25;
+const MAX_SCALE = 6;
+
+function setScale(value: number): void {
+    scale.value = Math.min(Math.max(value, MIN_SCALE), MAX_SCALE);
+}
+
+// --- opening ------------------------------------------------------------------------------------
+
+let generation = 0;
+/** Listeners that need options, undone together when the reader goes away. */
+const cleanups: (() => void)[] = [];
+
+async function open(bytes: ArrayBuffer): Promise<void> {
+    const mine = ++generation;
+    loading.value = true;
+    failure.value = undefined;
+    closeSearch();
+    pageTexts.value = undefined;
+    await destroy();
+    try {
+        const opened = await openPdf(bytes);
+        if (mine !== generation) {
+            void opened.loadingTask.destroy();
             return;
         }
-        try {
-            await job();
-        } catch (error) {
-            failure.value = error instanceof Error ? error.message : "This PDF could not be rendered.";
-            emit("failed", failure.value);
-        }
-    });
-}
-
-/** In `preview` the host decides the width, so the scale is derived from it rather than chosen. */
-function scaleForWidth(pageWidth: number): number {
-    const available = frame.value?.clientWidth ?? 0;
-    return available > 0 ? available / pageWidth : 1;
-}
-
-async function draw(): Promise<void> {
-    const loaded = doc.value;
-    const target = canvas.value;
-    if (!loaded || !target) {
-        return;
-    }
-    busy.value = true;
-    const page = await loaded.getPage(pageNumber.value);
-    try {
-        const effective = props.preview ? scaleForWidth(page.getViewport({ scale: 1 }).width) : scale.value;
-        await renderPage(page, target, effective, props.preview ? undefined : (textLayer.value ?? undefined));
-        busy.value = false;
-        emit("ready");
-    } finally {
-        // The page's own operator list and image cache are the expensive part; a viewer that walks a
-        // 300-page document without this holds all of it.
-        page.cleanup();
-    }
-}
-
-onMounted(() => {
-    enqueue(async () => {
-        const opened = await openPdf(props.bytes);
         doc.value = opened;
         pageCount.value = opened.numPages;
-        await draw();
-    });
-});
-
-watch([pageNumber, scale], () => enqueue(draw));
-
-/**
- * A preview is only re-rendered when its host actually changes width, and only by enough to be worth
- * the redraw: a canvas is expensive to repaint and a pane being dragged emits a resize per frame.
- */
-let observer: ResizeObserver | undefined;
-onMounted(() => {
-    if (!props.preview || typeof ResizeObserver === "undefined" || !frame.value) {
-        return;
-    }
-    let lastWidth = frame.value.clientWidth;
-    observer = new ResizeObserver((entries) => {
-        const width = entries[0]?.contentRect.width ?? 0;
-        if (width > 0 && Math.abs(width - lastWidth) / Math.max(lastWidth, 1) > 0.1) {
-            lastWidth = width;
-            enqueue(draw);
+        const first = await opened.getPage(1);
+        const viewport = first.getViewport({ scale: 1 });
+        estimate.value = { width: viewport.width, height: viewport.height };
+        first.cleanup();
+        loading.value = false;
+        // After the scroller exists: its width is what a page is fitted to.
+        await nextTick();
+        fitWidth(1.5);
+    } catch (error) {
+        if (mine !== generation) {
+            return;
         }
-    });
-    observer.observe(frame.value);
-});
+        loading.value = false;
+        failure.value = error instanceof Error ? error.message : "This PDF could not be rendered.";
+        emit("failed", failure.value);
+    }
+}
 
-onBeforeUnmount(() => {
-    disposed = true;
-    observer?.disconnect();
+async function destroy(): Promise<void> {
+    const opened = doc.value;
+    doc.value = undefined;
+    pageCount.value = 0;
     // The loading task, not the document: destroying it releases the transport and the parser's
     // caches, which is where a closed PDF's memory actually is.
-    void doc.value?.loadingTask.destroy();
+    await opened?.loadingTask.destroy().catch(() => undefined);
+}
+
+onMounted(() => void open(props.bytes));
+watch(
+    () => props.bytes,
+    (bytes) => void open(bytes)
+);
+onBeforeUnmount(() => {
+    generation += 1;
+    observer?.disconnect();
+    for (const undo of cleanups) {
+        undo();
+    }
+    void destroy();
 });
 
-function step(delta: number): void {
-    pageNumber.value = Math.min(Math.max(pageNumber.value + delta, 1), Math.max(pageCount.value, 1));
+/** The export projection waits for this rather than for a timeout; the first page settles it. */
+function onPainted(pageNumber: number): void {
+    if (pageNumber === 1) {
+        emit("ready");
+    }
+}
+
+// --- zoom ---------------------------------------------------------------------------------------
+
+/**
+ * Fit to width, which is also what a document opens at.
+ *
+ * Capped at 1.5 for the opening fit only in spirit — a wide pane and a small page would otherwise
+ * open at 300% — but the button itself fits properly, because somebody who presses "fit width" has
+ * asked for exactly that.
+ */
+function fitWidth(cap = Number.POSITIVE_INFINITY): void {
+    const available = (scroller.value ?? frame.value)?.clientWidth ?? 0;
+    if (available > 0 && estimate.value.width > 0) {
+        // The gutter is the page's own margin plus a little air, so a fitted page is not touching
+        // the scrollbar.
+        setScale(Math.min((available - 32) / estimate.value.width, cap));
+    }
 }
 
 function zoom(factor: number): void {
-    scale.value = Math.min(Math.max(scale.value * factor, 0.25), 4);
+    setScale(scale.value * factor);
 }
+
+/**
+ * Ctrl+wheel, and trackpad pinch — which browsers deliver as a wheel event with `ctrlKey` set, so
+ * one handler covers both. `preventDefault` needs a non-passive listener, which is why this is bound
+ * in script rather than with `@wheel`.
+ *
+ * The scale is committed once per frame: a pinch can deliver several events inside one frame, and
+ * each committed change reflows the whole column.
+ */
+let pendingScale = 0;
+let wheelFrame = 0;
+
+function onWheel(event: WheelEvent): void {
+    if (!event.ctrlKey && !event.metaKey) {
+        return;
+    }
+    event.preventDefault();
+    /*
+     * A trackpad pinch arrives as a stream of small deltas and a mouse wheel as one notch of about a
+     * hundred and twenty, in whatever unit `deltaMode` says — so the raw number cannot be fed to an
+     * exponent directly. Left as it was, one notch of a real mouse wheel multiplied the scale by
+     * three and four notches hit the ceiling.
+     *
+     * Normalised to pixels and capped at a notch, a wheel click is about an eighth more or less —
+     * roughly what a browser's own zoom does per notch — and a pinch stays smooth.
+     */
+    const perUnit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
+    const step = Math.max(-120, Math.min(120, event.deltaY * perUnit));
+    pendingScale = (pendingScale || scale.value) * Math.exp(-step * 0.001);
+    if (wheelFrame) {
+        return;
+    }
+    wheelFrame = requestAnimationFrame(() => {
+        wheelFrame = 0;
+        setScale(pendingScale);
+        pendingScale = 0;
+    });
+}
+
+// --- where we are, and getting somewhere else ---------------------------------------------------
+
+function pageEl(n: number): HTMLElement | null {
+    return scroller.value?.querySelector<HTMLElement>(`[data-page="${n}"]`) ?? null;
+}
+
+function goToPage(n: number, block: "start" | "nearest" = "start"): void {
+    const clamped = Math.min(Math.max(1, Math.round(n) || 1), pageCount.value || 1);
+    currentPage.value = clamped;
+    pageEl(clamped)?.scrollIntoView({ block, behavior: "auto" });
+}
+
+/**
+ * Which page is being read: the last one whose top is above two fifths of the way down. Cheap, and
+ * it agrees with what a person would say when two pages are on screen at once.
+ */
+let ticking = false;
+
+function onScroll(): void {
+    if (ticking || !scroller.value) {
+        return;
+    }
+    ticking = true;
+    requestAnimationFrame(() => {
+        ticking = false;
+        const root = scroller.value;
+        if (!root) {
+            return;
+        }
+        const mark = root.getBoundingClientRect().top + root.clientHeight * 0.4;
+        let best = 1;
+        for (let n = 1; n <= pageCount.value; n += 1) {
+            const element = pageEl(n);
+            if (!element) {
+                continue;
+            }
+            if (element.getBoundingClientRect().top <= mark) {
+                best = n;
+            } else {
+                break;
+            }
+        }
+        currentPage.value = best;
+    });
+}
+
+// --- search -------------------------------------------------------------------------------------
+
+const searchOpen = ref(false);
+const query = ref("");
+const draft = ref("");
+const activeIndex = ref(0);
+/** Every page's text, extracted on demand. `undefined` until somebody searches. */
+const pageTexts = shallowRef<string[]>();
+const extracting = ref(false);
+
+let debounce: ReturnType<typeof setTimeout> | undefined;
+watch(draft, (value) => {
+    clearTimeout(debounce);
+    debounce = setTimeout(() => {
+        query.value = value;
+    }, 150);
+});
+
+/**
+ * The document's text, page by page, read when the first search is asked for rather than on open.
+ *
+ * pdf.js runs on this thread (see `pdf.ts`), so extracting a long document is a stutter — and one
+ * nobody asked for if they only wanted to read it. Awaiting each page yields between them, which
+ * keeps the stutter to a page at a time.
+ */
+async function extract(): Promise<void> {
+    const opened = doc.value;
+    if (!opened || pageTexts.value || extracting.value) {
+        return;
+    }
+    const mine = generation;
+    extracting.value = true;
+    const texts: string[] = new Array<string>(opened.numPages).fill("");
+    try {
+        for (let n = 1; n <= opened.numPages; n += 1) {
+            if (mine !== generation) {
+                return;
+            }
+            const page = await opened.getPage(n);
+            const content = await page.getTextContent();
+            texts[n - 1] = joinTextItems(content.items.flatMap((item) => ("str" in item ? [item.str] : []))).text;
+        }
+        if (mine === generation) {
+            pageTexts.value = texts;
+        }
+    } finally {
+        extracting.value = false;
+    }
+}
+
+/** Every hit in the document, in reading order: which page, and which hit on that page. */
+const matches = computed<{ page: number; local: number }[]>(() => {
+    const texts = pageTexts.value;
+    const needle = query.value.trim();
+    if (!texts || !needle) {
+        return [];
+    }
+    const out: { page: number; local: number }[] = [];
+    for (let index = 0; index < texts.length; index += 1) {
+        const count = findMatches(texts[index], needle).length;
+        for (let local = 0; local < count; local += 1) {
+            out.push({ page: index + 1, local });
+        }
+    }
+    return out;
+});
+
+const activeMatch = computed(() => matches.value[activeIndex.value]);
+/** True once the text is in and none of it matched — as opposed to "still reading the document". */
+const searchedNothing = computed(
+    () => query.value.trim().length > 0 && pageTexts.value !== undefined && matches.value.length === 0
+);
+const hasText = computed(() => pageTexts.value?.some((text) => text.trim().length > 0) ?? true);
+
+watch(matches, () => {
+    activeIndex.value = 0;
+});
+
+watch(activeMatch, (match) => {
+    if (match) {
+        // Make the page exist so it can draw and centre the hit itself.
+        goToPage(match.page, "nearest");
+    }
+});
+
+function step(delta: number): void {
+    const count = matches.value.length;
+    if (count > 0) {
+        activeIndex.value = (activeIndex.value + delta + count) % count;
+    }
+}
+
+function openSearch(): void {
+    searchOpen.value = true;
+    void extract();
+    requestAnimationFrame(() => {
+        searchInput.value?.focus();
+        searchInput.value?.select();
+    });
+}
+
+function closeSearch(): void {
+    searchOpen.value = false;
+    draft.value = "";
+    query.value = "";
+}
+
+/** Which page's hits are this one's, for the page that owns the current hit. */
+function activeLocalOn(pageNumber: number): number {
+    const match = activeMatch.value;
+    return match && match.page === pageNumber ? match.local : -1;
+}
+
+// --- the keyboard -------------------------------------------------------------------------------
+
+function onScreen(element: HTMLElement | undefined): boolean {
+    return element !== undefined && element.getClientRects().length > 0;
+}
+
+/** The focused element, followed down through every shadow root that has one of its own. */
+function deepestActive(): Element | null {
+    let active = document.activeElement;
+    while (active?.shadowRoot?.activeElement) {
+        active = active.shadowRoot.activeElement;
+    }
+    return active;
+}
+
+/** …and back up again, crossing shadow boundaries, to see whether it is inside this reader. */
+function holdsFocus(element: HTMLElement): boolean {
+    let node: Node | null = deepestActive();
+    while (node) {
+        if (node === element) {
+            return true;
+        }
+        node = node instanceof ShadowRoot ? node.host : node.parentNode;
+    }
+    return false;
+}
+
+/**
+ * Whether Ctrl+F is for this reader.
+ *
+ * The shell mounts several plugin instances at once — two panes, a tab that has scrolled out of the
+ * live window — and a keystroke arrives at all of them. The one the user has clicked in wins; if
+ * nobody has clicked, the only one on screen takes it; and if two are on screen the key is left to
+ * the browser, because guessing would take find-in-page away from whichever was meant.
+ */
+function addressed(): boolean {
+    const own = frame.value;
+    if (props.preview || !onScreen(own ?? undefined) || !own) {
+        return false;
+    }
+    if (holdsFocus(own)) {
+        return true;
+    }
+    const visible = [...readers].map((get) => get()).filter(onScreen);
+    return visible.length === 1;
+}
+
+function onKeydown(event: KeyboardEvent): void {
+    if (event.key === "f" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+        if (!doc.value || !addressed()) {
+            return;
+        }
+        event.preventDefault();
+        openSearch();
+    }
+}
+
+function onSearchKeydown(event: KeyboardEvent): void {
+    if (event.key === "Enter") {
+        event.preventDefault();
+        step(event.shiftKey ? -1 : 1);
+    } else if (event.key === "Escape") {
+        event.preventDefault();
+        closeSearch();
+    }
+}
+
+// --- wiring the listeners that need options -----------------------------------------------------
+
+let observer: ResizeObserver | undefined;
+
+onMounted(() => {
+    const reader = (): HTMLElement | undefined => frame.value ?? undefined;
+    readers.add(reader);
+    cleanups.push(() => readers.delete(reader));
+
+    if (!props.preview) {
+        window.addEventListener("keydown", onKeydown);
+        cleanups.push(() => window.removeEventListener("keydown", onKeydown));
+    }
+
+    // Non-passive, or `preventDefault` on a wheel does nothing and the browser zooms the whole shell.
+    const host = frame.value;
+    if (host && !props.preview) {
+        host.addEventListener("wheel", onWheel, { passive: false });
+        cleanups.push(() => host.removeEventListener("wheel", onWheel));
+    }
+
+    // A preview is sized by its host, so it refits when the host changes width — and only when the
+    // change is worth a redraw, since a pane being dragged emits one per frame.
+    if (props.preview && typeof ResizeObserver !== "undefined" && frame.value) {
+        let last = frame.value.clientWidth;
+        observer = new ResizeObserver((entries) => {
+            const width = entries[0]?.contentRect.width ?? 0;
+            if (width > 0 && Math.abs(width - last) / Math.max(last, 1) > 0.1) {
+                last = width;
+                fitWidth();
+            }
+        });
+        observer.observe(frame.value);
+    }
+});
+
+const zoomPercent = computed(() => Math.round(scale.value * 100));
 </script>
 
 <template>
-    <div class="note-file-pdf" :data-preview="preview" data-testid="file-pdf">
+    <div ref="frame" class="note-file-pdf" :data-preview="preview" data-testid="file-pdf">
         <div v-if="!preview" class="note-file-pdf-bar">
-            <button type="button" :disabled="pageNumber <= 1" data-testid="file-pdf-previous" @click="step(-1)">
-                Previous
+            <button
+                type="button"
+                :disabled="currentPage <= 1"
+                title="Previous page"
+                data-testid="file-pdf-previous"
+                @click="goToPage(currentPage - 1)"
+            >
+                ↑
             </button>
-            <span class="note-file-pdf-count">Page {{ pageNumber }} of {{ pageCount || "…" }}</span>
-            <button type="button" :disabled="pageNumber >= pageCount" data-testid="file-pdf-next" @click="step(1)">
-                Next
+            <input
+                class="note-file-pdf-page-input"
+                type="text"
+                inputmode="numeric"
+                aria-label="Page"
+                :value="currentPage"
+                data-testid="file-pdf-page-input"
+                @change="goToPage(Number(($event.target as HTMLInputElement).value))"
+                @keydown.enter="goToPage(Number(($event.target as HTMLInputElement).value))"
+            />
+            <span class="note-file-pdf-count">of {{ pageCount || "…" }}</span>
+            <button
+                type="button"
+                :disabled="currentPage >= pageCount"
+                title="Next page"
+                data-testid="file-pdf-next"
+                @click="goToPage(currentPage + 1)"
+            >
+                ↓
             </button>
+
             <span class="note-file-pdf-spacer" />
-            <button type="button" data-testid="file-pdf-zoom-out" @click="zoom(1 / 1.25)">Zoom out</button>
-            <span class="note-file-pdf-count">{{ Math.round(scale * 100) }}%</span>
-            <button type="button" data-testid="file-pdf-zoom-in" @click="zoom(1.25)">Zoom in</button>
+
+            <button type="button" title="Zoom out" data-testid="file-pdf-zoom-out" @click="zoom(1 / 1.2)">−</button>
+            <span class="note-file-pdf-count">{{ zoomPercent }}%</span>
+            <button type="button" title="Zoom in" data-testid="file-pdf-zoom-in" @click="zoom(1.2)">+</button>
+            <button type="button" title="Fit to width" data-testid="file-pdf-fit" @click="fitWidth()">Fit</button>
+            <button
+                type="button"
+                title="Find in this document (Ctrl+F)"
+                :data-open="searchOpen"
+                data-testid="file-pdf-search-toggle"
+                @click="searchOpen ? closeSearch() : openSearch()"
+            >
+                Find
+            </button>
         </div>
 
-        <div ref="frame" class="note-file-pdf-frame">
-            <p v-if="failure" class="note-file-message" data-testid="file-pdf-error">{{ failure }}</p>
-            <div v-show="!failure" class="note-file-pdf-page" :data-busy="busy">
-                <canvas ref="canvas" />
-                <div v-if="!preview" ref="textLayer" class="textLayer" />
+        <div v-if="searchOpen && !preview" class="note-file-pdf-search" data-testid="file-pdf-search">
+            <input
+                ref="searchInput"
+                v-model="draft"
+                class="note-file-pdf-search-input"
+                type="search"
+                placeholder="Find in this document"
+                aria-label="Find in this document"
+                data-testid="file-pdf-search-input"
+                @keydown="onSearchKeydown"
+            />
+            <span class="note-file-pdf-count" data-testid="file-pdf-search-count">
+                <template v-if="extracting && !pageTexts">reading…</template>
+                <template v-else-if="matches.length">{{ activeIndex + 1 }} / {{ matches.length }}</template>
+                <template v-else-if="searchedNothing">no matches</template>
+            </span>
+            <button type="button" :disabled="!matches.length" title="Previous match" @click="step(-1)">↑</button>
+            <button type="button" :disabled="!matches.length" title="Next match" @click="step(1)">↓</button>
+            <button type="button" title="Close" @click="closeSearch">✕</button>
+        </div>
+        <!-- A scan with no text in it: say so, rather than let "no matches" read as "not here". -->
+        <p v-if="searchOpen && pageTexts && !hasText" class="note-file-pdf-notice">
+            This PDF is a scan with no text in it, so there is nothing to search.
+        </p>
+
+        <p v-if="failure" class="note-file-message" data-testid="file-pdf-error">{{ failure }}</p>
+
+        <div v-else ref="scroller" class="note-file-pdf-frame" @scroll="onScroll">
+            <p v-if="loading" class="note-file-message">Loading…</p>
+            <div v-else-if="doc" class="note-file-pdf-pages">
+                <PdfPage
+                    v-for="n in preview ? 1 : pageCount"
+                    :key="n"
+                    :doc="doc"
+                    :page-number="n"
+                    :scale="scale"
+                    :estimate="estimate"
+                    :query="query"
+                    :active-local="activeLocalOn(n)"
+                    :root="scroller"
+                    :eager="preview"
+                    :text="!preview"
+                    @painted="onPainted(n)"
+                />
             </div>
         </div>
     </div>

@@ -252,7 +252,7 @@
 .note-file-pdf-bar {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.35rem;
     flex-wrap: wrap;
 }
 
@@ -264,6 +264,7 @@
     color: var(--muted-foreground, inherit);
     font-size: 0.8125rem;
     font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 .note-file-pdf button,
@@ -291,32 +292,118 @@
     cursor: default;
 }
 
+.note-file-pdf button[data-open="true"] {
+    background: var(--accent, rgb(0 0 0 / 0.08));
+}
+
+.note-file-pdf-page-input {
+    width: 3.25rem;
+    padding: 0.25rem 0.35rem;
+    border: 1px solid var(--border, rgb(0 0 0 / 0.15));
+    border-radius: var(--radius, 0.5rem);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+
+/* --- find in this document ----------------------------------------------------------------------- */
+
+.note-file-pdf-search {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+}
+
+.note-file-pdf-search-input {
+    flex: 1;
+    min-width: 6rem;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--border, rgb(0 0 0 / 0.15));
+    border-radius: var(--radius, 0.5rem);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.8125rem;
+}
+
+.note-file-pdf-notice {
+    margin: 0;
+    color: var(--muted-foreground, inherit);
+    font-size: 0.8125rem;
+}
+
+/* --- the pages ----------------------------------------------------------------------------------- */
+
+/*
+ * The scroller holds every page of the document. It is the reader: page navigation scrolls it, the
+ * page counter is read back out of it, and each page draws itself when it comes near its edge.
+ */
 .note-file-pdf-frame {
     min-height: 0;
     flex: 1;
     overflow: auto;
+    background: var(--muted, rgb(0 0 0 / 0.04));
+    border-radius: var(--radius, 0.5rem);
+}
+
+.note-file-pdf-pages {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem;
+    width: max-content;
+    min-width: 100%;
 }
 
 .note-file-pdf-page {
     position: relative;
-    width: max-content;
-    margin: 0 auto;
+    overflow: hidden;
+    /* A PDF page is white; forcing it stops a dark theme from showing through an unpainted one. */
+    background: #fff;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
 }
 
-.note-file-pdf-page[data-busy="true"] {
-    opacity: 0.6;
+.note-file-pdf-raster {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    transform-origin: top left;
 }
 
 .note-file-pdf-page canvas {
     display: block;
-    border: 1px solid var(--border, rgb(0 0 0 / 0.12));
-    /* A PDF page is white; forcing a light colour scheme stops a dark theme from inverting the box. */
-    background: #fff;
+}
+
+.note-file-pdf-hits {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.note-file-pdf-hit {
+    position: absolute;
+    border-radius: 2px;
+    background: rgb(56 189 248 / 0.4);
+}
+
+.note-file-pdf-hit.is-active {
+    background: rgb(14 165 233 / 0.55);
+    outline: 1px solid rgb(2 132 199);
 }
 
 /* A preview has no toolbar and is exactly as wide as the host gave the renderer. */
 .note-file-pdf[data-preview="true"] .note-file-pdf-frame {
     overflow: hidden;
+    background: transparent;
+}
+
+.note-file-pdf[data-preview="true"] .note-file-pdf-pages {
+    padding: 0;
+    width: auto;
 }
 
 /*

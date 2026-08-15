@@ -12,7 +12,10 @@ import {
     type SourceFields
 } from "./model";
 import { parseBibtex } from "./bibtex";
+import { Button } from "@note/ui/button";
+import { Input } from "@note/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
+import { Textarea } from "@note/ui/textarea";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { MarkdownView } from "@note/editor-document/render";
@@ -300,10 +303,10 @@ async function applyBibtex(): Promise<void> {
                 </li>
             </ul>
             <p v-if="canEdit" class="literature-drop">
-                <label class="literature-button">
+                <Button as="label" variant="outline" size="sm" class="cursor-pointer">
                     {{ uploading ? "Uploading…" : "Add files" }}
                     <input type="file" multiple hidden @change="attach(($event.target as HTMLInputElement).files)" />
-                </label>
+                </Button>
                 <span class="literature-hint">or drop them anywhere on this page</span>
             </p>
             <p v-else-if="files.length === 0" class="literature-hint">No files.</p>
@@ -318,15 +321,9 @@ async function applyBibtex(): Promise<void> {
                     labels itself. `SelectTrigger` carries the association instead.
                 -->
                 <div class="literature-label">
-                    <span id="literature-type-label">Type</span>
+                    <span id="literature-type-label" class="literature-caption">Type</span>
                     <Select v-model="source.entryType" :disabled="!canEdit" @update:model-value="schedule">
-                        <!--
-                            `text-foreground` because `.literature-label` paints its contents muted —
-                            which is right for the caption above and wrong for the value itself. The
-                            neighbouring `<input>`s get the same correction from `.literature input`;
-                            a trigger is a button, so it does not match that rule.
-                        -->
-                        <SelectTrigger class="w-full text-foreground" aria-labelledby="literature-type-label">
+                        <SelectTrigger class="w-full" aria-labelledby="literature-type-label">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -337,22 +334,23 @@ async function applyBibtex(): Promise<void> {
                     </Select>
                 </div>
                 <label class="literature-label">
-                    Citation key
-                    <input v-model="source.citationKey" type="text" :readonly="!canEdit" @input="schedule" />
+                    <span class="literature-caption">Citation key</span>
+                    <Input v-model="source.citationKey" type="text" :readonly="!canEdit" @input="schedule" />
                 </label>
 
                 <label v-for="name in knownFields" :key="name" class="literature-label">
-                    {{ name }}
-                    <textarea
+                    <span class="literature-caption">{{ name }}</span>
+                    <Textarea
                         v-if="name === 'abstract'"
-                        :value="source.fields[name] ?? ''"
+                        class="resize-y"
+                        :model-value="source.fields[name] ?? ''"
                         rows="4"
                         :readonly="!canEdit"
                         @input="setField(name, ($event.target as HTMLTextAreaElement).value)"
-                    ></textarea>
-                    <input
+                    />
+                    <Input
                         v-else
-                        :value="source.fields[name] ?? ''"
+                        :model-value="source.fields[name] ?? ''"
                         type="text"
                         :readonly="!canEdit"
                         @input="setField(name, ($event.target as HTMLInputElement).value)"
@@ -360,9 +358,9 @@ async function applyBibtex(): Promise<void> {
                 </label>
 
                 <label v-for="name in otherFields" :key="name" class="literature-label">
-                    {{ name }}
-                    <input
-                        :value="source.fields[name] ?? ''"
+                    <span class="literature-caption">{{ name }}</span>
+                    <Input
+                        :model-value="source.fields[name] ?? ''"
                         type="text"
                         :readonly="!canEdit"
                         @input="setField(name, ($event.target as HTMLInputElement).value)"
@@ -393,14 +391,14 @@ async function applyBibtex(): Promise<void> {
             <template v-if="!editingBibtex">
                 <MarkdownView class="literature-bibtex-block" :source="bibtexBlock" />
                 <div v-if="canEdit" class="literature-actions">
-                    <button class="literature-button" type="button" @click="editBibtex">Edit</button>
+                    <Button variant="outline" size="sm" type="button" @click="editBibtex">Edit</Button>
                 </div>
             </template>
             <template v-else>
-                <textarea v-model="draft" rows="10" spellcheck="false" aria-label="BibTeX"></textarea>
+                <Textarea v-model="draft" class="resize-y font-mono" rows="10" spellcheck="false" aria-label="BibTeX" />
                 <div class="literature-actions">
-                    <button class="literature-button is-primary" type="button" @click="applyBibtex">Apply</button>
-                    <button class="literature-button" type="button" @click="editingBibtex = false">Cancel</button>
+                    <Button size="sm" type="button" @click="applyBibtex">Apply</Button>
+                    <Button variant="outline" size="sm" type="button" @click="editingBibtex = false">Cancel</Button>
                 </div>
             </template>
         </details>

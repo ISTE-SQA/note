@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Button } from "@note/ui/button";
+import { Textarea } from "@note/ui/textarea";
 import { parseBibtex } from "./bibtex";
 import { fromBibtex, type SourceFields } from "./model";
 import type { ContainerContext } from "@note/plugin-api";
@@ -170,19 +172,19 @@ const examples = "10.1145/3292500.3330701 · arXiv:1706.03762 · 978-0-201-13447
             Paste a DOI, an arXiv id, an ISBN, a link, or BibTeX
         </label>
         <div class="import-row">
-            <textarea
+            <Textarea
                 :id="`import-${ctx.containerId}`"
                 v-model="query"
-                class="import-input"
+                class="import-input resize-none"
                 :rows="dense ? 1 : 2"
                 spellcheck="false"
                 placeholder="10.1145/3292500.3330701"
                 :disabled="busy"
                 @keydown="onKeydown"
-            ></textarea>
-            <button class="literature-button is-primary" type="button" :disabled="busy" @click="run">
+            />
+            <Button size="sm" type="button" :disabled="busy" @click="run">
                 {{ state === "looking" ? "Looking…" : "Add" }}
-            </button>
+            </Button>
         </div>
         <p v-if="state === 'failed'" class="import-error">{{ message }}</p>
         <!-- The citation is already on screen by now; this says the paper is still coming. -->

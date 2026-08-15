@@ -50,10 +50,20 @@
     max-width: 52rem;
 }
 
+/*
+ * The wrapper deliberately sets no colour. It used to paint its contents `--muted-foreground`, which
+ * was right for the caption and wrong for the value — and invisible until the controls became
+ * `@note/ui`'s, because the old hand-written `.literature input` rule happened to set the colour back.
+ * shadcn's Input and Textarea set no colour of their own, so whatever the wrapper says, they inherit.
+ * The caption carries it instead.
+ */
 .literature-label {
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
+}
+
+.literature-caption {
     font-size: 0.75rem;
     color: var(--muted-foreground);
 }
@@ -61,39 +71,6 @@
 /* An abstract is a paragraph, not a field: it gets the width of the form. */
 .literature-label:has(textarea) {
     grid-column: 1 / -1;
-}
-
-.literature input,
-.literature textarea {
-    padding: 0.3125rem 0.5rem;
-    font: inherit;
-    font-size: 0.8125rem;
-    color: var(--foreground);
-    background: var(--background);
-    border: 1px solid var(--border);
-    border-radius: calc(var(--radius) - 2px);
-}
-
-/*
- * After the generic input rule above, and more specific than it: the title is the page's heading,
- * not a field, and the shared border made it look like the first box of the form.
- */
-.literature input.literature-title {
-    padding: 0.125rem 0;
-    font-size: 1.25rem;
-    font-weight: 600;
-    background: transparent;
-    border: 0;
-    border-bottom: 1px solid transparent;
-    border-radius: 0;
-}
-
-.literature input.literature-title:focus {
-    border-bottom-color: var(--border);
-}
-
-.literature textarea {
-    resize: vertical;
 }
 
 /*
@@ -143,12 +120,6 @@
     background-color: var(--muted-foreground, currentColor);
 }
 
-.literature input:focus-visible,
-.literature textarea:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -1px;
-}
-
 /* --- the import box ------------------------------------------------------------------------------- */
 
 .import {
@@ -178,11 +149,10 @@
     align-items: flex-start;
 }
 
-.literature .import-input {
+/* Layout and the monospace face only: the box itself is `@note/ui`'s Textarea. */
+.import-input {
     flex: 1;
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.8125rem;
-    resize: vertical;
 }
 
 .import-hint,
@@ -194,23 +164,6 @@
 
 .import-error {
     color: var(--destructive);
-}
-
-.literature-button.is-primary {
-    color: var(--primary-foreground);
-    background: var(--primary);
-    border-color: transparent;
-}
-
-.literature-button.is-primary:hover {
-    color: var(--primary-foreground);
-    background: var(--primary);
-    filter: brightness(1.05);
-}
-
-.literature-button:has(input[type="file"]) {
-    display: inline-flex;
-    align-items: center;
 }
 
 /* The one-line way back to the box once a source has been filled. */
@@ -330,22 +283,6 @@
     display: flex;
     gap: 0.375rem;
     margin-top: 0.375rem;
-}
-
-.literature-button {
-    padding: 0.25rem 0.65rem;
-    font: inherit;
-    font-size: 0.8125rem;
-    color: var(--foreground);
-    cursor: pointer;
-    background: transparent;
-    border: 1px solid var(--border);
-    border-radius: calc(var(--radius) - 2px);
-}
-
-.literature-button:hover {
-    background: var(--accent);
-    color: var(--accent-foreground);
 }
 
 /* --- the citation, embedded ---------------------------------------------------------------------- */

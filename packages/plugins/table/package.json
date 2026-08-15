@@ -5,7 +5,7 @@
     "type": "module",
     "scripts": {
         "build": "vite build",
-        "dev": "vite build --watch",
+        "dev": "node ../../../scripts/plugin-dev.mjs",
         "typecheck": "vue-tsc --noEmit",
         "clean": "rm -rf dist node_modules/.tmp"
     },

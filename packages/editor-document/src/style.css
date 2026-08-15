@@ -17,9 +17,25 @@
     flex: 1 1 auto;
 }
 
+/*
+ * `min-width: 0`, and an embedded table is why.
+ *
+ * The host is a flex row, so the editor is a flex item on the *main* axis, where `min-width: auto`
+ * resolves to the item's **min-content width** — the widest thing inside it that cannot be made
+ * narrower. Prose can always be made narrower, so this never showed for text; a table cannot, and one
+ * embedded in a document therefore pushed the whole editor wider than the pane it lives in. Nothing
+ * above it clips, so the grid was simply drawn over the pane beside it, off the edge of the window,
+ * with no scrollbar anywhere: the pane was 687px, the editor 818, and the table 770 of those.
+ *
+ * Clamped, the overflow lands where each layer has already said it should. `.cm-scroller` scrolls the
+ * document sideways if something truly cannot fit, and a table shrinks to the card and scrolls inside
+ * its own `.note-table-scroll` — which is what `width: max-content; max-width: 100%` in the table
+ * plugin was written for and never got the chance to do.
+ */
 .cm-note-host .cm-editor {
     flex: 1 1 auto;
     min-height: 0;
+    min-width: 0;
     background: transparent;
     color: var(--foreground, inherit);
     font-size: 0.95rem;
@@ -686,6 +702,23 @@
     border: 1px solid var(--border, currentColor);
     border-radius: var(--radius, 0.625rem);
     overflow: hidden;
+    /*
+     * **A card is as wide as the page, never as wide as what is in it.**
+     *
+     * `contain: inline-size` is the whole of that sentence in CSS: the element's inline size is
+     * decided by its parent alone, and the container mounted inside it stops contributing to the
+     * width of everything above. Without it an embedded table — whose `width: max-content` makes its
+     * *minimum* contribution its widest layout — propagated straight up through the shadow host to
+     * `.cm-content`, which is a flex item that cannot shrink below what it contains. The document
+     * then had to be as wide as the table: at a 687px pane the editor measured 818 and the grid was
+     * drawn over the pane beside it, off the edge of the window.
+     *
+     * It is the right place for it because it is the boundary. What a container needs in order to be
+     * legible is the container's business — a table scrolls inside its own `.note-table-scroll`, the
+     * PDF reader fits pages to its frame — and none of them should be able to decide how wide the
+     * page they were dropped into is.
+     */
+    contain: inline-size;
 }
 
 /*

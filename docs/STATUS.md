@@ -2767,3 +2767,36 @@ by container id — the first run of this script measured a different document's
 twelve checks that were all fine.
 
 `npm run test:e2e` skipped as usual: it attaches to the running dev stack and deletes its fixtures.
+
+## 2026-08-15 — an embedded table stopped making the document wider than its pane
+
+Reported as "tables do not size down correctly", and the table was innocent. Measured through the
+whole chain at a 1000px window, from `body` down to the `<table>`: the pane was 687px, `.cm-editor`
+818, and the grid 770 of those — drawn straight over the pane beside it, off the edge of the window,
+with no scrollbar anywhere.
+
+Two things had to be true and neither was:
+
+- **`.cm-note-host` is a flex row, so `.cm-editor` is a flex item on the main axis**, where
+  `min-width: auto` resolves to min-content — the widest thing inside that cannot be made narrower.
+  Prose can always be made narrower; a table cannot. `min-width: 0` is the fix, and it is what stops
+  *any* wide embed pushing the editor past the pane.
+- **A card must not be sized by what is in it.** `contain: inline-size` on the block embed's card says
+  exactly that: its inline size comes from its parent, and the container inside stops contributing to
+  the width of everything above it. Without it the table's `width: max-content` propagated up through
+  the shadow host to `.cm-content` — a flex item that cannot shrink below its contents — so the
+  document had to be as wide as the table.
+
+Now the table shrinks to the card and wraps; below its min-content it scrolls inside its own
+`.note-table-scroll`, which is what that scroller was written for and never got the chance to do. At a
+680px window the card is 319 and the grid scrolls at 360. Verified at both widths, and the 17 embed
+checks and the PDF-embed/export check still pass.
+
+### The stale plugin registration that made this session confusing
+
+Half an hour of "my change is not in the browser" was the document plugin **404ing**: the manifest in
+the database pointed at `index-D-jU880U.js` while the dist held `index-D6Zwhepv.js`. Another session
+ran a build in the same working tree, which rewrote the dists of every plugin that bundles
+`@note/editor-document` (document, mail, rocketchat) and did not re-register them. `npm run plugins:sync`
+fixes it, and a browser tab opened before that keeps running the *old* bundle without any sign that it
+is doing so — which is exactly what "↓ still skips the embed" turned out to be.

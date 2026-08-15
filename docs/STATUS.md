@@ -3143,3 +3143,31 @@ see what is there now." — instead of passing the platform's conflict through.
 is made **deaf** with `page.routeWebSocket` while the container is deleted, then its socket is cut, so
 the client reconnects having missed the frame. Checked both ways — the ghost survives without the
 reconnect refresh and does not with it.
+
+### The folder's reading pane is a pane
+
+Two more from the same report. Answering a mail in the split — the list on the left, the conversation
+on the right — opened a **tab**, and the composer floated wherever the conversation happened to end
+instead of standing on the pane's floor.
+
+Both come from the reading pane mounting its conversation with `ui.embed(…, { mode: "embed" })`, which
+means "a mail inside somebody's document": flat, as tall as it is, the host scrolls. That is right for
+a document and wrong for a split, and the two halves of one plugin cannot talk across the boundary the
+shell draws between them — the shell puts a mount point and a host of its own in between, each with a
+shadow root, so `:host(.mail-reader-body)` reaches nothing and neither does `closest`.
+
+The layout is parameterised instead. The embed defaults stay what they were, expressed as
+`var(--mail-embed-height, auto)` and three like it; `.mail-reader-body` sets those four properties, and
+a custom property is the one thing that crosses a shadow boundary. The conversation therefore fills the
+reader, scrolls itself, and puts the composer on the floor with a line above it — the same shape as a
+tab, because it is the same component.
+
+For the navigation, `MailActions` walks up from `ctx.root.host`, stepping over each shadow boundary, to
+see whether it is inside `.mail-reader-body`; if it is, it does not call `ui.open` at all, and
+`MailList.follow()` moves the selection to the thread the mail has just been promoted into. So the
+reply appears where the reader already is. A mail embedded in a _document_ has no reader to follow it,
+so answering one there still opens the conversation in a tab.
+
+`verify-reader.mjs`: reading a lone mail in the split, answering it, and then — with the tab count
+measured before and after — that no tab was opened, that the draft is in the pane, that the composer
+sits on the reader's floor, and that the conversation above it scrolls.

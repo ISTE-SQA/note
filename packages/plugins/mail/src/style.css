@@ -39,23 +39,29 @@
 }
 
 /*
- * Embedded, the host owns the scrolling.
+ * Embedded, the host owns the scrolling — **unless the host says otherwise**.
  *
  * A view that keeps `height: 100%; overflow-y: auto` inside a box that is itself a scroller gives the
  * reader two bars side by side and a wheel that moves whichever one the pointer happens to be over.
- * The mail reader's pane is the scroller; a mail in a document is as tall as it is.
+ * A mail in a document is as tall as it is, and that is what these defaults say.
+ *
+ * The folder's own reading pane is the exception, and it is a *pane*: the conversation scrolls and the
+ * box you answer it in stands on the floor with a line above it, exactly as in a tab. It says so by
+ * setting these four properties on the element it mounts into (`.mail-reader-body`), because a custom
+ * property is the one thing that crosses a shadow boundary — and the shell puts two of them between
+ * the reader and what it mounted, so no selector of ours could reach across.
  */
 .mail-thread[data-mode="embed"],
 .mail-thread[data-mode="sidebar"],
 .mail-single[data-mode="embed"],
 .mail-single[data-mode="sidebar"] {
-    height: auto;
-    overflow: visible;
+    height: var(--mail-embed-height, auto);
+    overflow: var(--mail-embed-overflow, visible);
 }
 
 :is(.mail-thread, .mail-single):is([data-mode="embed"], [data-mode="sidebar"]) .mail-scroll {
-    overflow: visible;
-    padding: 0.75rem 1rem 1.25rem;
+    overflow-y: var(--mail-embed-scroll, visible);
+    padding: var(--mail-embed-padding, 0.75rem 1rem 1.25rem);
 }
 
 /*
@@ -222,11 +228,25 @@
     white-space: nowrap;
 }
 
-/* The embedded thread scrolls inside the reader, so the list beside it keeps its own scroll position. */
+/*
+ * The reader is a pane, and says so to what it mounts.
+ *
+ * These four properties are read by the embedded conversation across the shadow boundary (see the
+ * `[data-mode="embed"]` block near the top): it fills this box, scrolls itself, and puts the composer
+ * on the floor with a line above it. Without them the composer sat wherever the conversation happened
+ * to end — halfway up an empty column after a short thread — because an embed is flat by default, and
+ * that default is right for a mail somebody has put in their notes.
+ */
 .mail-reader-body {
     flex: 1;
     min-height: 0;
-    overflow: auto;
+    overflow: hidden;
+    --mail-embed-height: 100%;
+    --mail-embed-overflow: hidden;
+    --mail-embed-scroll: auto;
+    --mail-embed-padding: 1rem 1.25rem 1.5rem;
+    --mail-compose-border: 1px solid var(--border);
+    --mail-compose-padding: 0.6rem 1.25rem 0.75rem;
 }
 
 /* --- the folder list --------------------------------------------------------------------------- */
@@ -850,8 +870,8 @@
 }
 
 :is([data-mode="embed"], [data-mode="sidebar"]) .mail-compose {
-    padding: 0.25rem 1rem 1rem;
-    border-top: 0;
+    padding: var(--mail-compose-padding, 0.25rem 1rem 1rem);
+    border-top: var(--mail-compose-border, 0);
 }
 
 .mail-compose-head {

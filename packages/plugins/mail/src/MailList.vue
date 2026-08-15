@@ -192,6 +192,7 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
         // Newest conversation first, which is what every mail client does and what the tree cannot
         // do: the sidebar orders by sort key, and a thread's position there is where it was created.
         rows.value = described.sort((left, right) => right.at - left.at);
+        void follow();
         void backfill();
         if (!options.quiet) {
             void restoreScroll();
@@ -329,6 +330,35 @@ const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
 const reading = computed(() => (canSplit.value ? selected.value : undefined));
 /** The row being read, for the reader's header — which is the only caption that conversation gets. */
 const readingRow = computed(() => rows.value.find((row) => row.container.id === reading.value));
+
+/**
+ * The mail being read has become a conversation: read the conversation.
+ *
+ * Answering a mail that was sitting on its own in a folder promotes it into a thread (`draft.ts`), so
+ * the row this pane was showing is now one level inside a row that has just appeared. The reader
+ * follows it here rather than the reply opening a tab — a split pane *is* where the reader is, and
+ * sending them somewhere else to finish a reply they started in front of them is the shell answering
+ * a question nobody asked. `MailActions` therefore leaves the navigation alone when it is drawn in
+ * here, and this is the other half of that.
+ *
+ * Only into a row of *this* folder: a message that has moved somewhere else entirely is a message this
+ * pane has no claim on, and the reader closes itself the ordinary way.
+ */
+async function follow(): Promise<void> {
+    const id = selected.value;
+    if (!id || rows.value.some((row) => row.container.id === id)) {
+        return;
+    }
+    try {
+        const container = await props.ctx.containers.get(id);
+        if (container.parentId && rows.value.some((row) => row.container.id === container.parentId)) {
+            selected.value = container.parentId;
+        }
+    } catch {
+        // Gone, or no longer readable: leave the selection alone. The reader draws what it can and
+        // the next listing settles it.
+    }
+}
 
 function openThread(row: Row): void {
     if (canSplit.value) {

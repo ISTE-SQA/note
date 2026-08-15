@@ -34,6 +34,30 @@ const busy = ref(false);
 const failure = ref("");
 const canEdit = computed(() => props.ctx.permission.value !== "view");
 
+/**
+ * Whether this is the folder's own reading pane (`MailList.vue`), which follows the promotion itself.
+ *
+ * The pane mounts a conversation through `ui.embed` into an element it owns, so `.mail-reader-body`
+ * is somewhere above this instance — but not directly: the shell puts a mount point and a host of its
+ * own in between, each with a shadow root, so this walks up and steps over every boundary it meets
+ * rather than asking `closest`, which stops at the first one.
+ *
+ * That is the one thing distinguishing "the split a mail folder draws" from every other embed. A mail
+ * embedded in somebody's *document* has no reader around it to follow anything, so answering one
+ * there still opens the conversation in a tab.
+ */
+function inReadingPane(): boolean {
+    let node: Node | null = props.ctx.root.host;
+    while (node) {
+        if (node instanceof Element && node.classList.contains("mail-reader-body")) {
+            return true;
+        }
+        const parent: Node | null = node.parentNode;
+        node = parent instanceof ShadowRoot ? parent.host : parent;
+    }
+    return false;
+}
+
 /** A forward quotes the original, so its body has to be in hand before the draft is made. */
 async function originalBody(): Promise<string> {
     try {
@@ -77,7 +101,7 @@ async function begin(mode: ComposeMode): Promise<void> {
             ...(mode === "forward" ? { body: await originalBody() } : {})
         });
         emit("started", started.draft);
-        if (wasLoose) {
+        if (wasLoose && !inReadingPane()) {
             // The mail has just been moved into the conversation this draft is in. Follow it — *in
             // this tab*, because the mail that was in it is what became the conversation, and a
             // second tab with the same subject beside the first one is the shell losing track of

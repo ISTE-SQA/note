@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { entriesOn, type CalendarEntry } from "./events";
+import { anchorOf, type Draft, type MenuRequest } from "./interaction";
 import { usesTwelveHourClock } from "./locale";
-import { dayPlacement, formatWhen, sameDay, startOfDay, startsAt } from "./model";
-import { computed, onMounted, ref } from "vue";
+import { allDayRange, dayPlacement, formatWhen, sameDay, snapTime, startOfDay, startsAt, timedRange } from "./model";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
 /**
  * The week and the day (§7.9) — the same grid with one column or seven, because they differ in
@@ -21,9 +22,16 @@ const props = defineProps<{
     canEdit: boolean;
 }>();
 
-const emit = defineEmits<{ open: [id: string]; create: [at: Date] }>();
+const emit = defineEmits<{
+    open: [id: string];
+    draft: [draft: Draft];
+    menu: [request: MenuRequest];
+}>();
 
 const hours = Array.from({ length: 24 }, (_, hour) => hour);
+
+/** What a drag snaps to. Quarter hours: fine enough for a 45-minute call, coarse enough to hit. */
+const snapMinutes = 15;
 
 const hourLabels = computed(() => {
     const twelve = usesTwelveHourClock(props.locale);
@@ -57,6 +65,8 @@ function startLabel(entry: CalendarEntry): string {
     return new Intl.DateTimeFormat(props.locale, { hour: "2-digit", minute: "2-digit" }).format(startsAt(entry.fields));
 }
 
+const timeLabel = computed(() => new Intl.DateTimeFormat(props.locale, { hour: "2-digit", minute: "2-digit" }));
+
 /** The red line: where "now" is in today's column, as a percentage of the day. */
 const nowOffset = computed(() => {
     const from = startOfDay(props.now).getTime();
@@ -67,14 +77,142 @@ function showsNow(day: Date): boolean {
     return sameDay(day, props.now);
 }
 
+// --- drawing a span over the hours ---------------------------------------------------------------
+
 /**
- * A click on empty space in a column is a new event at the hour it landed on — the gesture every
- * calendar has, and the reason the grid is made of hour-sized targets rather than one canvas.
+ * The time a pointer is over, from where it is in the column rather than from which hour box it
+ * landed in.
+ *
+ * The grid is drawn as 24 boxes, but a drag is continuous and has to be able to stop at half past —
+ * so the boxes are lines now, and the arithmetic is done against the column itself.
  */
-function createAt(day: Date, hour: number): void {
+function timeAt(day: Date, clientY: number, rect: DOMRect): Date {
+    const fraction = Math.min(Math.max((clientY - rect.top) / rect.height, 0), 1);
     const at = startOfDay(day);
-    at.setHours(hour);
-    emit("create", at);
+    at.setMinutes(Math.round(fraction * 24 * 60));
+    return snapTime(at, snapMinutes);
+}
+
+const drag = ref<{ day: Date; from: Date; to: Date } | null>(null);
+let columnRect: DOMRect | null = null;
+
+function beginDrag(day: Date, event: PointerEvent): void {
+    if (!props.canEdit || event.button !== 0) {
+        return;
+    }
+    const target = event.target as Element;
+    if (target.hasPointerCapture?.(event.pointerId)) {
+        target.releasePointerCapture(event.pointerId);
+    }
+    columnRect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const at = timeAt(day, event.clientY, columnRect);
+    drag.value = { day, from: at, to: at };
+}
+
+/**
+ * Extends in time only, never across columns: dragging from Tuesday into Wednesday almost always
+ * means the pointer wandered, and a two-day appointment is a thing you say in the popup rather than
+ * something to be created by an unsteady hand.
+ */
+function trackDrag(event: PointerEvent): void {
+    if (!drag.value || !columnRect) {
+        return;
+    }
+    drag.value = { ...drag.value, to: timeAt(drag.value.day, event.clientY, columnRect) };
+}
+
+function endDrag(event: PointerEvent): void {
+    const range = drag.value;
+    drag.value = null;
+    columnRect = null;
+    if (!range) {
+        return;
+    }
+    // A press and release in one place is a click, and means the hour it landed on.
+    const to = range.from.getTime() === range.to.getTime() ? new Date(range.from.getTime() + 3_600_000) : range.to;
+    emit("draft", { fields: timedRange(range.from, to), at: anchorOf(event) });
+}
+
+window.addEventListener("pointermove", trackDrag);
+window.addEventListener("pointerup", endDrag);
+onBeforeUnmount(() => {
+    window.removeEventListener("pointermove", trackDrag);
+    window.removeEventListener("pointerup", endDrag);
+});
+
+/** The block drawn under the pointer while the span is being drawn, with the times it currently means. */
+const ghost = computed(() => {
+    const range = drag.value;
+    if (!range) {
+        return null;
+    }
+    const fields = timedRange(range.from, range.to, 0);
+    const { top, height } = dayPlacement(fields, range.day);
+    return {
+        day: range.day,
+        style: { top: `${top * 100}%`, height: `${Math.max(height, 0.01) * 100}%` },
+        label: `${timeLabel.value.format(new Date(fields.start))} – ${timeLabel.value.format(new Date(fields.end))}`
+    };
+});
+
+// --- the all-day band ----------------------------------------------------------------------------
+
+const bandDrag = ref<{ from: Date; to: Date } | null>(null);
+
+function beginBandDrag(day: Date, event: PointerEvent): void {
+    if (!props.canEdit || event.button !== 0) {
+        return;
+    }
+    const target = event.target as Element;
+    if (target.hasPointerCapture?.(event.pointerId)) {
+        target.releasePointerCapture(event.pointerId);
+    }
+    bandDrag.value = { from: day, to: day };
+}
+
+function extendBandDrag(day: Date): void {
+    if (bandDrag.value) {
+        bandDrag.value = { from: bandDrag.value.from, to: day };
+    }
+}
+
+function endBandDrag(event: PointerEvent): void {
+    const range = bandDrag.value;
+    bandDrag.value = null;
+    if (range) {
+        emit("draft", { fields: allDayRange(range.from, range.to), at: anchorOf(event) });
+    }
+}
+
+function inBand(day: Date): boolean {
+    const range = bandDrag.value;
+    if (!range) {
+        return false;
+    }
+    const first = Math.min(range.from.getTime(), range.to.getTime());
+    const last = Math.max(range.from.getTime(), range.to.getTime());
+    return day.getTime() >= first && day.getTime() <= last;
+}
+
+window.addEventListener("pointerup", endBandDrag);
+onBeforeUnmount(() => window.removeEventListener("pointerup", endBandDrag));
+
+// --- menus ---------------------------------------------------------------------------------------
+
+function openEntryMenu(entry: CalendarEntry, event: MouseEvent): void {
+    emit("menu", { target: { kind: "event", entry }, at: anchorOf(event) });
+}
+
+function openColumnMenu(day: Date, event: MouseEvent): void {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    emit("menu", {
+        target: { kind: "slot", at: timeAt(day, event.clientY, rect), allDay: false },
+        at: anchorOf(event)
+    });
+}
+
+function openBandMenu(day: Date, event: MouseEvent): void {
+    emit("menu", { target: { kind: "slot", at: day, allDay: true }, at: anchorOf(event) });
 }
 
 /**
@@ -99,7 +237,7 @@ onMounted(() => {
 </script>
 
 <template>
-    <div class="grid" :class="{ 'is-single': days.length === 1 }">
+    <div class="grid" :class="{ 'is-single': days.length === 1, 'is-dragging': !!drag || !!bandDrag }">
         <div class="grid-head">
             <div class="grid-gutter-head"></div>
             <div
@@ -114,14 +252,25 @@ onMounted(() => {
 
         <div class="grid-allday">
             <div class="grid-gutter-head grid-allday-label">All day</div>
-            <div v-for="day in days" :key="day.toISOString()" class="grid-allday-cell">
+            <div
+                v-for="day in days"
+                :key="day.toISOString()"
+                class="grid-allday-cell"
+                :class="{ 'is-selected': inBand(day), 'is-editable': canEdit }"
+                :data-day="day.getTime()"
+                @pointerdown="beginBandDrag(day, $event)"
+                @pointerenter="extendBandDrag(day)"
+                @contextmenu.prevent.stop="openBandMenu(day, $event)"
+            >
                 <button
                     v-for="entry in allDayOn(day)"
                     :key="entry.container.id"
                     class="chip is-allday"
                     type="button"
                     :title="blockLabel(entry)"
-                    @click="emit('open', entry.container.id)"
+                    @pointerdown.stop
+                    @click.stop="emit('open', entry.container.id)"
+                    @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
                 >
                     <span class="chip-title">{{ entry.title }}</span>
                 </button>
@@ -134,14 +283,15 @@ onMounted(() => {
                     <span>{{ label }}</span>
                 </div>
             </div>
-            <div v-for="day in days" :key="day.toISOString()" class="grid-column">
-                <div
-                    v-for="hour in hours"
-                    :key="hour"
-                    class="grid-hour"
-                    :class="{ 'is-clickable': canEdit }"
-                    @click="canEdit && createAt(day, hour)"
-                ></div>
+            <div
+                v-for="day in days"
+                :key="day.toISOString()"
+                class="grid-column"
+                :class="{ 'is-editable': canEdit }"
+                @pointerdown="beginDrag(day, $event)"
+                @contextmenu.prevent.stop="openColumnMenu(day, $event)"
+            >
+                <div v-for="hour in hours" :key="hour" class="grid-hour"></div>
 
                 <button
                     v-for="entry in timedOn(day)"
@@ -150,11 +300,17 @@ onMounted(() => {
                     type="button"
                     :style="blockStyle(entry, day)"
                     :title="blockLabel(entry)"
+                    @pointerdown.stop
                     @click.stop="emit('open', entry.container.id)"
+                    @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
                 >
                     <span class="grid-block-time">{{ startLabel(entry) }}</span>
                     <span class="grid-block-title">{{ entry.title }}</span>
                 </button>
+
+                <div v-if="ghost && sameDay(ghost.day, day)" class="grid-ghost" :style="ghost.style">
+                    <span class="grid-block-time">{{ ghost.label }}</span>
+                </div>
 
                 <div v-if="showsNow(day)" class="grid-now" :style="{ top: `${nowOffset}%` }"></div>
             </div>

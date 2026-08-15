@@ -1,4 +1,5 @@
 import {
+    allDayRange,
     compareEvents,
     dayPlacement,
     defaultFields,
@@ -7,13 +8,18 @@ import {
     eventConfig,
     eventToText,
     formatDay,
+    formatTime,
     formatWhen,
     fromDayAndTime,
+    layOutWeek,
     monthGrid,
+    movedToToday,
     occursOn,
     readEvent,
+    snapTime,
     startOfWeek,
     startsAt,
+    timedRange,
     weekDays,
     type EventFields
 } from "../src/model.js";
@@ -190,5 +196,99 @@ describe("ordering and text", () => {
 
     it("reads the editor's two inputs back into one local instant", () => {
         expect(fromDayAndTime("2026-08-20", "14:30").getTime()).toBe(new Date(2026, 7, 20, 14, 30).getTime());
+    });
+});
+
+describe("laying a week out as continuous bars", () => {
+    /** Seven consecutive days, so the assertions can talk in column indices without a calendar. */
+    const week = Array.from({ length: 7 }, (_, index) => new Date(2026, 7, 17 + index));
+
+    const entry = (title: string, fields: EventFields) => ({ title, fields });
+
+    it("draws a multi-day event as one segment across the columns it covers", () => {
+        const segments = layOutWeek([entry("Conference", allDay("2026-08-18", "2026-08-20"))], week);
+        expect(segments).toHaveLength(1);
+        expect(segments[0].startIndex).toBe(1);
+        expect(segments[0].endIndex).toBe(3);
+        expect(segments[0].continuesBefore).toBe(false);
+        expect(segments[0].continuesAfter).toBe(false);
+    });
+
+    it("cuts a run at the week boundary and marks both halves as continuing", () => {
+        const long = [entry("Holiday", allDay("2026-08-14", "2026-08-25"))];
+        const segment = layOutWeek(long, week)[0];
+        // It covers every column of this week, and says it began before it and ends after it.
+        expect(segment.startIndex).toBe(0);
+        expect(segment.endIndex).toBe(6);
+        expect(segment.continuesBefore).toBe(true);
+        expect(segment.continuesAfter).toBe(true);
+    });
+
+    it("gives overlapping runs their own lanes and lets disjoint ones share one", () => {
+        const segments = layOutWeek(
+            [
+                entry("Long", allDay("2026-08-17", "2026-08-20")),
+                entry("Overlaps", allDay("2026-08-19", "2026-08-21")),
+                entry("After", allDay("2026-08-22", "2026-08-23"))
+            ],
+            week
+        );
+        const lane = (title: string) => segments.find((segment) => segment.entry.title === title)?.lane;
+        expect(lane("Long")).toBe(0);
+        expect(lane("Overlaps")).toBe(1);
+        // "After" starts the day "Long" is over, so it costs no second lane.
+        expect(lane("After")).toBe(0);
+    });
+
+    it("keeps a lane reserved across every column of a run, so nothing is drawn through it", () => {
+        const segments = layOutWeek(
+            [entry("Across", allDay("2026-08-17", "2026-08-23")), entry("Wednesday", allDay("2026-08-19"))],
+            week
+        );
+        expect(segments.find((segment) => segment.entry.title === "Across")?.lane).toBe(0);
+        expect(segments.find((segment) => segment.entry.title === "Wednesday")?.lane).toBe(1);
+    });
+
+    it("ignores entries that fall outside the week entirely", () => {
+        expect(layOutWeek([entry("Elsewhere", allDay("2026-09-14"))], week)).toEqual([]);
+    });
+});
+
+describe("the ranges a drag means", () => {
+    it("snaps down to the quarter hour", () => {
+        expect(formatTime(snapTime(new Date(2026, 7, 20, 10, 7), 15))).toBe("10:00");
+        expect(formatTime(snapTime(new Date(2026, 7, 20, 10, 52), 15))).toBe("10:45");
+    });
+
+    it("sorts the two ends, so dragging upwards means the same as dragging down", () => {
+        const down = timedRange(new Date(2026, 7, 20, 9), new Date(2026, 7, 20, 11));
+        const up = timedRange(new Date(2026, 7, 20, 11), new Date(2026, 7, 20, 9));
+        expect(up).toEqual(down);
+    });
+
+    it("gives a drag that never moved a length rather than no duration", () => {
+        const at = new Date(2026, 7, 20, 9);
+        const range = timedRange(at, at, 30);
+        expect(new Date(range.end).getTime() - new Date(range.start).getTime()).toBe(30 * 60 * 1000);
+    });
+
+    it("stores a day drag inclusively at both ends, in either direction", () => {
+        const range = allDayRange(new Date(2026, 7, 22), new Date(2026, 7, 20));
+        expect(range).toMatchObject({ allDay: true, start: "2026-08-20", end: "2026-08-22" });
+    });
+});
+
+describe("moving an event to today", () => {
+    it("keeps the time of day and the length", () => {
+        const fields = timed(new Date(2026, 7, 20, 14, 30).toISOString(), new Date(2026, 7, 20, 16).toISOString());
+        const moved = movedToToday(fields, new Date(2026, 8, 3, 11));
+        expect(startsAt(moved).getTime()).toBe(new Date(2026, 8, 3, 14, 30).getTime());
+        expect(endsAt(moved).getTime() - startsAt(moved).getTime()).toBe(90 * 60 * 1000);
+    });
+
+    it("keeps a multi-day all-day event as long as it was", () => {
+        const moved = movedToToday(allDay("2026-08-20", "2026-08-22"), new Date(2026, 8, 3));
+        expect(moved.start).toBe("2026-09-03");
+        expect(moved.end).toBe("2026-09-05");
     });
 });

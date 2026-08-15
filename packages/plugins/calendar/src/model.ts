@@ -263,6 +263,158 @@ export function dayPlacement(fields: EventFields, day: Date): { top: number; hei
     return { top: (begins - from) / span, height: Math.max((ends - begins) / span, 0.015) };
 }
 
+/**
+ * One entry's run across one week of the month grid, as columns rather than as pixels.
+ *
+ * This is what makes a multi-day event *one bar* instead of the same chip repeated in five cells.
+ * The week is the unit because a run that crosses a Sunday has to be cut there — the grid has no way
+ * to draw a shape that leaves the right-hand edge and comes back in on the left one row down — and
+ * {@link WeekSegment.continuesBefore} is how the two halves say they are halves.
+ */
+export interface WeekSegment<T> {
+    entry: T;
+    /** The column of the week it starts in, 0–6. */
+    startIndex: number;
+    /** The column it ends in, **inclusive** — a one-day segment has `start === end`. */
+    endIndex: number;
+    /** Which stacked row within the week it was given. Every day it covers reserves this lane. */
+    lane: number;
+    /** It began before this week, or ends after it: the bar is drawn flat against that edge. */
+    continuesBefore: boolean;
+    continuesAfter: boolean;
+}
+
+/**
+ * Places a week's entries into lanes, so that a bar never overlaps another and every cell agrees
+ * about which row an event is on.
+ *
+ * The lane is the whole point. A month cell that simply lists what happens on its day puts a
+ * Wednesday event on the first line of Wednesday and the second line of Thursday, which is why a
+ * continuous bar cannot be drawn from per-cell lists at all: the run has to reserve *one* row for
+ * its whole width, and everything shorter has to flow around it. So the longest runs are laid first
+ * and each one takes the lowest lane that is free for every column it covers — the greedy interval
+ * colouring, which is optimal for intervals and stable enough that adding an event does not reshuffle
+ * the ones already on screen.
+ */
+export function layOutWeek<T extends { fields: EventFields; title: string }>(
+    entries: readonly T[],
+    week: readonly Date[]
+): WeekSegment<T>[] {
+    if (week.length === 0) {
+        return [];
+    }
+    const weekStart = startOfDay(week[0]).getTime();
+    const weekEnd = addDays(startOfDay(week[week.length - 1]), 1).getTime();
+
+    const spans: WeekSegment<T>[] = [];
+    for (const entry of entries) {
+        let startIndex = -1;
+        let endIndex = -1;
+        week.forEach((day, index) => {
+            if (occursOn(entry.fields, day)) {
+                if (startIndex < 0) {
+                    startIndex = index;
+                }
+                endIndex = index;
+            }
+        });
+        if (startIndex < 0) {
+            continue;
+        }
+        spans.push({
+            entry,
+            startIndex,
+            endIndex,
+            lane: 0,
+            continuesBefore: startsAt(entry.fields).getTime() < weekStart,
+            continuesAfter: endsAt(entry.fields).getTime() > weekEnd
+        });
+    }
+
+    // Longest first, so a run across the week is not made to hop over a Tuesday lunch that happened
+    // to be laid down before it. Ties fall back to the order every other view uses.
+    spans.sort((a, b) => b.endIndex - b.startIndex - (a.endIndex - a.startIndex) || compareEvents(a.entry, b.entry));
+
+    const lanes: boolean[][] = [];
+    for (const span of spans) {
+        let lane = 0;
+        for (;;) {
+            if (!lanes[lane]) {
+                lanes[lane] = new Array(week.length).fill(false);
+            }
+            const free = lanes[lane].every(
+                (taken, index) => !taken || index < span.startIndex || index > span.endIndex
+            );
+            if (free) {
+                for (let index = span.startIndex; index <= span.endIndex; index += 1) {
+                    lanes[lane][index] = true;
+                }
+                span.lane = lane;
+                break;
+            }
+            lane += 1;
+        }
+    }
+
+    return spans;
+}
+
+// --- ranges a drag means -------------------------------------------------------------------------
+
+/** Rounds a time **down** to a `minutes` boundary — what a drag across the hour grid snaps to. */
+export function snapTime(date: Date, minutes: number): Date {
+    const copy = new Date(date);
+    copy.setSeconds(0, 0);
+    copy.setMinutes(Math.floor(copy.getMinutes() / minutes) * minutes);
+    return copy;
+}
+
+/**
+ * The event a drag across the hour grid describes.
+ *
+ * Either end may be the one the pointer went down on — dragging upwards from four o'clock is how
+ * people select the hour before it — so the two are sorted rather than trusted, and a drag that never
+ * moved still means something an hour long rather than an event of no duration.
+ */
+export function timedRange(from: Date, to: Date, minimumMinutes = 30): EventFields {
+    const first = Math.min(from.getTime(), to.getTime());
+    const last = Math.max(from.getTime(), to.getTime());
+    const start = new Date(first);
+    const end = new Date(Math.max(last, first + minimumMinutes * 60 * 1000));
+    return { ...emptyFields, start: start.toISOString(), end: end.toISOString() };
+}
+
+/** The same for a drag across whole days. Both ends inclusive, which is what {@link EventFields} stores. */
+export function allDayRange(from: Date, to: Date): EventFields {
+    const first = from.getTime() <= to.getTime() ? from : to;
+    const last = from.getTime() <= to.getTime() ? to : from;
+    return { ...emptyFields, allDay: true, start: formatDay(first), end: formatDay(last) };
+}
+
+/**
+ * The same event, moved to today — keeping its time of day and, crucially, how long it is.
+ *
+ * A three-day workshop moved to today is still three days. Rebuilding it from a default instead
+ * silently turned it into a one-day event, which is the kind of edit nobody notices until the two
+ * days that vanished were needed.
+ */
+export function movedToToday(fields: EventFields, now: Date): EventFields {
+    if (fields.allDay) {
+        const days = Math.round((endsAt(fields).getTime() - startsAt(fields).getTime()) / 86_400_000) - 1;
+        const start = startOfDay(now);
+        return { ...fields, start: formatDay(start), end: formatDay(addDays(start, Math.max(days, 0))) };
+    }
+    const begins = startsAt(fields);
+    const target = startOfDay(now);
+    target.setHours(begins.getHours(), begins.getMinutes(), 0, 0);
+    const length = endsAt(fields).getTime() - begins.getTime();
+    return {
+        ...fields,
+        start: target.toISOString(),
+        end: new Date(target.getTime() + (length > 0 ? length : 3_600_000)).toISOString()
+    };
+}
+
 // --- text ---------------------------------------------------------------------------------------
 
 /**

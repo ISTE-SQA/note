@@ -1,19 +1,25 @@
 <script setup lang="ts">
+import CalendarMenu, { type MenuItem } from "./CalendarMenu.vue";
+import QuickCreate from "./QuickCreate.vue";
 import { loadEntries, type CalendarEntries, type CalendarEntry } from "./events";
+import { anchorOf, type Draft, type MenuRequest } from "./interaction";
 import { weekStartsOn as weekStartFor } from "./locale";
 import MonthGrid from "./MonthGrid.vue";
 import TimeGrid from "./TimeGrid.vue";
 import {
     addDays,
     addMonths,
-    defaultFields,
+    allDayRange,
     endsAt,
     eventConfig,
     formatDay,
     formatWhen,
+    movedToToday,
     startOfDay,
     startsAt,
-    weekDays
+    timedRange,
+    weekDays,
+    type EventFields
 } from "./model";
 import type { ContainerContext } from "@note/plugin-api";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
@@ -160,40 +166,151 @@ function openDay(day: Date): void {
 // --- creating ------------------------------------------------------------------------------------
 
 /**
- * A new entry, opened for editing straight away.
+ * The span the user has drawn and not yet agreed to.
  *
- * It is created with a real title rather than an empty one because the title is the container's, and
- * an untitled row in the tree is indistinguishable from a broken one. `at` carries the hour a click
- * on the grid landed on; a click on a month cell means that day at the default hour.
+ * Nothing is written while this is open. A click on the grid is how you *read* a calendar, and a
+ * grid that answered it by creating a container put "New event" into everybody else's copy of the
+ * week as well as this one — so the gesture opens {@link QuickCreate} and Escape leaves no trace.
  */
-async function createEvent(at: Date, allDay = false): Promise<void> {
+const draft = ref<Draft | null>(null);
+
+function openDraft(request: Draft): void {
     if (!canEdit.value) {
         return;
     }
-    const fields = allDay
-        ? defaultFields(at, true)
-        : (() => {
-              const start = new Date(at);
-              if (start.getHours() === 0 && start.getMinutes() === 0) {
-                  start.setHours(9);
-              }
-              const end = new Date(start);
-              end.setHours(end.getHours() + 1);
-              return { ...defaultFields(start), start: start.toISOString(), end: end.toISOString() };
-          })();
+    menu.value = null;
+    draft.value = request;
+}
 
+/** The bar's button, anchored under itself rather than at a pointer that was never on the grid. */
+function draftFromBar(event: MouseEvent): void {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const start = startOfDay(anchor.value);
+    start.setHours(9);
+    openDraft({
+        fields: timedRange(start, new Date(start.getTime() + 3_600_000)),
+        at: { x: rect.left, y: rect.bottom + 4 }
+    });
+}
+
+/**
+ * Writes the draft. `andOpen` is "More options": the container is created with what has been typed
+ * so far and the full editor is opened on it, rather than the popup growing a second half.
+ */
+async function create(input: { title: string; fields: EventFields }, andOpen: boolean): Promise<void> {
+    draft.value = null;
     try {
         const container = await props.ctx.containers.create({
             type: "calendar-event",
             parentId: props.ctx.containerId,
-            title: "New event",
-            config: eventConfig(fields)
+            title: input.title,
+            config: eventConfig(input.fields)
         });
         await load();
-        props.ctx.ui.open(container.id);
+        if (andOpen) {
+            props.ctx.ui.open(container.id);
+        }
     } catch (error) {
         props.ctx.ui.toast("Could not create the event", { kind: "error", description: String(error) });
     }
+}
+
+// --- the context menu ----------------------------------------------------------------------------
+
+const menu = ref<MenuRequest | null>(null);
+
+function openMenu(request: MenuRequest): void {
+    draft.value = null;
+    menu.value = request;
+}
+
+/**
+ * What may be done to what was right-clicked.
+ *
+ * Reading is always offered and editing is offered greyed out rather than hidden: a menu whose
+ * length depends on your permission is one where the item you are looking for has silently moved.
+ */
+const menuItems = computed<MenuItem[]>(() => {
+    const request = menu.value;
+    if (!request) {
+        return [];
+    }
+    if (request.target.kind === "event") {
+        return [
+            { id: "open", label: "Open" },
+            { id: "duplicate", label: "Duplicate", disabled: !canEdit.value },
+            { id: "today", label: "Move to today", disabled: !canEdit.value },
+            { id: "delete", label: "Delete", danger: true, disabled: !canEdit.value }
+        ];
+    }
+    return [
+        { id: "new", label: "New event", disabled: !canEdit.value },
+        { id: "new-all-day", label: "New all-day event", disabled: !canEdit.value },
+        { id: "open-day", label: "Open this day" }
+    ];
+});
+
+/**
+ * Closes first, then acts. A `confirm` raised while the menu was still up would be drawn behind it,
+ * and an action that re-read `menu.value` afterwards would find the null this just wrote.
+ */
+function runMenu(id: string): void {
+    const request = menu.value;
+    menu.value = null;
+    if (request) {
+        void act(id, request);
+    }
+}
+
+async function act(id: string, request: MenuRequest): Promise<void> {
+    const target = request.target;
+    try {
+        if (target.kind === "event") {
+            const entry = target.entry;
+            if (id === "open") {
+                props.ctx.ui.open(entry.container.id);
+            } else if (id === "duplicate") {
+                await props.ctx.containers.create({
+                    type: "calendar-event",
+                    parentId: props.ctx.containerId,
+                    title: `${entry.title} (copy)`,
+                    config: eventConfig(entry.fields)
+                });
+                await load();
+            } else if (id === "today") {
+                await props.ctx.containers.update(entry.container.id, {
+                    config: eventConfig(movedToToday(entry.fields, new Date()))
+                });
+                await load();
+            } else if (id === "delete") {
+                if (await props.ctx.ui.confirm(`Delete “${entry.title}”?`)) {
+                    await props.ctx.containers.remove(entry.container.id);
+                    await load();
+                }
+            }
+            return;
+        }
+
+        if (id === "open-day") {
+            openDay(target.at);
+        } else if (id === "new-all-day") {
+            openDraft({ fields: allDayRange(target.at, target.at), at: request.at });
+        } else if (id === "new") {
+            // A slot on the all-day band has no hour of its own; the morning is what it means.
+            const start = new Date(target.at);
+            if (target.allDay) {
+                start.setHours(9, 0, 0, 0);
+            }
+            openDraft({ fields: timedRange(start, new Date(start.getTime() + 3_600_000)), at: request.at });
+        }
+    } catch (error) {
+        props.ctx.ui.toast("That did not work", { kind: "error", description: String(error) });
+    }
+}
+
+/** An agenda row has the same menu as anything else that draws an event. */
+function openEntryMenu(entry: CalendarEntry, event: MouseEvent): void {
+    openMenu({ target: { kind: "event", entry }, at: anchorOf(event) });
 }
 
 function whenLabel(entry: CalendarEntry): string {
@@ -225,7 +342,7 @@ function agendaDay(entry: CalendarEntry): string {
                 >
                     {{ option[0].toUpperCase() + option.slice(1) }}
                 </button>
-                <button v-if="canEdit" class="calendar-button is-primary" type="button" @click="createEvent(anchor)">
+                <button v-if="canEdit" class="calendar-button is-primary" type="button" @click="draftFromBar">
                     New event
                 </button>
             </div>
@@ -242,7 +359,12 @@ function agendaDay(entry: CalendarEntry): string {
         <template v-if="isEmbed">
             <ul class="agenda">
                 <li v-for="entry in agenda" :key="entry.container.id" class="agenda-row">
-                    <button class="agenda-button" type="button" @click="ctx.ui.open(entry.container.id)">
+                    <button
+                        class="agenda-button"
+                        type="button"
+                        @click="ctx.ui.open(entry.container.id)"
+                        @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
+                    >
                         <span class="agenda-day">{{ agendaDay(entry) }}</span>
                         <span class="agenda-title">{{ entry.title }}</span>
                         <span class="agenda-when">{{ whenLabel(entry) }}</span>
@@ -261,8 +383,10 @@ function agendaDay(entry: CalendarEntry): string {
             :locale="locale"
             :can-edit="canEdit"
             @open="ctx.ui.open($event)"
-            @create="createEvent($event)"
+            @draft="openDraft"
+            @menu="openMenu"
             @day="openDay"
+            @step="step"
         />
         <TimeGrid
             v-else
@@ -273,7 +397,19 @@ function agendaDay(entry: CalendarEntry): string {
             :locale="locale"
             :can-edit="canEdit"
             @open="ctx.ui.open($event)"
-            @create="createEvent($event)"
+            @draft="openDraft"
+            @menu="openMenu"
         />
+
+        <QuickCreate
+            v-if="draft"
+            :fields="draft.fields"
+            :at="draft.at"
+            :locale="locale"
+            @save="create($event, false)"
+            @more="create($event, true)"
+            @cancel="draft = null"
+        />
+        <CalendarMenu v-if="menu" :items="menuItems" :at="menu.at" @pick="runMenu" @close="menu = null" />
     </div>
 </template>

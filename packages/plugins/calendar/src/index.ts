@@ -6,11 +6,11 @@ import EventView from "./EventView.vue";
 import { calendarToText, eventType, loadEntries, toEntry } from "./events.js";
 import { findEventInText, looksLikeIcs, parseIcs, type ParsedEvent } from "./ics.js";
 import {
-    defaultFields,
     eventConfig,
     eventToText,
     formatWhen,
     isDateOnly,
+    movedToToday,
     readEvent,
     type EventFields
 } from "./model.js";
@@ -180,21 +180,7 @@ const event: ContainerTypeImpl = {
             icon: "calendar-clock",
             requires: "edit",
             async run(ctx: ContainerContext) {
-                const fields = readEvent(ctx.container.value.config);
-                const now = new Date();
-                const moved = fields.allDay
-                    ? defaultFields(now, true)
-                    : (() => {
-                          const begins = new Date(fields.start);
-                          const target = new Date(now);
-                          target.setHours(begins.getHours(), begins.getMinutes(), 0, 0);
-                          const length = new Date(fields.end).getTime() - begins.getTime();
-                          return {
-                              ...fields,
-                              start: target.toISOString(),
-                              end: new Date(target.getTime() + (length > 0 ? length : 3_600_000)).toISOString()
-                          };
-                      })();
+                const moved = movedToToday(readEvent(ctx.container.value.config), new Date());
                 await ctx.containers.update(ctx.containerId, { config: eventConfig(moved) });
             }
         }

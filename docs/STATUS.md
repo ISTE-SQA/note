@@ -2461,6 +2461,15 @@ wins; if none does, the only one on screen takes it; if two are on screen the ke
 rather than being guessed at. The registry is a module-level `Set` in the component's plain `<script>`
 block — the bundle is loaded once and mounted many times, so module scope is exactly "this tab".
 
+Two things came back from looking at it. The scroller had the volz-tool's muted backdrop behind the
+pages, which reads as a document viewer inside a document viewer when the pane is already a reading
+surface — gone, so a page is a white sheet with a shadow on whatever the pane is. And it scrolled with
+the operating system's bar: a stylesheet is adopted per shadow root and the shell's does not cross the
+boundary, so the platform's scrollbar has to be restated inside the plugin, exactly as
+`plugins/mail/src/style.css` does. It is the same `@supports` split as `client/src/index.css`, for the
+same reason — Chromium disables `::-webkit-scrollbar` styling on any element that sets a standard
+scrollbar property, so declaring both would leave every browser with the plainer one.
+
 One thing the port got wrong on the first pass and is worth remembering: the volz-tool's wheel
 handler feeds `deltaY` straight into `Math.exp(-deltaY * 0.01)`, which is right for a trackpad's
 stream of small deltas and wildly wrong for a mouse wheel's notch of 120 — one notch tripled the
@@ -2481,6 +2490,12 @@ is the viewer's `ready` emit, and it came back a PDF.
 
 `npm run test:e2e` was **not** run: `e2e/files.spec.ts` covers this component, but the suite attaches
 to whatever stack is listening and deletes its fixtures, and the user's is up.
+
+The scrollbar is the one thing that could not be checked by driving the browser: headless Chromium
+draws no scrollbar at all, styled or not — a control div with an explicit `::-webkit-scrollbar` width
+measures the same zero gutter as one without, and screenshots to nothing. What was checked is that the
+ten rules are in the shadow root's adopted stylesheet and that they are the shell's own; the pixels
+want a real window.
 
 ### Not done
 

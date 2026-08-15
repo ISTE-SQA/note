@@ -345,8 +345,6 @@
     min-height: 0;
     flex: 1;
     overflow: auto;
-    background: var(--muted, rgb(0 0 0 / 0.04));
-    border-radius: var(--radius, 0.5rem);
 }
 
 .note-file-pdf-pages {
@@ -354,7 +352,7 @@
     flex-direction: column;
     align-items: center;
     gap: 0.75rem;
-    padding: 0.75rem;
+    padding-block-end: 0.75rem;
     width: max-content;
     min-width: 100%;
 }
@@ -398,7 +396,6 @@
 /* A preview has no toolbar and is exactly as wide as the host gave the renderer. */
 .note-file-pdf[data-preview="true"] .note-file-pdf-frame {
     overflow: hidden;
-    background: transparent;
 }
 
 .note-file-pdf[data-preview="true"] .note-file-pdf-pages {
@@ -469,4 +466,48 @@
 
 .note-file-export .note-file-image {
     max-height: none;
+}
+
+/* --- the platform's scrollbar, restated inside the shadow root ----------------------------------- */
+
+/*
+ * A stylesheet is adopted per root and the shell's does not cross the boundary, so without this the
+ * one scroller this plugin has — a PDF, which is the longest thing in the product — drew the
+ * operating system's bar in the middle of an application that has its own everywhere else. Same rules
+ * as `client/src/index.css` and `plugins/mail/src/style.css`, including the `@supports` that keeps the
+ * two mechanisms apart: Chromium disables `::-webkit-scrollbar` styling on any element that sets a
+ * standard scrollbar property, so declaring both would leave every browser with the plainer one.
+ */
+@supports not selector(::-webkit-scrollbar) {
+    .note-file,
+    .note-file * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--border, currentColor) transparent;
+    }
+}
+
+.note-file::-webkit-scrollbar,
+.note-file ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+.note-file::-webkit-scrollbar-track,
+.note-file ::-webkit-scrollbar-track,
+.note-file ::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+/* A transparent border with `background-clip: content-box` is the inset — a thumb cannot have padding. */
+.note-file::-webkit-scrollbar-thumb,
+.note-file ::-webkit-scrollbar-thumb {
+    background-color: var(--border, currentColor);
+    background-clip: content-box;
+    border: 1px solid transparent;
+    border-radius: 9999px;
+}
+
+.note-file::-webkit-scrollbar-thumb:hover,
+.note-file ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted-foreground, currentColor);
 }

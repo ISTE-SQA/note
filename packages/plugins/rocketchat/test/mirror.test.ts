@@ -133,6 +133,8 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
     const asked: (string | undefined)[] = [];
     const before: string[] = [];
     const avatars: string[] = [];
+    /** Which rooms were marked read upstream, so a test can check that opening one says so. */
+    const read: string[] = [];
     let deleted: string[] = [];
 
     const source: ChatSource = {
@@ -165,9 +167,17 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
         send: async () => undefined,
         upload: async () => undefined,
         react: async () => undefined,
+        markRead: async (roomId) => {
+            read.push(roomId);
+            for (const room of rooms) {
+                if (room.id === roomId) {
+                    room.unread = 0;
+                }
+            }
+        },
         close: async () => undefined
     };
-    return { source, asked, before, avatars, remove: (ids: string[]) => (deleted = ids) };
+    return { source, asked, before, avatars, read, remove: (ids: string[]) => (deleted = ids) };
 }
 
 function serverIn(platform: ReturnType<typeof fakePlatform>): Container {

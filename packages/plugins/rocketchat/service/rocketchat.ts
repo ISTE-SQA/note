@@ -336,6 +336,20 @@ export class RocketChatSource implements ChatSource {
         });
     }
 
+    /**
+     * Marks a room read, through the endpoint RocketChat's own sidebar uses when you click a room.
+     *
+     * `rid` rather than `roomId`, which the newer servers prefer: both are accepted today and only
+     * `rid` is accepted by the older ones. They are validated as alternatives with no extra
+     * properties allowed, so sending both to hedge is a request that satisfies neither.
+     */
+    async markRead(roomId: string): Promise<void> {
+        await this.call("subscriptions.read", {
+            method: "POST",
+            body: JSON.stringify({ rid: roomId })
+        });
+    }
+
     async close(): Promise<void> {
         // Nothing to close: every call is an HTTP request. The token is dropped so a restarted mirror
         // does not reuse one that may have been revoked while it was idle.

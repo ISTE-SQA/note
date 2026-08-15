@@ -180,6 +180,27 @@ export class ImapMailProvider implements MailProvider {
     }
 
     /**
+     * `STORE +FLAGS (\Seen)`, for the uids given and no others.
+     *
+     * The lock is taken read-write, which is the default and the point: `fetchRecent` could just as
+     * well run against a mailbox opened read-only, and this is the one call in the plugin that cannot.
+     * A server that has given us the folder in `EXAMINE` mode answers a store with a `NO`, which
+     * arrives here as a rejection rather than as a mail that quietly stays bold.
+     */
+    async markSeen(path: string, uids: number[]): Promise<void> {
+        if (uids.length === 0) {
+            return;
+        }
+        const client = await this.connected();
+        const lock = await client.getMailboxLock(path);
+        try {
+            await client.messageFlagsAdd(uids.join(","), ["\\Seen"], { uid: true });
+        } finally {
+            lock.release();
+        }
+    }
+
+    /**
      * Sends, as **mail-safe HTML** plus a plain-text alternative (§7.6).
      *
      * The HTML comes from the platform's own markdown-to-HTML projection — the same one the clipboard

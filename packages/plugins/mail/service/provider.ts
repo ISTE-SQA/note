@@ -114,6 +114,19 @@ export interface MailProvider {
      * upstream server, and the reason this takes a limit at all rather than a date range.
      */
     fetchRecent(path: string, limit: number, cursor?: FolderCursor): Promise<FolderRead>;
+    /**
+     * Flags messages `\Seen` in a folder — what opening a mail does in every other client.
+     *
+     * On the server and not merely on our copy, because `seen` is a property of the mailbox: a mail
+     * read here is read, and the phone that still lists it as new is wrong. It also has to be the
+     * server's answer for the mirror to keep agreeing with itself, since a folder re-read after a
+     * `UIDVALIDITY` change learns every flag again from scratch.
+     *
+     * By uid, which is the only identifier that survives the round trip: sequence numbers shift under
+     * a mailbox that has had a message expunged from the middle of it, and marking mail read by
+     * sequence number is how a client marks the wrong one.
+     */
+    markSeen(path: string, uids: number[]): Promise<void>;
     send(message: OutgoingMail): Promise<void>;
     close(): Promise<void>;
 }

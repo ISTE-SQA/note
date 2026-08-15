@@ -2,8 +2,9 @@
 import MailComposer from "./MailComposer.vue";
 import MailEntry from "./MailEntry.vue";
 import { readMessage } from "./config";
+import { markRead } from "./read";
 import type { ContainerContext } from "@note/plugin-api";
-import { computed } from "vue";
+import { computed, watchEffect } from "vue";
 
 /**
  * One mail — which is what most mail is.
@@ -20,6 +21,24 @@ import { computed } from "vue";
 const props = defineProps<{ ctx: ContainerContext }>();
 
 const info = computed(() => readMessage(props.ctx.container.value));
+
+/**
+ * Opening a mail is reading it (`read.ts`).
+ *
+ * On the *body being drawn* rather than on the mount, which is the same thing here and deliberately
+ * said this way: this view exists precisely when a message is the thing on screen, whether that is a
+ * tab of its own, the folder's reading pane, or a mail somebody embedded in their notes. All three are
+ * somebody looking at the message, and none of them is a listing.
+ *
+ * `watchEffect` because the container is reactive: a message mirrored while this was open — a mail
+ * arriving in a tab left on a thread — is read the moment it is drawn, and a `seen` that has come back
+ * from anywhere else stops this asking again.
+ */
+watchEffect(() => {
+    if (!info.value.seen) {
+        markRead(props.ctx, props.ctx.containerId);
+    }
+});
 </script>
 
 <template>

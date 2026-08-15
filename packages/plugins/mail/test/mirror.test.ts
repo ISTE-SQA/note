@@ -125,6 +125,8 @@ function message(uid: number, subject: string, extra: Partial<MailMessage> = {})
  */
 function fakeProvider(messages: MailMessage[], uidValidity = 1) {
     const asked: (number | undefined)[] = [];
+    /** Which uids were flagged `\Seen`, so a test can check what a reading actually told the server. */
+    const flagged: number[] = [];
     const state = { messages, uidValidity };
     const provider: MailProvider = {
         listFolders: async () => [{ path: "INBOX", name: "INBOX", noSelect: false }],
@@ -138,10 +140,18 @@ function fakeProvider(messages: MailMessage[], uidValidity = 1) {
                 uidValidity: state.uidValidity
             };
         },
+        markSeen: async (_path, uids) => {
+            flagged.push(...uids);
+            for (const message of state.messages) {
+                if (uids.includes(message.uid)) {
+                    message.seen = true;
+                }
+            }
+        },
         send: async () => undefined,
         close: async () => undefined
     };
-    return { provider, asked, state };
+    return { provider, asked, flagged, state };
 }
 
 function mirrorFor(platform: ReturnType<typeof fakePlatform>, provider: MailProvider): MailMirror {

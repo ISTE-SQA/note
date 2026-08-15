@@ -209,6 +209,43 @@ const rpc = serveRpc({
             return mirror.loadHistory(server.id, room.id);
         },
 
+        /**
+         * "I have read this room" — sent upstream, and then reflected on the container.
+         *
+         * Called by the conversation when it is opened, which is the whole of what a person does to
+         * say they have read something. Both halves are needed and neither is enough on its own: the
+         * badge in the rail is drawn from `config.unread`, so without the local write the count stays
+         * up until the next poll; and the next poll reads the subscription back off the server, so
+         * without the upstream call it comes straight back.
+         *
+         * Ordered upstream-first for that reason. A server that refuses leaves the count where it
+         * was, which is the truth — the conversation is still unread everywhere else.
+         */
+        read: async (envelope: PluginRpcEnvelope) => {
+            const room = await service.client.getContainer(envelope.containerId);
+            if (room.type !== "rocketchat-channel") {
+                throw new Error("read must be called on a channel");
+            }
+            const channelId = textAt(room, "channelId");
+            if (!channelId) {
+                throw new Error("That channel has no upstream id");
+            }
+            const server = await serverOf(room.id);
+            const source = await connect(server);
+            try {
+                await source.markRead(channelId);
+            } finally {
+                await source.close();
+            }
+            const config = (room.config as Record<string, unknown> | null) ?? {};
+            // Only when there is something to change: an update writes a revision and wakes every
+            // browser watching this room, and a room opened twice must not do that twice.
+            if (config.unread !== 0) {
+                await service.client.updateContainer(room.id, { config: { ...config, unread: 0 } });
+            }
+            return { unread: 0 };
+        },
+
         /** "Check now", from any of this plugin's views. */
         refresh: async (envelope: PluginRpcEnvelope) => {
             const server = await serverOf(envelope.containerId);

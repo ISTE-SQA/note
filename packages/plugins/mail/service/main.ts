@@ -1,5 +1,5 @@
 import { definePluginService, serveRpc, type Logger } from "@note/plugin-sdk-server";
-import type { PluginRpcEnvelope } from "@note/protocol";
+import type { Container, PluginRpcEnvelope } from "@note/protocol";
 import { ImapMailProvider } from "./imap.js";
 import { MailMirror } from "./mirror.js";
 import { readSettings, type MailAttachment } from "./provider.js";
@@ -145,6 +145,29 @@ const service = definePluginService({
 
 const identity = await service.start();
 logger.info(`mirroring ${identity.containerTypes.join(", ")}`);
+
+function configOf(container: Container): Record<string, unknown> {
+    return (container.config as Record<string, unknown> | null) ?? {};
+}
+
+/**
+ * The first container at or above `from` of the given type — the folder a message is in, the account
+ * that folder belongs to.
+ *
+ * Walked rather than counted, because the depth is not fixed: a mail sits directly in its folder until
+ * somebody replies to it, and inside a thread afterwards (`mirror.ts`). Both shapes are in every
+ * mailbox at once, so a fixed number of steps up is wrong for one of them.
+ */
+async function ancestorOfType(from: Container, type: string): Promise<Container> {
+    let current: Container | undefined = from;
+    for (let step = 0; step < 6 && current; step += 1) {
+        if (current.type === type) {
+            return current;
+        }
+        current = current.parentId ? await service.client.getContainer(current.parentId) : undefined;
+    }
+    throw new Error(`That container is not inside a ${type}`);
+}
 
 /**
  * The inbound half (ADR 0010): what the platform forwards when somebody presses Send.
@@ -297,6 +320,79 @@ const rpc = serveRpc({
                 });
             }
             return { images };
+        },
+
+        /**
+         * "I have read this" — flagged `\Seen` on the server, then recorded on our own copy.
+         *
+         * Called on a **message** or on a **thread**, because both are things somebody opens: a mail
+         * that nobody has replied to sits in its folder as itself, and a conversation is opened as a
+         * whole. A thread marks every message in it, which is what a conversation view means by being
+         * read and what every mail client that groups by conversation does.
+         *
+         * Both halves are needed. The list draws its bold rows from `config.seen`, so without the local
+         * write nothing on screen changes; and `seen` is a property of the mailbox rather than of this
+         * copy of it, so without the IMAP store the mail is still new on the phone in your pocket — and
+         * comes back new here the first time the folder's `UIDVALIDITY` changes and its flags are
+         * learned again from scratch.
+         *
+         * Upstream first, and the local write only for the uids that were flagged: a mail we have said
+         * is read and the server has not is the one state that cannot be recovered from, because
+         * nothing will ever tell us it is still unread.
+         */
+        read: async (envelope: PluginRpcEnvelope) => {
+            const target = await service.client.getContainer(envelope.containerId);
+            if (target.type !== "mail-message" && target.type !== "mail-thread") {
+                throw new Error("read must be called on a message or a thread");
+            }
+
+            const messages: Container[] = [];
+            if (target.type === "mail-message") {
+                messages.push(target);
+            } else {
+                for await (const child of service.client.iterateChildren(target.id)) {
+                    if (child.type === "mail-message") {
+                        messages.push(child);
+                    }
+                }
+            }
+            // A uid of zero is a message mirrored without one — there is nothing on the server to
+            // flag, and asking to store on uid 0 is a malformed command rather than a no-op.
+            const flagged = messages.filter((message) => {
+                const config = configOf(message);
+                return config.seen !== true && typeof config.uid === "number" && config.uid > 0;
+            });
+            if (flagged.length === 0) {
+                // The overwhelmingly common case: opening a mail that has already been read. It costs
+                // one listing and no connection, which is what lets this be called on every open.
+                return { read: 0 };
+            }
+
+            const folder = await ancestorOfType(target, "mail-folder");
+            const path = configOf(folder).path;
+            if (typeof path !== "string" || !path) {
+                throw new Error("That folder has no upstream path");
+            }
+            const account = await ancestorOfType(folder, "mail-account");
+            const secrets = await service.client.getSecrets(account.id);
+            const settings = readSettings(configOf(account), secrets);
+            const provider = new ImapMailProvider(settings);
+            try {
+                await provider.markSeen(
+                    path,
+                    flagged.map((message) => configOf(message).uid as number)
+                );
+            } finally {
+                await provider.close();
+            }
+
+            for (const message of flagged) {
+                await service.client.updateContainer(message.id, {
+                    config: { ...configOf(message), seen: true }
+                });
+            }
+            logger.info(`marked ${flagged.length} message(s) read in ${path}`);
+            return { read: flagged.length };
         },
 
         /** "Check for new mail now", from the folder view's refresh button. */

@@ -377,13 +377,32 @@ const checkedLabel = computed(() =>
 
 onMounted(() => {
     void load();
-    // The service creates containers as it mirrors; the list follows without a reload.
+    /**
+     * The service creates containers as it mirrors; the list follows without a reload.
+     *
+     * A row is redrawn for a change to the folder **or to one of its conversations**, which is the
+     * second half and was missing: a thread's messages are children of the *thread*, so a mail being
+     * marked read inside one is a change this folder never heard about — and the bold row it was
+     * drawing stayed bold until something else happened to reload the list.
+     *
+     * Coalesced for the same reason as everywhere else here: reading a conversation of fifteen writes
+     * fifteen revisions, and the list wants to be redrawn once when they have all landed.
+     */
+    let pending: ReturnType<typeof setTimeout> | undefined;
     const stop = props.ctx.containers.onChanged((event) => {
-        if (event.parentId === props.ctx.containerId) {
-            void load();
+        const mine =
+            event.parentId === props.ctx.containerId ||
+            rows.value.some((row) => row.container.id === event.parentId || row.container.id === event.containerId);
+        if (!mine) {
+            return;
         }
+        clearTimeout(pending);
+        pending = setTimeout(() => void load(), 200);
     });
-    props.ctx.onDispose(stop);
+    props.ctx.onDispose(() => {
+        clearTimeout(pending);
+        stop();
+    });
 
     // The pane's own width, not the window's: this view is as often half a screen as all of it, and
     // the split has to close when the pane it lives in is narrowed rather than when the browser is.

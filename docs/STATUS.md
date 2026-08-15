@@ -2007,3 +2007,73 @@ scenario below reports the document and the screen in agreement.
   close if this area is touched again.
 - `components/ui/resizable` is now unused. Left in place: it is shadcn CLI output, not ours to curate,
   and a form with a fixed set of panels is what it is good at.
+
+## 2026-08-15 — opening a mail or a chat marks it read
+
+Reported: "the mail and rocketchat mark as read by opening a chat/mail does not seem to work/not be
+implemented." The second half was right. Both plugins mirrored unread state **inwards only** — IMAP's
+`\Seen` into `config.seen`, RocketChat's subscription count into `config.unread` — and nothing in
+either of them ever wrote the other way. There was no `read` action, no `markSeen`, no
+`subscriptions.read`: a mail read here stayed bold here and stayed new on the phone, and a room read
+here kept its badge until somebody opened it in RocketChat's own client.
+
+### Why it has to go upstream
+
+Zeroing our own copy would have been half a feature and would not even have held. `unread` is read off
+the subscription on **every** mirror pass, so a count cleared only locally comes back thirty seconds
+later wearing the server's answer. The same is true of mail the moment a folder's `UIDVALIDITY`
+changes and its flags are learned again from scratch. Both plugins therefore tell the far end first
+and write our copy second — and a server that refuses leaves the mark where it was, which is the
+truth.
+
+- **Mail.** `MailProvider.markSeen(path, uids)` → `UID STORE +FLAGS (\Seen)` (`imap.ts`), behind a
+  `read` action that accepts a **message or a thread**. A thread marks every message in it: the folder
+  lists one row per conversation and a reader who opens one and finds it still bold has been told
+  nothing. Opening a mail that is already read costs one listing and no connection.
+- **RocketChat.** `ChatSource.markRead(roomId)` → `subscriptions.read`, behind a `read` action on a
+  channel. `rid` rather than `roomId` — both are accepted today, only `rid` by the older servers, and
+  they are validated as alternatives with no extra properties, so sending both satisfies neither.
+
+### The browser half
+
+`MailMessage` marks on the body being drawn, `MailThread` after its load finds anything unseen, and
+the conversation is driven by the **count** rather than by the mount, so a message arriving in a room
+already on screen is read too. All three guard the same two ways, in `mail/src/read.ts` and inline in
+`Conversation.vue`: one call in flight at a time, and nothing ever again once the platform has refused
+— a reader with `view` on somebody else's account may not write the flag, and the trigger is a value
+the poll rewrites every thirty seconds.
+
+Nothing writes the config locally and nothing is shown on failure. The bold row goes out when the
+container change arrives, which is the same path a mail read on somebody's phone would come back
+through.
+
+### Two things found on the way
+
+- **The folder list never heard about a mail being read inside a thread.** It redrew on changes whose
+  `parentId` was the folder, and a thread's messages are children of the _thread_. So the row it was
+  drawing stayed bold. It now also watches its own rows.
+- **Three views reloaded once per revision.** Reading a conversation of fifteen writes fifteen, and
+  each was a full reload of the list or the thread. Coalesced at 200ms, as the conversation already
+  was.
+
+### How it was tested
+
+- `mail/test/read.test.ts` — the guards, which are the part that can loop: one call while one is in
+  flight, asking again after it finishes, silence after a refusal, and a refusal kept to the container
+  it was refused for.
+- Against the running stack: the chat action on a genuinely unread room (1 → 0, and **still 0 after a
+  full mirror pass**, which is what proves the upstream call landed); `markSeen` against the real
+  GreenMail, where uid 1 went from no flags to `\Seen`, and a uid that no longer exists came back a
+  no-op rather than an error.
+- In a browser, through the sidebar rather than a URL (a URL loses to the restored layout): the rail's
+  "Nik 1" badge gone the moment the room was clicked, and a folder row drawn in normal weight while
+  every other row stayed bold — 7 unread rows before the click, 6 after.
+
+### Not done
+
+- **Nothing learns that a mail was read somewhere else.** The mirror only ever visits messages above
+  its high-water mark, so a mail opened in Thunderbird stays bold here for ever. Closing it means
+  re-reading flags for the whole window on every pass, which is a change to the shape of the poll and
+  not to this.
+- **No e2e spec**, for the reason recorded above: the suite deletes the `Tests` directory in the shared
+  database, so it stays unrun while the development stack is up.

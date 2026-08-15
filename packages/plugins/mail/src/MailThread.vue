@@ -2,6 +2,7 @@
 import MailComposer from "./MailComposer.vue";
 import MailEntry from "./MailEntry.vue";
 import { readMessage, type MessageInfo } from "./config";
+import { markRead } from "./read";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, onMounted, ref, shallowRef } from "vue";
@@ -62,6 +63,20 @@ async function load(): Promise<void> {
             }
         }
         entries.value = rows;
+
+        /**
+         * Opening a conversation reads **all** of it (`read.ts`) — not only the message the view
+         * happens to have expanded.
+         *
+         * That is what a conversation is: the folder lists one row for it, the row is bold when
+         * anything in it is unread, and a reader who opens it and finds it still bold has been told
+         * nothing they can act on. It is also what every mail client that groups by conversation does,
+         * and the reason this is one call on the thread rather than one per message: a thread of
+         * fifteen is a single `STORE` upstream.
+         */
+        if (rows.some((row) => !row.info.seen)) {
+            markRead(props.ctx, props.ctx.containerId);
+        }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -79,12 +94,26 @@ function toggle(entry: Entry): void {
 
 onMounted(() => {
     void load();
+    /**
+     * Reloading when something under this conversation changes.
+     *
+     * Coalesced, because the changes arrive in bursts: marking a thread read writes one revision per
+     * message, and a mirror pass storing a reply writes the message and then its attachments. Each of
+     * those is a change on this thread, and reloading once per revision is a conversation that spends
+     * the second re-reading itself rather than drawing.
+     */
+    let pending: ReturnType<typeof setTimeout> | undefined;
     const stop = props.ctx.containers.onChanged((event) => {
-        if (event.parentId === props.ctx.containerId) {
-            void load();
+        if (event.parentId !== props.ctx.containerId) {
+            return;
         }
+        clearTimeout(pending);
+        pending = setTimeout(() => void load(), 200);
     });
-    props.ctx.onDispose(stop);
+    props.ctx.onDispose(() => {
+        clearTimeout(pending);
+        stop();
+    });
 });
 </script>
 

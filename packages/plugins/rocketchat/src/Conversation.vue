@@ -337,6 +337,50 @@ async function refresh(): Promise<void> {
 }
 
 /**
+ * Reading a room is what marks it read (§7.7's badge, and every chat client there is).
+ *
+ * The service does both halves — it tells RocketChat, then zeroes `config.unread` — because the count
+ * is the server's and not ours: zeroing it here alone would last until the next mirror pass read the
+ * subscription back. So this is one call and no local edit, and the badge goes out when the container
+ * change arrives, the same way it would if somebody had read the room on their phone.
+ *
+ * Driven by the count rather than by the mount, which is what makes it cover the second case: a
+ * message arriving in a room that is already open on screen. That is a conversation being read as it
+ * happens, and a badge for a line the reader is looking at is the thing this whole feature is about.
+ *
+ * Bounded three ways, because the trigger is a value the poll rewrites every thirty seconds: one call
+ * in flight at a time, nothing at all when the count is already zero, and nothing ever again on this
+ * room once the platform has refused — a reader with `view` on somebody else's account may not mark
+ * anything, and asking again on every pass would be a request a minute for an answer that will not
+ * change.
+ */
+let marking = false;
+let markRefused = false;
+
+async function markRead(): Promise<void> {
+    if (marking || markRefused || (info.value?.unread ?? 0) <= 0) {
+        return;
+    }
+    marking = true;
+    try {
+        await props.ctx.rpc({ containerId: roomId.value, action: "read" });
+    } catch (error) {
+        // Never on screen. Failing to mark a room read is not something the reader asked for and not
+        // something they can act on, and a red bar over a conversation they can otherwise read would
+        // be the most alarming possible way to say "the badge is still there".
+        markRefused = true;
+        props.ctx.log.debug("could not mark this room read", { error: String(error) });
+    } finally {
+        marking = false;
+    }
+}
+
+watch(
+    () => info.value?.unread ?? 0,
+    () => void markRead()
+);
+
+/**
  * Keeping the newest message in sight.
  *
  * Only when the reader is already at the bottom: a conversation that yanks itself downwards while
@@ -391,6 +435,9 @@ watch(roomId, () => {
     loading.value = true;
     messages.value = [];
     bodies.value = new Map();
+    // A refusal belongs to the room it was refused for: the rail shows one room after another
+    // through this same component, and a shared account among them is the normal case.
+    markRefused = false;
     void opened();
 });
 

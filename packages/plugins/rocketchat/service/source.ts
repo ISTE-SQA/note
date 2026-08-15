@@ -136,6 +136,17 @@ export interface ChatSource {
     upload(roomId: string, file: ChatAttachment, options?: { markdown?: string; threadId?: string }): Promise<void>;
     /** Adds or removes this account's reaction. RocketChat's emoji, colons included. */
     react(messageId: string, emoji: string, on: boolean): Promise<void>;
+    /**
+     * Tells the server this account has read everything in a room — what opening it does in every
+     * other client.
+     *
+     * Upstream and not merely here, because `unread` is **not ours**: it is read off the subscription
+     * on every pass ({@link listRooms}), so a count zeroed only on our own container comes back
+     * thirty seconds later wearing the server's answer. Telling RocketChat is the only version of
+     * this that stays told — and it is also the honest one, since a conversation read in Note has
+     * genuinely been read, and the phone in somebody's pocket should stop saying otherwise.
+     */
+    markRead(roomId: string): Promise<void>;
     close(): Promise<void>;
 }
 

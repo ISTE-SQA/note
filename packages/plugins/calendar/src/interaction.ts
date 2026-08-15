@@ -50,21 +50,25 @@ export function anchorOf(event: MouseEvent): Anchor {
  * of: this plugin is mounted in a shadow root, so a listener on `document` is handed the *host*
  * element as the target and a `closest()` from there can never find anything of ours — it would
  * report every click as outside, including the ones on the popup's own inputs.
+ *
+ * `close` is told **how** it was dismissed, because the two are not always the same request. Escape
+ * inside a field that is being edited means "undo this edit", and only a second one means "close" —
+ * whereas a press outside is unambiguous however deep in the popup you were.
  */
-export function dismissible(close: () => void): Ref<HTMLElement | undefined> {
+export function dismissible(close: (reason: "key" | "pointer") => void): Ref<HTMLElement | undefined> {
     const element = ref<HTMLElement>();
 
     function onKey(event: KeyboardEvent): void {
         if (event.key === "Escape") {
             event.stopPropagation();
-            close();
+            close("key");
         }
     }
 
     function onPointer(event: PointerEvent): void {
         const host = element.value;
         if (host && !event.composedPath().includes(host)) {
-            close();
+            close("pointer");
         }
     }
 

@@ -2149,7 +2149,53 @@ and the context menu are drawn *at the pointer*, not merely that they are visibl
   database, and another session was working in this tree at the time.
 - **Nothing can be moved or resized by dragging** — a drag creates, it does not edit. Moving an event
   to another day still means opening it, or "Move to today".
-- **The month picker offers months only.** Reaching 2031 is five presses of the year arrow; a year
-  grid behind the year number would fix it and was not worth it yet.
+- **The picker has no year grid.** Months and days are both one flip away and the year can be typed,
+  so the only thing left is choosing a year by pointing at it, which nothing has yet asked for.
 - **Timed events in the month still do not overlap-pack** within a lane: two meetings at the same hour
   take two lanes, which is correct but spends vertical room a side-by-side split would not.
+
+## 2026-08-15 — the calendar moves, and the picker becomes a calendar
+
+Follow-ups to the entry above, all asked for by hand while looking at it.
+
+- **The go-to popup is a miniature month.** It offered twelve months, which is not an instruction the
+  week and day views can act on: "go to March" has to land on a *day*, and choosing which one is what
+  the person opening it there is doing. So it draws a mini month grid, and the twelve months are one
+  flip behind the header, which is where the "next March" case is answered. Today is outlined and the
+  day the calendar is pointed at is filled — two different questions, so two different marks, and
+  they coincide often enough that one alone would read as both.
+- **The year is typeable** as well as steppable: 2031 is five presses of an arrow otherwise.
+- **The picker's panes slide**, in the direction they are going, and fade when flipping between days
+  and months.
+- **The grid itself moves when the calendar does** — a 1.25rem nudge with a fade, 170ms, in the
+  direction of travel; a change of view fades without travelling.
+
+### A burst does not animate
+
+Holding an arrow down, or scrolling continuously, arrives as steps a couple of hundred milliseconds
+apart, and animating each one turns a fast scan through the year into a queue of little animations
+lagging behind the pointer. A step within 260ms of the last one cancels whatever is running and
+simply lands. Measured: one deliberate click animates, one of six rapid clicks does, and none of six
+continuous wheel steps do — the wheel's own 220ms cooldown puts it inside that window by design.
+
+It is animated **imperatively on a wrapper** (`element.animate`), not by keying the grids and letting
+a `<Transition>` cross-fade them. A key rebuilds the component, and `TimeGrid` opens itself at the
+working hour on mount — so paging a week would throw away wherever the reader had scrolled to, every
+time. There is a check for exactly that: scroll to 900, step a week, still 900.
+
+### Two layout bugs, both found by measuring rather than by looking
+
+- **`position: static` on the picker card.** Every functional check passed — it opened, listed twelve
+  months, navigated — while being drawn at the bottom of the pane. One shared rule gives three popups
+  their `fixed`; the new one was simply not in the selector list.
+- **`height: 100%` against a parent with only `min-height`** resolves to auto, so the months pane
+  collapsed to its three rows and sat at the top of a hole. The stage is a grid now and the pane is an
+  auto track that stretches.
+
+### Not done
+
+- **Escape's two meanings are hard-coded.** Escape in the year field cancels the edit and a second one
+  closes the popup, which is right, but `dismissible` learns about it through a `reason` argument
+  rather than anything like a focus stack. A third nested editor would need the same trick again.
+- **The nudge is the same distance whatever the pane's width.** It looks right from a half pane to a
+  maximised one, but it is a constant, not a proportion.

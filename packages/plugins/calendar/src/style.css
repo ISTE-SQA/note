@@ -18,6 +18,23 @@
     height: auto;
 }
 
+/*
+ * What moves when the calendar moves. It is a wrapper and nothing else — the grids inside keep their
+ * own scrolling, and the clip is here so the nudge cannot push a horizontal scrollbar onto the pane.
+ */
+.calendar-surface {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.calendar.is-embed .calendar-surface {
+    flex: none;
+    overflow: visible;
+}
+
 /* --- the bar ---------------------------------------------------------------------------------- */
 
 .calendar-bar {
@@ -683,37 +700,151 @@
     padding: 0.25rem;
 }
 
-/* --- the month picker ------------------------------------------------------------------------- */
+/* --- the go-to picker ------------------------------------------------------------------------- */
 
 .picker {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
     padding: 0.625rem;
-    width: 15rem;
+    width: 16.5rem;
 }
 
-.picker-years {
+.picker-head {
     display: flex;
     gap: 0.375rem;
     align-items: center;
     justify-content: space-between;
 }
 
-.picker-year {
+/* The month name is a control: it turns the day grid into twelve months. */
+.picker-title {
+    flex: 1;
+    padding: 0.1875rem 0.5rem;
+    font: inherit;
     font-size: 0.875rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+    color: var(--foreground);
+    cursor: pointer;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: calc(var(--radius) - 2px);
 }
 
+.picker-title:hover {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+.picker-title:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+}
+
+.picker-year-field {
+    flex: 1;
+    width: 100%;
+    min-width: 0;
+    padding: 0.1875rem 0.5rem;
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    color: var(--foreground);
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+}
+
+.picker-year-field:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -1px;
+}
+
+/*
+ * The stage the two panes slide through. It is as tall as the *day* grid, which is the taller of
+ * them, so flipping to the months does not make the card jump under the pointer that flipped it.
+ */
+.picker-stage {
+    position: relative;
+    display: grid;
+    overflow: hidden;
+    min-height: 12rem;
+}
+
+/*
+ * One grid cell, which both panes are placed in. Grid rather than a plain block because the pane has
+ * to be as tall as the *stage*: `height: 100%` against a parent that has only a `min-height` resolves
+ * to auto, so the months collapsed to their three rows and sat at the top of a hole. An auto track
+ * stretches to fill instead, which is the whole difference.
+ */
+.picker-pane {
+    display: flex;
+    grid-area: 1 / 1;
+    flex-direction: column;
+    gap: 0.25rem;
+}
+
+.picker-weekdays,
+.picker-days {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 1px;
+}
+
+.picker-weekday {
+    font-size: 0.6875rem;
+    color: var(--muted-foreground);
+    text-align: center;
+}
+
+.picker-day {
+    padding: 0.25rem 0;
+    font: inherit;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--foreground);
+    cursor: pointer;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 999px;
+}
+
+.picker-day.is-other-month {
+    color: var(--muted-foreground);
+    opacity: 0.65;
+}
+
+.picker-day:hover,
+.picker-month:hover {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+.picker-day:focus-visible,
+.picker-month:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -1px;
+}
+
+/*
+ * Three rows in a stage sized for six, so they are centred in what is left rather than hugging the
+ * top of it. `flex: 1` and not `height: 100%`: the pane is a flex column, and a percentage height on
+ * one of its children has nothing to resolve against — the months sat at the top with a hole under
+ * them until this was a flex grow instead.
+ */
 .picker-months {
     display: grid;
+    flex: 1;
     grid-template-columns: repeat(4, 1fr);
+    align-content: center;
     gap: 0.25rem;
 }
 
 .picker-month {
-    padding: 0.375rem 0.25rem;
+    padding: 0.5rem 0.25rem;
     font: inherit;
     font-size: 0.8125rem;
     color: var(--foreground);
@@ -723,24 +854,84 @@
     border-radius: calc(var(--radius) - 2px);
 }
 
-.picker-month:hover {
-    background: var(--accent);
-    color: var(--accent-foreground);
-}
-
-.picker-month:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -1px;
-}
-
-/* Where you are, and — outlined rather than filled — the month today is in. */
+/*
+ * Two different questions, so two different marks: filled is where the calendar is *pointed*, and
+ * outlined is today. They coincide often enough that one of them alone would read as both.
+ */
+.picker-day.is-active,
 .picker-month.is-active {
     color: var(--primary-foreground);
     background: var(--primary);
+    border-color: var(--primary);
 }
 
+.picker-day.is-today:not(.is-active),
 .picker-month.is-today:not(.is-active) {
+    font-weight: 700;
+    color: var(--primary);
     border-color: var(--primary);
+    opacity: 1;
+}
+
+/* --- the panes sliding ------------------------------------------------------------------------ */
+
+/*
+ * The leaving pane is taken out of the flow so the two occupy the same box and pass each other,
+ * rather than the old one pushing the new one down the card for the length of the animation.
+ */
+.picker-next-leave-active,
+.picker-previous-leave-active,
+.picker-fade-leave-active {
+    position: absolute;
+    inset: 0;
+}
+
+.picker-next-enter-active,
+.picker-next-leave-active,
+.picker-previous-enter-active,
+.picker-previous-leave-active,
+.picker-fade-enter-active,
+.picker-fade-leave-active {
+    transition:
+        transform 180ms ease,
+        opacity 180ms ease;
+}
+
+.picker-next-enter-from {
+    transform: translateX(100%);
+    opacity: 0;
+}
+
+.picker-next-leave-to {
+    transform: translateX(-100%);
+    opacity: 0;
+}
+
+.picker-previous-enter-from {
+    transform: translateX(-100%);
+    opacity: 0;
+}
+
+.picker-previous-leave-to {
+    transform: translateX(100%);
+    opacity: 0;
+}
+
+.picker-fade-enter-from,
+.picker-fade-leave-to {
+    opacity: 0;
+}
+
+/* Somebody who has asked for less movement gets the change, not the journey. */
+@media (prefers-reduced-motion: reduce) {
+    .picker-next-enter-active,
+    .picker-next-leave-active,
+    .picker-previous-enter-active,
+    .picker-previous-leave-active,
+    .picker-fade-enter-active,
+    .picker-fade-leave-active {
+        transition: none;
+    }
 }
 
 .calendar-menu-item {

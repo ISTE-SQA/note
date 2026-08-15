@@ -11,7 +11,6 @@ import {
     addDays,
     addMonths,
     allDayRange,
-    daysInMonth,
     endsAt,
     eventConfig,
     formatDay,
@@ -24,7 +23,7 @@ import {
     type EventFields
 } from "./model";
 import type { ContainerContext } from "@note/plugin-api";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 /**
  * A calendar (`Note.md` §7.9): month, week and day over the entries that are its children.
@@ -148,16 +147,80 @@ watch(
 
 // --- moving about --------------------------------------------------------------------------------
 
-function step(direction: -1 | 1): void {
-    if (mode.value === "month") {
-        anchorDay.value = formatDay(addMonths(anchor.value, direction));
+/**
+ * The grid moving, as a nudge rather than as a journey.
+ *
+ * It is animated **imperatively, on the surface**, rather than by keying the grids and letting a
+ * `<Transition>` cross-fade them. Keying rebuilds the component on every step, and `TimeGrid` opens
+ * itself at the working hour when it mounts — so paging a week would throw away wherever the reader
+ * had scrolled to, every time. The wrapper survives, so nothing inside it has to be rebuilt to make
+ * it move.
+ *
+ * **A burst does not animate.** Holding the arrow down, or a continuous trackpad scroll, arrives as
+ * steps a couple of hundred milliseconds apart; sliding each one turns a fast scan through the year
+ * into a queue of little animations lagging behind the pointer. So a step that follows hard on the
+ * last one cancels what is running and simply lands, which is what Google Calendar does and is the
+ * behaviour people are already used to.
+ */
+const surface = ref<HTMLElement>();
+const stillness = 260;
+let movedAt = 0;
+let moving: Animation | undefined;
+
+function sweep(direction: -1 | 0 | 1): void {
+    const element = surface.value;
+    // Not the `now` ref above: that one is the clock, and this is only how long since the last step.
+    const at = Date.now();
+    const rapid = at - movedAt < stillness;
+    movedAt = at;
+
+    moving?.cancel();
+    if (!element || rapid || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
         return;
     }
-    anchorDay.value = formatDay(addDays(anchor.value, direction * (mode.value === "week" ? 7 : 1)));
+    // A step travels; a change of mode is the same view of the same days, so it only fades.
+    const from = direction === 0 ? "none" : `translateX(${direction * 1.25}rem)`;
+    moving = element.animate(
+        [
+            { transform: from, opacity: 0.35 },
+            { transform: "none", opacity: 1 }
+        ],
+        {
+            duration: 170,
+            easing: "ease-out"
+        }
+    );
+}
+
+/** Moves the calendar and lets the surface follow, working the direction out from the dates. */
+async function goTo(day: Date): Promise<void> {
+    const direction = day.getTime() === anchor.value.getTime() ? 0 : day.getTime() > anchor.value.getTime() ? 1 : -1;
+    anchorDay.value = formatDay(day);
+    // After the render, so the nudge carries the days it is moving to rather than the ones it left.
+    await nextTick();
+    sweep(direction);
+}
+
+function step(direction: -1 | 1): void {
+    if (mode.value === "month") {
+        void goTo(addMonths(anchor.value, direction));
+        return;
+    }
+    void goTo(addDays(anchor.value, direction * (mode.value === "week" ? 7 : 1)));
 }
 
 function goToday(): void {
-    anchorDay.value = formatDay(new Date());
+    void goTo(new Date());
+}
+
+/** The three view buttons. The days do not change, so this fades rather than travels. */
+async function setMode(next: Mode): Promise<void> {
+    if (next === mode.value) {
+        return;
+    }
+    mode.value = next;
+    await nextTick();
+    sweep(0);
 }
 
 /**
@@ -175,16 +238,18 @@ function openPicker(event: MouseEvent): void {
     picker.value = { x: rect.left, y: rect.bottom + 4 };
 }
 
-/** Keeps the day of the month where it was, so jumping months does not also move the week or the day. */
-function goToMonth(month: Date): void {
+/**
+ * The picker lands on a day, not on a month — in week and day view a month is not somewhere the
+ * calendar can go, and choosing which day is the whole point of opening it there.
+ */
+function goToDay(day: Date): void {
     picker.value = null;
-    const day = Math.min(anchor.value.getDate(), daysInMonth(month));
-    anchorDay.value = formatDay(new Date(month.getFullYear(), month.getMonth(), day));
+    void goTo(day);
 }
 
 function openDay(day: Date): void {
-    anchorDay.value = formatDay(day);
     mode.value = "day";
+    void goTo(day);
 }
 
 // --- creating ------------------------------------------------------------------------------------
@@ -366,7 +431,7 @@ function agendaDay(entry: CalendarEntry): string {
                     class="calendar-button"
                     :class="{ 'is-active': mode === option }"
                     type="button"
-                    @click="mode = option"
+                    @click="setMode(option)"
                 >
                     {{ option[0].toUpperCase() + option.slice(1) }}
                 </button>
@@ -384,50 +449,53 @@ function agendaDay(entry: CalendarEntry): string {
             This calendar has more entries than one view reads; the most recent are shown.
         </p>
 
-        <template v-if="isEmbed">
-            <ul class="agenda">
-                <li v-for="entry in agenda" :key="entry.container.id" class="agenda-row">
-                    <button
-                        class="agenda-button"
-                        type="button"
-                        @click="ctx.ui.open(entry.container.id)"
-                        @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
-                    >
-                        <span class="agenda-day">{{ agendaDay(entry) }}</span>
-                        <span class="agenda-title">{{ entry.title }}</span>
-                        <span class="agenda-when">{{ whenLabel(entry) }}</span>
-                    </button>
-                </li>
-                <li v-if="agenda.length === 0 && status === 'ready'" class="agenda-empty">Nothing coming up.</li>
-            </ul>
-        </template>
+        <!-- The thing that moves when the calendar does. It survives every step; only what it holds changes. -->
+        <div ref="surface" class="calendar-surface">
+            <template v-if="isEmbed">
+                <ul class="agenda">
+                    <li v-for="entry in agenda" :key="entry.container.id" class="agenda-row">
+                        <button
+                            class="agenda-button"
+                            type="button"
+                            @click="ctx.ui.open(entry.container.id)"
+                            @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
+                        >
+                            <span class="agenda-day">{{ agendaDay(entry) }}</span>
+                            <span class="agenda-title">{{ entry.title }}</span>
+                            <span class="agenda-when">{{ whenLabel(entry) }}</span>
+                        </button>
+                    </li>
+                    <li v-if="agenda.length === 0 && status === 'ready'" class="agenda-empty">Nothing coming up.</li>
+                </ul>
+            </template>
 
-        <MonthGrid
-            v-else-if="mode === 'month'"
-            :entries="entries"
-            :anchor="anchor"
-            :today="now"
-            :week-starts-on="weekStartsOn"
-            :locale="locale"
-            :can-edit="canEdit"
-            @open="ctx.ui.open($event)"
-            @draft="openDraft"
-            @menu="openMenu"
-            @day="openDay"
-            @step="step"
-        />
-        <TimeGrid
-            v-else
-            :entries="entries"
-            :days="days"
-            :today="now"
-            :now="now"
-            :locale="locale"
-            :can-edit="canEdit"
-            @open="ctx.ui.open($event)"
-            @draft="openDraft"
-            @menu="openMenu"
-        />
+            <MonthGrid
+                v-else-if="mode === 'month'"
+                :entries="entries"
+                :anchor="anchor"
+                :today="now"
+                :week-starts-on="weekStartsOn"
+                :locale="locale"
+                :can-edit="canEdit"
+                @open="ctx.ui.open($event)"
+                @draft="openDraft"
+                @menu="openMenu"
+                @day="openDay"
+                @step="step"
+            />
+            <TimeGrid
+                v-else
+                :entries="entries"
+                :days="days"
+                :today="now"
+                :now="now"
+                :locale="locale"
+                :can-edit="canEdit"
+                @open="ctx.ui.open($event)"
+                @draft="openDraft"
+                @menu="openMenu"
+            />
+        </div>
 
         <QuickCreate
             v-if="draft"
@@ -443,9 +511,10 @@ function agendaDay(entry: CalendarEntry): string {
             v-if="picker"
             :anchor="anchor"
             :today="now"
+            :week-starts-on="weekStartsOn"
             :at="picker"
             :locale="locale"
-            @pick="goToMonth"
+            @pick="goToDay"
             @cancel="picker = null"
         />
     </div>

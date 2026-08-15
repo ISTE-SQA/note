@@ -194,11 +194,6 @@ export function sameMonth(a: Date, b: Date): boolean {
     return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth();
 }
 
-/** How many days `date`'s month has — day 0 of the next one is the last of this one. */
-export function daysInMonth(date: Date): number {
-    return new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
-}
-
 /**
  * The Monday (or Sunday, or whatever `weekStartsOn` says) on or before `date`.
  *

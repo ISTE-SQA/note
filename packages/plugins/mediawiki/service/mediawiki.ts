@@ -1,12 +1,19 @@
-import type { WikiFileInfo, WikiPageContent, WikiPageStub, WikiSiteSettings, WikiSource } from "./source.js";
+import {
+    MAX_SCAN,
+    type WikiFileInfo,
+    type WikiPageContent,
+    type WikiPageStub,
+    type WikiSiteSettings,
+    type WikiSource
+} from "./source.js";
 
 /**
  * The MediaWiki action API, in the read-only slice §7.8 needs.
  *
- * Two calls do the whole job. `generator=allpages` with `prop=revisions` returns every page's current
- * revision id in one request and no text — that is the periodic update check, and it costs the wiki a
- * single query however many pages it has. `titles=` with `rvslots=main` then fetches the wikitext of
- * the handful that moved, fifty at a time, which is the API's own batch limit for anonymous callers.
+ * Two calls do the whole job. `generator=allpages` with `prop=revisions|info` returns pages' current
+ * revision ids and no text, 500 at a time — that is both the listing a new site starts as and the
+ * periodic update check. `titles=` with `rvslots=main` then fetches the wikitext of the few pages
+ * somebody asked for, fifty at a time, which is the API's own batch limit for anonymous callers.
  *
  * **Anonymous by default.** An internal wiki that lets its readers read needs no credential, so
  * `username` is optional and the common case sends no cookie at all. When one is configured the login
@@ -33,6 +40,8 @@ interface ApiPage {
     pageid?: number;
     title?: string;
     missing?: string;
+    /** Present (and empty) when the page is a redirect. `prop=info` puts it there. */
+    redirect?: string;
     revisions?: ApiRevision[];
     imageinfo?: ApiImageInfo[];
 }
@@ -133,19 +142,31 @@ export class MediaWikiSource implements WikiSource {
         this.loggedIn = true;
     }
 
+    /**
+     * The newest `limit` pages of a namespace, by last edit.
+     *
+     * `allpages` enumerates by title and there is no generator that enumerates by revision date over
+     * *all* pages — `recentchanges` only reaches back as far as the wiki's retention, which is weeks.
+     * So the walk is alphabetical and the sort is ours, over ids and timestamps: 500 pages per
+     * request, no text, up to {@link MAX_SCAN}. What that buys is the property the setting has always
+     * promised — the pages in the window are the ones being worked on.
+     *
+     * `prop=info` for `redirect`: a redirect must be recognisable without its text, because the text
+     * is exactly what a listing pass no longer fetches.
+     */
     async listPages(namespace: number, limit: number): Promise<WikiPageStub[]> {
         await this.ensureLogin();
         const stubs: WikiPageStub[] = [];
         let cont: Record<string, string> = {};
 
-        while (stubs.length < limit) {
+        while (stubs.length < MAX_SCAN) {
             const response = await this.call({
                 action: "query",
                 generator: "allpages",
                 gapnamespace: String(namespace),
                 // The API caps an anonymous request at 500 whatever is asked for.
-                gaplimit: String(Math.min(limit - stubs.length, 500)),
-                prop: "revisions",
+                gaplimit: String(Math.min(MAX_SCAN - stubs.length, 500)),
+                prop: "revisions|info",
                 rvprop: "ids|timestamp",
                 ...cont
             });
@@ -159,15 +180,23 @@ export class MediaWikiSource implements WikiSource {
                     pageId: page.pageid,
                     title: page.title,
                     revisionId: revision.revid,
-                    editedAt: revision.timestamp ?? ""
+                    editedAt: revision.timestamp ?? "",
+                    redirect: page.redirect !== undefined
                 });
             }
 
-            if (!response.continue || stubs.length >= limit) {
+            if (!response.continue) {
                 break;
             }
             cont = response.continue;
         }
+
+        // Newest first, then cut. Ties and missing timestamps fall back to the page id so the window
+        // is at least stable between passes — a window that reshuffles is a tree that reshuffles.
+        stubs.sort(
+            (left, right) =>
+                Date.parse(right.editedAt || "0") - Date.parse(left.editedAt || "0") || right.pageId - left.pageId
+        );
         return stubs.slice(0, limit);
     }
 

@@ -20,10 +20,26 @@ export interface WikiPageStub {
     revisionId: number;
     /** ISO 8601, for display — "last edited on the wiki at". */
     editedAt: string;
+    /**
+     * Whether the page is a `#REDIRECT` — a signpost rather than a page.
+     *
+     * In the listing, and not discovered by reading the text, because the listing is now the only
+     * thing a new site fetches: a redirect never becomes a container, so without this flag the
+     * mirror would have to fetch every page to find out which ones it should not have fetched.
+     */
+    redirect: boolean;
 }
 
-export interface WikiPageContent extends WikiPageStub {
-    /** The raw wikitext. Rendering is the client's job (§7.8's custom renderer). */
+/**
+ * A page with its text. Not a {@link WikiPageStub}: `redirect` is a fact the *listing* reports, and
+ * a fetched page carries the answer in its wikitext instead — a `#REDIRECT` line the parser sees.
+ */
+export interface WikiPageContent {
+    pageId: number;
+    title: string;
+    revisionId: number;
+    editedAt: string;
+    /** The raw wikitext. Turned into markdown at mirror time (`markdown.ts`). */
     wikitext: string;
 }
 
@@ -46,11 +62,17 @@ export interface WikiFileInfo {
 
 export interface WikiSource {
     /**
-     * Every page the site mirrors, with its current revision id and no text.
+     * The `limit` **most recently edited** pages of a namespace, with their revision ids and no text.
      *
-     * One request for the whole wiki, which is what makes a periodic update check affordable: the
-     * mirror compares these ids against what it stored and asks for the text of the few that moved.
-     * `limit` bounds it — there is deliberately no way to ask for every page of a large wiki.
+     * Recency rather than the alphabet, which is what the setting has always claimed and what the
+     * update check wants: a page that changed upstream is by definition one of the most recently
+     * edited, so the window a pass looks at is the window changes arrive in. Alphabetical order made
+     * `pages: 200` mean "everything up to Barometer", and a wiki whose edits happened under S was
+     * mirrored once and never updated again.
+     *
+     * Ids and timestamps only, which is what makes the periodic check affordable — and, since a
+     * page's text is now fetched when somebody opens it, what makes adding a site cost one listing
+     * instead of the whole wiki.
      */
     listPages(namespace: number, limit: number): Promise<WikiPageStub[]>;
     /** The wikitext of specific pages, fetched in batches. Only ever called for pages that changed. */
@@ -85,3 +107,13 @@ export function readSettings(config: Record<string, unknown>, secrets: Record<st
         pages: Math.min(Math.max(number("pages", 200), 1), 5000)
     };
 }
+
+/**
+ * How many pages a listing pass will enumerate before it stops, whatever the site's `pages` says.
+ *
+ * The recency window is computed here rather than by the wiki — `allpages` has no way to sort by
+ * last edit — so finding the newest 200 of a wiki means walking its titles. Five hundred ids come
+ * back per request, so this is ten requests for a large wiki and one for a small one, every five
+ * minutes. Beyond it the window is drawn from what was seen, and the mirror says so in the log.
+ */
+export const MAX_SCAN = 5000;

@@ -29,6 +29,7 @@ export {
     type RetryPolicy
 } from "./client.js";
 export { PluginApiError, isRetryableStatus } from "./errors.js";
+export { BulkJobs, JobAlreadyRunning, type BulkJobOptions, type JobControl } from "./jobs.js";
 export {
     PluginEventStream,
     toWebSocketUrl,

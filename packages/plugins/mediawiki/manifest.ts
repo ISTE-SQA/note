@@ -14,10 +14,15 @@ import type { PluginManifestInput } from "@note/protocol";
  * the credential is optional because a wiki that allows anonymous read needs none. What a reader
  * cannot do, a bug cannot do either.
  *
- * **Nothing bulk-loads.** A `pages` bound and a namespace filter decide what a site mirrors, and the
- * update check asks only for revision ids — one request for the whole site — before fetching the text
- * of pages that actually changed. A company wiki has tens of thousands of pages and this is a mirror,
- * not a fork.
+ * **Nothing bulk-loads by itself** (ADR 0023). Adding a site fetches the page *list* — ids, titles
+ * and revision ids, no text — and makes a row per page; a page is read when somebody opens it, and
+ * kept up to date only from then on. A company wiki has tens of thousands of pages and this is a
+ * mirror, not a fork.
+ *
+ * **Wanting all of it is a menu item.** The two `fetch…` actions below are the way to say "keep this
+ * whole wiki here", which is a real thing to want — the agent can only read what is mirrored — and
+ * they are the only paths in the plugin that ask for everything. They run in the background, pace
+ * themselves, and stop when told.
  */
 export const manifest = {
     id: "dev.note.mediawiki",
@@ -64,12 +69,48 @@ export const manifest = {
                     pages: {
                         type: "integer",
                         title: "Pages to mirror",
-                        description: "The most recently edited this many. Older pages stay on the wiki.",
+                        description:
+                            "The most recently edited this many appear in the tree. Pages that have " +
+                            "not been touched in longer stay on the wiki.",
                         default: 200
                     }
                 }
             },
-            secrets: ["password"]
+            secrets: ["password"],
+            actions: [
+                {
+                    id: "refresh",
+                    name: "Check for changes now",
+                    icon: "refresh-cw",
+                    description: "Re-read the page list. The server does this on its own every five minutes.",
+                    permission: "view"
+                },
+                {
+                    id: "fetchAllPages",
+                    name: "Fetch every page's text",
+                    icon: "file-text",
+                    description: "Mirrors the text of every listed page, so the agent and search can read them.",
+                    confirm:
+                        "This reads every page in the window from the wiki, a batch at a time, and can " +
+                        "take a while. Pictures are left on the wiki. You can stop it from this menu."
+                },
+                {
+                    id: "fetchEverything",
+                    name: "Fetch everything, with files",
+                    icon: "download",
+                    description: "The text of every page, plus every picture they embed.",
+                    confirm:
+                        "This mirrors the whole wiki — every page and every file it embeds — which " +
+                        "may be a lot of megabytes. It runs in the background and can be stopped."
+                },
+                {
+                    id: "stopFetching",
+                    name: "Stop fetching",
+                    icon: "circle-stop",
+                    description: "Ends the fetch after the batch in flight. What is here stays here.",
+                    permission: "view"
+                }
+            ]
         },
         {
             type: "mediawiki-page",

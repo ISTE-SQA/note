@@ -1,14 +1,15 @@
 import { WikiMirror } from "../service/mirror.js";
 import type { WikiFileInfo, WikiPageContent, WikiPageStub, WikiSource } from "../service/source.js";
-import type { PluginServiceClient } from "@note/plugin-sdk-server";
+import type { JobControl, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 
 /**
  * The wiki mirror against a fake wiki, testing the same properties as mail's and chat's — what the
  * *second* pass does, that nothing bulk-loads, and that three passes at once behave as one — plus the
- * two that are this integration's own: that an unchanged page is never fetched, and that nothing
- * anywhere writes upstream.
+ * ones that are this integration's own: that adding a site reads no page at all, that opening one
+ * reads exactly that one, that an unchanged page is never fetched, and that nothing anywhere writes
+ * upstream.
  */
 
 let nextId = 0;
@@ -92,11 +93,18 @@ function fakePlatform() {
 
 const logger = { debug() {}, info() {}, warn() {}, error() {} };
 
+interface FakePage {
+    title: string;
+    pageId: number;
+    revisionId: number;
+    wikitext: string;
+    /** What the wiki's own listing says: a redirect is flagged there, not discovered by reading it. */
+    redirect?: boolean;
+    editedAt?: string;
+}
+
 /** A wiki that records what was asked of it, so the tests can assert on what was *not* fetched. */
-function fakeWiki(
-    pages: { title: string; pageId: number; revisionId: number; wikitext: string }[],
-    files: { name: string; sha1: string }[] = []
-) {
+function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = []) {
     const fetched: string[][] = [];
     const downloaded: string[] = [];
     let listCalls = 0;
@@ -118,18 +126,25 @@ function fakeWiki(
         },
         async listPages(_namespace: number, limit: number): Promise<WikiPageStub[]> {
             listCalls += 1;
-            return pages.slice(0, limit).map(({ title, pageId, revisionId }) => ({
+            return pages.slice(0, limit).map(({ title, pageId, revisionId, redirect, editedAt }) => ({
                 title,
                 pageId,
                 revisionId,
-                editedAt: "2026-08-13T10:00:00Z"
+                editedAt: editedAt ?? "2026-08-13T10:00:00Z",
+                redirect: redirect === true
             }));
         },
         async fetchPages(titles: string[]): Promise<WikiPageContent[]> {
             fetched.push([...titles]);
             return pages
                 .filter((page) => titles.includes(page.title))
-                .map((page) => ({ ...page, editedAt: "2026-08-13T10:00:00Z" }));
+                .map(({ title, pageId, revisionId, wikitext, editedAt }) => ({
+                    title,
+                    pageId,
+                    revisionId,
+                    wikitext,
+                    editedAt: editedAt ?? "2026-08-13T10:00:00Z"
+                }));
         },
         async close() {}
     };
@@ -147,8 +162,33 @@ function siteWith(platform: ReturnType<typeof fakePlatform>) {
     return platform.make({ type: "mediawiki-site", title: "Wiki", config: { url: "http://wiki.test", pages: 200 } });
 }
 
+/** A job that never waits, for tests that are about what is fetched rather than how slowly. */
+function fakeJob(cancelAfter = Number.POSITIVE_INFINITY): JobControl {
+    let done = 0;
+    return {
+        get cancelled() {
+            return done >= cancelAfter;
+        },
+        async pace() {},
+        get done() {
+            return done;
+        },
+        progress(count: number) {
+            done += count;
+        }
+    };
+}
+
+function pagesOf(platform: ReturnType<typeof fakePlatform>): Container[] {
+    return [...platform.containers.values()].filter((c) => c.type === "mediawiki-page");
+}
+
+function pageNamed(platform: ReturnType<typeof fakePlatform>, title: string): Container {
+    return pagesOf(platform).find((c) => c.title === title)!;
+}
+
 describe("the wiki mirror", () => {
-    it("creates a page container per page and stores it as markdown", async () => {
+    it("lists every page as a row and reads none of them", async () => {
         const platform = fakePlatform();
         const site = siteWith(platform);
         const wiki = fakeWiki([
@@ -158,11 +198,55 @@ describe("the wiki mirror", () => {
 
         await new WikiMirror({ client: platform.client, logger, connect: () => wiki.source }).syncSite(site.id);
 
-        const pages = [...platform.containers.values()].filter((c) => c.type === "mediawiki-page");
-        expect(pages.map((p) => p.title).sort()).toEqual(["Glossary", "Note (software)"]);
-        const note = pages.find((p) => p.title === "Note (software)")!;
+        expect(
+            pagesOf(platform)
+                .map((p) => p.title)
+                .sort()
+        ).toEqual(["Glossary", "Note (software)"]);
+        // The whole point: a wiki with ten thousand pages costs the listing and nothing else.
+        expect(wiki.fetched).toEqual([]);
+        expect(platform.content.size).toBe(0);
+        expect(pageNamed(platform, "Glossary").config).toMatchObject({
+            pageId: 5,
+            revisionId: 0,
+            latestRevisionId: 5,
+            wikiTitle: "Glossary"
+        });
+    });
+
+    it("fetches one page when it is opened, and only that one", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([
+            { title: "Note (software)", pageId: 2, revisionId: 2, wikitext: "'''Note''' is a platform." },
+            { title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" }
+        ]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        const note = pageNamed(platform, "Note (software)");
+        await mirror.loadPage(note.id);
+
+        expect(wiki.fetched).toEqual([["Note (software)"]]);
         expect(platform.content.get(note.id)).toBe("**Note** is a platform.\n");
-        expect(note.config).toMatchObject({ pageId: 2, revisionId: 2, wikiTitle: "Note (software)" });
+        expect(platform.containers.get(note.id)!.config).toMatchObject({ revisionId: 2, latestRevisionId: 2 });
+        // Its neighbour is untouched: a page's links are other rows, not things it drags in with it.
+        expect(platform.content.has(pageNamed(platform, "Glossary").id)).toBe(false);
+    });
+
+    it("does not fetch a page twice because it was opened twice", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([{ title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.syncSite(site.id);
+        const glossary = pageNamed(platform, "Glossary");
+        await mirror.loadPage(glossary.id);
+        const second = await mirror.loadPage(glossary.id);
+
+        expect(second).toEqual({ fetched: false, upToDate: true });
+        expect(wiki.fetched).toEqual([["Glossary"]]);
     });
 
     it("fetches nothing on a second pass when no revision moved", async () => {
@@ -172,6 +256,7 @@ describe("the wiki mirror", () => {
         const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
 
         await mirror.syncSite(site.id);
+        await mirror.loadPage(pageNamed(platform, "Glossary").id);
         await mirror.syncSite(site.id);
 
         // Two update checks, one content fetch: the second pass compared revision ids and stopped.
@@ -179,10 +264,10 @@ describe("the wiki mirror", () => {
         expect(wiki.fetched).toEqual([["Glossary"]]);
     });
 
-    it("re-fetches only the page whose revision moved", async () => {
+    it("re-fetches a mirrored page whose revision moved, and leaves an unread one listed", async () => {
         const platform = fakePlatform();
         const site = siteWith(platform);
-        const pages = [
+        const pages: FakePage[] = [
             { title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" },
             { title: "Runbook", pageId: 4, revisionId: 4, wikitext: "== Before ==" }
         ];
@@ -190,19 +275,24 @@ describe("the wiki mirror", () => {
         const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
 
         await mirror.syncSite(site.id);
-        pages[1] = { ...pages[1], revisionId: 9, wikitext: "== Before ==\n\nDrain the replica." };
+        await mirror.loadPage(pageNamed(platform, "Runbook").id);
+        pages[0] = { ...pages[0]!, revisionId: 8, wikitext: "== Terms ==\n\nA glossary." };
+        pages[1] = { ...pages[1]!, revisionId: 9, wikitext: "== Before ==\n\nDrain the replica." };
         await mirror.syncSite(site.id);
 
+        // Only the one somebody had read. The other is a row whose text nobody has ever asked for,
+        // and re-reading a page that was never read is a fetch with no reader on the end of it.
         expect(wiki.fetched[1]).toEqual(["Runbook"]);
-        const runbook = [...platform.containers.values()].find((c) => c.title === "Runbook")!;
+        const runbook = pageNamed(platform, "Runbook");
         expect(platform.content.get(runbook.id)).toBe("## Before\n\nDrain the replica.\n");
-        expect(runbook.config).toMatchObject({ revisionId: 9 });
+        expect(runbook.config).toMatchObject({ revisionId: 9, latestRevisionId: 9 });
+        expect(pageNamed(platform, "Glossary").config).toMatchObject({ revisionId: 0, latestRevisionId: 8 });
     });
 
     it("follows a page renamed on the wiki rather than making a second container", async () => {
         const platform = fakePlatform();
         const site = siteWith(platform);
-        const pages = [{ title: "Runbook", pageId: 4, revisionId: 4, wikitext: "text" }];
+        const pages: FakePage[] = [{ title: "Runbook", pageId: 4, revisionId: 4, wikitext: "text" }];
         const wiki = fakeWiki(pages);
         const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
 
@@ -210,9 +300,11 @@ describe("the wiki mirror", () => {
         pages[0] = { title: "Deployment runbook", pageId: 4, revisionId: 7, wikitext: "text" };
         await mirror.syncSite(site.id);
 
-        const mirrored = [...platform.containers.values()].filter((c) => c.type === "mediawiki-page");
+        const mirrored = pagesOf(platform);
         expect(mirrored).toHaveLength(1);
-        expect(mirrored[0].title).toBe("Deployment runbook");
+        expect(mirrored[0]!.title).toBe("Deployment runbook");
+        // A rename is a listing fact. It costs no request for the page itself.
+        expect(wiki.fetched).toEqual([]);
     });
 
     it("records a redirect instead of mirroring it as a page", async () => {
@@ -220,13 +312,15 @@ describe("the wiki mirror", () => {
         const site = siteWith(platform);
         const wiki = fakeWiki([
             { title: "Note (software)", pageId: 2, revisionId: 2, wikitext: "The platform." },
-            { title: "Wiki", pageId: 6, revisionId: 6, wikitext: "#REDIRECT [[Note (software)]]" }
+            { title: "Wiki", pageId: 6, revisionId: 6, redirect: true, wikitext: "#REDIRECT [[Note (software)]]" }
         ]);
 
         await new WikiMirror({ client: platform.client, logger, connect: () => wiki.source }).syncSite(site.id);
 
-        const mirrored = [...platform.containers.values()].filter((c) => c.type === "mediawiki-page");
-        expect(mirrored.map((p) => p.title)).toEqual(["Note (software)"]);
+        expect(pagesOf(platform).map((p) => p.title)).toEqual(["Note (software)"]);
+        // The signpost is the one thing a listing pass still reads: it is fifty bytes, and it is what
+        // makes every other page's links land.
+        expect(wiki.fetched).toEqual([["Wiki"]]);
         expect(platform.containers.get(site.id)!.config).toMatchObject({
             redirects: { Wiki: "Note (software)" }
         });
@@ -240,7 +334,7 @@ describe("the wiki mirror", () => {
         const site = siteWith(platform);
         const wiki = fakeWiki([
             { title: "Note (software)", pageId: 2, revisionId: 2, wikitext: "The platform." },
-            { title: "Wiki", pageId: 6, revisionId: 6, wikitext: "#REDIRECT [[Note (software)]]" }
+            { title: "Wiki", pageId: 6, revisionId: 6, redirect: true, wikitext: "#REDIRECT [[Note (software)]]" }
         ]);
         const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
 
@@ -248,19 +342,19 @@ describe("the wiki mirror", () => {
         await mirror.syncSite(site.id);
         await mirror.syncSite(site.id);
 
-        expect(wiki.fetched).toEqual([["Note (software)", "Wiki"]]);
+        expect(wiki.fetched).toEqual([["Wiki"]]);
         expect(platform.containers.get(site.id)!.config).toMatchObject({
             redirects: { Wiki: "Note (software)" },
             redirectRevisions: { 6: 6 }
         });
     });
 
-    it("re-reads a redirect that was edited, and forgets it once it is a page again", async () => {
+    it("forgets a redirect the moment the listing says it is a page", async () => {
         const platform = fakePlatform();
         const site = siteWith(platform);
-        const pages = [
+        const pages: FakePage[] = [
             { title: "Note (software)", pageId: 2, revisionId: 2, wikitext: "The platform." },
-            { title: "Wiki", pageId: 6, revisionId: 6, wikitext: "#REDIRECT [[Note (software)]]" }
+            { title: "Wiki", pageId: 6, revisionId: 6, redirect: true, wikitext: "#REDIRECT [[Note (software)]]" }
         ];
         const wiki = fakeWiki(pages);
         const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
@@ -269,10 +363,12 @@ describe("the wiki mirror", () => {
         pages[1] = { title: "Wiki", pageId: 6, revisionId: 11, wikitext: "== What a wiki is ==" };
         await mirror.syncSite(site.id);
 
-        expect(wiki.fetched[1]).toEqual(["Wiki"]);
-        const mirrored = [...platform.containers.values()].filter((c) => c.type === "mediawiki-page");
-        expect(mirrored.map((p) => p.title).sort()).toEqual(["Note (software)", "Wiki"]);
-        // The signpost is gone from both maps, so nothing sends [[Wiki]] anywhere but to the page.
+        expect(
+            pagesOf(platform)
+                .map((p) => p.title)
+                .sort()
+        ).toEqual(["Note (software)", "Wiki"]);
+        // Gone from both maps, so nothing sends [[Wiki]] anywhere but to the page now called that.
         expect(platform.containers.get(site.id)!.config).toMatchObject({ redirects: {}, redirectRevisions: {} });
     });
 
@@ -305,7 +401,7 @@ describe("the wiki mirror", () => {
         expect(wiki.listCalls).toBe(2);
     });
 
-    it("bounds what it asks for by the site's page limit", async () => {
+    it("bounds what it lists by the site's page limit", async () => {
         const platform = fakePlatform();
         const site = platform.make({
             type: "mediawiki-site",
@@ -323,7 +419,7 @@ describe("the wiki mirror", () => {
 
         await new WikiMirror({ client: platform.client, logger, connect: () => wiki.source }).syncSite(site.id);
 
-        expect([...platform.containers.values()].filter((c) => c.type === "mediawiki-page")).toHaveLength(2);
+        expect(pagesOf(platform)).toHaveLength(2);
     });
 
     it("treats three overlapping passes as one", async () => {
@@ -335,75 +431,7 @@ describe("the wiki mirror", () => {
         await Promise.all([mirror.syncSite(site.id), mirror.syncSite(site.id), mirror.syncSite(site.id)]);
 
         expect(wiki.listCalls).toBe(1);
-        expect([...platform.containers.values()].filter((c) => c.type === "mediawiki-page")).toHaveLength(1);
-    });
-
-    it("mirrors a picture as a file container under the page and embeds it in the text", async () => {
-        const platform = fakePlatform();
-        const site = siteWith(platform);
-        const wiki = fakeWiki(
-            [
-                {
-                    title: "Export pipeline",
-                    pageId: 2,
-                    revisionId: 2,
-                    wikitext: "[[File:Diagram.png|thumb|How it fits]]"
-                }
-            ],
-            [{ name: "Diagram.png", sha1: "aaa" }]
-        );
-
-        await new WikiMirror({ client: platform.client, logger, connect: () => wiki.source }).syncSite(site.id);
-
-        const page = [...platform.containers.values()].find((c) => c.type === "mediawiki-page")!;
-        const media = [...platform.containers.values()].find((c) => c.type === "mediawiki-media")!;
-        const file = [...platform.containers.values()].find((c) => c.type === "file")!;
-        // A file on a wiki belongs to the wiki, not to whichever article happens to embed it.
-        expect(media).toMatchObject({ parentId: site.id, title: "Media" });
-        expect(file).toMatchObject({ parentId: media.id, title: "Diagram.png" });
-        expect(file.config).toMatchObject({ contentType: "image/png", wikiFile: "Diagram.png", sha1: "aaa" });
-        // The bytes are a container of ours, not a URL on the wiki: a plugin's page may not fetch from
-        // another origin, so a linked picture would be a broken one in every reader's browser.
-        expect([...platform.blobs.values()][0]).toMatchObject({ containerId: file.id });
-        expect(platform.content.get(page.id)).toBe(`!embed[${file.id}]{mode=embed}\n\n*How it fits*\n`);
-    });
-
-    it("gives two pages embedding one picture the same container", async () => {
-        const platform = fakePlatform();
-        const site = siteWith(platform);
-        const wiki = fakeWiki(
-            [
-                { title: "Export pipeline", pageId: 2, revisionId: 2, wikitext: "[[File:Diagram.png]]" },
-                { title: "Deployment runbook", pageId: 3, revisionId: 3, wikitext: "See [[File:Diagram.png]]." }
-            ],
-            [{ name: "Diagram.png", sha1: "aaa" }]
-        );
-
-        await new WikiMirror({ client: platform.client, logger, connect: () => wiki.source }).syncSite(site.id);
-
-        const files = [...platform.containers.values()].filter((c) => c.type === "file");
-        expect(files).toHaveLength(1);
-        expect(wiki.downloaded).toEqual(["Diagram.png"]);
-        // Both pages point at it; neither contains it.
-        for (const page of [...platform.containers.values()].filter((c) => c.type === "mediawiki-page")) {
-            expect(platform.content.get(page.id)).toContain(`!embed[${files[0].id}]{mode=embed}`);
-        }
-    });
-
-    it("does not download a picture again because the page around it was edited", async () => {
-        const platform = fakePlatform();
-        const site = siteWith(platform);
-        const pages = [{ title: "Export pipeline", pageId: 2, revisionId: 2, wikitext: "[[File:Diagram.png]]" }];
-        const wiki = fakeWiki(pages, [{ name: "Diagram.png", sha1: "aaa" }]);
-        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
-
-        await mirror.syncSite(site.id);
-        pages[0].revisionId = 3;
-        pages[0].wikitext = "A word about it. [[File:Diagram.png]]";
-        await mirror.syncSite(site.id);
-
-        expect(wiki.downloaded).toEqual(["Diagram.png"]);
-        expect([...platform.containers.values()].filter((c) => c.type === "file")).toHaveLength(1);
+        expect(pagesOf(platform)).toHaveLength(1);
     });
 
     it("skips a site that has no URL yet rather than failing the whole run", async () => {
@@ -414,5 +442,127 @@ describe("the wiki mirror", () => {
         await new WikiMirror({ client: platform.client, logger, connect: () => wiki.source }).syncAll();
 
         expect(wiki.listCalls).toBe(0);
+    });
+});
+
+describe("fetching a whole wiki", () => {
+    const wikiPages: FakePage[] = [
+        { title: "Export pipeline", pageId: 2, revisionId: 2, wikitext: "[[File:Diagram.png|thumb|How it fits]]" },
+        { title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" }
+    ];
+
+    it("takes every page's text and no files at all", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki(wikiPages, [{ name: "Diagram.png", sha1: "aaa" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        const report = await mirror.fetchEverything(site.id, { withFiles: false, job: fakeJob() });
+
+        expect(report).toMatchObject({ pages: 2, files: 0, cancelled: false });
+        expect(wiki.downloaded).toEqual([]);
+        expect([...platform.containers.values()].filter((c) => c.type === "file")).toHaveLength(0);
+        // The picture that was not fetched is a link to the wiki rather than a broken embed.
+        expect(platform.content.get(pageNamed(platform, "Export pipeline").id)).toContain(
+            "http://wiki.test/index.php/File%3ADiagram.png"
+        );
+    });
+
+    it("takes the files too when asked, once each", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki(
+            [...wikiPages, { title: "Deployment runbook", pageId: 3, revisionId: 3, wikitext: "[[File:Diagram.png]]" }],
+            [{ name: "Diagram.png", sha1: "aaa" }]
+        );
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        const report = await mirror.fetchEverything(site.id, { withFiles: true, job: fakeJob() });
+
+        expect(report).toMatchObject({ pages: 3, files: 1, cancelled: false });
+        const file = [...platform.containers.values()].find((c) => c.type === "file")!;
+        const media = [...platform.containers.values()].find((c) => c.type === "mediawiki-media")!;
+        // A file on a wiki belongs to the wiki, not to whichever article happens to embed it.
+        expect(media).toMatchObject({ parentId: site.id, title: "Media" });
+        expect(file).toMatchObject({ parentId: media.id, title: "Diagram.png" });
+        expect(wiki.downloaded).toEqual(["Diagram.png"]);
+        for (const title of ["Export pipeline", "Deployment runbook"]) {
+            expect(platform.content.get(pageNamed(platform, title).id)).toContain(`!embed[${file.id}]{mode=embed}`);
+        }
+    });
+
+    it("goes back for the files without re-reading the pages that already have them", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki(wikiPages, [{ name: "Diagram.png", sha1: "aaa" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.fetchEverything(site.id, { withFiles: false, job: fakeJob() });
+        const report = await mirror.fetchEverything(site.id, { withFiles: true, job: fakeJob() });
+
+        // Only the page with a picture in it: `Glossary` embeds nothing, so a text-only fetch already
+        // finished it and the second run has no reason to ask the wiki about it again.
+        expect(wiki.fetched.at(-1)).toEqual(["Export pipeline"]);
+        expect(report).toMatchObject({ pages: 1, files: 1 });
+    });
+
+    it("does nothing on a second run when everything is already here", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki(wikiPages, [{ name: "Diagram.png", sha1: "aaa" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.fetchEverything(site.id, { withFiles: true, job: fakeJob() });
+        const before = wiki.fetched.length;
+        const report = await mirror.fetchEverything(site.id, { withFiles: true, job: fakeJob() });
+
+        // Nothing fetched and nothing downloaded: the counts are what this run did, not what is here.
+        expect(report).toMatchObject({ pages: 0, files: 0 });
+        expect(wiki.fetched.length).toBe(before);
+    });
+
+    it("stops when told, keeps what it fetched, and carries on when started again", async () => {
+        const platform = fakePlatform();
+        const site = platform.make({
+            type: "mediawiki-site",
+            title: "Wiki",
+            config: { url: "http://wiki.test", pages: 200 }
+        });
+        // Sixty pages is two batches of fifty, so a job cancelled after the first stops with the
+        // second still to do — which is the state the next run has to be able to pick up.
+        const wiki = fakeWiki(
+            Array.from({ length: 60 }, (_unused, index) => ({
+                title: `Page ${index}`,
+                pageId: index,
+                revisionId: 1,
+                wikitext: "text"
+            }))
+        );
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        const stopped = await mirror.fetchEverything(site.id, { withFiles: false, job: fakeJob(50) });
+        expect(stopped).toMatchObject({ pages: 50, remaining: 10, cancelled: true });
+        expect(platform.content.size).toBe(50);
+
+        const resumed = await mirror.fetchEverything(site.id, { withFiles: false, job: fakeJob() });
+        expect(resumed).toMatchObject({ pages: 10, cancelled: false });
+        expect(platform.content.size).toBe(60);
+    });
+
+    it("does not download a picture again because the page around it was edited", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const pages: FakePage[] = [
+            { title: "Export pipeline", pageId: 2, revisionId: 2, wikitext: "[[File:Diagram.png]]" }
+        ];
+        const wiki = fakeWiki(pages, [{ name: "Diagram.png", sha1: "aaa" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        await mirror.fetchEverything(site.id, { withFiles: true, job: fakeJob() });
+        pages[0] = { ...pages[0]!, revisionId: 3, wikitext: "A word about it. [[File:Diagram.png]]" };
+        await mirror.fetchEverything(site.id, { withFiles: true, job: fakeJob() });
+
+        expect(wiki.downloaded).toEqual(["Diagram.png"]);
+        expect([...platform.containers.values()].filter((c) => c.type === "file")).toHaveLength(1);
     });
 });

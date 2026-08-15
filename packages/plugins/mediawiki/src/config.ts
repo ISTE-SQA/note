@@ -3,11 +3,24 @@ import type { Container } from "@note/protocol";
 /** What the mirror wrote onto a page container, read back on the browser side. */
 export interface PageInfo {
     pageId: number;
+    /** The revision whose text is stored, or 0 for a page that has only been listed (ADR 0023). */
     revisionId: number;
+    /** What the wiki had at the last listing pass. */
+    latestRevisionId: number;
     wikiTitle: string;
     editedAt: string;
     /** `[[Category:X]]`, which the mirror keeps out of the text: it is filing, not prose. */
     categories: string[];
+}
+
+/**
+ * Whether the text on this container is the revision the wiki currently has.
+ *
+ * False for a row the listing made and nobody has opened, and for one the wiki has moved past. Both
+ * are the same request — fetch this page — which is why they are the same question here.
+ */
+export function isMirrored(info: PageInfo): boolean {
+    return info.revisionId > 0 && info.revisionId === info.latestRevisionId;
 }
 
 function configOf(container: Container): Record<string, unknown> {
@@ -19,6 +32,7 @@ export function readPage(container: Container): PageInfo {
     return {
         pageId: typeof config.pageId === "number" ? config.pageId : 0,
         revisionId: typeof config.revisionId === "number" ? config.revisionId : 0,
+        latestRevisionId: typeof config.latestRevisionId === "number" ? config.latestRevisionId : 0,
         wikiTitle: typeof config.wikiTitle === "string" ? config.wikiTitle : container.title,
         editedAt: typeof config.editedAt === "string" ? config.editedAt : "",
         categories: Array.isArray(config.categories) ? config.categories.filter((name) => typeof name === "string") : []

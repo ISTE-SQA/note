@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import WikiBody from "./WikiBody.vue";
-import { editedLabel, normaliseTitle, readPage, readRedirects, wikiUrl } from "./config";
+import { editedLabel, isMirrored, normaliseTitle, readPage, readRedirects, wikiUrl } from "./config";
 import { documentText } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
@@ -20,6 +20,8 @@ const source = ref("");
 const loading = ref(true);
 const failure = ref("");
 const refreshing = ref(false);
+/** This page's own text is on its way from the wiki, because opening it is what asks for it. */
+const fetching = ref(false);
 const site = shallowRef<Container | undefined>(undefined);
 /** Sibling pages, so a link to `Export pipeline` can find the container mirroring it. */
 const siblings = shallowRef<Container[]>([]);
@@ -115,8 +117,35 @@ async function refresh(): Promise<void> {
     }
 }
 
+/**
+ * Opening a page that has not been read yet fetches it — once, and only this one (ADR 0023).
+ *
+ * The tree's rows come from the wiki's page *list*, so most of them have no text until somebody
+ * comes here; this is that moment. Nothing else is fetched with it: the links in the page are other
+ * rows, and they do the same thing when somebody follows them, which is the difference between a
+ * mirror and a crawler.
+ *
+ * A page whose stored revision is behind the wiki takes the same path, because it is the same
+ * request. What this deliberately does *not* do is ask the wiki whether the revision moved — that is
+ * the listing pass's job, on its own timer, for the whole site at once.
+ */
+async function fetchIfMissing(): Promise<void> {
+    if (isMirrored(info.value)) {
+        return;
+    }
+    fetching.value = true;
+    try {
+        await props.ctx.rpc({ containerId: props.ctx.containerId, action: "page" });
+        await load();
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : String(error);
+    } finally {
+        fetching.value = false;
+    }
+}
+
 onMounted(() => {
-    void load();
+    void load().then(fetchIfMissing);
     void loadNeighbours();
 });
 </script>
@@ -165,6 +194,9 @@ onMounted(() => {
 
         <p v-if="failure" class="wiki-note wiki-note-bad">{{ failure }}</p>
         <p v-else-if="loading" class="wiki-note">Loading…</p>
+        <!-- Said plainly, because it is the truth and it only happens once per page: the tree lists
+             the wiki, and reading a page is what fetches it. -->
+        <p v-else-if="fetching" class="wiki-note">Fetching this page from the wiki…</p>
         <p v-else-if="!source.trim()" class="wiki-note">This page is empty on the wiki.</p>
         <div v-else class="wiki-scroll">
             <WikiBody :source="source" :base="base" :index="index" :open="open" :embed="embed" />

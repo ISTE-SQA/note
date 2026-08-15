@@ -6,7 +6,7 @@
     "scripts": {
         "build": "vite build",
         "dev": "vite build --watch",
-        "service": "tsx --env-file-if-exists=../../../.env service/main.ts",
+        "service": "tsx watch --env-file-if-exists=../../../.env service/main.ts",
         "typecheck": "vue-tsc --noEmit",
         "clean": "rm -rf dist node_modules/.tmp"
     },

@@ -2,14 +2,16 @@
 import CalendarMenu, { type MenuItem } from "./CalendarMenu.vue";
 import QuickCreate from "./QuickCreate.vue";
 import { loadEntries, type CalendarEntries, type CalendarEntry } from "./events";
-import { anchorOf, type Draft, type MenuRequest } from "./interaction";
+import { anchorOf, type Anchor, type Draft, type MenuRequest } from "./interaction";
 import { weekStartsOn as weekStartFor } from "./locale";
 import MonthGrid from "./MonthGrid.vue";
+import PeriodPicker from "./PeriodPicker.vue";
 import TimeGrid from "./TimeGrid.vue";
 import {
     addDays,
     addMonths,
     allDayRange,
+    daysInMonth,
     endsAt,
     eventConfig,
     formatDay,
@@ -156,6 +158,28 @@ function step(direction: -1 | 1): void {
 
 function goToday(): void {
     anchorDay.value = formatDay(new Date());
+}
+
+/**
+ * The heading is a control: it opens a year of months to jump to.
+ *
+ * Paging is fine for "last month" and hopeless for "next March", which is eight presses of an arrow
+ * with a redraw between each — so the thing that names where you are is also the way to leave.
+ */
+const picker = ref<Anchor | null>(null);
+
+function openPicker(event: MouseEvent): void {
+    draft.value = null;
+    menu.value = null;
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    picker.value = { x: rect.left, y: rect.bottom + 4 };
+}
+
+/** Keeps the day of the month where it was, so jumping months does not also move the week or the day. */
+function goToMonth(month: Date): void {
+    picker.value = null;
+    const day = Math.min(anchor.value.getDate(), daysInMonth(month));
+    anchorDay.value = formatDay(new Date(month.getFullYear(), month.getMonth(), day));
 }
 
 function openDay(day: Date): void {
@@ -330,7 +354,11 @@ function agendaDay(entry: CalendarEntry): string {
                 <button class="calendar-button" type="button" @click="goToday">Today</button>
                 <button class="calendar-button" type="button" aria-label="Next" @click="step(1)">›</button>
             </div>
-            <h2 class="calendar-heading">{{ heading }}</h2>
+            <h2 class="calendar-heading">
+                <button class="calendar-jump" type="button" data-tip="Go to month" @click="openPicker">
+                    {{ heading }}
+                </button>
+            </h2>
             <div class="calendar-modes">
                 <button
                     v-for="option in ['month', 'week', 'day'] as Mode[]"
@@ -411,5 +439,14 @@ function agendaDay(entry: CalendarEntry): string {
             @cancel="draft = null"
         />
         <CalendarMenu v-if="menu" :items="menuItems" :at="menu.at" @pick="runMenu" @close="menu = null" />
+        <PeriodPicker
+            v-if="picker"
+            :anchor="anchor"
+            :today="now"
+            :at="picker"
+            :locale="locale"
+            @pick="goToMonth"
+            @cancel="picker = null"
+        />
     </div>
 </template>

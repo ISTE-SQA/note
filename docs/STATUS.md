@@ -2535,11 +2535,11 @@ target.
 A picker inside the quick-create popup is two dismissibles at once, and the previous entry called
 this out as not done. Two things had to be true, and only the second is load-bearing:
 
-- **A stack of what is open**, which is not a stack of what is *mounted*. Vue runs a child's
+- **A stack of what is open**, which is not a stack of what is _mounted_. Vue runs a child's
   `onMounted` before its parent's, so a field living permanently inside the popup registered first
   and ordering by mount put the outer one on top.
 - **The event itself carries the claim.** Listeners on one node all run whatever `stopPropagation`
-  says, and closing pops the stack entry — so the next listener for the same keypress found *itself*
+  says, and closing pops the stack entry — so the next listener for the same keypress found _itself_
   on top and closed too. One Escape shut the date picker and the half-written event behind it. A
   `WeakSet` of answered events fixes it in either order; the stack only decides who should act.
 
@@ -2557,7 +2557,7 @@ this out as not done. Two things had to be true, and only the second is load-bea
 ### How it was tested
 
 15 checks: no native inputs left in either surface, focus alone opening each, the popup anchored
-under its field, Escape closing the picker and *not* the event being written, `ArrowDown` reopening,
+under its field, Escape closing the picker and _not_ the event being written, `ArrowDown` reopening,
 picking a day and a time writing back, a typed `0847` landing as 08:47 in the stored container, and
 the full editor using the same fields. All five suites still pass — 67 browser checks — with the 49
 unit tests, eslint, prettier and `vue-tsc` clean.
@@ -2586,7 +2586,7 @@ the chip, the title and the "n more" button.
 **And the grids were declared with a bare `1fr`.** `1fr` is `minmax(auto, 1fr)`: a track that refuses
 to shrink below the widest thing in it. It was not what bit here — both layers are width-constrained,
 so the tracks stayed even and only the items overflowed — but it is the same bug waiting for a
-container that is *not* constrained, and the two layers of a week have to agree about where Thursday
+container that is _not_ constrained, and the two layers of a week have to agree about where Thursday
 is. Every seven-column grid is `minmax(0, 1fr)` now: the month's weekdays, both week layers, the
 week view's heading, all-day band and body, and the agenda row.
 
@@ -2599,7 +2599,7 @@ assertions: a bar hanging outside the grid, and a title whose `scrollWidth` equa
 because it never needed clipping.
 
 The lesson is the same one this file keeps recording in different words: measure the thing that would
-be wrong, and give it something to be wrong *with*. A fixture that is comfortable proves nothing.
+be wrong, and give it something to be wrong _with_. A fixture that is comfortable proves nothing.
 
 ### Also
 
@@ -2613,3 +2613,55 @@ is looking at should make its own, which the other five suites do.
 no bar outside the grid, the title clipped with an ellipsis, and the same two for the week view's
 all-day band and headings. Confirmed failing before the fix and passing after. All six suites now
 pass — 73 browser checks — with 49 unit tests, eslint, prettier and `vue-tsc` clean.
+
+## Calendar — the event being written is drawn where it will be (2026-08-15)
+
+Asked for: a drag in the month should already render as the bar it will become, and what is drawn
+should stay drawn until the event is created or abandoned, in every view.
+
+**The month drag draws the bar.** Tinting the cells under the pointer answers "which days", and the
+question a drag asks is "what will this look like". So the draft is now packed into
+`layOutWeek` alongside the entries — the same lane assignment, the same column span, the same flat
+ends where it crosses a week boundary — and it takes a lane of its own instead of being drawn over
+whatever is already running through Wednesday. `.month-cell.is-selected` and
+`.grid-allday-cell.is-selected` are gone; so is `.grid-ghost`, replaced by `.grid-block.is-pending`,
+which is the block itself with a dashed ring rather than a different shape.
+
+**It survives the release.** `Draft` gained a title and `Pending` (fields + title) is what the grids
+draw. `QuickCreate` emits `change` on every edit, so moving the day, turning off the clock or typing
+a name moves and renames the bar behind the popup — the preview is the answer to "what am I about to
+create", and one that showed only where the drag stopped would go stale on the first edit. Escape or
+a press outside takes it away with the popup.
+
+**Saving does not blink.** `create()` holds the same pending event on the grid until the reload that
+brings the real one back, because a bar that vanishes for the length of a round trip reads as "it did
+not work".
+
+Each grid still answers its own drag locally (`preview` = the live drag, else `props.pending`) rather
+than telling the view about every `pointermove`; both produce exactly the fields they hand upwards on
+release, so what is drawn cannot drift from what is made.
+
+### Not done
+
+Dragging an existing event to move or resize it — still the obvious next gesture, still not this.
+A draft that lands in a week with more bars than lanes is pulled back to the last visible row rather
+than being given room, so it can cover an "n more" for as long as it is open.
+
+### How it was tested
+
+`verify-preview.mjs`, 20 checks: the bar drawn mid-drag with nothing tinted underneath, covering the
+days dragged over, the height of a saved bar, in a lane of its own with a saved all-day event already
+lying across those days; then still there once the popup opens, renamed by typing, moved by the date
+field, gone on Escape, and replaced by the real bar on save. Same again for the week's columns and
+all-day band (one chip per covered day, as the band draws saved ones) and for the day view. All seven
+suites pass — 93 browser checks — with 49 unit tests, eslint, prettier and `vue-tsc` clean.
+
+`npm run test:e2e` is still skipped: it attaches to the running dev stack and deletes the shared
+`Tests` fixtures.
+
+### A test-harness bug worth recording
+
+Every one of these scripts had been leaving its fixture calendar in the developer's sidebar. The
+cleanup `DELETE` sent `content-type: application/json` with no body, Fastify answered 400, and the
+`.catch(() => {})` around it swallowed that. Twelve stray calendars had accumulated; they are
+removed, and the header is now only sent when there is a body.

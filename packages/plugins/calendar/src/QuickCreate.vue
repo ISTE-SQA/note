@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import DateField from "./DateField.vue";
 import TimeField from "./TimeField.vue";
-import { dismissible, keepOnScreen, type Anchor } from "./interaction";
+import { dismissible, keepOnScreen, untitled, type Anchor } from "./interaction";
 import { endsAt, formatDay, formatTime, formatWhen, fromDayAndTime, startsAt, type EventFields } from "./model";
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 
 /**
  * The popup a click on the grid opens (§7.9): a title, when it is, and two ways out.
@@ -28,6 +28,8 @@ const props = defineProps<{
 const emit = defineEmits<{
     save: [draft: { title: string; fields: EventFields }];
     more: [draft: { title: string; fields: EventFields }];
+    /** Every edit, so the grid behind this can keep drawing what is about to be created. */
+    change: [draft: { title: string; fields: EventFields }];
     cancel: [];
 }>();
 
@@ -92,8 +94,16 @@ function toggleAllDay(value: boolean): void {
 const summary = computed(() => formatWhen(fields.value, props.locale));
 
 function draft(): { title: string; fields: EventFields } {
-    return { title: title.value.trim() || "New event", fields: { ...fields.value } };
+    return { title: title.value.trim() || untitled, fields: { ...fields.value } };
 }
+
+/**
+ * The bar on the grid is the answer to "what am I about to create", so it follows this rather than
+ * the span that opened it: move the day, turn the clock off, type a name, and the thing behind the
+ * popup becomes what you would get. A preview that showed only where the drag stopped would go stale
+ * on the first edit, which is the moment it matters most.
+ */
+watch([title, fields], () => emit("change", draft()), { deep: true });
 
 // --- placing it ----------------------------------------------------------------------------------
 

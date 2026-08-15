@@ -235,10 +235,6 @@
     cursor: cell;
 }
 
-.month-cell.is-selected {
-    background: color-mix(in oklch, var(--primary) 18%, transparent);
-}
-
 .month-cell:first-child {
     border-left: 0;
 }
@@ -391,6 +387,29 @@
     white-space: nowrap;
 }
 
+/*
+ * The event being written, drawn as the bar it is about to be.
+ *
+ * It is the finished shape — same lane, same columns, same ends — because the question a drag asks is
+ * "what will this look like", and a tinted range of cells answers a different one. The dashed ring is
+ * the only difference, and it is there to say the one thing the shape cannot: this is not saved yet.
+ * It takes no pointers, so the drag that is drawing it goes on being drawn.
+ */
+.chip.is-pending {
+    background: color-mix(in oklch, var(--primary) 20%, transparent);
+    outline: 1px dashed var(--primary);
+    outline-offset: -1px;
+    cursor: default;
+    pointer-events: none;
+}
+
+.chip.is-pending.is-allday,
+.chip.is-pending.is-span {
+    color: var(--primary-foreground);
+    background: color-mix(in oklch, var(--primary) 78%, transparent);
+    outline-color: color-mix(in oklch, var(--primary-foreground) 70%, transparent);
+}
+
 /* --- the week and the day ----------------------------------------------------------------------- */
 
 .grid {
@@ -450,10 +469,6 @@
 
 .grid-allday-cell.is-editable {
     cursor: cell;
-}
-
-.grid-allday-cell.is-selected {
-    background: color-mix(in oklch, var(--primary) 18%, transparent);
 }
 
 .grid.is-dragging {
@@ -519,23 +534,6 @@
     cursor: cell;
 }
 
-/* The span being drawn: the same block, marked out as not yet real. */
-.grid-ghost {
-    position: absolute;
-    right: 0.125rem;
-    left: 0.125rem;
-    display: flex;
-    flex-direction: column;
-    padding: 0.125rem 0.3125rem;
-    overflow: hidden;
-    font-size: 0.75rem;
-    color: var(--primary-foreground);
-    background: color-mix(in oklch, var(--primary) 75%, transparent);
-    border: 1px dashed var(--primary-foreground);
-    border-radius: calc(var(--radius) - 4px);
-    pointer-events: none;
-}
-
 .grid-block {
     position: absolute;
     right: 0.125rem;
@@ -553,6 +551,15 @@
     background: var(--primary);
     border: 0;
     border-radius: calc(var(--radius) - 4px);
+}
+
+/* The span being drawn, and then the one the popup is holding open: the block itself, ringed. */
+.grid-block.is-pending {
+    background: color-mix(in oklch, var(--primary) 78%, transparent);
+    outline: 1px dashed color-mix(in oklch, var(--primary-foreground) 70%, transparent);
+    outline-offset: -1px;
+    cursor: default;
+    pointer-events: none;
 }
 
 .grid-block-time {

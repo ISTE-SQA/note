@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { type CalendarEntry } from "./events";
-import { anchorOf, type Draft, type MenuRequest } from "./interaction";
+import { anchorOf, untitled, type Draft, type MenuRequest, type Pending } from "./interaction";
 import {
     allDayRange,
     formatWhen,
@@ -29,6 +29,8 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
  */
 const props = defineProps<{
     entries: CalendarEntry[];
+    /** The event being written, drawn among the entries until it is saved or abandoned. */
+    pending: Pending | null;
     anchor: Date;
     today: Date;
     weekStartsOn: number;
@@ -53,21 +55,8 @@ const weekdayNames = computed(() => {
 
 const dayNumber = new Intl.NumberFormat();
 
-const layouts = computed(() => weeks.value.map((week) => layOutWeek(props.entries, week)));
-
 function isOtherMonth(day: Date): boolean {
     return day.getMonth() !== props.anchor.getMonth();
-}
-
-function segmentTime(entry: CalendarEntry): string {
-    if (entry.fields.allDay) {
-        return "";
-    }
-    return new Intl.DateTimeFormat(props.locale, { hour: "2-digit", minute: "2-digit" }).format(startsAt(entry.fields));
-}
-
-function segmentLabel(entry: CalendarEntry): string {
-    return `${entry.title} — ${formatWhen(entry.fields, props.locale)}`;
 }
 
 // --- how many lanes fit --------------------------------------------------------------------------
@@ -104,21 +93,33 @@ onBeforeUnmount(() => observer.disconnect());
  * Where the visible lanes stop for a given week. When something would be cut off, the last row is
  * given up to the "n more" buttons instead — a count that is itself hidden helps nobody.
  */
-function laneLimit(segments: WeekSegment<CalendarEntry>[]): number {
+function laneLimit(segments: WeekSegment<Bar>[]): number {
     const deepest = segments.reduce((lanes, segment) => Math.max(lanes, segment.lane + 1), 0);
     return deepest <= laneRoom.value ? laneRoom.value : Math.max(laneRoom.value - 1, 1);
 }
 
-function visible(segments: WeekSegment<CalendarEntry>[]): WeekSegment<CalendarEntry>[] {
+/** The draft is never one of the ones that did not fit: it is the one thing on screen being worked on. */
+function visible(segments: WeekSegment<Bar>[]): WeekSegment<Bar>[] {
     const limit = laneLimit(segments);
-    return segments.filter((segment) => segment.lane < limit);
+    return segments.filter((segment) => segment.lane < limit || !segment.entry.source);
+}
+
+/**
+ * Which row a bar is drawn on — its lane, except for a draft that landed below the fold in a crowded
+ * week, which is pulled back to the last visible row. It covers a "3 more" for a moment; being unable
+ * to see what you are about to create would be the worse of the two.
+ */
+function laneOf(segments: WeekSegment<Bar>[], segment: WeekSegment<Bar>): number {
+    const limit = laneLimit(segments);
+    return segment.lane < limit ? segment.lane : Math.max(limit - 1, 0);
 }
 
 /** How many of `day`'s entries did not fit, by column, so the cell can say so. */
-function hiddenOn(segments: WeekSegment<CalendarEntry>[], index: number): number {
+function hiddenOn(segments: WeekSegment<Bar>[], index: number): number {
     const limit = laneLimit(segments);
     return segments.filter(
-        (segment) => segment.lane >= limit && segment.startIndex <= index && segment.endIndex >= index
+        (segment) =>
+            segment.entry.source && segment.lane >= limit && segment.startIndex <= index && segment.endIndex >= index
     ).length;
 }
 
@@ -130,21 +131,6 @@ function hiddenOn(segments: WeekSegment<CalendarEntry>[], index: number): number
  * or over nine.
  */
 const drag = ref<{ from: Date; to: Date } | null>(null);
-
-const selected = computed(() => {
-    const range = drag.value;
-    if (!range) {
-        return null;
-    }
-    const first = Math.min(range.from.getTime(), range.to.getTime());
-    const last = Math.max(range.from.getTime(), range.to.getTime());
-    return { first, last };
-});
-
-function isSelected(day: Date): boolean {
-    const range = selected.value;
-    return range ? day.getTime() >= range.first && day.getTime() <= range.last : false;
-}
 
 function beginDrag(day: Date, event: PointerEvent): void {
     if (!props.canEdit || event.button !== 0) {
@@ -199,20 +185,90 @@ function endDrag(event: PointerEvent): void {
     const range = drag.value;
     drag.value = null;
     if (range) {
-        emit("draft", { fields: draftFields(range.from, range.to), at: anchorOf(event) });
+        emit("draft", { title: "", fields: draftFields(range.from, range.to), at: anchorOf(event) });
     }
 }
 
 /** The cell's own button, for the keyboard and for anyone who would rather aim at a target than drag. */
 function addOn(day: Date, event: MouseEvent): void {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    emit("draft", { fields: draftFields(day, day), at: { x: rect.left, y: rect.bottom } });
+    emit("draft", { title: "", fields: draftFields(day, day), at: { x: rect.left, y: rect.bottom } });
 }
 
 // Released anywhere: a drag that ends outside the grid still means the span it covered, and one that
 // ends over the shell's chrome must not leave the grid thinking a button is still down.
 window.addEventListener("pointerup", endDrag);
 onBeforeUnmount(() => window.removeEventListener("pointerup", endDrag));
+
+// --- what the lanes hold -------------------------------------------------------------------------
+
+/**
+ * A bar: one of the calendar's entries, or the event currently being written.
+ *
+ * **The draft is packed into the lanes with everything else**, rather than tinting the cells under it
+ * or being drawn over the top of them. That is the whole point of showing it: a span that highlights
+ * four days tells you which days, and a bar tells you what the month will look like once you agree to
+ * it — including that it will have to go under the conference already running through Wednesday.
+ */
+interface Bar {
+    id: string;
+    title: string;
+    fields: EventFields;
+    /** The container it draws, or `null` while it is still only a draft. */
+    source: CalendarEntry | null;
+}
+
+/**
+ * The span being drawn, or the one the popup is holding open.
+ *
+ * The drag is answered here rather than by telling the view about every pointer move: the bar has to
+ * follow the pointer, and a round trip through the parent per `pointermove` would redraw the whole
+ * calendar per frame. The two cannot disagree — the drag ends by handing this same span upwards, and
+ * what comes back down is what it sent.
+ */
+const preview = computed<Pending | null>(() => {
+    const range = drag.value;
+    return range ? { title: "", fields: draftFields(range.from, range.to) } : props.pending;
+});
+
+const bars = computed<Bar[]>(() => {
+    const list: Bar[] = props.entries.map((entry) => ({
+        id: entry.container.id,
+        title: entry.title,
+        fields: entry.fields,
+        source: entry
+    }));
+    const drawn = preview.value;
+    if (drawn) {
+        list.push({ id: "pending", title: drawn.title || untitled, fields: drawn.fields, source: null });
+    }
+    return list;
+});
+
+const layouts = computed(() => weeks.value.map((week) => layOutWeek(bars.value, week)));
+
+function segmentTime(bar: Bar): string {
+    if (bar.fields.allDay) {
+        return "";
+    }
+    return new Intl.DateTimeFormat(props.locale, { hour: "2-digit", minute: "2-digit" }).format(startsAt(bar.fields));
+}
+
+function segmentLabel(bar: Bar): string {
+    return `${bar.title} — ${formatWhen(bar.fields, props.locale)}`;
+}
+
+function openBar(bar: Bar): void {
+    if (bar.source) {
+        emit("open", bar.source.container.id);
+    }
+}
+
+function openBarMenu(bar: Bar, event: MouseEvent): void {
+    if (bar.source) {
+        emit("menu", { target: { kind: "event", entry: bar.source }, at: anchorOf(event) });
+    }
+}
 
 // --- the wheel -----------------------------------------------------------------------------------
 
@@ -260,10 +316,6 @@ function onWheel(event: WheelEvent): void {
 function openDayMenu(day: Date, event: MouseEvent): void {
     emit("menu", { target: { kind: "slot", at: day, allDay: true }, at: anchorOf(event) });
 }
-
-function openEntryMenu(entry: CalendarEntry, event: MouseEvent): void {
-    emit("menu", { target: { kind: "event", entry }, at: anchorOf(event) });
-}
 </script>
 
 <template>
@@ -281,7 +333,6 @@ function openEntryMenu(entry: CalendarEntry, event: MouseEvent): void {
                         :class="{
                             'is-other-month': isOtherMonth(day),
                             'is-today': sameDay(day, today),
-                            'is-selected': isSelected(day),
                             'is-editable': canEdit
                         }"
                         :data-day="day.getTime()"
@@ -321,23 +372,25 @@ function openEntryMenu(entry: CalendarEntry, event: MouseEvent): void {
                 <div class="month-week-lanes">
                     <button
                         v-for="segment in visible(layouts[weekIndex])"
-                        :key="segment.entry.container.id"
+                        :key="segment.entry.id"
                         class="chip"
                         :class="{
                             'is-allday': segment.entry.fields.allDay,
                             'is-span': segment.endIndex > segment.startIndex,
                             'is-continued-before': segment.continuesBefore,
-                            'is-continued-after': segment.continuesAfter
+                            'is-continued-after': segment.continuesAfter,
+                            'is-pending': !segment.entry.source
                         }"
                         type="button"
+                        :disabled="!segment.entry.source"
                         :style="{
                             gridColumn: `${segment.startIndex + 1} / span ${segment.endIndex - segment.startIndex + 1}`,
-                            gridRow: segment.lane + 1
+                            gridRow: laneOf(layouts[weekIndex], segment) + 1
                         }"
                         :title="segmentLabel(segment.entry)"
                         @pointerdown.stop
-                        @click.stop="emit('open', segment.entry.container.id)"
-                        @contextmenu.prevent.stop="openEntryMenu(segment.entry, $event)"
+                        @click.stop="openBar(segment.entry)"
+                        @contextmenu.prevent.stop="openBarMenu(segment.entry, $event)"
                     >
                         <span v-if="segmentTime(segment.entry)" class="chip-time">
                             {{ segmentTime(segment.entry) }}

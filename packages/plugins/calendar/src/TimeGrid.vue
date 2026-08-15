@@ -1,8 +1,19 @@
 <script setup lang="ts">
 import { entriesOn, type CalendarEntry } from "./events";
-import { anchorOf, type Draft, type MenuRequest } from "./interaction";
+import { anchorOf, untitled, type Draft, type MenuRequest, type Pending } from "./interaction";
 import { usesTwelveHourClock } from "./locale";
-import { allDayRange, dayPlacement, formatWhen, sameDay, snapTime, startOfDay, startsAt, timedRange } from "./model";
+import {
+    allDayRange,
+    dayPlacement,
+    endsAt,
+    formatWhen,
+    occursOn,
+    sameDay,
+    snapTime,
+    startOfDay,
+    startsAt,
+    timedRange
+} from "./model";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
 /**
@@ -15,6 +26,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
  */
 const props = defineProps<{
     entries: CalendarEntry[];
+    /** The event being written, drawn where it will be until it is saved or abandoned. */
+    pending: Pending | null;
     days: Date[];
     today: Date;
     now: Date;
@@ -130,7 +143,7 @@ function endDrag(event: PointerEvent): void {
     }
     // A press and release in one place is a click, and means the hour it landed on.
     const to = range.from.getTime() === range.to.getTime() ? new Date(range.from.getTime() + 3_600_000) : range.to;
-    emit("draft", { fields: timedRange(range.from, to), at: anchorOf(event) });
+    emit("draft", { title: "", fields: timedRange(range.from, to), at: anchorOf(event) });
 }
 
 window.addEventListener("pointermove", trackDrag);
@@ -138,21 +151,6 @@ window.addEventListener("pointerup", endDrag);
 onBeforeUnmount(() => {
     window.removeEventListener("pointermove", trackDrag);
     window.removeEventListener("pointerup", endDrag);
-});
-
-/** The block drawn under the pointer while the span is being drawn, with the times it currently means. */
-const ghost = computed(() => {
-    const range = drag.value;
-    if (!range) {
-        return null;
-    }
-    const fields = timedRange(range.from, range.to, 0);
-    const { top, height } = dayPlacement(fields, range.day);
-    return {
-        day: range.day,
-        style: { top: `${top * 100}%`, height: `${Math.max(height, 0.01) * 100}%` },
-        label: `${timeLabel.value.format(new Date(fields.start))} – ${timeLabel.value.format(new Date(fields.end))}`
-    };
 });
 
 // --- the all-day band ----------------------------------------------------------------------------
@@ -180,22 +178,60 @@ function endBandDrag(event: PointerEvent): void {
     const range = bandDrag.value;
     bandDrag.value = null;
     if (range) {
-        emit("draft", { fields: allDayRange(range.from, range.to), at: anchorOf(event) });
+        emit("draft", { title: "", fields: allDayRange(range.from, range.to), at: anchorOf(event) });
     }
-}
-
-function inBand(day: Date): boolean {
-    const range = bandDrag.value;
-    if (!range) {
-        return false;
-    }
-    const first = Math.min(range.from.getTime(), range.to.getTime());
-    const last = Math.max(range.from.getTime(), range.to.getTime());
-    return day.getTime() >= first && day.getTime() <= last;
 }
 
 window.addEventListener("pointerup", endBandDrag);
 onBeforeUnmount(() => window.removeEventListener("pointerup", endBandDrag));
+
+// --- the event being written ----------------------------------------------------------------------
+
+/**
+ * The span under the pointer while it is being drawn, and then whatever the popup is holding open —
+ * the same block, in the same place, until it is saved or abandoned.
+ *
+ * The two drags are answered here rather than by telling the view about every pointer move, so the
+ * block keeps up with the pointer without a redraw of the calendar per frame. Each produces exactly
+ * what it will hand upwards on release, which is why what is drawn cannot drift from what is made.
+ */
+const preview = computed<Pending | null>(() => {
+    const range = drag.value;
+    if (range) {
+        // No minimum while it is being drawn: the block is the pointer's answer, and one that refused
+        // to be shorter than half an hour would sit still for the first fifteen minutes of every drag.
+        return { title: "", fields: timedRange(range.from, range.to, 0) };
+    }
+    const band = bandDrag.value;
+    if (band) {
+        return { title: "", fields: allDayRange(band.from, band.to) };
+    }
+    return props.pending;
+});
+
+/** Where the pending block sits in each day's column, and null for the days it does not touch. */
+const previewBlocks = computed(() =>
+    props.days.map((day) => {
+        const drawn = preview.value;
+        if (!drawn || drawn.fields.allDay || !occursOn(drawn.fields, day)) {
+            return null;
+        }
+        const { top, height } = dayPlacement(drawn.fields, day);
+        return {
+            style: { top: `${top * 100}%`, height: `${Math.max(height, 0.01) * 100}%` },
+            label: `${timeLabel.value.format(startsAt(drawn.fields))} – ${timeLabel.value.format(endsAt(drawn.fields))}`,
+            title: drawn.title || untitled
+        };
+    })
+);
+
+/** The same for the band above: an all-day draft is a chip on each day it covers, as it will be. */
+const previewChips = computed(() =>
+    props.days.map((day) => {
+        const drawn = preview.value;
+        return drawn && drawn.fields.allDay && occursOn(drawn.fields, day) ? drawn.title || untitled : null;
+    })
+);
 
 // --- menus ---------------------------------------------------------------------------------------
 
@@ -253,10 +289,10 @@ onMounted(() => {
         <div class="grid-allday">
             <div class="grid-gutter-head grid-allday-label">All day</div>
             <div
-                v-for="day in days"
+                v-for="(day, index) in days"
                 :key="day.toISOString()"
                 class="grid-allday-cell"
-                :class="{ 'is-selected': inBand(day), 'is-editable': canEdit }"
+                :class="{ 'is-editable': canEdit }"
                 :data-day="day.getTime()"
                 @pointerdown="beginBandDrag(day, $event)"
                 @pointerenter="extendBandDrag(day)"
@@ -274,6 +310,10 @@ onMounted(() => {
                 >
                     <span class="chip-title">{{ entry.title }}</span>
                 </button>
+
+                <div v-if="previewChips[index]" class="chip is-allday is-pending">
+                    <span class="chip-title">{{ previewChips[index] }}</span>
+                </div>
             </div>
         </div>
 
@@ -284,7 +324,7 @@ onMounted(() => {
                 </div>
             </div>
             <div
-                v-for="day in days"
+                v-for="(day, index) in days"
                 :key="day.toISOString()"
                 class="grid-column"
                 :class="{ 'is-editable': canEdit }"
@@ -308,8 +348,10 @@ onMounted(() => {
                     <span class="grid-block-title">{{ entry.title }}</span>
                 </button>
 
-                <div v-if="ghost && sameDay(ghost.day, day)" class="grid-ghost" :style="ghost.style">
-                    <span class="grid-block-time">{{ ghost.label }}</span>
+                <!-- The same block it will be once it is saved, drawn from the first pointer move. -->
+                <div v-if="previewBlocks[index]" class="grid-block is-pending" :style="previewBlocks[index]!.style">
+                    <span class="grid-block-time">{{ previewBlocks[index]!.label }}</span>
+                    <span class="grid-block-title">{{ previewBlocks[index]!.title }}</span>
                 </div>
 
                 <div v-if="showsNow(day)" class="grid-now" :style="{ top: `${nowOffset}%` }"></div>

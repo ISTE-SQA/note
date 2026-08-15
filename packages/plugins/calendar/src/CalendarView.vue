@@ -2,7 +2,7 @@
 import CalendarMenu, { type MenuItem } from "./CalendarMenu.vue";
 import QuickCreate from "./QuickCreate.vue";
 import { loadEntries, type CalendarEntries, type CalendarEntry, type Window } from "./events";
-import { anchorOf, type Anchor, type Draft, type MenuRequest } from "./interaction";
+import { anchorOf, type Anchor, type Draft, type MenuRequest, type Pending } from "./interaction";
 import { weekStartsOn as weekStartFor } from "./locale";
 import MonthGrid from "./MonthGrid.vue";
 import PeriodPicker from "./PeriodPicker.vue";
@@ -298,6 +298,19 @@ function openDay(day: Date): void {
  */
 const draft = ref<Draft | null>(null);
 
+/**
+ * The same event once Save has been pressed and before the calendar has read it back.
+ *
+ * Without this the bar the user was looking at blinks out on save and returns a moment later as the
+ * real thing, which reads as "it did not work" for exactly as long as the round trip takes.
+ */
+const writing = ref<Pending | null>(null);
+
+/** What the grids draw as not yet real. One at a time, by construction: saving closes the popup. */
+const preview = computed<Pending | null>(() =>
+    draft.value ? { fields: draft.value.fields, title: draft.value.title } : writing.value
+);
+
 function openDraft(request: Draft): void {
     if (!canEdit.value) {
         return;
@@ -306,12 +319,20 @@ function openDraft(request: Draft): void {
     draft.value = request;
 }
 
+/** The popup edits its own copy of the fields; this is how the bar behind it hears about that. */
+function reviseDraft(input: { title: string; fields: EventFields }): void {
+    if (draft.value) {
+        draft.value = { ...draft.value, title: input.title, fields: input.fields };
+    }
+}
+
 /** The bar's button, anchored under itself rather than at a pointer that was never on the grid. */
 function draftFromBar(event: MouseEvent): void {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     const start = startOfDay(anchor.value);
     start.setHours(9);
     openDraft({
+        title: "",
         fields: timedRange(start, new Date(start.getTime() + 3_600_000)),
         at: { x: rect.left, y: rect.bottom + 4 }
     });
@@ -340,6 +361,7 @@ async function fileInto(fields: EventFields): Promise<string> {
 
 async function create(input: { title: string; fields: EventFields }, andOpen: boolean): Promise<void> {
     draft.value = null;
+    writing.value = { title: input.title, fields: input.fields };
     try {
         const container = await props.ctx.containers.create({
             type: "calendar-event",
@@ -353,6 +375,9 @@ async function create(input: { title: string; fields: EventFields }, andOpen: bo
         }
     } catch (error) {
         props.ctx.ui.toast("Could not create the event", { kind: "error", description: String(error) });
+    } finally {
+        // Handed over to the real entry, or given up on: either way it stops being drawn here.
+        writing.value = null;
     }
 }
 
@@ -437,14 +462,18 @@ async function act(id: string, request: MenuRequest): Promise<void> {
         if (id === "open-day") {
             openDay(target.at);
         } else if (id === "new-all-day") {
-            openDraft({ fields: allDayRange(target.at, target.at), at: request.at });
+            openDraft({ title: "", fields: allDayRange(target.at, target.at), at: request.at });
         } else if (id === "new") {
             // A slot on the all-day band has no hour of its own; the morning is what it means.
             const start = new Date(target.at);
             if (target.allDay) {
                 start.setHours(9, 0, 0, 0);
             }
-            openDraft({ fields: timedRange(start, new Date(start.getTime() + 3_600_000)), at: request.at });
+            openDraft({
+                title: "",
+                fields: timedRange(start, new Date(start.getTime() + 3_600_000)),
+                at: request.at
+            });
         }
     } catch (error) {
         props.ctx.ui.toast("That did not work", { kind: "error", description: String(error) });
@@ -526,6 +555,7 @@ function agendaDay(entry: CalendarEntry): string {
             <MonthGrid
                 v-else-if="mode === 'month'"
                 :entries="entries"
+                :pending="preview"
                 :anchor="anchor"
                 :today="now"
                 :week-starts-on="weekStartsOn"
@@ -540,6 +570,7 @@ function agendaDay(entry: CalendarEntry): string {
             <TimeGrid
                 v-else
                 :entries="entries"
+                :pending="preview"
                 :days="days"
                 :today="now"
                 :now="now"
@@ -560,6 +591,7 @@ function agendaDay(entry: CalendarEntry): string {
             :today="now"
             @save="create($event, false)"
             @more="create($event, true)"
+            @change="reviseDraft"
             @cancel="draft = null"
         />
         <CalendarMenu v-if="menu" :items="menuItems" :at="menu.at" @pick="runMenu" @close="menu = null" />

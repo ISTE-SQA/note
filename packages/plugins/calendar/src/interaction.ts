@@ -18,9 +18,24 @@ export interface Anchor {
     y: number;
 }
 
-/** A span the user drew, ready to be turned into an event. */
-export interface Draft {
+/** What a new event is called until it is called something. */
+export const untitled = "New event";
+
+/**
+ * The event being written, as the grids draw it.
+ *
+ * A span that vanishes the moment the pointer comes up leaves the popup floating over a calendar
+ * that shows no sign of what is about to be added to it — so the grids keep drawing it, in the shape
+ * it will have once it exists, until it is saved or abandoned. It is a {@link EventFields} and a
+ * title rather than a range of days because by then the popup may have changed either.
+ */
+export interface Pending {
     fields: EventFields;
+    title: string;
+}
+
+/** A span the user drew, ready to be turned into an event. */
+export interface Draft extends Pending {
     at: Anchor;
 }
 

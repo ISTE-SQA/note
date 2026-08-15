@@ -1,5 +1,3 @@
-import { findEmbeds } from "@note/editor-model";
-
 /**
  * Turning what somebody wrote in the document editor into what RocketChat can carry (§7.7).
  *
@@ -12,49 +10,13 @@ import { findEmbeds } from "@note/editor-model";
  * - **some things are not text at all.** A container embedded in a message — a table, a diagram, a
  *   document — has nothing to become in a chat message. §7.7 answers that: it is *rendered* and sent
  *   as an attachment (D13), with a link back to the thing itself, because the copy in the chat is a
- *   record of what was sent and the container is where the work continues.
+ *   record of what was sent and the container is where the work continues. That half is the editor's
+ *   now (`exportEmbeds`), because a mail reply needs exactly the same thing; what is left here is the
+ *   part that is about RocketChat.
  *
  * Everything here is pure and everything here is tested. The conversion is exactly the kind of code
  * that looks right and is wrong on the third example.
  */
-
-export interface Outbound {
-    /** What to post as the message text. */
-    text: string;
-    /**
-     * Containers to render to a file and attach, in the order they appeared. A **reference** never
-     * lands here: it is a link in the text, which is the whole point of a reference (ADR 0012).
-     */
-    exports: string[];
-}
-
-/** How the caller names a container: what to call it, and where it lives. */
-export interface ContainerLabel {
-    title: string;
-    url: string;
-}
-
-/**
- * Prepares a draft for RocketChat.
- *
- * `label` is asked for every embed the draft contains — the caller has already resolved the titles,
- * because this cannot: it is pure, and a title is a request.
- */
-export function toRocketChat(markdown: string, label: (containerId: string) => ContainerLabel): Outbound {
-    const exports: string[] = [];
-    let text = markdown;
-
-    // From the end, so each replacement leaves every earlier offset valid.
-    for (const embed of [...findEmbeds(markdown)].reverse()) {
-        const { title, url } = label(embed.ref.containerId);
-        if (embed.ref.mode === "embed") {
-            exports.unshift(embed.ref.containerId);
-        }
-        text = `${text.slice(0, embed.from)}[${title}](${url})${text.slice(embed.to)}`;
-    }
-
-    return { text: convert(text).trim(), exports };
-}
 
 /**
  * Markdown as RocketChat writes it, line by line, leaving code alone.

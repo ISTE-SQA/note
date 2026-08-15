@@ -280,6 +280,18 @@
     border-color: transparent;
 }
 
+.mail-button-primary {
+    background: var(--primary);
+    border-color: transparent;
+    color: var(--primary-foreground);
+}
+
+.mail-button-primary:hover:not(:disabled) {
+    background: var(--primary);
+    color: var(--primary-foreground);
+    filter: brightness(1.05);
+}
+
 /*
  * The manual "check now".
  *
@@ -852,4 +864,42 @@
 .mail-compose-actions {
     display: flex;
     gap: 0.5rem;
+    align-items: center;
+}
+
+.mail-hint {
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+}
+
+/*
+ * "This has not been sent."
+ *
+ * The one thing a draft has to say that a message does not, said in the two places somebody will be
+ * looking: at the top of the composer, and on the folder row that leads back to it. A badge rather
+ * than a sentence on the row, because a row is one line and the sentence would push the sender out.
+ */
+.mail-draft-mark {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+}
+
+.mail-draft-badge {
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    background: color-mix(in oklch, var(--primary) 18%, transparent);
+    color: var(--foreground);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+
+/* On a row it sits in front of the sender, and must not stretch the line. */
+.mail-row-from .mail-draft-badge {
+    margin-right: 0.35rem;
 }

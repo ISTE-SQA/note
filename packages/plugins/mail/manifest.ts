@@ -119,8 +119,9 @@ export const manifest = {
             // has replied to sits here as itself and is wrapped in a thread the day somebody does
             // (`mirror.ts`). Both are named here because this list is enforced — the platform refused
             // the move that promotes a mail out of its thread until it was, which is the check doing
-            // exactly what it is for.
-            contains: ["mail-folder", "mail-thread", "mail-message"],
+            // exactly what it is for. A `mail-draft` is a mail that has not gone yet, and a new one
+            // written to somebody who is not already in a conversation belongs directly in a folder.
+            contains: ["mail-folder", "mail-thread", "mail-message", "mail-draft"],
             offered: false,
             // Not structural: opening a folder shows its messages (§7.6). It has children *and* a view.
             structural: false,
@@ -132,7 +133,7 @@ export const manifest = {
             name: "Mail thread",
             icon: "messages-square",
             creatableIn: ["mail-folder"],
-            contains: ["mail-message"],
+            contains: ["mail-message", "mail-draft"],
             offered: false,
             referencable: true,
             copyable: false
@@ -149,6 +150,60 @@ export const manifest = {
             // A mail is a record of something that was sent. Duplicating it duplicates nothing real.
             copyable: false,
             crdt: { schema: "document@1" }
+        },
+        {
+            /**
+             * A mail that has not been sent yet (§7.6).
+             *
+             * A draft is a container for the same reason a message is: it has a body that is markdown,
+             * it belongs somewhere in the tree, and it has to survive the tab it was written in. What
+             * it buys beyond that is the thing drafts never had — a reply can **embed a container**,
+             * because the composer is the document editor over this container's own document, and an
+             * embed needs an id to point at and a place for its rendered copy to be stored.
+             *
+             * **`offered`, which is how the agent reaches it.** §8's limit is that the agent may draft
+             * mail and may never send it, and this is the whole of the first half: `create_container`
+             * offers every type that is offered and not configured, so the agent can write a reply
+             * into a conversation and leave it there. The second half is enforced by absence — there
+             * is no send tool, no send capability, and the only path to SMTP is a button a person
+             * presses.
+             */
+            type: "mail-draft",
+            name: "Draft",
+            icon: "pencil-line",
+            creatableIn: ["mail-thread", "mail-folder"],
+            // Attachments: what a forward carries, and what an embedded container is rendered into on
+            // the way out.
+            contains: ["file"],
+            offered: true,
+            referencable: true,
+            // A copy of an unsent mail is a second unsent mail, which is a way to send something twice.
+            copyable: false,
+            crdt: { schema: "document@1" },
+            agentSchema: {
+                create: {
+                    type: "object",
+                    required: ["title"],
+                    properties: {
+                        title: { type: "string", description: "The subject line." },
+                        content: {
+                            type: "string",
+                            description:
+                                "The body, as markdown. Reference another container with " +
+                                "!embed[<containerId>] on a line of its own; it is rendered and " +
+                                "attached when a person sends this."
+                        }
+                    }
+                },
+                edit: {
+                    type: "object",
+                    properties: {
+                        title: { type: "string" },
+                        content: { type: "string", description: "Replacement body." },
+                        append: { type: "string", description: "Markdown added to the end." }
+                    }
+                }
+            }
         }
     ]
 } satisfies Omit<PluginManifestInput, "frontend">;

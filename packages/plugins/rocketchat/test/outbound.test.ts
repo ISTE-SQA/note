@@ -1,15 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { convert, fromRocketChat, toRocketChat } from "../src/outbound.js";
+import { convert, fromRocketChat } from "../src/outbound.js";
 
 /**
- * What the composer sends (§7.7).
+ * The dialect, both ways (§7.7).
  *
- * Two properties, and the second is the one that matters: the syntax has to come out as RocketChat's
- * own, and the things a chat message cannot carry have to leave as attachments rather than as
- * literal `!embed[...]` in somebody's transcript.
+ * What happens to an **embed** on the way out is no longer here: it is the editor's `exportEmbeds`,
+ * because a mail reply needs the identical thing, and it is tested in `editor-document`. What is left
+ * is the half that is genuinely about RocketChat — its markdown is not markdown, in both directions.
  */
-
-const label = (containerId: string) => ({ title: `Page ${containerId}`, url: `https://note.test/c/${containerId}` });
 
 describe("converting markdown to RocketChat's dialect", () => {
     it("rewrites the three emphasis marks", () => {
@@ -45,55 +43,6 @@ describe("converting markdown to RocketChat's dialect", () => {
 
     it("keeps a quotation and a link, which RocketChat has too", () => {
         expect(convert("> agreed\n[handbook](https://example.com)")).toBe("> agreed\n[handbook](https://example.com)");
-    });
-});
-
-describe("preparing a draft for sending", () => {
-    it("turns a reference into a link and asks for nothing to be rendered", () => {
-        const { text, exports } = toRocketChat(
-            "see !embed[019ffb26-97c8-76b7-b059-acfe2f192816]{mode=link} for the rest",
-            label
-        );
-        expect(text).toBe(
-            "see [Page 019ffb26-97c8-76b7-b059-acfe2f192816](https://note.test/c/019ffb26-97c8-76b7-b059-acfe2f192816) for the rest"
-        );
-        expect(exports).toEqual([]);
-    });
-
-    it("renders an embed and links it as well, so the message says where the real thing is", () => {
-        const { text, exports } = toRocketChat(
-            "the numbers:\n\n!embed[019ffb2e-afd1-7187-83a9-4b06ab5f6911]{mode=embed}",
-            label
-        );
-        expect(exports).toEqual(["019ffb2e-afd1-7187-83a9-4b06ab5f6911"]);
-        expect(text).toBe(
-            "the numbers:\n\n[Page 019ffb2e-afd1-7187-83a9-4b06ab5f6911](https://note.test/c/019ffb2e-afd1-7187-83a9-4b06ab5f6911)"
-        );
-    });
-
-    it("handles several embeds without disturbing each other's offsets", () => {
-        const { text, exports } = toRocketChat(
-            "!embed[019ffb30-1111-7000-8000-000000000001]{mode=embed} then !embed[019ffb30-2222-7000-8000-000000000002]{mode=link}",
-            label
-        );
-        expect(exports).toEqual(["019ffb30-1111-7000-8000-000000000001"]);
-        expect(text).toBe(
-            "[Page 019ffb30-1111-7000-8000-000000000001](https://note.test/c/019ffb30-1111-7000-8000-000000000001) then [Page 019ffb30-2222-7000-8000-000000000002](https://note.test/c/019ffb30-2222-7000-8000-000000000002)"
-        );
-    });
-
-    it("ignores an embed inside a code fence, which is somebody showing the syntax", () => {
-        const source = "```\n!embed[019ffb30-1111-7000-8000-000000000001]{mode=embed}\n```";
-        const { text, exports } = toRocketChat(source, label);
-        expect(exports).toEqual([]);
-        expect(text).toBe(source);
-    });
-
-    it("converts the formatting around an embed in the same pass", () => {
-        const { text } = toRocketChat("**look**: !embed[019ffb30-1111-7000-8000-000000000001]{mode=link}", label);
-        expect(text).toBe(
-            "*look*: [Page 019ffb30-1111-7000-8000-000000000001](https://note.test/c/019ffb30-1111-7000-8000-000000000001)"
-        );
     });
 });
 

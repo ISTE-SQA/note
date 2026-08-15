@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { avatarColours, initialsOf } from "./avatar";
 import { startMailDrag } from "./drag";
+import { readDraft } from "./draft";
 import { readMessage, senderLabel, whenLabel, type MessageInfo } from "./config";
 import { previewOf } from "./preview";
 import type { ContainerContext } from "@note/plugin-api";
@@ -39,6 +40,8 @@ interface Row {
     fullWhen: string;
     at: number;
     unread: boolean;
+    /** An unsent reply is waiting here — in this conversation, or as a mail on its own. */
+    draft: boolean;
     count: number;
     /** The message the preview would come from, if it has to be read. */
     lastMessageId: string | undefined;
@@ -83,9 +86,38 @@ const shown = computed(() => {
     );
 });
 
-/** A row for one child of the folder, whichever of the two shapes it is. */
+/** A row for one child of the folder, whichever of the three shapes it is. */
 async function describe(child: Container): Promise<Row> {
-    return child.type === "mail-message" ? describeMessage(child) : await describeThread(child);
+    if (child.type === "mail-message") {
+        return describeMessage(child);
+    }
+    return child.type === "mail-draft" ? describeDraft(child) : await describeThread(child);
+}
+
+/**
+ * An unsent mail sitting in the folder itself: a new message to somebody there is no conversation
+ * with yet. It costs no request either — a draft's recipients and subject are its own config — and it
+ * is listed with everything else rather than in a "Drafts" corner of its own, because it is a mail in
+ * this folder that happens not to have left.
+ */
+function describeDraft(container: Container): Row {
+    const fields = readDraft(container);
+    return {
+        container,
+        subject: fields.subject || container.title,
+        from: fields.to.join(", "),
+        info: undefined,
+        preview: "",
+        // A draft has no date worth showing — it is not an event — so it sorts by when it was last
+        // touched, which puts the one being written at the top where it was left.
+        when: whenLabel(container.updatedAt),
+        fullWhen: container.updatedAt ? new Date(container.updatedAt).toLocaleString() : "",
+        at: Date.parse(container.updatedAt) || 0,
+        unread: false,
+        draft: true,
+        count: 1,
+        lastMessageId: undefined
+    };
 }
 
 /**
@@ -105,6 +137,7 @@ function describeMessage(container: Container): Row {
         fullWhen: info.date ? new Date(info.date).toLocaleString() : "",
         at: Date.parse(info.date) || 0,
         unread: !info.seen,
+        draft: false,
         count: 1,
         lastMessageId: container.id
     };
@@ -114,6 +147,7 @@ function describeMessage(container: Container): Row {
 async function describeThread(thread: Container): Promise<Row> {
     const page = await props.ctx.containers.children(thread.id, { limit: 200 });
     const items = page.items.filter((child) => child.type === "mail-message");
+    const unsent = page.items.some((child) => child.type === "mail-draft");
     const messages = items.map(readMessage);
     const last = messages.at(-1);
     const lastContainer = items.at(-1);
@@ -127,6 +161,7 @@ async function describeThread(thread: Container): Promise<Row> {
         fullWhen: last?.date ? new Date(last.date).toLocaleString() : "",
         at: last ? Date.parse(last.date) || 0 : 0,
         unread: messages.some((message) => !message.seen),
+        draft: unsent,
         count: messages.length,
         lastMessageId: lastContainer?.id
     };
@@ -148,7 +183,10 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
         const page = await props.ctx.containers.children(props.ctx.containerId, { limit: 200 });
         const described = await Promise.all(
             page.items
-                .filter((child) => child.type === "mail-thread" || child.type === "mail-message")
+                .filter(
+                    (child) =>
+                        child.type === "mail-thread" || child.type === "mail-message" || child.type === "mail-draft"
+                )
                 .map((child) => describe(child))
         );
         // Newest conversation first, which is what every mail client does and what the tree cannot
@@ -556,7 +594,12 @@ onMounted(() => {
                         >
                         <span v-else class="mail-avatar mail-avatar-empty" aria-hidden="true"></span>
 
-                        <span class="mail-row-from">{{ row.from }}</span>
+                        <span class="mail-row-from">
+                            <!-- Said on the row, because a folder is where you go looking for the
+                                 reply you never finished. -->
+                            <span v-if="row.draft" class="mail-draft-badge">Draft</span>
+                            {{ row.from }}
+                        </span>
                         <span class="mail-row-subject">{{ row.subject }}</span>
                         <span class="mail-row-preview">{{ row.preview }}</span>
 

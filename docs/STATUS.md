@@ -2931,3 +2931,81 @@ Backspace selecting then removing, the ⋯ menu removing another, and typing rep
 `probe-weekly.mjs`, which drives the reported walk on the real "Weekly review" and now shows the card
 selected at ↓×7 and left behind at ↓×8. 15 unit tests over a real `EditorView` in jsdom (1026 total),
 lint, format and typecheck clean.
+
+## 2026-08-15 — records, drafts, and an export that had never worked
+
+Four things the user asked for in one session, and one bug found underneath them.
+
+### An event's notes and a source's comment are documents now (ADR 0024)
+
+Both were a `<textarea>` over a string in `container.config`, which is what ADR 0021 decided and is
+still right for a start time and a citation key. It is wrong for the one field of each type that is
+prose: a textarea holds characters and nothing else, so an agenda could not be a list and — the point
+— the meeting's notes could not **embed** the paper being discussed.
+
+They are ordinary `document` containers filed under the record, with a pointer in `config`
+(`notesId`, `commentId`). One shared `ProseField` (`@note/editor-document/prose`) mounts them with
+`ui.embed(id, element, { mode: "full" })`, so what appears is the document plugin itself — slash
+commands, drag-and-drop, collaborative cursors, all of it, with no code in either plugin that knows
+what an embed is. The page is made by the first click and taken away again when the view closes if
+nothing was typed and nothing was filed under it, which is what puts a row in the tree exactly when
+there is something to read. `config.notes` written before this — or by the invitation reader, or by
+the agent's `edit` schema — is carried into the page on the next open and cleared.
+
+`document.creatableIn` became `["*"]`, the answer the `file` type already gives. It widens nothing on
+its own: placement needs both ends to agree, so a type holds a document only by naming `document` in
+its own `contains`.
+
+The literature view's BibTeX came with it. It is a rendering of the fields above it and is copied far
+more often than it is typed into, so it is the same fenced block the rest of the product draws — with
+a **copy button that rendered markdown had been missing everywhere**, now in `render/CodeBlock.vue`
+and therefore in embeds, agent answers and exports as well. Hand-editing is behind an Edit button.
+The abstract's scrollbar is the product's 10px overlay rather than the platform's default.
+
+### A draft is a container (ADR 0025)
+
+Mail and chat both kept the half-written message in `ctx.view.ref` — memory, scoped to one pane. It
+survived a pane being split and nothing else, and because a draft was not a container it could hold no
+embed, appear in no tree, and be written by nobody but the person at the keyboard. The last of those
+was §8's unimplemented half: the agent may _draft_ mail and chat messages, and had no way to.
+
+Now `mail-draft` and `rocketchat-draft`, both `document@1`, both `offered` so the agent can create
+one. Pressing Reply makes the draft — **promoting a lone mail into a thread first**, because that is
+what a reply is, with the same `threadKey` the mirror uses so a reply from the far end finds the same
+conversation. The chat composer is an inert box until it is clicked, so a room that was only read
+gains nothing, and an empty draft does not outlive the room.
+
+`embedCommands` and `containerDrop` moved out of the document plugin into `@note/editor-document`
+(`editor/containers.ts`) the moment there were three callers, and the export-on-send half — render the
+container, attach the picture, replace the embed with a link — is `editor/outbound.ts`, shared by both
+integrations. Mail stores each picture as a `file` under the draft and sends ids, because its service
+reads the bytes server-side; chat uploads against the room. RocketChat's own `toRocketChat` is gone;
+what is left in `rocketchat/outbound.ts` is the part that is genuinely about RocketChat's dialect.
+
+**§7.6 and §7.7 changed.** A container dropped into a message used to become a _reference_, never an
+embed (ADR 0012), on the grounds that a sent message is a record and an embed would silently change
+after it was sent. That reasoning is right and the export is the answer to it: the picture is the
+record, the link is where the work continues. Shift still gives a reference.
+
+### Exporting a table had never worked
+
+Found while verifying the above, and it is the reason the first send attempt hung: the render service
+waits for `data-export-ready` on the plugin's own root (`ExportView.whenProjectionReady`) and
+**`TableExport.vue`, `EventExport.vue` and `LiteratureExport.vue` never set it**. Every export of a
+table, an event or a source spent the readiness timeout and failed with "the container's exportable
+view never reported itself ready". Nobody had noticed because the only caller was a chat message with
+an embed in it, and until drafts became containers there was no way to put one there.
+
+All three now raise it after their content has been read _and_ painted (`nextTick`, so the screenshot
+cannot catch the frame before the rows). Measured afterwards: table, literature and event all export
+in 2s where they previously failed at 23.
+
+### How it was tested
+
+`verify-records.mjs` (23 checks): the migration of an old inline note, the button that makes the page,
+the tree row appearing with it, the caret landing in the new page, the BibTeX block and its copy
+button — including reading the clipboard back — and the abstract's scrollbar measured at 10px with a
+transparent track. `verify-drafts.mjs`: the mail promotion, the draft's headers and badge, an embedded
+table rendering as a card _inside the composer_, typing reaching the draft's own CRDT, Send, and the
+same for a chat room, against GreenMail and the dev RocketChat on 127.0.0.1. 1028 unit tests including
+a new suite for `exportEmbeds`; lint, format and typecheck clean.

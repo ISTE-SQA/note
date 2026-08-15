@@ -1,31 +1,44 @@
 <script setup lang="ts">
-import { containerDrop } from "./drag";
-import { toRocketChat, type ContainerLabel } from "./outbound";
-import { findEmbeds } from "@note/editor-model";
-import { NoteEditor, sendOnEnter } from "@note/editor-document";
-import type { ContainerContext } from "@note/plugin-api";
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
+import { convert } from "./outbound";
+import { createDraft, dropEmptyDraft, findDraft } from "./draft";
+import {
+    CONTENT,
+    NoteEditor,
+    containerCommands,
+    containerDrop,
+    exportEmbeds,
+    sendOnEnter
+} from "@note/editor-document";
+import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
+import type { Container, RenderMode } from "@note/protocol";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
  * Writing a message (§7.7).
  *
- * **The composer is the document editor.** Not a textarea that looks like one — the real `NoteEditor`
- * in its plain `v-model` mode, so a chat message is written with the same live preview, the same
- * slash commands and the same paste handling as everything else in this product. It is not
- * CRDT-bound: an unsent message belongs to whoever is writing it, and giving a draft a container
- * would put half-typed sentences in the tree and in everybody's search results.
+ * **The composer is the document editor over a real document.** It was already the editor — but in
+ * `v-model` mode over a string in view state, which meant it drew no embed, offered no way to insert
+ * one, and threw the message away when the tab closed. It is now bound to a `rocketchat-draft`
+ * container's CRDT (`draft.ts`), so `/embed`, `/reference` and a drop from the sidebar all work here
+ * exactly as they do on a page, and a half-written message is still here tomorrow.
+ *
+ * **Nothing exists until somebody engages.** A room that is opened and read gains no container: the
+ * box below is inert until it is clicked or tabbed into, and the draft is made then. An empty one is
+ * removed again when the room is closed. After a message goes, a fresh draft is made straight away and
+ * focused, so Enter-then-keep-typing is what it always was.
  *
  * **What a chat message cannot carry is exported rather than dropped.** RocketChat's markdown is a
  * subset of ours, and a container embedded in a message is not text at all. So on the way out:
  *
  * - the syntax is converted (`outbound.ts`), so `**bold**` arrives as bold and not as asterisks;
- * - a **reference** — which is what a container dropped in here becomes (ADR 0012) — is a link;
+ * - a **reference** — which is what shift-dropping a container produces (ADR 0012) — is a link;
  * - an **embed** is rendered to a picture by the platform (D13) and attached to the message, with the
  *   same link beside it. The picture is the record of what was sent; the link is where the work is.
  *
  * **Sending is a platform action.** The button calls this plugin's service through the platform,
  * which checks that this user may write here first. There is no path to it from the agent: §8's limit
- * is that the agent may draft and may never send, and it is kept by there being no send tool at all.
+ * is that the agent may draft and may never send, and it is kept by there being no send tool at all —
+ * what the agent *can* do is create one of these drafts, which then turns up in this box.
  */
 const props = defineProps<{
     ctx: ContainerContext;
@@ -38,109 +51,176 @@ const props = defineProps<{
 
 const emit = defineEmits<{ sent: [] }>();
 
-/**
- * A half-written message belongs to the **view**, not to this component (`ctx.view`).
- *
- * Keyed by the room, so the rail can be clicked through without losing what was typed in each — and
- * separately for a thread, because a reply to a thread and a line in the channel are two different
- * unsent messages that happen to be on screen at once.
- */
-const draft = props.ctx.view.ref(`draft:${props.roomId}:${props.threadId ?? ""}`, "");
-
+const draft = shallowRef<Container>();
+const handle = shallowRef<DocumentHandle>();
+const starting = ref(false);
 const sending = ref(false);
 const progress = ref("");
 const failure = ref("");
+/** Bumped on every edit, so the Send button knows whether there is anything to send. */
+const revision = ref(0);
+let unwatch: (() => void) | undefined;
 
 const box = useTemplateRef<HTMLElement>("box");
+const host = useTemplateRef<HTMLElement>("host");
 let release: (() => void) | undefined;
 onMounted(() => {
     if (box.value) {
         release = props.ctx.ui.reserve(box.value);
     }
 });
-onBeforeUnmount(() => release?.());
 
+const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
+    props.ctx.ui.embed(containerId, element, options);
 // Enter posts the message and Shift-Enter starts a line — the chat convention, and the one place
-// this editor behaves differently from a page.
-const extensions = [containerDrop(), sendOnEnter(() => void send())];
-const canSend = computed(() => draft.value.trim().length > 0 && !sending.value);
+// this editor behaves differently from a page. The drop handler is the editor's own, so a container
+// dropped here becomes an embed (shift for a reference) exactly as it would in a document — this
+// plugin used to have a handler of its own that could only make references.
+const extensions = [containerDrop(props.ctx), sendOnEnter(() => void send())];
 
-/**
- * What to call each container the draft points at, and where it lives.
- *
- * Resolved before the conversion, because the conversion is pure and a title is a request. A
- * container that cannot be read — deleted, or somebody else's — still gets a link, labelled with what
- * we know: the alternative is refusing to send a message because one word in it is stale.
- */
-async function labels(markdown: string): Promise<Map<string, ContainerLabel>> {
-    const ids = [...new Set(findEmbeds(markdown).map((embed) => embed.ref.containerId))];
-    const entries = await Promise.all(
-        ids.map(async (id): Promise<[string, ContainerLabel]> => {
-            const url = `${window.location.origin}/c/${id}`;
-            try {
-                const container = await props.ctx.containers.get(id);
-                return [id, { title: container.title || "Untitled", url }];
-            } catch {
-                return [id, { title: "A page in Note", url }];
-            }
-        })
-    );
-    return new Map(entries);
+function text(): string {
+    return handle.value ? handle.value.doc.getText(CONTENT).toString() : "";
 }
 
+const canSend = computed(() => {
+    // Read so that the computed re-runs on every edit: the text lives in a CRDT, which Vue cannot see.
+    void revision.value;
+    return text().trim().length > 0 && !sending.value;
+});
+
+/** Opens a draft's document and starts watching it, so the Send button follows what is typed. */
+async function attach(container: Container): Promise<void> {
+    draft.value = container;
+    const opened = await props.ctx.document(container.id);
+    await opened.ready;
+    handle.value = opened;
+    unwatch?.();
+    unwatch = opened.doc.subscribe(() => (revision.value += 1));
+    revision.value += 1;
+}
+
+/** What is already here — the agent's draft, or one from before this tab was closed. */
+async function load(): Promise<void> {
+    try {
+        const found = await findDraft(props.ctx, props.roomId, props.threadId ?? "");
+        if (found) {
+            await attach(found);
+        }
+    } catch (error) {
+        props.ctx.log.debug("could not look for a draft", { error: String(error) });
+    }
+}
+
+/** Clicking the inert box: the container is made, and the caret goes into the editor that replaces it. */
+async function begin(): Promise<void> {
+    if (draft.value || starting.value || props.ctx.permission.value === "view") {
+        return;
+    }
+    starting.value = true;
+    try {
+        await attach(await createDraft(props.ctx, props.roomId, props.threadId ?? ""));
+        focusWhenReady();
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : String(error);
+    } finally {
+        starting.value = false;
+    }
+}
+
+/** The editor is mounted a tick or two after the draft exists; the caret follows when it does. */
+function focusWhenReady(attempts = 40): void {
+    const target = host.value?.querySelector<HTMLElement>('[contenteditable="true"]');
+    if (target) {
+        target.focus();
+        return;
+    }
+    if (attempts > 0) {
+        requestAnimationFrame(() => focusWhenReady(attempts - 1));
+    }
+}
+
+watch(
+    () => [props.roomId, props.threadId ?? ""].join("/"),
+    async (_next, previous) => {
+        // Leaving a room takes the empty draft with it — but only after the *previous* one has been
+        // let go, or clicking through the rail would delete the box being typed into.
+        if (previous !== undefined) {
+            await releaseDraft();
+        }
+        await load();
+    },
+    { immediate: true }
+);
+
+async function releaseDraft(): Promise<void> {
+    const current = draft.value;
+    const body = text();
+    unwatch?.();
+    unwatch = undefined;
+    handle.value = undefined;
+    draft.value = undefined;
+    if (current) {
+        await dropEmptyDraft(props.ctx, current, body);
+    }
+}
+
+onBeforeUnmount(() => {
+    release?.();
+    void releaseDraft();
+});
+
+/**
+ * What to call each container the draft points at, and where it lives — resolved by the editor's own
+ * outbound helper, which also renders the embeds and stores the pictures against this room.
+ */
 async function send(): Promise<void> {
     if (!canSend.value) {
         return;
     }
     sending.value = true;
     failure.value = "";
+    const current = draft.value;
     try {
-        const source = draft.value;
-        const resolved = await labels(source);
-        const outbound = toRocketChat(source, (id) => resolved.get(id) ?? { title: "A page in Note", url: "" });
+        const outbound = await exportEmbeds(props.ctx, text(), {
+            // Against the room rather than the draft: the draft is about to be deleted, and the
+            // picture is the record of what was sent, which belongs where the message is going. The
+            // platform deduplicates by digest, so it exists once however many times it is sent.
+            storeIn: props.roomId,
+            format: "png",
+            onProgress: (label) => (progress.value = `Rendering ${label}…`)
+        });
 
-        // One render per embedded container, in the order they appeared. PNG rather than PDF: a
-        // picture is previewed inline by every chat client and a document is not, and a message whose
-        // point is "look at this" should not need a download first.
-        const attachments = [];
-        for (const containerId of outbound.exports) {
-            const label = resolved.get(containerId)?.title ?? "Attachment";
-            const filename = `${label.replace(/[/\\?%*:|"<>]/g, "-")}.png`;
-            progress.value = `Rendering ${label}…`;
-            const rendered = await props.ctx.exports.render(containerId, { format: "png" });
-
-            // Handed to the room rather than passed by id, and this is not a detour: a plugin service
-            // may only reach containers of the types it declares (ADR 0010), so the chat service can
-            // no more read a blob hanging off a *document* than it can read the document. The person
-            // sending the message can read both, so the bytes come back here and are stored against
-            // the room — which is where the message they are about is going anyway. The platform
-            // deduplicates by digest, so the picture exists once however many times it is sent.
-            const bytes = await props.ctx.blobs.bytes(rendered.blobId, containerId);
-            const stored = await props.ctx.blobs.upload(
-                props.roomId,
-                new File([bytes], filename, { type: rendered.contentType }),
-                { role: "outbound" }
-            );
-            attachments.push({
-                blobId: stored.id,
-                containerId: props.roomId,
-                filename,
-                contentType: rendered.contentType
-            });
-        }
-
-        progress.value = attachments.length > 0 ? "Sending with attachments…" : "";
+        progress.value = outbound.attachments.length > 0 ? "Sending with attachments…" : "";
         await props.ctx.rpc({
             containerId: props.roomId,
             action: "send",
             payload: {
-                markdown: outbound.text,
+                markdown: convert(outbound.text).trim(),
                 ...(props.threadId ? { threadId: props.threadId } : {}),
-                ...(attachments.length > 0 ? { attachments } : {})
+                ...(outbound.attachments.length > 0
+                    ? {
+                          attachments: outbound.attachments.map((attachment) => ({
+                              blobId: attachment.blobId,
+                              containerId: attachment.containerId,
+                              filename: attachment.filename,
+                              contentType: attachment.contentType
+                          }))
+                      }
+                    : {})
             }
         });
-        draft.value = "";
+
+        // The message is the record now; the draft was scaffolding. A fresh one takes its place at
+        // once so that Enter-and-keep-typing works the way it always did.
+        unwatch?.();
+        unwatch = undefined;
+        handle.value = undefined;
+        draft.value = undefined;
+        if (current) {
+            await props.ctx.containers.remove(current.id).catch(() => undefined);
+        }
         emit("sent");
+        await begin();
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -158,15 +238,33 @@ async function send(): Promise<void> {
     <section class="chat-composer" data-slot="chat-composer">
         <p v-if="failure" class="chat-note chat-note-bad">{{ failure }}</p>
         <div ref="box" class="chat-composer-row">
-            <div class="chat-editor">
+            <div ref="host" class="chat-editor">
                 <!-- `note-composer` is the editor's own class for "this is a box, not a page": it
                      undoes the 40vh of scroll room a document reserves under its last line. -->
                 <NoteEditor
-                    v-model="draft"
+                    v-if="handle"
+                    :doc="handle.doc"
+                    :presence="handle.presence"
+                    :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
+                    :embed="embed"
+                    :commands="containerCommands(ctx)"
+                    :extensions="extensions"
                     class="note-composer"
                     :placeholder="placeholder ?? 'Write a message…'"
-                    :extensions="extensions"
                 />
+                <!-- Before anybody has engaged: the same box, with nothing behind it. Clicking or
+                     tabbing to it is what makes the draft, so a room that was only read stays a room
+                     that was only read. -->
+                <button
+                    v-else
+                    class="chat-composer-start"
+                    type="button"
+                    :disabled="starting || ctx.permission.value === 'view'"
+                    @click="begin"
+                    @focus="begin"
+                >
+                    {{ placeholder ?? "Write a message…" }}
+                </button>
             </div>
             <button
                 class="chat-send"

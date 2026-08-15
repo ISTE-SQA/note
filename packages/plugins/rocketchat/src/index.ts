@@ -1,5 +1,6 @@
 import ChatView from "./ChatView.vue";
 import Conversation from "./Conversation.vue";
+import DraftView from "./DraftView.vue";
 import MessageView from "./MessageView.vue";
 import { readMessage, readRoom, speakerName } from "./config";
 import { manifest } from "../manifest.js";
@@ -110,9 +111,27 @@ const message: ContainerTypeImpl = {
     }
 };
 
+/**
+ * A message that has not been sent. Its view is the room's own composer, holding this draft.
+ *
+ * `toText` says "unsent" first, because that is the one thing about a draft the agent must not get
+ * wrong: a transcript that read it as a message would be telling somebody they had said something
+ * they have not.
+ */
+const draft: ContainerTypeImpl = {
+    type: "rocketchat-draft",
+    render(): Component {
+        return DraftView;
+    },
+    async toText(ctx): Promise<string> {
+        const text = await bodyOf(ctx, ctx.containerId).catch(() => "");
+        return `Unsent draft: ${text}`;
+    }
+};
+
 const plugin: NotePlugin = {
     id: manifest.id,
-    containerTypes: [server, group, channel, message]
+    containerTypes: [server, group, channel, message, draft]
 };
 
 export default plugin;

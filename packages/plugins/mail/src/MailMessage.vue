@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import MailComposer from "./MailComposer.vue";
+import MailActions from "./MailActions.vue";
 import MailEntry from "./MailEntry.vue";
 import { readMessage } from "./config";
 import { markRead } from "./read";
@@ -53,6 +53,8 @@ watchEffect(() => {
             <MailEntry :ctx="ctx" :container="ctx.container.value" :info="info" :open="true" detailed />
         </div>
 
-        <MailComposer :ctx="ctx" :container="ctx.container.value" :info="info" :subject="ctx.container.value.title" />
+        <!-- Answering this makes it a conversation: the draft has to live somewhere, and where a
+             reply lives is a thread (`draft.ts`). The reader is taken to it. -->
+        <MailActions :ctx="ctx" :container="ctx.container.value" :info="info" :subject="ctx.container.value.title" />
     </div>
 </template>

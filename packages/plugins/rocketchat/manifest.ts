@@ -102,7 +102,8 @@ export const manifest = {
             name: "Channel",
             icon: "hash",
             creatableIn: ["rocketchat-group"],
-            contains: ["rocketchat-message"],
+            // Messages, and the ones that have not been sent yet.
+            contains: ["rocketchat-message", "rocketchat-draft"],
             offered: false,
             // A channel has children *and* a view: the conversation is the view, and the tree lists it.
             structural: false,
@@ -153,6 +154,59 @@ export const manifest = {
             referencable: true,
             copyable: false,
             crdt: { schema: "document@1" }
+        },
+        {
+            /**
+             * A message that has not been sent (§7.7) — what you are in the middle of writing.
+             *
+             * A draft used to be a string in view state, which survived a pane being split and
+             * nothing else: close the tab and the half-typed message was gone. It is a container now
+             * for the same reasons mail's is — it holds a `document@1` body, so the composer is the
+             * real editor over a real document and a message can therefore **embed a container**,
+             * which needs an id to point at and somewhere for its rendered copy to be stored.
+             *
+             * **`offered`, which is how the agent reaches it.** §8 lets the agent draft a chat message
+             * and never send one. It creates containers; there is no send tool and no send capability,
+             * and the only path to RocketChat's API is a button a person presses. A draft written by
+             * the agent turns up in the room's composer, ready to be read and sent by a human.
+             *
+             * An empty one does not outlive the view that made it: the composer removes it when the
+             * room is closed, so a room somebody glanced at gains nothing.
+             */
+            type: "rocketchat-draft",
+            name: "Draft message",
+            icon: "pencil-line",
+            creatableIn: ["rocketchat-channel"],
+            // What an embedded container is rendered into on the way out.
+            contains: ["file"],
+            offered: true,
+            referencable: true,
+            copyable: false,
+            crdt: { schema: "document@1" },
+            agentSchema: {
+                create: {
+                    type: "object",
+                    required: ["title"],
+                    properties: {
+                        title: { type: "string", description: "A short label. The message itself is the body." },
+                        content: {
+                            type: "string",
+                            description:
+                                "The message, as markdown. Reference another container with " +
+                                "!embed[<containerId>] on a line of its own; it is rendered and " +
+                                "attached when a person sends this."
+                        }
+                    }
+                },
+                edit: {
+                    type: "object",
+                    properties: {
+                        title: { type: "string" },
+                        content: { type: "string", description: "Replacement message text." },
+                        append: { type: "string", description: "Markdown added to the end." }
+                    }
+                }
+            }
         }
     ]
 } satisfies Omit<PluginManifestInput, "frontend">;

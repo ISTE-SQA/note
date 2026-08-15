@@ -40,12 +40,16 @@ export const manifest = {
             // is easy to forget — `literature` listing `file` in its `contains` is not enough, and
             // the refusal it produces ("A File cannot be put inside a Literature source") names the
             // *other* end of the rule.
+            // The two draft types are the seventh and eighth: an embedded container is rendered to a
+            // picture when the message is sent (ADR 0025), and the picture is a file under the draft.
             creatableIn: [
                 "directory",
                 "document",
                 "literature",
                 "mail-message",
+                "mail-draft",
                 "rocketchat-message",
+                "rocketchat-draft",
                 "mediawiki-media"
             ],
             contains: [],

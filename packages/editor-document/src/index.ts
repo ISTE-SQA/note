@@ -16,6 +16,16 @@ export { highlightsSettled } from "./render/CodeBlock.vue";
 export { editorSetup, type EditorSetupOptions } from "./editor/setup.js";
 export { livePreview, type LivePreviewOptions } from "./editor/live-preview.js";
 export { clipboard } from "./editor/clipboard.js";
+export { containerCommands, containerDrop, type ContainerDropOptions } from "./editor/containers.js";
+export {
+    containerUrl,
+    exportEmbeds,
+    labelEmbeds,
+    type ContainerLabel,
+    type ExportOptions,
+    type Outbound,
+    type OutboundAttachment
+} from "./editor/outbound.js";
 export { sendOnEnter } from "./editor/submit.js";
 export { blockDrag, draggableBlocks, type BlockDragOptions, type DraggableBlock } from "./editor/block-drag.js";
 export {

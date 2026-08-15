@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import MailComposer from "./MailComposer.vue";
+import MailActions from "./MailActions.vue";
+import MailDraft from "./MailDraft.vue";
 import MailEntry from "./MailEntry.vue";
 import { readMessage, type MessageInfo } from "./config";
 import { markRead } from "./read";
@@ -24,6 +25,15 @@ interface Entry {
 }
 
 const entries = shallowRef<Entry[]>([]);
+/**
+ * The unsent replies in this conversation, in the order they were started.
+ *
+ * Children like the messages are, so they arrive with the same listing and are gone the moment one is
+ * sent or discarded. More than one is allowed on purpose: a forward and a reply are two different
+ * unsent mails about the same conversation, and refusing the second would be this view deciding what
+ * somebody is allowed to be in the middle of.
+ */
+const drafts = shallowRef<Container[]>([]);
 const loading = ref(true);
 const failure = ref("");
 
@@ -54,6 +64,7 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
             .filter((container) => container.type === "mail-message")
             .map((container) => ({ container, info: readMessage(container), open: false }));
         rows.sort((left, right) => Date.parse(left.info.date) - Date.parse(right.info.date));
+        drafts.value = page.items.filter((container) => container.type === "mail-draft");
         if (opened.value.length > 0) {
             // Reading already under way: put back exactly what was open.
             for (const row of rows) {
@@ -154,6 +165,19 @@ onMounted(() => {
                 detailed
                 @toggle="toggle(entry)"
             />
+
+            <!--
+                Every unsent reply, inside the conversation it belongs to and below the messages it
+                answers. It is a container, so it is still here tomorrow and in the tree meanwhile.
+            -->
+            <MailDraft
+                v-for="draft in drafts"
+                :key="draft.id"
+                :ctx="ctx"
+                :draft="draft"
+                @sent="load({ quiet: true })"
+                @discarded="load({ quiet: true })"
+            />
         </div>
 
         <!--
@@ -161,12 +185,14 @@ onMounted(() => {
             first mail of a thread that has moved on answers something everybody stopped talking about,
             and threads it under the wrong parent at the far end.
         -->
-        <MailComposer
+        <MailActions
             v-if="last"
             :ctx="ctx"
             :container="last.container"
             :info="last.info"
             :subject="ctx.container.value.title"
+            :has-draft="drafts.length > 0"
+            @started="load({ quiet: true })"
         />
     </div>
 </template>

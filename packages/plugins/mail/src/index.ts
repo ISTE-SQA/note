@@ -1,6 +1,8 @@
 import MailBodyOnly from "./MailMessage.vue";
+import MailDraftView from "./MailDraftView.vue";
 import MailList from "./MailList.vue";
 import MailThread from "./MailThread.vue";
+import { readDraft } from "./draft";
 import { readMessage, senderLabel } from "./config";
 import { manifest } from "../manifest.js";
 import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
@@ -96,9 +98,36 @@ const message: ContainerTypeImpl = {
     }
 };
 
+/**
+ * An unsent mail. Its view is the composer, in a tab exactly as it is inside the conversation.
+ *
+ * `toText` says so first, because that is the one thing about a draft the agent must not get wrong: it
+ * is a mail that has **not** been sent, and a summary of a thread that reads it as a message would be
+ * telling somebody they replied when they did not.
+ */
+const draft: ContainerTypeImpl = {
+    type: "mail-draft",
+    render(): Component {
+        return MailDraftView;
+    },
+    async toText(ctx): Promise<string> {
+        const fields = readDraft(ctx.container.value);
+        const body = await bodyOf(ctx, ctx.containerId).catch(() => "");
+        const header = [
+            "Unsent draft",
+            fields.to.length > 0 ? `To: ${fields.to.join(", ")}` : "",
+            fields.cc.length > 0 ? `Cc: ${fields.cc.join(", ")}` : "",
+            `Subject: ${fields.subject || ctx.container.value.title}`
+        ]
+            .filter(Boolean)
+            .join("\n");
+        return `${header}\n\n${body}`;
+    }
+};
+
 const plugin: NotePlugin = {
     id: manifest.id,
-    containerTypes: [account, folder, thread, message]
+    containerTypes: [account, folder, thread, message, draft]
 };
 
 export default plugin;

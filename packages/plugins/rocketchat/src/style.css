@@ -742,6 +742,44 @@
 
 /* "A box you type into is not a page" now lives with the editor, in `note-composer`. */
 
+/*
+ * The composer before anybody has touched it.
+ *
+ * A draft is a container (§7.7), and a room that was opened and read must not gain one — so the box
+ * starts as this: the same shape, the same placeholder, and nothing behind it. Clicking or tabbing to
+ * it makes the draft and the real editor takes its place, focused. It has to look *exactly* like the
+ * editor it becomes, or the composer would visibly change shape under the first click.
+ */
+.chat-composer-start {
+    display: flex;
+    align-items: center;
+    inline-size: 100%;
+    min-block-size: calc(var(--chat-line) - 2px);
+    padding: 0.45rem 0.65rem;
+    border: 0;
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--muted-foreground);
+    font: inherit;
+    text-align: start;
+    cursor: text;
+}
+
+.chat-composer-start:disabled {
+    cursor: default;
+}
+
+/* A draft opened on its own: the composer, with a line above it saying what it is. */
+.chat-draft {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.75rem;
+    block-size: 100%;
+    color: var(--foreground);
+    background: var(--background);
+}
+
 .chat-send {
     display: flex;
     flex: none;

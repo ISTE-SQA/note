@@ -1,0 +1,93 @@
+<script setup lang="ts">
+import { startDraft } from "./draft";
+import type { MessageInfo } from "./config";
+import type { ContainerContext } from "@note/plugin-api";
+import type { Container } from "@note/protocol";
+import type { ComposeMode } from "./compose";
+import { CONTENT } from "@note/editor-document";
+import { computed, ref } from "vue";
+
+/**
+ * Reply, reply all, forward — the three buttons, and nothing else.
+ *
+ * They used to open a box. They now make a **container**: answering a mail creates a `mail-draft`
+ * where the reply will go, and if the mail was sitting on its own in a folder it is promoted into a
+ * conversation first (`draft.ts`). That is the whole of what "starting a reply makes a thread" means,
+ * and it is the same event the mirror creates when the reply arrives from the other end.
+ *
+ * Which is why the thread is opened afterwards when there was not one before: the mail this was
+ * clicked on has just moved, and leaving the reader looking at a message that is now one level deeper
+ * would be leaving them somewhere the conversation is not.
+ */
+const props = defineProps<{
+    ctx: ContainerContext;
+    /** The message being answered — the last of a thread, or a mail on its own. */
+    container: Container;
+    info: MessageInfo;
+    /** The conversation's subject, which is the thread's title and not necessarily this message's. */
+    subject: string;
+    /** Whether a draft is already open below. The buttons still work: a second reply is a second draft. */
+    hasDraft?: boolean;
+}>();
+
+const emit = defineEmits<{ started: [Container] }>();
+
+const busy = ref(false);
+const failure = ref("");
+const canEdit = computed(() => props.ctx.permission.value !== "view");
+
+/** A forward quotes the original, so its body has to be in hand before the draft is made. */
+async function originalBody(): Promise<string> {
+    try {
+        const handle = await props.ctx.document(props.container.id);
+        await handle.ready;
+        return handle.doc.getText(CONTENT).toString();
+    } catch {
+        // A forward of a message whose body will not load still goes, with the headers quoted and the
+        // attachments attached. Better than refusing to start the draft at all.
+        return "";
+    }
+}
+
+async function begin(mode: ComposeMode): Promise<void> {
+    if (busy.value || !canEdit.value) {
+        return;
+    }
+    busy.value = true;
+    failure.value = "";
+    try {
+        const wasLoose = props.container.parentId
+            ? (await props.ctx.containers.get(props.container.parentId)).type !== "mail-thread"
+            : false;
+        const started = await startDraft(props.ctx, {
+            message: props.container,
+            info: props.info,
+            subject: props.subject,
+            mode,
+            ...(mode === "forward" ? { body: await originalBody() } : {})
+        });
+        emit("started", started.draft);
+        if (wasLoose) {
+            // The mail has just been moved into the conversation this draft is in. Follow it.
+            props.ctx.ui.open(started.thread.id);
+        }
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : String(error);
+    } finally {
+        busy.value = false;
+    }
+}
+</script>
+
+<template>
+    <div class="mail-compose-actions" data-slot="mail-actions">
+        <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
+        <template v-if="canEdit">
+            <button class="mail-button" type="button" :disabled="busy" @click="begin('reply')">
+                {{ hasDraft ? "Another reply" : "Reply" }}
+            </button>
+            <button class="mail-button" type="button" :disabled="busy" @click="begin('replyAll')">Reply all</button>
+            <button class="mail-button" type="button" :disabled="busy" @click="begin('forward')">Forward</button>
+        </template>
+    </div>
+</template>

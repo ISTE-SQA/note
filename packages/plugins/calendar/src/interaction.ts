@@ -1,6 +1,6 @@
 import type { CalendarEntry } from "./events.js";
 import type { EventFields } from "./model.js";
-import { onBeforeUnmount, onMounted, ref, type Ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
 
 /**
  * What the grids ask the view to do, as data rather than as behaviour.
@@ -54,30 +54,81 @@ export function anchorOf(event: MouseEvent): Anchor {
  * `close` is told **how** it was dismissed, because the two are not always the same request. Escape
  * inside a field that is being edited means "undo this edit", and only a second one means "close" —
  * whereas a press outside is unambiguous however deep in the popup you were.
+ *
+ * **Escape reaches the innermost of these and no others.** A date picker opened inside the
+ * quick-create popup is two of them at once, and both listen on `document` in the capture phase, so
+ * both hear every Escape — `stopPropagation` does nothing about that, since listeners on the *same*
+ * node all run regardless. The stack below decides which one acts.
+ *
+ * It is a stack of what is **open**, which is not the same as a stack of what is mounted, and the
+ * difference is the whole subtlety: Vue runs a child's `onMounted` before its parent's, so a field
+ * that lives permanently inside the popup registers *before* the popup does. Ordering by mount put
+ * the outer one on top and made Escape throw away the half-written event instead of shutting the
+ * little calendar over it. Pass `active` for anything whose popup outlives its component; leave it
+ * out when the component only exists while it is up, which is the usual case.
  */
-export function dismissible(close: (reason: "key" | "pointer") => void): Ref<HTMLElement | undefined> {
+const open: symbol[] = [];
+
+/** Keypresses one of these has already answered, so no second one answers the same press. */
+const answered = new WeakSet<Event>();
+
+export function dismissible(
+    close: (reason: "key" | "pointer") => void,
+    active?: Ref<boolean>
+): Ref<HTMLElement | undefined> {
     const element = ref<HTMLElement>();
+    const token = Symbol("dismissible");
+
+    const showing = (): boolean => active?.value !== false;
+
+    function raise(): void {
+        if (!open.includes(token)) {
+            open.push(token);
+        }
+    }
+
+    function drop(): void {
+        const at = open.lastIndexOf(token);
+        if (at >= 0) {
+            open.splice(at, 1);
+        }
+    }
 
     function onKey(event: KeyboardEvent): void {
-        if (event.key === "Escape") {
-            event.stopPropagation();
-            close("key");
+        if (event.key !== "Escape" || answered.has(event) || !showing() || open[open.length - 1] !== token) {
+            return;
         }
+        // Claimed on the event itself, and that is the load-bearing half. The stack alone is not
+        // enough: closing pops this entry, and the *next* listener for the same keypress then finds
+        // itself on top and closes too — which is how one Escape shut both the date picker and the
+        // event being written behind it. Listeners on one node all run whatever `stopPropagation`
+        // says, so the only thing they reliably share is the event object.
+        answered.add(event);
+        event.stopPropagation();
+        close("key");
     }
 
     function onPointer(event: PointerEvent): void {
         const host = element.value;
-        if (host && !event.composedPath().includes(host)) {
+        if (showing() && host && !event.composedPath().includes(host)) {
             close("pointer");
         }
     }
 
+    if (active) {
+        watch(active, (value) => (value ? raise() : drop()), { immediate: true });
+    }
+
     onMounted(() => {
+        if (!active) {
+            raise();
+        }
         // Capture, so a grid that stops propagation on its own pointers cannot keep this open.
         document.addEventListener("pointerdown", onPointer, true);
         document.addEventListener("keydown", onKey, true);
     });
     onBeforeUnmount(() => {
+        drop();
         document.removeEventListener("pointerdown", onPointer, true);
         document.removeEventListener("keydown", onKey, true);
     });

@@ -2508,3 +2508,66 @@ want a real window.
   be the obvious next thing for a long report.
 - **Search is literal.** No regex, no whole-word, no diacritic folding; a query spanning a hyphenated
   line break does not match, because the text items do not contain the hyphen the eye sees.
+
+## 2026-08-15 — date and time fields of our own
+
+`<input type="date">` and `type="time"` were two problems wearing one coat. They draw the operating
+system's popup — a different control on every machine, in the platform's colours rather than the
+theme's — and they only offer it from a small icon at the end of the field, so a field that is
+focused and obviously the thing being edited shows nothing until you find and hit a nine-pixel
+target.
+
+- **`DateField`** is a button showing the formatted day, and a popup with `MiniMonth` in it. Today is
+  outlined, the chosen day is filled, and the arrows browse months without changing the value.
+- **`TimeField`** is the list every calendar shows, at quarter-hour steps, opened scrolled to the
+  value rather than to midnight. It is an `<input>`, not a button, because a list is right for "half
+  past two" and useless for 08:47 — and a time, unlike a date, is unambiguous to parse: `9`, `930`,
+  `9:30`, `9.30`, `21:30` and `9 pm` all mean something exact. What it cannot read it leaves alone.
+- **Focus opens them**, which was the request: the control being active is what shows the picker,
+  including when focus arrived by tab. Click and `ArrowDown`/`Enter`/`Space` open them too, Escape
+  closes, and the field keeps a visible `:focus` outline — `:focus`, not `:focus-visible`, because
+  it is true however the focus arrived.
+- **`MiniMonth`** came out of `PeriodPicker`, which now uses it too. Two copies of the same grid
+  would have drifted within a milestone, in the way that leaves one of them marking today.
+
+### Nested dismissal, properly this time
+
+A picker inside the quick-create popup is two dismissibles at once, and the previous entry called
+this out as not done. Two things had to be true, and only the second is load-bearing:
+
+- **A stack of what is open**, which is not a stack of what is *mounted*. Vue runs a child's
+  `onMounted` before its parent's, so a field living permanently inside the popup registered first
+  and ordering by mount put the outer one on top.
+- **The event itself carries the claim.** Listeners on one node all run whatever `stopPropagation`
+  says, and closing pops the stack entry — so the next listener for the same keypress found *itself*
+  on top and closed too. One Escape shut the date picker and the half-written event behind it. A
+  `WeakSet` of answered events fixes it in either order; the stack only decides who should act.
+
+### Three bugs the browser found, none of them visible to a unit test
+
+- **Picking a day reopened the picker.** Handing focus back to the field after a pick fires `focus`,
+  which is what opens it. A flag around the `focus()` call — focus events dispatch synchronously, so
+  nothing can run in between.
+- **The time list opened showing one row.** It narrows as you type, and the box already contained
+  the current value, which matches exactly one of ninety-six. It only filters once something has
+  actually been typed now.
+- **Escape after picking looked broken.** It is not: the field keeps focus, so re-focusing it is a
+  no-op and `ArrowDown` is the way back in, which is what a combobox does.
+
+### How it was tested
+
+15 checks: no native inputs left in either surface, focus alone opening each, the popup anchored
+under its field, Escape closing the picker and *not* the event being written, `ArrowDown` reopening,
+picking a day and a time writing back, a typed `0847` landing as 08:47 in the stored container, and
+the full editor using the same fields. All five suites still pass — 67 browser checks — with the 49
+unit tests, eslint, prettier and `vue-tsc` clean.
+
+### Not done
+
+- **No range awareness between the two dates.** Picking a start after the end still relies on
+  `gather()` to push the end along, which is the behaviour the native inputs had; a picker that greyed
+  out impossible days would be better and is not written.
+- **The time list has no keyboard cursor.** `ArrowDown` opens it and Enter takes what was typed, but
+  the arrows do not walk the options once it is up.
+- **`MiniMonth` has no keyboard navigation either** — the days are buttons, so Tab reaches them, but
+  arrow keys do not move between them the way a date grid should.

@@ -700,6 +700,121 @@
     padding: 0.25rem;
 }
 
+/* --- a date and a time field ------------------------------------------------------------------- */
+
+/*
+ * These replace `<input type="date">` and `type="time"`, which draw the operating system's own popup
+ * — a different control on every machine, in the platform's colours rather than the theme's — and
+ * only offer it from a small icon at the end of the field.
+ */
+.field-wrap {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+}
+
+.field {
+    flex: 1;
+    width: 100%;
+    min-width: 0;
+    padding: 0.25rem 0.5rem;
+    font: inherit;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--foreground);
+    text-align: left;
+    cursor: pointer;
+    background: var(--background);
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+}
+
+.field:hover:not(:disabled) {
+    border-color: var(--ring);
+}
+
+/*
+ * Focus is the whole point of this control: the field being active is what opens the picker, so it
+ * has to be obvious that it *is* active — `:focus`, not `:focus-visible`, because that is true
+ * whether the focus arrived by tab or by pointer.
+ */
+.field:focus,
+.field.is-open {
+    outline: 2px solid var(--ring);
+    outline-offset: -1px;
+    border-color: var(--ring);
+}
+
+.field:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
+
+.field-popup {
+    position: fixed;
+    z-index: 50;
+    color: var(--popover-foreground, var(--foreground));
+    background: var(--popover, var(--background));
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+}
+
+/* The date popup is the picker's card, one month tall — it has no year pane to leave room for. */
+.picker-stage.is-compact {
+    min-height: 0;
+}
+
+.picker-title.is-static {
+    flex: 1;
+    text-align: center;
+    cursor: default;
+}
+
+.picker-title.is-static:hover {
+    background: transparent;
+    color: inherit;
+}
+
+/* --- the list of times -------------------------------------------------------------------------- */
+
+.times {
+    width: 8.5rem;
+    padding: 0.25rem;
+}
+
+.times-list {
+    display: flex;
+    flex-direction: column;
+    /* About eight rows, then scroll: enough to see the shape of an afternoon without covering the form. */
+    max-height: 14rem;
+    overflow-y: auto;
+}
+
+.times-option {
+    padding: 0.3rem 0.5rem;
+    font: inherit;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    background: none;
+    border: 0;
+    border-radius: calc(var(--radius) / 2);
+}
+
+.times-option:hover {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+.times-option.is-active {
+    color: var(--primary-foreground);
+    background: var(--primary);
+}
+
 /* --- the go-to picker ------------------------------------------------------------------------- */
 
 .picker {

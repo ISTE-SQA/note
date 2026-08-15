@@ -1,0 +1,184 @@
+<script setup lang="ts">
+import { dismissible, keepOnScreen, type Anchor } from "./interaction";
+import MiniMonth from "./MiniMonth.vue";
+import { addMonths, formatDay, sameMonth } from "./model";
+import { computed, nextTick, ref, watch } from "vue";
+
+/**
+ * A day, chosen from a calendar of ours rather than from the browser's.
+ *
+ * `<input type="date">` is two problems. It draws the operating system's own popup — a different
+ * control on every machine, in the platform's colours rather than ours, ignoring the theme — and it
+ * only opens that popup from the little icon at the end, so a field that is focused and obviously
+ * *the thing you are editing* shows nothing at all until you find and hit a nine-pixel target.
+ *
+ * So: **focusing the field opens the picker.** That is the whole point of the control being active.
+ * It also opens on click and on the keys a combobox opens on, and closes on Escape, on a press
+ * outside, and on picking a day.
+ *
+ * The value is `YYYY-MM-DD`, exactly what the input it replaces used, so callers keep the two halves
+ * of a date-time they already had.
+ */
+const props = defineProps<{
+    /** `YYYY-MM-DD`. */
+    modelValue: string;
+    today: Date;
+    weekStartsOn: number;
+    locale: string;
+    label: string;
+    disabled?: boolean;
+}>();
+
+const emit = defineEmits<{ "update:modelValue": [value: string] }>();
+
+const showing = ref(false);
+// `showing`, not this component's lifetime: the field is mounted the whole time the form is, and
+// only the popup over it should be what Escape closes.
+const popup = dismissible(() => close(), showing);
+const anchor = ref<Anchor>({ x: 0, y: 0 });
+const position = ref<{ left: number; top: number }>({ left: 0, top: 0 });
+const field = ref<HTMLButtonElement>();
+
+const value = computed(() => {
+    const [year, month, day] = props.modelValue.split("-").map(Number);
+    const date = new Date(year || props.today.getFullYear(), (month || 1) - 1, day || 1);
+    return Number.isNaN(date.getTime()) ? props.today : date;
+});
+
+/** The month on show, which the arrows move without changing the value. */
+const shown = ref(new Date(value.value.getFullYear(), value.value.getMonth(), 1));
+
+const display = computed(() =>
+    new Intl.DateTimeFormat(props.locale, { day: "numeric", month: "short", year: "numeric" }).format(value.value)
+);
+
+const monthLabel = computed(() =>
+    new Intl.DateTimeFormat(props.locale, { month: "long", year: "numeric" }).format(shown.value)
+);
+
+const transition = ref("picker-next");
+
+function stepMonth(by: number): void {
+    transition.value = by > 0 ? "picker-next" : "picker-previous";
+    shown.value = addMonths(shown.value, by);
+}
+
+async function open(): Promise<void> {
+    if (props.disabled || showing.value) {
+        return;
+    }
+    // Always reopen on the month the value is in: the arrows are for browsing, and a field reopened
+    // three months from where it points would be answering a question nobody asked.
+    if (!sameMonth(shown.value, value.value)) {
+        shown.value = new Date(value.value.getFullYear(), value.value.getMonth(), 1);
+    }
+    const rect = field.value?.getBoundingClientRect();
+    anchor.value = { x: rect?.left ?? 0, y: (rect?.bottom ?? 0) + 4 };
+    position.value = { left: anchor.value.x, top: anchor.value.y };
+    showing.value = true;
+    await nextTick();
+    if (popup.value) {
+        position.value = keepOnScreen(popup.value, anchor.value);
+    }
+}
+
+function close(): void {
+    showing.value = false;
+}
+
+/**
+ * Set while focus is being handed back to the field on purpose, so that doing so does not read as
+ * "the user focused this" and reopen what was just closed.
+ *
+ * Focus events are dispatched synchronously by `focus()`, so the flag can be raised and dropped
+ * around the call with nothing else able to run in between.
+ */
+let returning = false;
+
+function pick(day: Date): void {
+    emit("update:modelValue", formatDay(day));
+    close();
+    // Back to the field, so tabbing on from here goes where it would have without the popup.
+    returning = true;
+    field.value?.focus();
+    returning = false;
+}
+
+/**
+ * A focused field shows its picker — including when focus arrived by tabbing, which is the case the
+ * icon-only native control has no answer for at all.
+ */
+function onFocus(): void {
+    if (!returning) {
+        void open();
+    }
+}
+
+function onKey(event: KeyboardEvent): void {
+    if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        void open();
+    }
+}
+
+// A field that becomes read-only while its popup is up must not keep it up.
+watch(
+    () => props.disabled,
+    (disabled) => {
+        if (disabled) {
+            close();
+        }
+    }
+);
+</script>
+
+<template>
+    <div class="field-wrap">
+        <button
+            ref="field"
+            class="field"
+            :class="{ 'is-open': showing }"
+            type="button"
+            :disabled="disabled"
+            :aria-label="`${props.label}: ${display}`"
+            aria-haspopup="dialog"
+            :aria-expanded="showing"
+            @focus="onFocus"
+            @click="open"
+            @keydown="onKey"
+        >
+            {{ display }}
+        </button>
+
+        <div
+            v-if="showing"
+            ref="popup"
+            class="picker field-popup"
+            :style="{ left: `${position.left}px`, top: `${position.top}px` }"
+            role="dialog"
+            :aria-label="props.label"
+        >
+            <div class="picker-head">
+                <button class="calendar-button" type="button" aria-label="Previous month" @click="stepMonth(-1)">
+                    ‹
+                </button>
+                <span class="picker-title is-static">{{ monthLabel }}</span>
+                <button class="calendar-button" type="button" aria-label="Next month" @click="stepMonth(1)">›</button>
+            </div>
+            <div class="picker-stage is-compact">
+                <Transition :name="transition">
+                    <div :key="shown.getTime()" class="picker-pane">
+                        <MiniMonth
+                            :month="shown"
+                            :selected="value"
+                            :today="today"
+                            :week-starts-on="weekStartsOn"
+                            :locale="locale"
+                            @pick="pick"
+                        />
+                    </div>
+                </Transition>
+            </div>
+        </div>
+    </div>
+</template>

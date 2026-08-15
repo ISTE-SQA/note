@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { dismissible, keepOnScreen, type Anchor } from "./interaction";
-import { addMonths, monthGrid, sameDay, sameMonth } from "./model";
+import MiniMonth from "./MiniMonth.vue";
+import { addMonths, sameMonth } from "./model";
 import { computed, nextTick, onMounted, ref } from "vue";
 
 /**
@@ -52,18 +53,9 @@ const shown = ref(new Date(props.anchor.getFullYear(), props.anchor.getMonth(), 
  */
 const transition = ref("picker-next");
 
-const weekdayNames = computed(() => {
-    const format = new Intl.DateTimeFormat(props.locale, { weekday: "narrow" });
-    return monthGrid(shown.value, props.weekStartsOn)[0].map((day) => format.format(day));
-});
-
-const weeks = computed(() => monthGrid(shown.value, props.weekStartsOn));
-
 const monthLabel = computed(() =>
     new Intl.DateTimeFormat(props.locale, { month: "long", year: "numeric" }).format(shown.value)
 );
-
-const dayNumber = new Intl.NumberFormat();
 
 const months = computed(() => {
     const format = new Intl.DateTimeFormat(props.locale, { month: "short" });
@@ -101,10 +93,6 @@ function showMonth(month: Date): void {
     transition.value = "picker-fade";
     shown.value = month;
     pane.value = "days";
-}
-
-function isOtherMonth(day: Date): boolean {
-    return day.getMonth() !== shown.value.getMonth();
 }
 
 // --- typing a year ---------------------------------------------------------------------------------
@@ -227,29 +215,15 @@ onMounted(async () => {
         <div class="picker-stage">
             <Transition :name="transition">
                 <div :key="stageKey" class="picker-pane">
-                    <template v-if="pane === 'days'">
-                        <div class="picker-weekdays">
-                            <span v-for="(name, index) in weekdayNames" :key="index" class="picker-weekday">
-                                {{ name }}
-                            </span>
-                        </div>
-                        <div class="picker-days">
-                            <button
-                                v-for="day in weeks.flat()"
-                                :key="day.toISOString()"
-                                class="picker-day"
-                                :class="{
-                                    'is-other-month': isOtherMonth(day),
-                                    'is-active': sameDay(day, anchor),
-                                    'is-today': sameDay(day, today)
-                                }"
-                                type="button"
-                                @click="emit('pick', day)"
-                            >
-                                {{ dayNumber.format(day.getDate()) }}
-                            </button>
-                        </div>
-                    </template>
+                    <MiniMonth
+                        v-if="pane === 'days'"
+                        :month="shown"
+                        :selected="anchor"
+                        :today="today"
+                        :week-starts-on="weekStartsOn"
+                        :locale="locale"
+                        @pick="emit('pick', $event)"
+                    />
 
                     <div v-else class="picker-months">
                         <button

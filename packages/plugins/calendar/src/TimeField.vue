@@ -1,0 +1,262 @@
+<script setup lang="ts">
+import { dismissible, keepOnScreen, type Anchor } from "./interaction";
+import { usesTwelveHourClock } from "./locale";
+import { computed, nextTick, ref, watch } from "vue";
+
+/**
+ * A time of day, chosen from a list rather than from the browser's spinner.
+ *
+ * The same two complaints as the date: `<input type="time">` draws the operating system's control,
+ * and it only offers it from an icon — so the field you are editing looks inert. This is the list
+ * every calendar shows instead, at quarter-hour steps, which is the resolution appointments are
+ * actually made at.
+ *
+ * **It still takes typing.** A list is right for "half past two" and useless for 08:47, and unlike a
+ * date a time is unambiguous to parse: `1430`, `14:30`, `2:30 pm` and `9` all mean something exact.
+ * So the control is an input, the list narrows to what has been typed, and what it cannot read it
+ * leaves alone rather than guessing.
+ *
+ * The value is `HH:MM` in 24-hour form — what the inputs it replaces used, and what
+ * `fromDayAndTime` expects — however the locale writes it on screen.
+ */
+const props = defineProps<{
+    /** `HH:MM`, 24-hour. */
+    modelValue: string;
+    locale: string;
+    label: string;
+    disabled?: boolean;
+}>();
+
+const emit = defineEmits<{ "update:modelValue": [value: string] }>();
+
+/** Quarter hours: fine enough for a 45-minute call, few enough to scan. */
+const step = 15;
+
+const showing = ref(false);
+// `showing`, not this component's lifetime — see `DateField`.
+const popup = dismissible(() => close(), showing);
+const position = ref<{ left: number; top: number }>({ left: 0, top: 0 });
+const field = ref<HTMLInputElement>();
+const list = ref<HTMLElement>();
+
+/** What is in the box while it is being typed into; the model only moves when it parses. */
+const typed = ref("");
+
+const formatter = computed(
+    () =>
+        new Intl.DateTimeFormat(props.locale, {
+            hour: "2-digit",
+            minute: "2-digit",
+            hour12: usesTwelveHourClock(props.locale)
+        })
+);
+
+function show(value: string): string {
+    const [hours, minutes] = value.split(":").map(Number);
+    if (!Number.isFinite(hours)) {
+        return value;
+    }
+    return formatter.value.format(new Date(2026, 0, 1, hours, minutes || 0));
+}
+
+/** Every quarter hour of the day, as the stored value and as this locale writes it. */
+const options = computed(() =>
+    Array.from({ length: (24 * 60) / step }, (_, index) => {
+        const minutes = index * step;
+        const value = `${`${Math.floor(minutes / 60)}`.padStart(2, "0")}:${`${minutes % 60}`.padStart(2, "0")}`;
+        return { value, label: show(value) };
+    })
+);
+
+/**
+ * Whether what is in the box is something the user typed, as opposed to the value it already had.
+ *
+ * Without this the list narrows the instant it opens — the box says "09:00 AM", which matches
+ * exactly one of ninety-six rows — so a field opened to *change* the time offered only the time it
+ * already was.
+ */
+const filtering = ref(false);
+
+/**
+ * What the list shows. Typing narrows it — "14" leaves the four quarters of that hour, "2 p" leaves
+ * the afternoon — because scrolling ninety-six rows to find one is not choosing, it is hunting.
+ */
+const matching = computed(() => {
+    const needle = typed.value.trim().toLowerCase();
+    if (!needle || !filtering.value || !showing.value) {
+        return options.value;
+    }
+    const hit = options.value.filter(
+        (option) => option.label.toLowerCase().includes(needle) || option.value.startsWith(needle)
+    );
+    return hit.length > 0 ? hit : options.value;
+});
+
+/**
+ * Reads what somebody typed. Deliberately generous — `9`, `930`, `9:30`, `9.30`, `21:30`, `9 pm` —
+ * and deliberately silent when it cannot: a field that rewrote "9:3" into something as you typed the
+ * "0" would be worse than one that waits.
+ */
+function parse(input: string): string | null {
+    const text = input.trim().toLowerCase();
+    if (!text) {
+        return null;
+    }
+    const pm = /p\.?m\.?$/.test(text);
+    const am = /a\.?m\.?$/.test(text);
+    const digits = text.replace(/[^\d:.]/g, "").replace(".", ":");
+    const [rawHours, rawMinutes] = digits.includes(":")
+        ? digits.split(":")
+        : digits.length > 2
+          ? [digits.slice(0, digits.length - 2), digits.slice(-2)]
+          : [digits, "0"];
+
+    let hours = Number(rawHours);
+    const minutes = Number(rawMinutes || 0);
+    if (!Number.isFinite(hours) || !Number.isFinite(minutes) || minutes > 59 || hours > 23) {
+        return null;
+    }
+    if (pm && hours < 12) {
+        hours += 12;
+    }
+    if (am && hours === 12) {
+        hours = 0;
+    }
+    return `${`${hours}`.padStart(2, "0")}:${`${minutes}`.padStart(2, "0")}`;
+}
+
+async function open(): Promise<void> {
+    if (props.disabled || showing.value) {
+        return;
+    }
+    const rect = field.value?.getBoundingClientRect();
+    const anchor: Anchor = { x: rect?.left ?? 0, y: (rect?.bottom ?? 0) + 4 };
+    position.value = { left: anchor.x, top: anchor.y };
+    filtering.value = false;
+    showing.value = true;
+    // Selected, so typing replaces the time rather than appending to it.
+    field.value?.select();
+    await nextTick();
+    if (popup.value) {
+        position.value = keepOnScreen(popup.value, anchor);
+    }
+    // Open on the value, not at midnight: a list that always starts at 00:00 makes the afternoon a
+    // scroll away from every field that already says half past two.
+    list.value?.querySelector<HTMLElement>(".is-active")?.scrollIntoView({ block: "center" });
+}
+
+function close(): void {
+    showing.value = false;
+    filtering.value = false;
+    // Whatever is in the box goes back to the value: an unparseable half-typed time is not an edit.
+    typed.value = show(props.modelValue);
+}
+
+/** See `DateField`: handing focus back must not read as the user focusing it and reopen the list. */
+let returning = false;
+
+function choose(value: string): void {
+    emit("update:modelValue", value);
+    typed.value = show(value);
+    showing.value = false;
+    filtering.value = false;
+    returning = true;
+    field.value?.focus();
+    returning = false;
+}
+
+function onFocus(): void {
+    if (!returning) {
+        void open();
+    }
+}
+
+function onInput(): void {
+    filtering.value = true;
+    const parsed = parse(typed.value);
+    if (parsed) {
+        emit("update:modelValue", parsed);
+    }
+}
+
+function onKey(event: KeyboardEvent): void {
+    if (event.key === "ArrowDown" && !showing.value) {
+        event.preventDefault();
+        void open();
+        return;
+    }
+    if (event.key === "Enter") {
+        event.preventDefault();
+        const parsed = parse(typed.value) ?? matching.value[0]?.value;
+        if (parsed) {
+            choose(parsed);
+        }
+    }
+}
+
+watch(
+    () => props.modelValue,
+    (value) => {
+        if (!showing.value) {
+            typed.value = show(value);
+        }
+    },
+    { immediate: true }
+);
+
+watch(
+    () => props.disabled,
+    (disabled) => {
+        if (disabled) {
+            showing.value = false;
+        }
+    }
+);
+</script>
+
+<template>
+    <div class="field-wrap">
+        <input
+            ref="field"
+            v-model="typed"
+            class="field"
+            :class="{ 'is-open': showing }"
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            :disabled="disabled"
+            :aria-label="props.label"
+            aria-haspopup="listbox"
+            :aria-expanded="showing"
+            @focus="onFocus"
+            @click="open"
+            @input="onInput"
+            @keydown="onKey"
+        />
+
+        <div
+            v-if="showing"
+            ref="popup"
+            class="field-popup times"
+            :style="{ left: `${position.left}px`, top: `${position.top}px` }"
+            role="listbox"
+            :aria-label="props.label"
+        >
+            <div ref="list" class="times-list">
+                <button
+                    v-for="option in matching"
+                    :key="option.value"
+                    class="times-option"
+                    :class="{ 'is-active': option.value === modelValue }"
+                    type="button"
+                    role="option"
+                    :aria-selected="option.value === modelValue"
+                    @mousedown.prevent
+                    @click="choose(option.value)"
+                >
+                    {{ option.label }}
+                </button>
+            </div>
+        </div>
+    </div>
+</template>

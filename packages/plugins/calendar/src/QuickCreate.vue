@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DateField from "./DateField.vue";
+import TimeField from "./TimeField.vue";
 import { dismissible, keepOnScreen, type Anchor } from "./interaction";
 import { endsAt, formatDay, formatTime, formatWhen, fromDayAndTime, startsAt, type EventFields } from "./model";
 import { computed, nextTick, onMounted, ref } from "vue";
@@ -15,7 +17,13 @@ import { computed, nextTick, onMounted, ref } from "vue";
  * options" opens the real thing with what has been typed so far already in it — because the whole
  * value of a quick create is that the common case is a title and a time.
  */
-const props = defineProps<{ fields: EventFields; at: Anchor; locale: string }>();
+const props = defineProps<{
+    fields: EventFields;
+    at: Anchor;
+    locale: string;
+    weekStartsOn: number;
+    today: Date;
+}>();
 
 const emit = defineEmits<{
     save: [draft: { title: string; fields: EventFields }];
@@ -124,13 +132,39 @@ onMounted(async () => {
             </label>
 
             <div class="quick-row">
-                <input v-model="startDay" type="date" aria-label="Start day" @change="gather" />
-                <input v-if="!fields.allDay" v-model="startTime" type="time" aria-label="Start time" @change="gather" />
+                <DateField
+                    v-model="startDay"
+                    :today="today"
+                    :week-starts-on="weekStartsOn"
+                    :locale="locale"
+                    label="Start day"
+                    @update:model-value="gather"
+                />
+                <TimeField
+                    v-if="!fields.allDay"
+                    v-model="startTime"
+                    :locale="locale"
+                    label="Start time"
+                    @update:model-value="gather"
+                />
             </div>
 
             <div class="quick-row">
-                <input v-model="endDay" type="date" aria-label="End day" @change="gather" />
-                <input v-if="!fields.allDay" v-model="endTime" type="time" aria-label="End time" @change="gather" />
+                <DateField
+                    v-model="endDay"
+                    :today="today"
+                    :week-starts-on="weekStartsOn"
+                    :locale="locale"
+                    label="End day"
+                    @update:model-value="gather"
+                />
+                <TimeField
+                    v-if="!fields.allDay"
+                    v-model="endTime"
+                    :locale="locale"
+                    label="End time"
+                    @update:model-value="gather"
+                />
             </div>
         </div>
 

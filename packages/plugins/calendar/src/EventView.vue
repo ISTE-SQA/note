@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import DateField from "./DateField.vue";
+import TimeField from "./TimeField.vue";
+import { weekStartsOn as weekStartFor } from "./locale";
 import { refile } from "./periods";
 import {
     endsAt,
@@ -30,6 +33,9 @@ const props = defineProps<{ ctx: ContainerContext }>();
 
 const canEdit = computed(() => props.ctx.permission.value !== "view");
 const locale = props.ctx.platform.locale;
+const weekStartsOn = weekStartFor(locale);
+/** Read once: an editor open across midnight marking the wrong day is not worth a timer. */
+const today = new Date();
 
 const title = ref(props.ctx.container.value.title);
 const fields = ref<EventFields>(readEvent(props.ctx.container.value.config));
@@ -162,32 +168,48 @@ const summary = computed(() => formatWhen(fields.value, locale));
             </label>
 
             <div class="event-row">
-                <label class="event-label">
+                <span class="event-label">
                     Starts
-                    <input v-model="startDay" type="date" :disabled="!canEdit" @change="gather" />
-                </label>
-                <input
+                    <DateField
+                        v-model="startDay"
+                        :today="today"
+                        :week-starts-on="weekStartsOn"
+                        :locale="locale"
+                        :disabled="!canEdit"
+                        label="Start day"
+                        @update:model-value="gather"
+                    />
+                </span>
+                <TimeField
                     v-if="!fields.allDay"
                     v-model="startTime"
-                    type="time"
+                    :locale="locale"
                     :disabled="!canEdit"
-                    aria-label="Start time"
-                    @change="gather"
+                    label="Start time"
+                    @update:model-value="gather"
                 />
             </div>
 
             <div class="event-row">
-                <label class="event-label">
+                <span class="event-label">
                     Ends
-                    <input v-model="endDay" type="date" :disabled="!canEdit" @change="gather" />
-                </label>
-                <input
+                    <DateField
+                        v-model="endDay"
+                        :today="today"
+                        :week-starts-on="weekStartsOn"
+                        :locale="locale"
+                        :disabled="!canEdit"
+                        label="End day"
+                        @update:model-value="gather"
+                    />
+                </span>
+                <TimeField
                     v-if="!fields.allDay"
                     v-model="endTime"
-                    type="time"
+                    :locale="locale"
                     :disabled="!canEdit"
-                    aria-label="End time"
-                    @change="gather"
+                    label="End time"
+                    @update:model-value="gather"
                 />
             </div>
 

@@ -556,6 +556,8 @@ function agendaDay(entry: CalendarEntry): string {
             :fields="draft.fields"
             :at="draft.at"
             :locale="locale"
+            :week-starts-on="weekStartsOn"
+            :today="now"
             @save="create($event, false)"
             @more="create($event, true)"
             @cancel="draft = null"

@@ -4210,7 +4210,7 @@ deliberately undone would have said so on the first day.
 
 ## The container picker is a quick pick now (2026-08-16)
 
-Two surfaces asked for a container — `ui.pickContainer`'s dialog and the search page's *Inside* pill —
+Two surfaces asked for a container — `ui.pickContainer`'s dialog and the search page's _Inside_ pill —
 and both were a form: a title, a description, a bordered list box, a breadcrumb strip and a footer of
 buttons, for a question with one answer. They also had a seam down the middle. While the box was empty
 it was a browser; the moment it was not it became a result list; and nobody could say "the spec, **in
@@ -4234,7 +4234,7 @@ this project**", which is how people actually name things.
 - **The folder you are in is the first row** — `Use “Projects”` — so choosing one works the same way
   at every level, the top included, and Enter finds it before anything is highlighted.
 
-The modal host keeps the dialog *primitives* (focus trap, Escape, click-outside, `role="dialog"`) and
+The modal host keeps the dialog _primitives_ (focus trap, Escape, click-outside, `role="dialog"`) and
 drops everything that made it read as a form: it is a 38rem panel at 12vh over a `black/25` scrim, and
 the caller's `title` is now the field's placeholder — "Where new chats go" is a prompt, and a prompt
 belongs where the typing happens.
@@ -4246,7 +4246,7 @@ definite height to resolve against, 100% becomes auto: the viewport grows to its
 out through a root whose `overflow` is `visible` — rows drawn over the hint strip, the last of them
 unreachable, and no scrollbar. The cap belongs on the scrolling element itself:
 `[&>[data-slot=scroll-area-viewport]]:max-h-72`. `min-h-0 flex-1` only works where an ancestor has a
-*definite* height; under a `max-height` it does not.
+_definite_ height; under a `max-height` it does not.
 
 ### How it was tested
 

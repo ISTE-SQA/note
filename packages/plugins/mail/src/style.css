@@ -587,6 +587,19 @@
     max-block-size: 50vh;
 }
 
+/*
+ * …except when the draft *is* the pane. A new mail has no conversation above it to leave room for, so
+ * the box takes what its host gives it — see `note-composer-fill` in the editor's stylesheet, which
+ * this restates only because the selector above is more specific than the one there.
+ */
+.mail-compose[data-fill] .mail-compose-editor .cm-note-host.note-composer .cm-scroller {
+    max-block-size: none;
+}
+
+.mail-compose[data-fill] .mail-compose-editor .cm-note-host.note-composer .cm-content {
+    min-block-size: 0;
+}
+
 /* On a row it sits in front of the sender, and must not stretch the line. */
 
 .mail-row-from .mail-draft-badge {

@@ -55,6 +55,15 @@ const props = defineProps<{
      * conversation to read it must not hijack the keyboard.
      */
     autofocus?: boolean;
+    /**
+     * Whether this draft **is** the pane rather than a bar under a conversation.
+     *
+     * A reply belongs on the floor of the thread it answers, sized by what has been written. A new
+     * mail has no thread: the same layout left it pinned to the bottom of an empty pane with a writing
+     * box a sixth of the window tall. Set by `MailDraftView`, which is the one host with nothing above
+     * it — and only in `full` mode, because an embed's height belongs to whoever embedded it.
+     */
+    fill?: boolean;
 }>();
 
 /**
@@ -274,10 +283,14 @@ async function discard(): Promise<void> {
          every reserved box, and measuring this one from the outside of the bar's padding would put
          the agent's button further from this composer than from the one next to it. -->
     <section
-        class="mail-compose flex-none border-t border-border bg-background px-5 pt-[0.6rem] pb-3"
+        :class="[
+            'mail-compose bg-background px-5 pb-3',
+            fill ? 'flex min-h-0 flex-1 flex-col pt-2' : 'flex-none border-t border-border pt-[0.6rem]'
+        ]"
         data-slot="mail-draft"
+        :data-fill="fill || undefined"
     >
-        <div ref="box" class="flex flex-col items-start gap-2">
+        <div ref="box" :class="['flex flex-col items-start gap-2', fill && 'min-h-0 w-full flex-1']">
             <!--
                 No "Draft — not sent yet" banner here. A box with a To field, a Subject field and a
                 Send button under it is a reply being written; saying so in a badge on top of it is
@@ -334,7 +347,10 @@ async function discard(): Promise<void> {
                  under its last line, and the reading measure that would otherwise centre a reply in
                  the middle of a wide pane. -->
             <div
-                class="mail-compose-editor note-focus-ring w-full overflow-hidden rounded-lg border border-border bg-background"
+                :class="[
+                    'mail-compose-editor note-focus-ring w-full overflow-hidden rounded-lg border border-border bg-background',
+                    fill && 'flex min-h-0 flex-1 flex-col'
+                ]"
             >
                 <NoteEditor
                     v-if="handle"
@@ -346,8 +362,10 @@ async function discard(): Promise<void> {
                     :commands="commands"
                     :extensions="extensions"
                     :readonly="!canEdit"
-                    class="note-composer"
-                    placeholder="Write a reply, or press / for commands"
+                    :class="['note-composer', fill && 'note-composer-fill']"
+                    :placeholder="
+                        fill ? 'Write your mail, or press / for commands' : 'Write a reply, or press / for commands'
+                    "
                 />
             </div>
 

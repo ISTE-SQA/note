@@ -29,12 +29,18 @@ function gone(mail?: string): void {
 </script>
 
 <template>
+    <!--
+        Top to bottom, with the writing box taking whatever is left.
+
+        This used to put a scrolling column above the composer, so a draft opened on its own — a *new*
+        mail, with nothing to reply to — hung at the bottom of the pane under a field of empty space,
+        and the box to write in stopped growing at 12rem. There is nothing above a new mail: the
+        heading is a line, and the rest of the pane is the mail.
+    -->
     <div class="mail-single" :data-mode="ctx.mode" data-slot="mail-draft-view">
-        <div class="mail-scroll flex min-h-0 flex-auto flex-col gap-3 overflow-y-auto px-5 pt-4 pb-6">
-            <h1 v-if="ctx.mode === 'full'" class="text-[1.125rem]/[1.4] font-semibold">
-                {{ ctx.container.value.title }}
-            </h1>
-        </div>
-        <MailDraft :ctx="ctx" :draft="ctx.container.value" @sent="gone" @discarded="gone" />
+        <h1 v-if="ctx.mode === 'full'" class="flex-none px-5 pt-4 text-[1.125rem]/[1.4] font-semibold">
+            {{ ctx.container.value.title }}
+        </h1>
+        <MailDraft :ctx="ctx" :draft="ctx.container.value" :fill="ctx.mode === 'full'" @sent="gone" @discarded="gone" />
     </div>
 </template>

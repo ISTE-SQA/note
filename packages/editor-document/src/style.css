@@ -1338,6 +1338,29 @@
 }
 
 /*
+ * A composer that **is** the pane rather than a bar at the bottom of one: a new mail, with nothing
+ * above it to reply to.
+ *
+ * The two rules above are right for a reply — a box as tall as what you have written, under the
+ * conversation it answers — and exactly wrong here. A new mail has no conversation, so the 12rem cap
+ * left the writing box a sixth of the window with the rest of it empty, and the fields floating on
+ * the floor underneath. This one takes the height its host gives it and scrolls inside that.
+ */
+.cm-note-host.note-composer.note-composer-fill {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    block-size: 100%;
+}
+
+.cm-note-host.note-composer.note-composer-fill .cm-editor {
+    height: 100%;
+}
+
+.cm-note-host.note-composer.note-composer-fill .cm-scroller {
+    max-block-size: none;
+}
+
+/*
  * A composer is a box, so its text starts at the left edge of it.
  *
  * The reading measure above — 56rem, centred — is what makes a document the same column wherever it is

@@ -81,7 +81,18 @@ export function capabilityNames(): string[] {
     return [...providers.keys()].sort();
 }
 
-export function createCapabilityRegistry(caller: CapabilityCaller, openContext: ContainerContextFactory): CapabilityRegistry {
+/**
+ * How the registry waits for the plugins to finish loading before it answers "nobody provides that".
+ *
+ * Supplied by `state/plugins.ts`, which is the only thing that knows a load pass is running.
+ */
+export type SettleSignal = () => Promise<void>;
+
+export function createCapabilityRegistry(
+    caller: CapabilityCaller,
+    openContext: ContainerContextFactory,
+    settled: SettleSignal = async () => undefined
+): CapabilityRegistry {
     const handleFor = (name: string, provider: Provider): CapabilityHandle => ({
         name,
         providerId: provider.pluginId,
@@ -90,6 +101,14 @@ export function createCapabilityRegistry(caller: CapabilityCaller, openContext: 
 
     return {
         async get(name: string): Promise<CapabilityHandle | undefined> {
+            // "Is a calendar installed?" has no honest answer while the plugins are still being
+            // imported: they activate one after another, so a plugin asking at first paint would be
+            // told no about a provider three imports away from existing. A chat message carrying an
+            // invitation drew a file called `invite.ics` rather than the event for exactly that
+            // reason — and only on a cold load, which is the worst kind of bug to be handed.
+            if (!providers.has(name)) {
+                await settled();
+            }
             const [provider] = providers.get(name) ?? [];
             if (!provider) {
                 // Not an error: "is a calendar installed?" is a question plugins are meant to ask.
@@ -100,6 +119,9 @@ export function createCapabilityRegistry(caller: CapabilityCaller, openContext: 
         },
 
         async all(name: string): Promise<CapabilityHandle[]> {
+            // The same wait, and it matters more here: `all` is asked by a picker that wants everybody,
+            // so answering early does not fail loudly — it silently shows half the people.
+            await settled();
             return (providers.get(name) ?? []).map((provider) => handleFor(name, provider));
         },
 

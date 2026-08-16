@@ -130,13 +130,41 @@ export const sendInvitation: Capability = {
             throw new Error("The conversation was opened on the server but has not been mirrored here yet.");
         }
 
+        // The invitation itself, not a description of one: the same iCalendar the mail carries, posted
+        // as a file on the message. RocketChat has no invitation object of its own — an `.ics` on the
+        // message *is* the invitation there, and it is what a client offers to put in a calendar
+        // (ADR 0025's rule, with the format the channel supports: an event exports to iCalendar the
+        // way a table exports to a picture).
+        //
+        // Stored against the room, which is this plugin's own container: the service reads the bytes
+        // back through the platform, and a chat service asking for a blob on somebody's calendar
+        // event would be reaching into a container type that is not its own.
+        const attachments: { blobId: string; containerId: string; filename: string; contentType: string }[] = [];
+        try {
+            const file = new File([input.invitation.ics], "invite.ics", { type: "text/calendar" });
+            const stored = await ctx.blobs.upload(opened.containerId, file, { role: "outbound" });
+            attachments.push({
+                blobId: stored.id,
+                containerId: opened.containerId,
+                filename: "invite.ics",
+                contentType: "text/calendar"
+            });
+        } catch (error) {
+            // The words are the invitation as far as a person reading the message is concerned. A
+            // failed upload must not swallow it — better an invitation without the file than none.
+            ctx.log.warn("could not attach the invitation to the message", { error: String(error) });
+        }
+
         await ctx.rpc({
             containerId: opened.containerId,
             action: "send",
-            payload: { markdown: input.invitation.text }
+            payload: { markdown: input.invitation.text, attachments }
         });
 
-        return { sentAt: new Date().toISOString(), detail: `Messaged @${to.address}` };
+        return {
+            sentAt: new Date().toISOString(),
+            detail: attachments.length > 0 ? `Invited @${to.address}` : `Messaged @${to.address}`
+        };
     }
 };
 

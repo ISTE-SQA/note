@@ -188,7 +188,39 @@ export function refreshPluginRegistry(): Promise<void> {
     return queue;
 }
 
+/**
+ * True while a refresh pass is importing and activating plugins.
+ *
+ * Read by {@link whenPluginsSettled}, which must not be awaited from inside the pass: a plugin asking
+ * the platform something during its own `activate` would be waiting for a pass that is waiting for it.
+ */
+let settling = false;
+
+/**
+ * Resolves when the current load pass has finished — or immediately, when one is not running or when
+ * the caller *is* the load pass.
+ *
+ * It exists because "is a calendar installed?" has no honest answer while the plugins are still being
+ * imported. Capabilities are registered as each plugin activates, one after another, so a plugin that
+ * asks at first paint gets `undefined` for a provider that is three imports away from existing — and
+ * a chat message that carried an invitation drew a file called `invite.ics` rather than the event,
+ * for exactly as long as the calendar took to load and never again after a reload. A question asked
+ * during startup deserves the answer startup is about to have.
+ */
+export async function whenPluginsSettled(): Promise<void> {
+    if (!settling) {
+        return;
+    }
+    // Bounded, and the bound is the whole subtlety: a plugin that asked this *during its own
+    // activation* would be waiting for a pass that is waiting for it. Nothing does that today, and a
+    // deadlock is not a thing to leave lying around for whoever does it first — so a caller that has
+    // somehow got itself inside the pass waits a few seconds and is told what is known so far, which
+    // is exactly the behaviour this function was written to improve on.
+    await Promise.race([queue.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 4000))]);
+}
+
 async function runRefresh(): Promise<void> {
+    settling = true;
     if (loaded.size === 0) {
         status.value = "loading";
     }
@@ -236,6 +268,7 @@ async function runRefresh(): Promise<void> {
     }
 
     status.value = "ready";
+    settling = false;
 }
 
 async function load(runtime: PluginRuntime): Promise<void> {
@@ -1023,7 +1056,7 @@ function createPluginContext(pluginId: string, containerId?: string, disposers: 
         containers: containerApi,
         blobs: blobApi,
         exports: exportApi,
-        capabilities: createCapabilityRegistry({ pluginId, containerId }, openContainerContext),
+        capabilities: createCapabilityRegistry({ pluginId, containerId }, openContainerContext, whenPluginsSettled),
         commands: createCommandRegistry(pluginId),
         settings: createSettingsApi(pluginId),
         ui,
@@ -1173,7 +1206,8 @@ const openContainerContext: ContainerContextFactory = async ({ pluginId, contain
  */
 export const shellCapabilities: CapabilityRegistry = createCapabilityRegistry(
     { pluginId: "shell" },
-    openContainerContext
+    openContainerContext,
+    whenPluginsSettled
 );
 
 // --- registry changes -------------------------------------------------------------------------------

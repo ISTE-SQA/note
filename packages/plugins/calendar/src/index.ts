@@ -213,7 +213,7 @@ const calendar: ContainerTypeImpl = {
              * event as a side effect of reading a message would put an appointment in somebody's
              * calendar for every newsletter with a date in it.
              */
-            async invoke(args, ctx): Promise<{ events: (ParsedEvent & { label: string })[] }> {
+            async invoke(args, ctx): Promise<{ events: (ParsedEvent & { label: string; containerId?: string })[] }> {
                 const input = (args ?? {}) as { ics?: unknown; text?: unknown };
                 const events: ParsedEvent[] = [];
 
@@ -233,16 +233,53 @@ const calendar: ContainerTypeImpl = {
                 // it thinks the date is *before* they agree to it, and formatting a date is exactly
                 // the knowledge it came here to borrow — a mail plugin with its own opinion about
                 // what "20.08." means in this locale is the duplication this capability avoids.
+                // **And whether this invitation is an event we already have.** `writeIcs` puts the
+                // event's container id in `UID`, which is what a `UID` is for — the identity the
+                // invitation keeps for the rest of its life — so an invitation that came from this
+                // instance can be recognised as *the event itself* rather than as a description of
+                // one. That is what lets a mail or a chat message draw the real thing (§7.9): the
+                // convention lives here, in the plugin that writes it, and callers are told the
+                // answer instead of learning the rule.
+                //
+                // Only when the caller may read it. `containers.get` is the platform's ACL guard, so
+                // a person who was sent an invitation to somebody else's event gets no id and sees
+                // the ordinary offer to file it in a calendar of their own.
+                const local = typeof input.ics === "string" ? await knownEvent(ctx, input.ics) : undefined;
+
                 return {
-                    events: events.map((event) => ({
+                    events: events.map((event, index) => ({
                         ...event,
-                        label: formatWhen(event.fields, ctx.platform.locale)
+                        label: formatWhen(event.fields, ctx.platform.locale),
+                        ...(index === 0 && local ? { containerId: local } : {})
                     }))
                 };
             }
         }
     ]
 };
+
+/**
+ * The event an invitation *is*, when it is one of ours and the reader may see it.
+ *
+ * `UID` is the event's container id (`writeIcs`), so this is a lookup rather than a search — and the
+ * lookup is the permission check, because `containers.get` is the platform's one guard. Anything that
+ * is not a readable `calendar-event` answers nothing at all, which is the right answer for an
+ * invitation from a stranger's Outlook.
+ */
+async function knownEvent(ctx: ContainerContext, ics: string): Promise<string | undefined> {
+    // Unfolded first: a `UID` long enough to wrap is split across lines with a leading space (RFC
+    // 5545 §3.1), and half a uuid resolves to nothing.
+    const uid = /^UID:(.+)$/im.exec(ics.replace(/\r\n[ \t]/g, ""))?.[1]?.trim();
+    if (!uid || !/^[0-9a-f-]{20,}$/i.test(uid)) {
+        return undefined;
+    }
+    try {
+        const container = await ctx.containers.get(uid);
+        return container.type === eventType ? container.id : undefined;
+    } catch {
+        return undefined;
+    }
+}
 
 /**
  * A year, or a month in one (§7.9): the shelf, not a view.

@@ -23,21 +23,29 @@ import { computed, nextTick, ref, watch } from "vue";
  * list that could only hold people already in a mirror would be useless for the first mail you send
  * anyone.
  */
-const props = defineProps<{
-    ctx: ContainerContext;
-    invitees: Invitee[];
-    editable: boolean;
-    /** True while invitations are going out, so the whole field can go quiet. */
-    sending?: boolean;
-    /**
-     * Whether to offer the send button at all.
-     *
-     * Off in the quick-create popup: the event does not exist yet, so there is nothing for an
-     * invitation to be *about* — no `UID` for the iCalendar, nothing for a reply to come back to.
-     * The list is written with the event, and sending is one button in one place, on the event.
-     */
-    canSend?: boolean;
-}>();
+/**
+ * `withDefaults`, and not because a default is convenient: Vue casts an **absent boolean prop to
+ * `false`**, so an optional `canSend` was `false` in the event view — which does not pass it — and the
+ * send button disappeared from the one place it belongs.
+ */
+const props = withDefaults(
+    defineProps<{
+        ctx: ContainerContext;
+        invitees: Invitee[];
+        editable: boolean;
+        /** True while invitations are going out, so the whole field can go quiet. */
+        sending?: boolean;
+        /**
+         * Whether to offer the send button at all.
+         *
+         * Off in the quick-create popup: the event does not exist yet, so there is nothing for an
+         * invitation to be *about* — no `UID` for the iCalendar, nothing for a reply to come back to.
+         * The list is written with the event, and sending is one button in one place, on the event.
+         */
+        canSend?: boolean;
+    }>(),
+    { sending: false, canSend: true }
+);
 
 const emit = defineEmits<{
     add: [Invitee];
@@ -389,7 +397,7 @@ function status(invitee: Invitee): string {
             </div>
         </div>
 
-        <div v-if="invitees.length > 0 && editable && canSend !== false" class="flex items-center gap-2">
+        <div v-if="invitees.length > 0 && editable && canSend" class="flex items-center gap-2">
             <Button
                 size="sm"
                 type="button"

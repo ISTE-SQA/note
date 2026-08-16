@@ -26,10 +26,19 @@ export interface DetectedEvent {
     fields: Record<string, unknown>;
     /** Whether this came from a real invitation or from a date spotted in the prose. */
     source: "invitation" | "text";
+    /**
+     * The event this invitation *is*, when it is one that exists here and this reader may see it.
+     *
+     * Answered by the calendar (`UID` is the container id it wrote), never derived here: mail knows
+     * that events exist and nothing about how they are identified. Present for an invitation sent
+     * from this instance — the copy in `Sent`, and the one the colleague on the other side of this
+     * installation received — and absent for anything that arrived from a stranger's Outlook.
+     */
+    containerId?: string;
 }
 
 interface ReadResult {
-    events: { title?: string; label?: string; fields?: Record<string, unknown> }[];
+    events: { title?: string; label?: string; fields?: Record<string, unknown>; containerId?: string }[];
 }
 
 /** Attachments a mail carries that are calendar invitations rather than files to open. */
@@ -86,7 +95,8 @@ export async function detectEvent(
             title: first.title?.trim() || container.title || "Event",
             label: first.label ?? "",
             fields: first.fields,
-            source: ics ? "invitation" : "text"
+            source: ics ? "invitation" : "text",
+            ...(first.containerId ? { containerId: first.containerId } : {})
         };
     } catch (error) {
         ctx.log.warn("the calendar could not read this message", { error: String(error) });

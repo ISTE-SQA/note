@@ -4451,3 +4451,40 @@ Three complaints, one of them the same bug as the date picker two commits earlie
   the event and sending stays one button in one place. Enter in that box picks a person and stops
   there, rather than also filing the appointment, and choosing somebody closes the card so it cannot
   sit on top of Save.
+
+## An invitation that is one, and reads as the event (2026-08-17)
+
+Two things the first cut of §7.9 left half-done, and a platform race found on the way.
+
+- **The chat message carries the invitation**, not a description of it: `invite.ics` is uploaded with
+  the message through the same service action a composed message uses. RocketChat has no invitation
+  object of its own — a `text/calendar` file on the message is what one _is_ there, and it is what
+  their clients offer to a calendar. This is ADR 0025's rule with the format the channel supports: an
+  event used as an embed exports to iCalendar the way a table exports to a picture.
+- **Inside Note, both channels draw the event itself.** A mirrored message — chat or mail — whose
+  invitation names an event that exists here mounts that container through `ctx.ui.embed`: the
+  calendar's own embed, live, so a meeting that moves is not a stale sentence in a transcript. Mail no
+  longer offers "Add to calendar" for an appointment it already has, which is what the copy in `Sent`
+  used to do.
+- **Whether an invitation is one of ours is the calendar's answer**, not a rule each plugin repeats:
+  `calendar.readInvitation` now returns `containerId` when the `UID` — which `writeIcs` sets to the
+  event's container id — names a `calendar-event` **this reader may open**. `containers.get` is the
+  permission check, so an invitation to somebody else's event resolves to nothing and gets the
+  ordinary offer.
+
+### The race underneath, which was the actual bug
+
+The chat card asked for `calendar.readInvitation` at first paint and was told there was no such
+capability: plugins are imported and activated one after another, and the calendar was three imports
+away from existing. So a cold load drew `invite.ics` where the event belonged, and a reload fixed it —
+the worst shape a bug can have.
+
+`capabilities.get`/`all` now wait for the load pass to finish before answering "nobody provides that"
+(`whenPluginsSettled`). The wait is bounded at four seconds, because a plugin asking during its own
+`activate` would otherwise be waiting for a pass that is waiting for it; nothing does that today and
+the deadlock is not worth leaving lying around. `all` always waits — answering early there does not
+fail loudly, it silently shows half the people.
+
+Also fixed while verifying: `canSend` on the invitee field was an optional boolean prop, and **Vue
+casts an absent boolean prop to `false`** — so the send button vanished from the event view, which
+does not pass it. `withDefaults`.

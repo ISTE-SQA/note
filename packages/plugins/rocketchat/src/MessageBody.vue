@@ -2,6 +2,7 @@
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { MarkdownView } from "@note/editor-document";
+import InvitationCard from "./InvitationCard.vue";
 import { computed, onMounted, ref, shallowRef } from "vue";
 
 /**
@@ -42,6 +43,21 @@ interface Attachment {
 
 const files = shallowRef<Attachment[]>([]);
 const ready = ref(false);
+
+/**
+ * An `.ics` on a message is an invitation, and an invitation is an appointment rather than a file.
+ *
+ * The bytes are read here — one small attachment, and only when there is one — and handed to the card,
+ * which asks the calendar what they are. While it is drawing the event, the file pill for that same
+ * attachment is left out: two rows saying the same thing, one of them called `invite.ics`, is the
+ * client forgetting what it is showing.
+ */
+const invitations = shallowRef<{ container: Container; ics: string }[]>([]);
+const drawnAsEvent = ref<Record<string, boolean>>({});
+
+function isInvitation(file: Attachment): boolean {
+    return file.contentType.toLowerCase().startsWith("text/calendar") || file.filename.toLowerCase().endsWith(".ics");
+}
 
 const hasText = computed(() => props.body.trim().length > 0);
 
@@ -136,14 +152,35 @@ onMounted(async () => {
     const children = await props.ctx.containers.children(props.container.id, { limit: 20 });
     files.value = children.items.filter((child) => child.type === "file").map(describe);
     ready.value = true;
+
+    const found: { container: Container; ics: string }[] = [];
+    for (const file of files.value.filter(isInvitation)) {
+        if (!file.blobId) {
+            continue;
+        }
+        try {
+            const bytes = await props.ctx.blobs.bytes(file.blobId, file.container.id);
+            found.push({ container: file.container, ics: new TextDecoder().decode(bytes) });
+        } catch (error) {
+            props.ctx.log.debug("could not read an invitation on a message", { error: String(error) });
+        }
+    }
+    invitations.value = found;
 });
 </script>
 
 <template>
     <div class="chat-body pt-[0.05rem]">
         <MarkdownView v-if="hasText" :source="body" />
+        <InvitationCard
+            v-for="invitation in invitations"
+            :key="invitation.container.id"
+            :ctx="ctx"
+            :ics="invitation.ics"
+            @resolved="drawnAsEvent[invitation.container.id] = $event"
+        />
         <ul v-if="files.length > 0" class="mt-[0.35rem] flex list-none flex-wrap gap-[0.4rem] p-0">
-            <li v-for="file in files" :key="file.container.id">
+            <li v-for="file in files" v-show="!drawnAsEvent[file.container.id]" :key="file.container.id">
                 <button
                     v-if="file.imageUrl"
                     class="block cursor-zoom-in overflow-hidden rounded-lg border border-border bg-none p-0 [inline-size:min(28rem,100%,calc(20rem*var(--w,4)/var(--h,3)),calc(var(--w,448)*1px))] [&_img]:block [&_img]:h-auto [&_img]:w-full"

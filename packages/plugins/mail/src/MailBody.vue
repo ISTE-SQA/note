@@ -7,7 +7,7 @@ import { text, type MessageInfo } from "./config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { CONTENT, MarkdownView } from "@note/editor-document";
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
  * One message's body and its attachments.
@@ -62,6 +62,40 @@ const attachments = computed(() => children.value.filter((child) => !text(child,
 const detected = ref<DetectedEvent | undefined>();
 const added = ref<string | undefined>();
 const adding = ref(false);
+
+/**
+ * When the invitation *is* an event that exists here, the mail shows the event itself.
+ *
+ * A message offering "Add to calendar" for an appointment already in your calendar — the copy in
+ * `Sent` of an invitation you sent an hour ago — offers to make a second one. The calendar answers
+ * which case this is (`readInvitation` returns the container when its `UID` names one you may read),
+ * and the real thing is mounted through `ctx.ui.embed`, live, so a meeting that moves is not a stale
+ * sentence in a mailbox.
+ */
+const eventHolder = ref<HTMLElement>();
+let disposeEvent: (() => void) | undefined;
+
+async function drawEvent(containerId: string | undefined): Promise<void> {
+    disposeEvent?.();
+    disposeEvent = undefined;
+    await nextTick();
+    if (!containerId || !eventHolder.value) {
+        return;
+    }
+    try {
+        disposeEvent = await props.ctx.ui.embed(containerId, eventHolder.value, { mode: "embed", readonly: true });
+    } catch (error) {
+        // The offer bar is still there underneath; an embed that will not mount is not a reason to
+        // tell somebody nothing about a date in their mail.
+        props.ctx.log.debug("could not draw the invitation as an event", { error: String(error) });
+    }
+}
+
+watch(
+    () => detected.value?.containerId,
+    (containerId) => void drawEvent(containerId)
+);
+onBeforeUnmount(() => disposeEvent?.());
 
 async function detect(): Promise<void> {
     detected.value = undefined;
@@ -175,9 +209,18 @@ watch(
 
         <p v-if="htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground">{{ htmlFailure }}</p>
 
-        <!-- The calendar offer. Absent entirely when no calendar plugin is installed. -->
+        <!-- The invitation as the event itself, when it is one this instance has. Mounted through
+             the shell, so this file knows that events exist and nothing about how one is drawn. -->
         <div
-            v-if="detected"
+            v-show="detected?.containerId"
+            ref="eventHolder"
+            class="mt-3 overflow-hidden rounded-md border border-border"
+        ></div>
+
+        <!-- The offer, for a date this product does not already have: an invitation from somebody
+             else's client, or a date noticed in the prose. Absent entirely with no calendar plugin. -->
+        <div
+            v-if="detected && !detected.containerId"
             class="mt-3 flex items-center justify-between gap-3 rounded-md border border-border bg-[color-mix(in_oklch,var(--muted)_60%,transparent)] px-3 py-2"
         >
             <div class="[&_p]:m-0">

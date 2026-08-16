@@ -4488,3 +4488,27 @@ fail loudly, it silently shows half the people.
 Also fixed while verifying: `canSend` on the invitee field was an optional boolean prop, and **Vue
 casts an absent boolean prop to `false`** — so the send button vanished from the event view, which
 does not pass it. `withDefaults`.
+
+### Why an embedded event drew a puzzle piece (2026-08-17)
+
+Reported as "I only see these in the chat", with a screenshot of _No installed plugin provides the
+container type ``_ — an empty type, inside the invitation card. Three bugs stacked, none of them the
+chat plugin's.
+
+1. **`ContainerHost` never fetched what it was told to draw.** It read `containersById`, which holds
+   what the tree has listed and what somebody has opened. An embed can name anything — a chat message
+   embedding an event in a calendar this tab has never been near — so the store said nothing, the
+   registry lookup got `undefined` for the type, and the fallback blamed the plugin registry. It calls
+   `ensureContainer` now, and a container that cannot be had says so instead: _That container is not
+   here. It has been deleted, or it is not shared with you._
+2. **A soft-deleted container was still handed out.** Deleting is soft and the row stays readable on
+   purpose (restore, exports that outlive their source), and `cache()` has always refused to _store_
+   one — so `ensureContainer` returned a container the rest of the shell denies all knowledge of. It
+   throws now, as does the plugin API's `containers.get`, which is what made the calendar answer "yes,
+   that invitation is this event of yours" about an event somebody had deleted.
+3. A stale tab made it visible: the probe that sent the invitation deleted its event afterwards, so a
+   message that had drawn the event kept the mounted host after the container went away.
+
+Verified in a browser with a **cold tab** — a fresh sign-in that never opened the calendar — which is
+the case that used to fail: the message draws the event. With the event deleted, the same message
+falls back to the `invite.ics` it carries, which is still exactly what it is.

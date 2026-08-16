@@ -446,7 +446,21 @@ function stylesheet(url: string): Promise<CSSStyleSheet> {
 // --- the platform surface ---------------------------------------------------------------------------
 
 const containerApi: ContainerApi = {
-    get: (id) => api.getContainer(id),
+    /**
+     * Deleted is **gone**, for a plugin as for everything else.
+     *
+     * The server keeps a soft-deleted row readable on purpose (restore, exports that outlive what they
+     * exported, `state/containers.ts`), which is right for the shell's own trash and wrong as an answer
+     * to a plugin asking "does this container exist?". The calendar answered "yes, that invitation is
+     * this event of yours" for an event somebody had deleted, and the message drew a broken box.
+     */
+    async get(id) {
+        const container = await api.getContainer(id);
+        if (container.deletedAt) {
+            throw new Error("That container has been deleted");
+        }
+        return container;
+    },
     children: (id, options) => api.listChildren(id, options ?? {}),
     content: (id) => api.getContent(id),
     contents: (ids) => api.getContents(ids),

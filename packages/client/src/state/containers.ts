@@ -267,6 +267,14 @@ export async function ensureContainer(id: string): Promise<Container> {
         return known;
     }
     const fetched = await api.getContainer(id);
+    // A deleted row is **readable** on purpose (see `cache`), and it is not a container anybody can be
+    // handed: `cache` refuses to store it, so returning it here produced callers holding something the
+    // rest of the shell denies all knowledge of. An embed of a deleted event was the way this showed
+    // up — the fetch succeeded, the cache stayed empty, and the host drew "no plugin provides the
+    // container type ``" with an empty type, blaming the plugin registry for a container that is gone.
+    if (fetched.deletedAt) {
+        throw new Error("That container has been deleted");
+    }
     cache(fetched);
     return fetched;
 }

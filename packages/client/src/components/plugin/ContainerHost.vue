@@ -31,7 +31,7 @@ import { logger } from "@/lib/logger";
 import { theme } from "@/lib/theme";
 import { coreViewFor } from "@/components/plugin/core-views";
 import { describeType, isStructural } from "@/state/container-types";
-import { containersById } from "@/state/containers";
+import { containersById, ensureContainer } from "@/state/containers";
 import {
     containerTypeFor,
     createContainerContext,
@@ -46,7 +46,7 @@ import {
 import type { ContainerContext } from "@note/plugin-api";
 import type { RenderMode } from "@note/protocol";
 import { ConfigProvider } from "reka-ui";
-import { FolderTree, Puzzle, RotateCcw, TriangleAlert } from "@lucide/vue";
+import { FolderTree, Ghost, Puzzle, RotateCcw, TriangleAlert } from "@lucide/vue";
 import {
     computed,
     createApp,
@@ -124,6 +124,40 @@ const typeLabel = computed(() => describeType(container.value?.type)?.label.toLo
 const noView = ref(false);
 
 /**
+ * Containers this host has asked the platform for, and how that went.
+ *
+ * **The store is not the world.** `containersById` holds what the tree has listed and what somebody
+ * has opened; an embed can name anything — a chat message embedding an event that lives in a calendar
+ * this tab has never been near. Reading the store and finding nothing used to fall all the way
+ * through to "no installed plugin provides the container type ``", with an empty type in the message,
+ * which blames the plugin registry for a container the shell simply had not fetched.
+ *
+ * So: fetch it. `ensureContainer` is the platform's own reader and its 403 is the ACL answering, so a
+ * container that is gone and one that is not ours arrive here the same way — as `missing`, which is a
+ * sentence about the container rather than about plugins.
+ */
+const missing = ref(false);
+const fetching = ref(false);
+
+async function ensureLoaded(): Promise<void> {
+    const id = containerId.value;
+    if (containersById.get(id)) {
+        missing.value = false;
+        return;
+    }
+    fetching.value = true;
+    try {
+        await ensureContainer(id);
+        missing.value = false;
+    } catch (error) {
+        logger.debug(`could not load the container ${id}`, error);
+        missing.value = true;
+    } finally {
+        fetching.value = false;
+    }
+}
+
+/**
  * A type the platform renders itself — the agent's chat, and so far nothing else (see `core-views`).
  *
  * Checked before the plugin registry and mounted as an ordinary component of this application: there
@@ -138,7 +172,8 @@ const pending = computed(
     () =>
         !registration.value &&
         !coreView.value &&
-        (pluginRegistryStatus.value === "idle" || pluginRegistryStatus.value === "loading")
+        !missing.value &&
+        (fetching.value || pluginRegistryStatus.value === "idle" || pluginRegistryStatus.value === "loading")
 );
 
 /**
@@ -352,14 +387,30 @@ function applyTheme(element: HTMLElement): void {
     element.classList.toggle("dark", theme.value === "dark");
 }
 
-onMounted(mountInstance);
+onMounted(() => {
+    void ensureLoaded();
+    mountInstance();
+});
 onBeforeUnmount(() => {
     generation += 1;
     teardown();
 });
 
+watch(containerId, () => void ensureLoaded());
+
 watch([containerId, () => props.mode, registration, epoch], () => {
     mountInstance();
+});
+
+/**
+ * A container that goes away while it is on screen: the embed in a message whose event was deleted.
+ * Without this the last-known copy stays drawn, which is a page telling somebody an appointment still
+ * exists.
+ */
+watch(container, (value) => {
+    if (!value && !fetching.value) {
+        void ensureLoaded();
+    }
 });
 
 watch(theme, () => {
@@ -423,6 +474,18 @@ watch(theme, () => {
                     sidebar.
                 </template>
                 <template v-else>This {{ typeLabel }} has nothing to show here.</template>
+            </p>
+        </div>
+
+        <!-- A container the platform could not hand over: deleted, or not this reader's to see. Said
+             as a fact about the container, because blaming a missing plugin for it — which is what
+             this used to do, with an empty type in the sentence — sends somebody looking in the
+             settings for a plugin that is installed and fine. -->
+        <div v-else-if="missing" class="flex h-full items-center justify-center p-6">
+            <p class="flex max-w-prose flex-col items-center gap-2 text-center text-sm text-muted-foreground">
+                <Ghost class="size-5" />
+                <span class="text-base font-medium text-foreground">That container is not here</span>
+                It has been deleted, or it is not shared with you.
             </p>
         </div>
 

@@ -455,8 +455,13 @@ const zoomPercent = computed(() => Math.round(scale.value * 100));
 </script>
 
 <template>
-    <div ref="frame" class="note-file-pdf" :data-preview="preview" data-testid="file-pdf">
-        <div v-if="!preview" class="note-file-pdf-bar">
+    <div
+        ref="frame"
+        class="note-file-pdf flex min-h-0 flex-1 flex-col gap-2"
+        :data-preview="preview"
+        data-testid="file-pdf"
+    >
+        <div v-if="!preview" class="flex flex-wrap items-center gap-[0.35rem]">
             <button
                 type="button"
                 :disabled="currentPage <= 1"
@@ -467,7 +472,7 @@ const zoomPercent = computed(() => Math.round(scale.value * 100));
                 ↑
             </button>
             <input
-                class="note-file-pdf-page-input"
+                class="w-[3.25rem] rounded-lg border border-border bg-transparent px-[0.35rem] py-1 text-center text-[0.8125rem] tabular-nums"
                 type="text"
                 inputmode="numeric"
                 aria-label="Page"
@@ -476,7 +481,9 @@ const zoomPercent = computed(() => Math.round(scale.value * 100));
                 @change="goToPage(Number(($event.target as HTMLInputElement).value))"
                 @keydown.enter="goToPage(Number(($event.target as HTMLInputElement).value))"
             />
-            <span class="note-file-pdf-count">of {{ pageCount || "…" }}</span>
+            <span class="text-[0.8125rem] whitespace-nowrap text-muted-foreground tabular-nums"
+                >of {{ pageCount || "…" }}</span
+            >
             <button
                 type="button"
                 :disabled="currentPage >= pageCount"
@@ -487,10 +494,12 @@ const zoomPercent = computed(() => Math.round(scale.value * 100));
                 ↓
             </button>
 
-            <span class="note-file-pdf-spacer" />
+            <span class="flex-1" />
 
             <button type="button" title="Zoom out" data-testid="file-pdf-zoom-out" @click="zoom(1 / 1.2)">−</button>
-            <span class="note-file-pdf-count">{{ zoomPercent }}%</span>
+            <span class="text-[0.8125rem] whitespace-nowrap text-muted-foreground tabular-nums"
+                >{{ zoomPercent }}%</span
+            >
             <button type="button" title="Zoom in" data-testid="file-pdf-zoom-in" @click="zoom(1.2)">+</button>
             <button type="button" title="Fit to width" data-testid="file-pdf-fit" @click="fitWidth()">Fit</button>
             <button
@@ -504,18 +513,21 @@ const zoomPercent = computed(() => Math.round(scale.value * 100));
             </button>
         </div>
 
-        <div v-if="searchOpen && !preview" class="note-file-pdf-search" data-testid="file-pdf-search">
+        <div v-if="searchOpen && !preview" class="flex items-center gap-[0.35rem]" data-testid="file-pdf-search">
             <input
                 ref="searchInput"
                 v-model="draft"
-                class="note-file-pdf-search-input"
+                class="min-w-24 flex-1 rounded-lg border border-border bg-transparent px-2 py-1 text-[0.8125rem]"
                 type="search"
                 placeholder="Find in this document"
                 aria-label="Find in this document"
                 data-testid="file-pdf-search-input"
                 @keydown="onSearchKeydown"
             />
-            <span class="note-file-pdf-count" data-testid="file-pdf-search-count">
+            <span
+                class="text-[0.8125rem] whitespace-nowrap text-muted-foreground tabular-nums"
+                data-testid="file-pdf-search-count"
+            >
                 <template v-if="extracting && !pageTexts">reading…</template>
                 <template v-else-if="matches.length">{{ activeIndex + 1 }} / {{ matches.length }}</template>
                 <template v-else-if="searchedNothing">no matches</template>
@@ -525,15 +537,15 @@ const zoomPercent = computed(() => Math.round(scale.value * 100));
             <button type="button" title="Close" @click="closeSearch">✕</button>
         </div>
         <!-- A scan with no text in it: say so, rather than let "no matches" read as "not here". -->
-        <p v-if="searchOpen && pageTexts && !hasText" class="note-file-pdf-notice">
+        <p v-if="searchOpen && pageTexts && !hasText" class="text-[0.8125rem] text-muted-foreground">
             This PDF is a scan with no text in it, so there is nothing to search.
         </p>
 
-        <p v-if="failure" class="note-file-message" data-testid="file-pdf-error">{{ failure }}</p>
+        <p v-if="failure" class="text-[0.875rem] text-muted-foreground" data-testid="file-pdf-error">{{ failure }}</p>
 
-        <div v-else ref="scroller" class="note-file-pdf-frame" @scroll="onScroll">
-            <p v-if="loading" class="note-file-message">Loading…</p>
-            <div v-else-if="doc" class="note-file-pdf-pages">
+        <div v-else ref="scroller" class="note-file-pdf-frame min-h-0 flex-1 overflow-auto" @scroll="onScroll">
+            <p v-if="loading" class="text-[0.875rem] text-muted-foreground">Loading…</p>
+            <div v-else-if="doc" class="note-file-pdf-pages flex w-max min-w-full flex-col items-center gap-3 pb-3">
                 <PdfPage
                     v-for="n in preview ? 1 : pageCount"
                     :key="n"

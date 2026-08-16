@@ -129,9 +129,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <div class="note-drawing-preview" :data-export-ready="ready ? 'true' : 'false'" data-testid="drawing-preview">
-        <p v-if="failure" class="note-drawing-note">This drawing could not be shown.</p>
-        <p v-else-if="empty" class="note-drawing-note">Nothing has been drawn here yet.</p>
-        <div v-show="!empty && !failure" ref="frame" class="note-drawing-frame"></div>
+    <div class="flex w-full justify-center" :data-export-ready="ready ? 'true' : 'false'" data-testid="drawing-preview">
+        <p v-if="failure" class="py-4 text-[0.9rem] text-muted-foreground">This drawing could not be shown.</p>
+        <p v-else-if="empty" class="py-4 text-[0.9rem] text-muted-foreground">Nothing has been drawn here yet.</p>
+        <div
+            v-show="!empty && !failure"
+            ref="frame"
+            class="flex w-full justify-center [&_svg]:h-auto [&_svg]:w-full"
+        ></div>
     </div>
 </template>

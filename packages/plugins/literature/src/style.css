@@ -1,75 +1,21 @@
 /*
- * The literature plugin's stylesheet, adopted into each instance's shadow root (§2.4): plain class
- * names, no Tailwind, and the shell's design tokens read through inheritance so the light and dark
- * themes are followed without this plugin knowing which is on.
+ * The literature plugin's stylesheet.
+ *
+ * The chrome of all four views — the source form, the import box, the bibliography, the reader beside
+ * it — is Tailwind utilities in this plugin's components, and this file compiles them
+ * (`@note/ui/plugin.css` documents the contract). What is left is what a class list cannot carry: the
+ * scrollbar this shadow root has to restate for itself, and the splitter, whose highlight lives in two
+ * pseudo-elements.
  */
+@import "@note/ui/plugin.css";
 
-.literature {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-    padding: 1rem;
-    overflow-y: auto;
-    color: var(--foreground);
-    background: var(--background);
-}
-
-.literature-title {
-    font: inherit;
-    font-size: 1.25rem;
-    font-weight: 600;
-    color: var(--foreground);
-    background: transparent;
-    border: 0;
-    border-bottom: 1px solid transparent;
-    padding: 0.125rem 0;
-}
-
-.literature-title:focus {
-    border-bottom-color: var(--border);
-    outline: none;
-}
-
-/* The citation as it will read elsewhere — the one line this whole form exists to produce. */
-.literature-citation {
-    margin: 0;
-    font-size: 0.9375rem;
-    line-height: 1.5;
-}
-
-.literature-link {
-    font-size: 0.8125rem;
-    color: var(--primary);
-    overflow-wrap: anywhere;
-}
-
-.literature-fields {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-    gap: 0.625rem;
-    max-width: 52rem;
-}
+@source "./";
 
 /*
- * `Field` lays the caption over its control and `FieldLabel` colours it, so the wrapper is left with
- * the one thing that is this form's own: the abstract runs the width of the grid.
+ * The scrollbars — the source form scrolls, the abstract's textarea scrolls, and the bibliography
+ * scrolls, and all three looked it.
  *
- * What used to be here — a column flex and a muted colour on the wrapper — was a hand-rolled `Field`,
- * and the muted colour was the bug: it painted the *value* as well as the caption the moment the
- * controls became shadcn's, because Input and Textarea set no colour of their own.
- */
-
-/* An abstract is a paragraph, not a field: it gets the width of the form. */
-.literature-label:has(textarea) {
-    grid-column: 1 / -1;
-}
-
-/*
- * The abstract's scrollbar — the one native scroller on this page, and it looked it.
- *
- * A `<textarea>` four rows tall holding a paragraph of a paper scrolls, and it scrolled with the
- * platform's default bar: a fat grey trough against a form drawn in the shell's own tokens. Every
- * other scroller in the product is reka-ui's `ScrollArea` — a 10px overlay, no track, a rounded
+ * Every other scroller in the product is reka-ui's `ScrollArea` — a 10px overlay, no track, a rounded
  * `--border` thumb — and this is that bar restated, because a stylesheet is adopted per shadow root
  * and cannot be inherited from the page. The matching blocks are in `editor-document/src/style.css`
  * and `table/src/style.css`, and the `@supports` split is explained in the first of them: Chromium
@@ -78,14 +24,18 @@
  */
 @supports not selector(::-webkit-scrollbar) {
     .literature,
-    .literature * {
+    .literature *,
+    .library-list,
+    .library-list * {
         scrollbar-width: thin;
         scrollbar-color: var(--border, currentColor) transparent;
     }
 }
 
 .literature::-webkit-scrollbar,
-.literature ::-webkit-scrollbar {
+.literature ::-webkit-scrollbar,
+.library-list::-webkit-scrollbar,
+.library-list ::-webkit-scrollbar {
     width: 10px;
     height: 10px;
 }
@@ -93,13 +43,17 @@
 .literature::-webkit-scrollbar-track,
 .literature ::-webkit-scrollbar-track,
 .literature::-webkit-scrollbar-corner,
-.literature ::-webkit-scrollbar-corner {
+.literature ::-webkit-scrollbar-corner,
+.library-list::-webkit-scrollbar-track,
+.library-list ::-webkit-scrollbar-track {
     background: transparent;
 }
 
 /* A transparent border with `background-clip: content-box` is the inset — a thumb cannot have padding. */
 .literature::-webkit-scrollbar-thumb,
-.literature ::-webkit-scrollbar-thumb {
+.literature ::-webkit-scrollbar-thumb,
+.library-list::-webkit-scrollbar-thumb,
+.library-list ::-webkit-scrollbar-thumb {
     background-color: var(--border, currentColor);
     background-clip: content-box;
     border: 1px solid transparent;
@@ -107,272 +61,16 @@
 }
 
 .literature::-webkit-scrollbar-thumb:hover,
-.literature ::-webkit-scrollbar-thumb:hover {
+.literature ::-webkit-scrollbar-thumb:hover,
+.library-list::-webkit-scrollbar-thumb:hover,
+.library-list ::-webkit-scrollbar-thumb:hover {
     background-color: var(--muted-foreground, currentColor);
 }
 
-/* --- the import box ------------------------------------------------------------------------------- */
-
-.import {
-    display: flex;
-    flex-direction: column;
-    gap: 0.375rem;
-    max-width: 52rem;
-    padding: 0.75rem;
-    background: color-mix(in oklch, var(--muted) 55%, transparent);
-    border: 1px solid var(--border);
-    border-radius: calc(var(--radius) - 2px);
-}
-
-.import.is-dense {
-    padding: 0.5rem 0.625rem;
-}
-
-.import-label {
-    font-size: 0.75rem;
-    font-weight: 500;
-    color: var(--muted-foreground);
-}
-
-.import-row {
-    display: flex;
-    gap: 0.5rem;
-    align-items: flex-start;
-}
-
-/* Layout and the monospace face only: the box itself is `@note/ui`'s Textarea. */
-.import-input {
-    flex: 1;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-.import-hint,
-.import-error {
-    margin: 0;
-    font-size: 0.75rem;
-    color: var(--muted-foreground);
-}
-
-.import-error {
-    color: var(--destructive);
-}
-
-/* The one-line way back to the box once a source has been filled. */
-.literature-quiet {
-    align-self: flex-start;
-    padding: 0;
-    font: inherit;
-    font-size: 0.75rem;
-    color: var(--muted-foreground);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    cursor: pointer;
-    background: transparent;
-    border: 0;
-}
-
-.literature-quiet:hover {
-    color: var(--foreground);
-}
-
-/* --- files ----------------------------------------------------------------------------------------- */
-
-.literature.is-dropping {
-    outline: 2px dashed var(--primary);
-    outline-offset: -4px;
-}
-
-.literature-drop {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    margin: 0.375rem 0 0;
-}
-
-.literature-hint {
-    font-size: 0.75rem;
-    color: var(--muted-foreground);
-}
-
-/* --- the collapsed halves ---------------------------------------------------------------------------- */
-
-.literature-details {
-    max-width: 52rem;
-}
-
-.literature-details > summary {
-    margin-bottom: 0.5rem;
-    cursor: pointer;
-}
-
-.literature-details > summary::marker {
-    color: var(--muted-foreground);
-}
-
-.literature-heading {
-    margin: 0 0 0.375rem;
-    font-size: 0.8125rem;
-    font-weight: 600;
-    color: var(--muted-foreground);
-}
-
-.literature-files ul {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.375rem;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-.literature-file {
-    padding: 0.25rem 0.6rem;
-    font: inherit;
-    font-size: 0.8125rem;
-    color: inherit;
-    cursor: pointer;
-    background: var(--background);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-}
-
-.literature-file:hover {
-    background: var(--accent);
-    color: var(--accent-foreground);
-}
-
-.literature-bibtex textarea {
-    width: 100%;
-    max-width: 52rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.75rem;
-}
-
-/*
- * The entry as a fenced block. `MarkdownView` brings its own `.note-markdown` rules with it — the
- * padded `--muted` box, the monospace, the copy button in the corner — so all this has to do is stop
- * a long `url` field stretching the form and give the block the width of everything else on the page.
- */
-.literature-bibtex-block {
-    max-width: 52rem;
-    font-size: 0.8125rem;
-}
-
-.literature-bibtex-block pre {
-    width: 100%;
-}
-
-/* --- the comment ------------------------------------------------------------------------------------ */
-
-.literature-comment {
-    display: flex;
-    flex-direction: column;
-    max-width: 52rem;
-}
-
-.literature-actions {
-    display: flex;
-    gap: 0.375rem;
-    margin-top: 0.375rem;
-}
-
-/* --- the citation, embedded ---------------------------------------------------------------------- */
-
-.citation {
-    display: flex;
-    flex-direction: column;
-    gap: 0.125rem;
-    color: var(--foreground);
-}
-
-.citation-text {
-    margin: 0;
-    font-size: 0.875rem;
-    line-height: 1.5;
-}
-
-.citation-link {
-    font-size: 0.75rem;
-    color: var(--primary);
-    overflow-wrap: anywhere;
-}
-
-/* --- printed --------------------------------------------------------------------------------------- */
-
-.literature-export {
-    padding: 1rem;
-    color: var(--foreground);
-    background: var(--background);
-}
-
-.literature-export h1 {
-    font-size: 1.25rem;
-}
-
-.literature-export-abstract {
-    max-width: 40rem;
-}
-
-.literature-export pre {
-    padding: 0.5rem;
-    overflow-x: auto;
-    font-size: 0.75rem;
-    background: var(--muted);
-    border-radius: calc(var(--radius) - 2px);
-}
-
-/* --- the library: a bibliography, and the source being read beside it ----------------------------- */
-
-/*
- * Two columns when there is room for two and one when there is not. The decision is made in the
- * component from the *pane's* measured width, because it also governs whether a click selects or opens
- * a tab — one rule in one place, rather than a CSS breakpoint and a JavaScript threshold that have to
- * be kept in step.
- */
-.library {
-    display: flex;
-    height: 100%;
-    min-height: 0;
-    color: var(--foreground);
-    background: var(--background);
-    font-size: 0.875rem;
-}
-
-.library-list {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    gap: 0.625rem;
-    min-width: 0;
-    padding: 1rem 1.25rem 2rem;
-    overflow-y: auto;
-}
-
-.library-head {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    flex: none;
-}
-
-.library-search {
-    flex: 1;
-    min-width: 0;
-    height: 2rem;
-}
-
-.library-count {
-    flex: none;
-    color: var(--muted-foreground);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
-
-/*
- * The box is a control, not a column. Left elastic it grew to the full width of a wide pane — a
- * thousand pixels of textarea for a DOI, above rows that actually use the room.
- */
-.library-list > .import {
+/* The box is a control, not a column. Left elastic it grew to the full width of a wide pane — a
+   thousand pixels of textarea for a DOI, above rows that actually use the room. A rule rather than a
+   class, because it is the *list* that decides how the box it holds behaves. */
+.library-list > .import-box {
     flex: none;
     max-inline-size: 44rem;
 }
@@ -383,207 +81,16 @@
     filter: brightness(0.94);
 }
 
-/* The empty shelf's own way in — a sentence with the button in it, rather than a second Add. */
-.library-link {
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--brand, var(--primary));
-    font: inherit;
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    cursor: pointer;
-}
-
-.library-controls {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    gap: 0.375rem;
-}
-
-.library-sorts,
-.library-facets {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-    align-items: center;
-}
-
-.library-controls-label {
-    margin-right: 0.125rem;
-    color: var(--muted-foreground);
-}
-
-/*
- * One control for both rows. Sorting and filtering are different questions, but they are asked the
- * same way — a word you press — and giving them two appearances would say they are not.
- */
-.library-chip {
-    display: inline-flex;
-    gap: 0.3rem;
-    align-items: center;
-    padding: 0.15rem 0.5rem;
-    border: 1px solid transparent;
-    border-radius: 9999px;
-    background: none;
-    color: var(--muted-foreground);
-    font: inherit;
-    font-size: 0.8125rem;
-    cursor: pointer;
-}
-
-.library-chip:hover {
-    background: var(--accent);
-    color: var(--foreground);
-}
-
-.library-chip[data-selected] {
-    border-color: var(--border);
-    background: var(--accent);
-    color: var(--foreground);
-    font-weight: 600;
-}
-
-.library-chip:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -1px;
-}
-
-.library-chip-count {
-    color: var(--muted-foreground);
-    font-variant-numeric: tabular-nums;
-    font-weight: 400;
-}
-
-.library-rows {
-    display: flex;
-    flex-direction: column;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-.library-rows > li + li {
-    border-top: 1px solid var(--border);
-}
-
-/*
- * A row is a citation, in the order a citation is read: who and when, then what, then where. Three
- * lines rather than columns, because a title is the one field with no useful maximum width and a
- * table makes every other row pay for the longest one.
- */
-.library-row {
-    display: flex;
-    flex-direction: column;
-    gap: 0.1rem;
-    width: 100%;
-    padding: 0.5rem 0.6rem;
-    border: 0;
-    border-radius: calc(var(--radius) - 2px);
-    background: none;
-    color: inherit;
-    font: inherit;
-    text-align: start;
-    cursor: pointer;
-}
-
-.library-row:hover,
-.library-row[data-selected] {
-    background: var(--accent);
-}
-
-.library-row:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
-}
-
-.library-row-line {
-    display: flex;
-    gap: 0.5rem;
-    align-items: baseline;
-}
-
-.library-row-authors {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    font-weight: 600;
-}
-
-.library-row-year {
-    flex: none;
-    color: var(--muted-foreground);
-    font-variant-numeric: tabular-nums;
-}
-
-.library-row-title {
-    overflow: hidden;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-}
-
-.library-row-meta {
-    display: flex;
-    gap: 0.4rem;
-    align-items: baseline;
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
-    min-width: 0;
-}
-
-.library-row-venue {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-}
-
-.library-row-type::before,
-.library-row-key::before {
-    content: "·";
-    margin-right: 0.4rem;
-}
-
-.library-row-meta > :first-child::before {
-    content: none;
-    margin: 0;
-}
-
-.library-row-key {
-    font-family: var(--font-mono, ui-monospace, monospace);
-    white-space: nowrap;
-}
-
-.library-note {
-    margin: 0.5rem 0.6rem;
-    color: var(--muted-foreground);
-}
-
-.library-note-bad {
-    color: var(--destructive, currentColor);
-}
-
 /*
  * The separator, and the handle that moves it. **The shell's `.note-resizer`, restated** — a
  * stylesheet is adopted per shadow root, so the rule that dresses the sidebar's edge does not reach in
  * here, and a third appearance for the same gesture on the same screen is what a reader notices. Same
  * hairline, same hit strip either side, same highlight under the pointer. See the mail plugin, which
  * carries the same copy of it.
+ *
+ * The two pseudo-elements are why this is not a class list: the hit strip and the highlight are both
+ * `::before`/`::after`, and a utility goes on an element.
  */
-.library-splitter {
-    position: relative;
-    flex: none;
-    align-self: stretch;
-    width: 1px;
-    background: var(--border);
-    cursor: col-resize;
-    touch-action: none;
-}
-
 .library-splitter::before {
     content: "";
     position: absolute;
@@ -607,61 +114,4 @@
 .library-splitter:focus-visible::after,
 .library-splitter[data-dragging]::after {
     background: var(--ring);
-}
-
-.library-splitter:focus-visible {
-    outline: none;
-}
-
-.library-reader {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-}
-
-.library-reader-head {
-    display: flex;
-    flex: none;
-    gap: 0.5rem;
-    align-items: center;
-    padding: 0.375rem 0.5rem 0.375rem 0.9rem;
-    border-bottom: 1px solid var(--border);
-}
-
-/* The strip holds nothing but its two buttons; this pushes them to the end of it. */
-.library-reader-spacer {
-    flex: 1;
-    min-width: 0;
-}
-
-.library-reader-body {
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-}
-
-.library-list::-webkit-scrollbar,
-.library-list ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-}
-
-.library-list::-webkit-scrollbar-track,
-.library-list ::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.library-list::-webkit-scrollbar-thumb,
-.library-list ::-webkit-scrollbar-thumb {
-    background-color: var(--border, currentColor);
-    background-clip: content-box;
-    border: 1px solid transparent;
-    border-radius: 9999px;
-}
-
-.library-list::-webkit-scrollbar-thumb:hover,
-.library-list ::-webkit-scrollbar-thumb:hover {
-    background-color: var(--muted-foreground, currentColor);
 }

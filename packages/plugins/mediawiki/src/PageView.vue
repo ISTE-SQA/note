@@ -149,16 +149,24 @@ onMounted(() => {
     void load().then(fetchIfMissing);
     void loadNeighbours();
 });
+
+/** The four one-line states the page can be in instead of a page. */
+const note = "px-6 py-5 text-muted-foreground";
 </script>
 
 <template>
-    <div class="wiki" data-slot="wiki-page">
-        <header v-if="ctx.mode !== 'embed'" class="wiki-head">
-            <div class="wiki-head-text">
-                <h1 class="wiki-title">{{ info.wikiTitle }}</h1>
-                <p class="wiki-sub">
+    <div class="flex h-full min-h-0 flex-col text-[0.9375rem]/[1.65] text-foreground" data-slot="wiki-page">
+        <header
+            v-if="ctx.mode !== 'embed'"
+            class="flex items-start justify-between gap-2 border-b border-border px-4 py-3"
+        >
+            <div class="min-w-0">
+                <h1 class="text-lg/[1.3] font-semibold">{{ info.wikiTitle }}</h1>
+                <p
+                    class="mt-[0.15rem] flex flex-wrap gap-3 text-xs/[1.65] text-muted-foreground [&_a]:underline [&_a]:underline-offset-2"
+                >
                     <span v-if="info.editedAt">Edited on the wiki {{ editedLabel(info.editedAt) }}</span>
-                    <span v-if="info.revisionId" class="wiki-revision">revision {{ info.revisionId }}</span>
+                    <span v-if="info.revisionId" class="tabular-nums">revision {{ info.revisionId }}</span>
                     <!-- The one link that deliberately leaves: the wiki is where this page is written. -->
                     <a v-if="externalUrl" :href="externalUrl" target="_blank" rel="noreferrer noopener">
                         Open on the wiki
@@ -171,7 +179,7 @@ onMounted(() => {
                 page arrives. A labelled button beside the title read as the way to get the content.
             -->
             <Button
-                class="wiki-icon-button size-8 text-muted-foreground"
+                class="wiki-icon-button size-8 shrink-0 text-muted-foreground"
                 variant="ghost"
                 size="icon"
                 type="button"
@@ -195,16 +203,24 @@ onMounted(() => {
             </Button>
         </header>
 
-        <p v-if="failure" class="wiki-note wiki-note-bad">{{ failure }}</p>
-        <p v-else-if="loading" class="wiki-note">Loading…</p>
+        <p v-if="failure" :class="[note, 'text-destructive']">{{ failure }}</p>
+        <p v-else-if="loading" :class="note">Loading…</p>
         <!-- Said plainly, because it is the truth and it only happens once per page: the tree lists
              the wiki, and reading a page is what fetches it. -->
-        <p v-else-if="fetching" class="wiki-note">Fetching this page from the wiki…</p>
-        <p v-else-if="!source.trim()" class="wiki-note">This page is empty on the wiki.</p>
-        <div v-else class="wiki-scroll">
+        <p v-else-if="fetching" :class="note">Fetching this page from the wiki…</p>
+        <p v-else-if="!source.trim()" :class="note">This page is empty on the wiki.</p>
+        <div v-else class="min-h-0 flex-1 overflow-y-auto pb-12">
             <WikiBody :source="source" :base="base" :index="index" :open="open" :embed="embed" />
-            <p v-if="info.categories.length > 0" class="wiki-categories">
-                <span v-for="category in info.categories" :key="category" class="wiki-category">{{ category }}</span>
+            <p
+                v-if="info.categories.length > 0"
+                class="mx-auto mt-8 flex w-full max-w-[46rem] flex-wrap gap-[0.35rem] border-t border-border px-6 pt-3"
+            >
+                <span
+                    v-for="category in info.categories"
+                    :key="category"
+                    class="rounded-full border border-border px-[0.55rem] py-[0.15rem] text-xs/[1.65] text-muted-foreground"
+                    >{{ category }}</span
+                >
             </p>
         </div>
     </div>

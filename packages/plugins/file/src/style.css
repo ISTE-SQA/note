@@ -1,179 +1,21 @@
 /*
- * The file plugin's own stylesheet.
+ * The file plugin's stylesheet.
  *
- * A plugin is mounted into a shadow root with only this sheet adopted, so none of the shell's classes
- * are reachable here and every rule has to be written out. What *does* cross the boundary is the
- * design tokens: `--foreground`, `--border` and friends are custom properties set on `:root` by the
- * shell, and custom properties inherit through a shadow boundary. Each one is given a fallback so the
- * plugin still looks deliberate if it is ever mounted somewhere those are not defined.
+ * The chrome — the header, the drop zone, the safety gate, the cards and the PDF toolbar — is
+ * Tailwind utilities in this plugin's five components, and this file compiles them
+ * (`@note/ui/plugin.css` documents the contract). What is left is what no class list can carry:
+ * pdf.js's own text-layer rules, the scrollbar this shadow root has to restate for itself, and the
+ * skin shared by a toolbar full of native buttons.
  */
+@import "@note/ui/plugin.css";
 
-.note-file {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    height: 100%;
-    gap: 0.75rem;
-    padding: 1rem 1.5rem;
-    color: var(--foreground, inherit);
-    font-size: 0.9rem;
-}
-
-/* Embedded and sidebar renderings are sized by their host and must not claim a viewport's height. */
-.note-file[data-mode="embed"],
-.note-file[data-mode="sidebar"] {
-    height: auto;
-    gap: 0.5rem;
-    padding: 0;
-}
-
-.note-file-message {
-    margin: 0;
-    color: var(--muted-foreground, inherit);
-    font-size: 0.875rem;
-}
-
-.note-file-error {
-    margin: 0;
-    color: var(--destructive, #b91c1c);
-    font-size: 0.875rem;
-}
-
-.note-file-name {
-    margin: 0;
-    font-weight: 600;
-    overflow-wrap: anywhere;
-}
-
-.note-file-meta {
-    margin: 0;
-    color: var(--muted-foreground, inherit);
-    font-size: 0.8125rem;
-}
-
-/* --- the header of the full view ---------------------------------------------------------------- */
-
-.note-file-header {
-    display: flex;
-    align-items: baseline;
-    gap: 0.75rem;
-    flex-wrap: wrap;
-    padding-bottom: 0.75rem;
-    border-bottom: 1px solid var(--border, rgb(0 0 0 / 0.1));
-}
-
-.note-file-header .note-file-action {
-    margin-inline-start: auto;
-}
-
-.note-file-action {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.25rem 0.75rem;
-    border: 1px solid var(--border, rgb(0 0 0 / 0.15));
-    border-radius: var(--radius, 0.5rem);
-    color: inherit;
-    font-size: 0.8125rem;
-    text-decoration: none;
-}
-
-.note-file-action:hover {
-    background: var(--accent, rgb(0 0 0 / 0.05));
-}
-
-/* --- the empty state ----------------------------------------------------------------------------- */
-
-.note-file-drop {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    padding: 2.5rem 1.5rem;
-    border: 1px dashed var(--border, rgb(0 0 0 / 0.2));
-    border-radius: var(--radius, 0.5rem);
-    text-align: center;
-}
-
-.note-file-drop[data-hovering="true"] {
-    border-color: var(--primary, #2563eb);
-    background: var(--accent, rgb(0 0 0 / 0.04));
-}
-
-.note-file-drop[data-busy="true"] {
-    opacity: 0.7;
-}
-
-.note-file-drop-title {
-    margin: 0;
-    font-weight: 600;
-}
-
-/*
- * Visually hidden rather than `display: none`. A `display: none` input cannot be focused, and some
- * browsers refuse to open a file picker from `click()` on one.
- */
-.note-file-hidden-input {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-}
-
-/* --- the safe/unsafe gate ------------------------------------------------------------------------ */
-
-.note-file-unsafe {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    padding: 1rem 1.25rem;
-    border: 1px solid var(--destructive, #b91c1c);
-    border-radius: var(--radius, 0.5rem);
-}
-
-.note-file-unsafe-title {
-    margin: 0;
-    font-weight: 600;
-    color: var(--destructive, #b91c1c);
-}
-
-.note-file-unsafe-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-}
-
-/*
- * The line above a picture nobody has vouched for. A strip, not a panel: the file is on screen, and
- * this says what is known about it rather than standing in front of it.
- */
-.note-file-caution {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    margin: 0 0 0.5rem;
-    padding: 0.35rem 0.6rem;
-    border: 1px solid var(--border, rgb(0 0 0 / 0.15));
-    border-radius: var(--radius, 0.5rem);
-    background: var(--muted, rgb(0 0 0 / 0.04));
-    color: var(--muted-foreground, inherit);
-    font-size: 0.8125rem;
-}
-
-/* The button is `@note/ui`'s; only where it sits in the row belongs here. */
-.note-file-caution [data-slot="button"] {
-    margin-inline-start: auto;
-}
-
-/* --- the viewers --------------------------------------------------------------------------------- */
+@source "./";
 
 /*
  * The PDF toolbar is still its own: dense, symbol-labelled controls sized to a strip, not form
- * buttons. `.note-file-drop` and `.note-file-unsafe` used to share this rule and are `@note/ui`
- * buttons now, which is why it names only the viewer.
+ * buttons. Written as a rule rather than a class list because it is the *toolbar* that decides — a
+ * dozen buttons that would otherwise each carry the same forty characters, and one of them is not
+ * even ours to class.
  */
 .note-file-pdf button {
     padding: 0.25rem 0.75rem;
@@ -190,197 +32,13 @@
     background: var(--accent, rgb(0 0 0 / 0.05));
 }
 
-.note-file-viewer {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    flex: 1;
-    overflow: auto;
-}
-
-/*
- * What stands where a preview is about to be: the file's own shape in the page's own muted grey, no
- * text, no spinner, no border. It is deliberately quiet — the thing it replaced was a warning, a
- * broken-image icon and a filename in the two hundred milliseconds before a picture appeared, and
- * three states that flash past are worse than one that does not move.
- */
-.note-file-pending {
-    width: 100%;
-    margin: 0 auto;
-    border-radius: var(--radius, 0.5rem);
-    background: var(--muted, rgb(0 0 0 / 4%));
-}
-
-.note-file-image {
-    display: block;
-    max-width: 100%;
-    max-height: 100%;
-    object-fit: contain;
-    margin: 0 auto;
-    border-radius: var(--radius, 0.5rem);
-}
-
-.note-file-card {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.5rem;
-    padding: 1.25rem;
-    border: 1px solid var(--border, rgb(0 0 0 / 0.12));
-    border-radius: var(--radius, 0.5rem);
-}
-
-.note-file-row {
-    display: flex;
-    align-items: baseline;
-    gap: 0.5rem;
-    min-width: 0;
-}
-
-.note-file-row-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.note-file-row-meta {
-    color: var(--muted-foreground, inherit);
-    font-size: 0.75rem;
-}
-
-/* --- the PDF viewer ------------------------------------------------------------------------------ */
-
-.note-file-pdf {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    flex: 1;
-    gap: 0.5rem;
-}
-
-.note-file-pdf-bar {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    flex-wrap: wrap;
-}
-
-.note-file-pdf-spacer {
-    flex: 1;
-}
-
-.note-file-pdf-count {
-    color: var(--muted-foreground, inherit);
-    font-size: 0.8125rem;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
-
-.note-file-pdf button:disabled,
-.note-file-drop button:disabled {
+.note-file-pdf button:disabled {
     opacity: 0.5;
     cursor: default;
 }
 
 .note-file-pdf button[data-open="true"] {
     background: var(--accent, rgb(0 0 0 / 0.08));
-}
-
-.note-file-pdf-page-input {
-    width: 3.25rem;
-    padding: 0.25rem 0.35rem;
-    border: 1px solid var(--border, rgb(0 0 0 / 0.15));
-    border-radius: var(--radius, 0.5rem);
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    font-size: 0.8125rem;
-    font-variant-numeric: tabular-nums;
-    text-align: center;
-}
-
-/* --- find in this document ----------------------------------------------------------------------- */
-
-.note-file-pdf-search {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-}
-
-.note-file-pdf-search-input {
-    flex: 1;
-    min-width: 6rem;
-    padding: 0.25rem 0.5rem;
-    border: 1px solid var(--border, rgb(0 0 0 / 0.15));
-    border-radius: var(--radius, 0.5rem);
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    font-size: 0.8125rem;
-}
-
-.note-file-pdf-notice {
-    margin: 0;
-    color: var(--muted-foreground, inherit);
-    font-size: 0.8125rem;
-}
-
-/* --- the pages ----------------------------------------------------------------------------------- */
-
-/*
- * The scroller holds every page of the document. It is the reader: page navigation scrolls it, the
- * page counter is read back out of it, and each page draws itself when it comes near its edge.
- */
-.note-file-pdf-frame {
-    min-height: 0;
-    flex: 1;
-    overflow: auto;
-}
-
-.note-file-pdf-pages {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.75rem;
-    padding-block-end: 0.75rem;
-    width: max-content;
-    min-width: 100%;
-}
-
-.note-file-pdf-page {
-    position: relative;
-    overflow: hidden;
-    /* A PDF page is white; forcing it stops a dark theme from showing through an unpainted one. */
-    background: #fff;
-    box-shadow: 0 1px 3px rgb(0 0 0 / 0.18);
-}
-
-.note-file-pdf-raster {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-start: 0;
-    transform-origin: top left;
-}
-
-.note-file-pdf-page canvas {
-    display: block;
-}
-
-.note-file-pdf-hits {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-}
-
-.note-file-pdf-hit {
-    position: absolute;
-    border-radius: 2px;
-    background: rgb(56 189 248 / 0.4);
-}
-
-.note-file-pdf-hit.is-active {
-    background: rgb(14 165 233 / 0.55);
-    outline: 1px solid rgb(2 132 199);
 }
 
 /* A preview has no toolbar and is exactly as wide as the host gave the renderer. */
@@ -393,13 +51,26 @@
     width: auto;
 }
 
+/* The found phrases, drawn over the page by `PdfPage.vue` from pdf.js's own geometry. */
+.note-file-pdf-hit {
+    position: absolute;
+    border-radius: 2px;
+    background: rgb(56 189 248 / 0.4);
+}
+
+.note-file-pdf-hit.is-active {
+    background: rgb(14 165 233 / 0.55);
+    outline: 1px solid rgb(2 132 199);
+}
+
 /*
  * The text layer, so a rendered page can be selected and found with the browser's own search.
  *
  * These rules are the subset of pdf.js's `web/pdf_viewer.css` that `TextLayer` requires (Apache-2.0,
  * © Mozilla Foundation). They are copied rather than imported because that file is the whole viewer
  * chrome and references image assets this bundle does not ship. `--total-scale-factor` is set on the
- * container by `pdf.ts`; everything else is positioning that pdf.js writes as inline styles.
+ * container by `pdf.ts`; everything else is positioning that pdf.js writes as inline styles — which
+ * is also why none of this can become utilities: the elements are pdf.js's, created at render time.
  */
 .textLayer {
     position: absolute;
@@ -445,17 +116,6 @@
 .textLayer ::selection {
     background: color-mix(in srgb, AccentColor, transparent 50%);
     color: transparent;
-}
-
-/* --- the export projection ----------------------------------------------------------------------- */
-
-/* The render service paints this on a page, not in a pane: no viewport-height games, no scrolling. */
-.note-file-export {
-    padding: 1.5rem;
-}
-
-.note-file-export .note-file-image {
-    max-height: none;
 }
 
 /* --- the platform's scrollbar, restated inside the shadow root ----------------------------------- */

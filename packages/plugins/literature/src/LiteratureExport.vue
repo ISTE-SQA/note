@@ -29,11 +29,15 @@ watchEffect(async () => {
 </script>
 
 <template>
-    <article class="literature-export" :data-export-ready="ready" data-testid="literature-export">
+    <article
+        class="bg-background p-4 text-foreground [&_h1]:text-[1.25rem] [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-2 [&_pre]:text-[0.75rem]"
+        :data-export-ready="ready"
+        data-testid="literature-export"
+    >
         <h1>{{ title || "Untitled source" }}</h1>
         <p>{{ formatCitation(source, title) }}</p>
         <p v-if="sourceUrl(source)">{{ sourceUrl(source) }}</p>
-        <p v-if="source.fields.abstract" class="literature-export-abstract">{{ source.fields.abstract }}</p>
+        <p v-if="source.fields.abstract" class="max-w-[40rem]">{{ source.fields.abstract }}</p>
         <template v-if="comment.trim()">
             <h2>Comment</h2>
             <MarkdownView :source="comment" />

@@ -96,7 +96,7 @@ onMounted(async () => {
 
 <template>
     <!-- The render service waits for this attribute rather than for a timeout. -->
-    <div class="note-document-export" :data-export-ready="ready" data-testid="document-export">
+    <div class="p-6" :data-export-ready="ready" data-testid="document-export">
         <MarkdownView :source="source" :embed-label="(id: string) => titles.get(id)" />
     </div>
 </template>

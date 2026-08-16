@@ -24,6 +24,36 @@ let release: (() => void) | undefined;
 
 const editable = props.ctx.mode === "full" && props.ctx.permission.value !== "view";
 
+/**
+ * The pane's own box, which is entirely about *height and horizontal room* — everything that styles
+ * markdown itself belongs to `@note/editor-document`, so that a document quoted in a mail looks like
+ * one in its own tab.
+ *
+ * Three cases, and the branch is here rather than in the class list because they contradict each
+ * other: two padding utilities on one element are settled by the order Tailwind emits them in, not by
+ * the order they are written in, which is not a thing to leave to chance.
+ *
+ * **While the editor is mounted the pane keeps no horizontal padding at all.** CodeMirror scrolls
+ * itself — `.cm-scroller` is the element it virtualises the viewport against — so padding on the pane
+ * pushes the whole scroller inwards and the scrollbar with it. The result reads backwards: a strip of
+ * empty pane to the right of the bar, and the text ending flush against the bar's left edge, as
+ * though the bar belonged to the content. The inset the prose still needs comes from
+ * `editor-document`'s own `max-width: min(--note-measure, 100% - 3rem)` with `margin-inline: auto`.
+ * It used to be re-added as padding on `.cm-content`, which is a place CodeMirror cannot see:
+ * `rectanglesForRange` builds the selection's full-width band from `contentRect.left` plus **the
+ * `.cm-line`'s** padding, which this editor resets to zero — so every selection spanning more than
+ * one line was drawn 1.5rem to the left of the text it was selecting. Horizontal room for prose
+ * belongs to the box's width in this editor, never to its padding.
+ *
+ * Embedded and sidebar renderings are sized by their host and must not claim a viewport's height.
+ */
+const box =
+    props.ctx.mode === "embed" || props.ctx.mode === "sidebar"
+        ? "h-auto px-4 py-3"
+        : editable
+          ? "h-full"
+          : "h-full px-6";
+
 /** The shell mounts embedded containers; this plugin only says where they go. */
 const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
     props.ctx.ui.embed(containerId, element, options);
@@ -53,13 +83,8 @@ onBeforeUnmount(() => release?.());
 </script>
 
 <template>
-    <div
-        class="note-document"
-        :class="{ 'note-document-editing': editable }"
-        :data-mode="ctx.mode"
-        data-testid="document-view"
-    >
-        <p v-if="failure" class="note-document-error">{{ failure }}</p>
+    <div class="flex min-h-0 flex-col" :class="box" :data-mode="ctx.mode" data-testid="document-view">
+        <p v-if="failure" class="py-4 text-[0.9rem] text-muted-foreground">{{ failure }}</p>
         <template v-else-if="handle">
             <NoteEditor
                 v-if="editable"
@@ -73,6 +98,6 @@ onBeforeUnmount(() => release?.());
             />
             <MarkdownView v-else :source="source" :embed="embed" />
         </template>
-        <p v-else class="note-document-loading">Loading…</p>
+        <p v-else class="py-4 text-[0.9rem] text-muted-foreground">Loading…</p>
     </div>
 </template>

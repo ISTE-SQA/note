@@ -13,6 +13,10 @@
  * If the shell ever injects plugin CSS into the document instead of adopting it into the root, this
  * file turns the whole application red and the end-to-end suite says so immediately.
  *
+ * **This is the one plugin that is deliberately not on Tailwind** (ADR 0026). Every other plugin's
+ * stylesheet is now compiled utilities; this one's subject *is* hand-written CSS reaching for things
+ * it should not, so there is nothing here to convert without deleting the test.
+ *
  * The colour is written as `rgb(255, 0, 0)` because that is the form `getComputedStyle` returns and
  * therefore the form the assertion uses. The minifier rewrites it to `red` in the emitted file —
  * the same colour, so a test that reads the *computed* style is unaffected, but a test that grepped

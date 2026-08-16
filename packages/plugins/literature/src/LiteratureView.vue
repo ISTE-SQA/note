@@ -269,15 +269,15 @@ async function applyBibtex(): Promise<void> {
 
 <template>
     <div
-        class="literature"
-        :class="{ 'is-dropping': dropping }"
+        class="literature flex flex-col gap-3 overflow-y-auto bg-background p-4 text-foreground"
+        :class="dropping && 'outline-2 outline-dashed -outline-offset-4 outline-primary'"
         @dragover="onDragOver"
         @dragleave="dropping = false"
         @drop="onDrop"
     >
         <input
             v-model="title"
-            class="literature-title"
+            class="border-0 border-b border-b-transparent bg-transparent py-0.5 text-[1.25rem] font-semibold text-foreground focus:border-b-border focus:outline-none"
             type="text"
             :readonly="!canEdit"
             aria-label="Title"
@@ -287,41 +287,60 @@ async function applyBibtex(): Promise<void> {
 
         <!-- Empty: the way in. Filled: one line, out of the way of the thing you came to read. -->
         <ImportBox v-if="canEdit && (isEmpty || showImport)" :ctx="ctx" :dense="!isEmpty" @applied="onImported" />
-        <button v-else-if="canEdit" class="literature-quiet" type="button" @click="showImport = true">
+        <button
+            v-else-if="canEdit"
+            class="cursor-pointer self-start border-0 bg-transparent p-0 text-[0.75rem] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            type="button"
+            @click="showImport = true"
+        >
             Fill in from a DOI, arXiv id, ISBN or link…
         </button>
 
-        <p v-if="!isEmpty" class="literature-citation">{{ citation }}</p>
-        <a v-if="url" class="literature-link" :href="url" target="_blank" rel="noreferrer noopener">{{ url }}</a>
+        <p v-if="!isEmpty" class="text-[0.9375rem]/[1.5]">{{ citation }}</p>
+        <a
+            v-if="url"
+            class="text-[0.8125rem] text-primary [overflow-wrap:anywhere]"
+            :href="url"
+            target="_blank"
+            rel="noreferrer noopener"
+            >{{ url }}</a
+        >
 
-        <section class="literature-files">
-            <h2 class="literature-heading">Files</h2>
+        <section class="[&_ul]:m-0 [&_ul]:flex [&_ul]:list-none [&_ul]:flex-wrap [&_ul]:gap-1.5 [&_ul]:p-0">
+            <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">Files</h2>
             <ul v-if="files.length > 0">
                 <li v-for="file in files" :key="file.id">
-                    <button class="literature-file" type="button" @click="ctx.ui.open(file.id)">
+                    <button
+                        class="cursor-pointer rounded-full border border-border bg-background px-[0.6rem] py-1 text-[0.8125rem] hover:bg-accent hover:text-accent-foreground"
+                        type="button"
+                        @click="ctx.ui.open(file.id)"
+                    >
                         {{ file.title }}
                     </button>
                 </li>
             </ul>
-            <p v-if="canEdit" class="literature-drop">
+            <p v-if="canEdit" class="mt-1.5 flex items-center gap-2">
                 <Button as="label" variant="outline" size="sm" class="cursor-pointer">
                     {{ uploading ? "Uploading…" : "Add files" }}
                     <input type="file" multiple hidden @change="attach(($event.target as HTMLInputElement).files)" />
                 </Button>
-                <span class="literature-hint">or drop them anywhere on this page</span>
+                <span class="text-[0.75rem] text-muted-foreground">or drop them anywhere on this page</span>
             </p>
-            <p v-else-if="files.length === 0" class="literature-hint">No files.</p>
+            <p v-else-if="files.length === 0" class="text-[0.75rem] text-muted-foreground">No files.</p>
         </section>
 
-        <details class="literature-details" :open="!isEmpty">
-            <summary class="literature-heading">Fields</summary>
-            <div class="literature-fields">
+        <details
+            class="max-w-[52rem] [&>summary]:mb-2 [&>summary]:cursor-pointer [&>summary::marker]:text-muted-foreground"
+            :open="!isEmpty"
+        >
+            <summary class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">Fields</summary>
+            <div class="grid max-w-[52rem] grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-2.5">
                 <!--
                     Not a `<label>`: the control below is a button and a portalled listbox, not a
                     native `<select>`, so wrapping it would put a label around a trigger that already
                     labels itself. `SelectTrigger` carries the association instead.
                 -->
-                <Field class="literature-label">
+                <Field>
                     <FieldLabel id="literature-type-label">Type</FieldLabel>
                     <Select v-model="source.entryType" :disabled="!canEdit" @update:model-value="schedule">
                         <SelectTrigger class="w-full" aria-labelledby="literature-type-label">
@@ -334,7 +353,7 @@ async function applyBibtex(): Promise<void> {
                         </SelectContent>
                     </Select>
                 </Field>
-                <Field class="literature-label">
+                <Field>
                     <FieldLabel html-for="literature-citation-key">Citation key</FieldLabel>
                     <Input
                         id="literature-citation-key"
@@ -345,7 +364,8 @@ async function applyBibtex(): Promise<void> {
                     />
                 </Field>
 
-                <Field v-for="name in knownFields" :key="name" class="literature-label">
+                <!-- An abstract is a paragraph, not a field: it gets the width of the whole form. -->
+                <Field v-for="name in knownFields" :key="name" :class="name === 'abstract' && 'col-span-full'">
                     <FieldLabel :html-for="`literature-${name}`">{{ name }}</FieldLabel>
                     <Textarea
                         v-if="name === 'abstract'"
@@ -366,7 +386,7 @@ async function applyBibtex(): Promise<void> {
                     />
                 </Field>
 
-                <Field v-for="name in otherFields" :key="name" class="literature-label">
+                <Field v-for="name in otherFields" :key="name">
                     <FieldLabel :html-for="`literature-${name}`">{{ name }}</FieldLabel>
                     <Input
                         :id="`literature-${name}`"
@@ -381,8 +401,8 @@ async function applyBibtex(): Promise<void> {
 
         <!-- What you actually came here to write: the reading notes, the argument with the paper,
              the figure worth stealing. A page of its own (ADR 0024), so it can hold an embed. -->
-        <section class="literature-comment">
-            <h2 class="literature-heading">Comment</h2>
+        <section class="flex max-w-[52rem] flex-col">
+            <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">Comment</h2>
             <ProseField
                 :ctx="ctx"
                 title="Comment"
@@ -395,18 +415,18 @@ async function applyBibtex(): Promise<void> {
         </section>
 
         <details class="literature-details literature-bibtex">
-            <summary class="literature-heading">BibTeX</summary>
+            <summary class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">BibTeX</summary>
             <!-- A rendering of the fields above, not a second place to keep them: copied far more
                  often than it is edited, so it is a code block first and a text box on request. -->
             <template v-if="!editingBibtex">
-                <MarkdownView class="literature-bibtex-block" :source="bibtexBlock" />
-                <div v-if="canEdit" class="literature-actions">
+                <MarkdownView class="max-w-[52rem] text-[0.8125rem] [&_pre]:w-full" :source="bibtexBlock" />
+                <div v-if="canEdit" class="mt-1.5 flex gap-1.5">
                     <Button variant="outline" size="sm" type="button" @click="editBibtex">Edit</Button>
                 </div>
             </template>
             <template v-else>
                 <Textarea v-model="draft" class="resize-y font-mono" rows="10" spellcheck="false" aria-label="BibTeX" />
-                <div class="literature-actions">
+                <div class="mt-1.5 flex gap-1.5">
                     <Button size="sm" type="button" @click="applyBibtex">Apply</Button>
                     <Button variant="outline" size="sm" type="button" @click="editingBibtex = false">Cancel</Button>
                 </div>

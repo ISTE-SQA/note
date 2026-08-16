@@ -247,20 +247,35 @@ onMounted(() => {
     }
     props.ctx.onDispose(() => observer.disconnect());
 });
+
+/**
+ * One control for both rows. Sorting and filtering are different questions, but they are asked the
+ * same way — a word you press — and giving them two appearances would say they are not.
+ */
+const chip =
+    "inline-flex cursor-pointer items-center gap-[0.3rem] rounded-full border border-transparent bg-none px-2 py-[0.15rem] text-[0.8125rem] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring data-[selected]:border-border data-[selected]:bg-accent data-[selected]:font-semibold data-[selected]:text-foreground";
 </script>
 
 <template>
-    <div ref="paneEl" class="library" :data-split="reading ? '' : undefined" data-slot="literature-library">
-        <div class="library-list" :style="reading ? { flex: `0 0 ${listWidth}px` } : undefined">
-            <header class="library-head">
+    <div
+        ref="paneEl"
+        class="flex h-full min-h-0 bg-background text-[0.875rem] text-foreground"
+        :data-split="reading ? '' : undefined"
+        data-slot="literature-library"
+    >
+        <div
+            class="library-list flex min-w-0 flex-1 flex-col gap-2.5 overflow-y-auto px-5 pt-4 pb-8"
+            :style="reading ? { flex: `0 0 ${listWidth}px` } : undefined"
+        >
+            <header class="flex flex-none items-center gap-2">
                 <Input
                     v-model="query"
-                    class="library-search"
+                    class="h-8 min-w-0 flex-1"
                     type="search"
                     placeholder="Search this library"
                     aria-label="Search this library"
                 />
-                <span class="library-count">
+                <span class="flex-none whitespace-nowrap text-muted-foreground tabular-nums">
                     {{ shown.length }}<template v-if="shown.length !== rows.length"> of {{ rows.length }}</template>
                 </span>
                 <Button
@@ -313,13 +328,13 @@ onMounted(() => {
                 the type facets are the one useful cut of a bibliography and carry their own counts, so
                 the shelf says what is on it before anything is filtered.
             -->
-            <div class="library-controls">
-                <div class="library-sorts" role="group" aria-label="Sort by">
-                    <span class="library-controls-label">Sort</span>
+            <div class="flex flex-none flex-col gap-1.5">
+                <div class="flex flex-wrap items-center gap-1" role="group" aria-label="Sort by">
+                    <span class="mr-0.5 text-muted-foreground">Sort</span>
                     <button
                         v-for="option in sorts"
                         :key="option.key"
-                        class="library-chip"
+                        :class="chip"
                         type="button"
                         :data-selected="sort === option.key || undefined"
                         :aria-pressed="sort === option.key"
@@ -328,9 +343,14 @@ onMounted(() => {
                         {{ option.label }}
                     </button>
                 </div>
-                <div v-if="facets.length > 1" class="library-facets" role="group" aria-label="Filter by entry type">
+                <div
+                    v-if="facets.length > 1"
+                    class="flex flex-wrap items-center gap-1"
+                    role="group"
+                    aria-label="Filter by entry type"
+                >
                     <button
-                        class="library-chip"
+                        :class="chip"
                         type="button"
                         :data-selected="!onlyType || undefined"
                         :aria-pressed="!onlyType"
@@ -341,48 +361,67 @@ onMounted(() => {
                     <button
                         v-for="facet in facets"
                         :key="facet.type"
-                        class="library-chip"
+                        :class="chip"
                         type="button"
                         :data-selected="onlyType === facet.type || undefined"
                         :aria-pressed="onlyType === facet.type"
                         @click="onlyType = onlyType === facet.type ? undefined : facet.type"
                     >
-                        {{ facet.type }} <span class="library-chip-count">{{ facet.count }}</span>
+                        {{ facet.type }}
+                        <span class="font-normal text-muted-foreground tabular-nums">{{ facet.count }}</span>
                     </button>
                 </div>
             </div>
 
-            <p v-if="failure" class="library-note library-note-bad">{{ failure }}</p>
-            <p v-else-if="loading" class="library-note">Loading…</p>
-            <p v-else-if="rows.length === 0" class="library-note">
+            <p v-if="failure" class="mx-[0.6rem] my-2 text-destructive">{{ failure }}</p>
+            <p v-else-if="loading" class="mx-[0.6rem] my-2 text-muted-foreground">Loading…</p>
+            <p v-else-if="rows.length === 0" class="mx-[0.6rem] my-2 text-muted-foreground">
                 Nothing on this shelf yet.
                 <template v-if="canEdit">
-                    <button class="library-link" type="button" @click="toggleAdding(true)">Add a source</button>
+                    <button
+                        class="cursor-pointer border-0 bg-none p-0 text-brand underline underline-offset-2"
+                        type="button"
+                        @click="toggleAdding(true)"
+                    >
+                        Add a source
+                    </button>
                     and a DOI, an arXiv id, an ISBN, a link or a BibTeX entry becomes one here.
                 </template>
             </p>
-            <p v-else-if="shown.length === 0" class="library-note">Nothing here matches that.</p>
+            <p v-else-if="shown.length === 0" class="mx-[0.6rem] my-2 text-muted-foreground">
+                Nothing here matches that.
+            </p>
 
-            <ul v-else class="library-rows">
+            <ul v-else class="flex flex-col [&>li+li]:border-t [&>li+li]:border-border">
                 <li v-for="row in shown" :key="row.container.id">
                     <button
-                        class="library-row"
+                        class="flex w-full cursor-pointer flex-col gap-[0.1rem] rounded-md border-0 px-[0.6rem] py-2 text-start hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[selected]:bg-accent"
                         type="button"
                         :data-selected="row.container.id === reading || undefined"
                         :aria-current="row.container.id === reading ? 'true' : undefined"
                         @click="open(row)"
                     >
-                        <span class="library-row-line">
-                            <span class="library-row-authors">{{ row.authors || "Unattributed" }}</span>
-                            <span v-if="row.year" class="library-row-year">{{ row.year }}</span>
-                        </span>
-                        <span class="library-row-title">{{ row.title || "Untitled source" }}</span>
-                        <span class="library-row-meta">
-                            <span v-if="row.venue" class="library-row-venue">{{ row.venue }}</span>
-                            <span class="library-row-type">{{ row.source.entryType || "misc" }}</span>
-                            <span v-if="row.source.citationKey" class="library-row-key">{{
-                                row.source.citationKey
+                        <span class="flex items-baseline gap-2">
+                            <span class="min-w-0 flex-1 truncate font-semibold">{{
+                                row.authors || "Unattributed"
                             }}</span>
+                            <span v-if="row.year" class="flex-none text-muted-foreground tabular-nums">{{
+                                row.year
+                            }}</span>
+                        </span>
+                        <span class="line-clamp-2">{{ row.title || "Untitled source" }}</span>
+                        <span
+                            class="flex min-w-0 items-baseline gap-[0.4rem] text-[0.8125rem] text-muted-foreground [&>:first-child]:before:m-0 [&>:first-child]:before:content-none"
+                        >
+                            <span v-if="row.venue" class="truncate">{{ row.venue }}</span>
+                            <span class="before:mr-[0.4rem] before:content-['·']">{{
+                                row.source.entryType || "misc"
+                            }}</span>
+                            <span
+                                v-if="row.source.citationKey"
+                                class="font-mono whitespace-nowrap before:mr-[0.4rem] before:content-['·']"
+                                >{{ row.source.citationKey }}</span
+                            >
                         </span>
                     </button>
                 </li>
@@ -391,7 +430,7 @@ onMounted(() => {
 
         <div
             v-if="reading"
-            class="library-splitter"
+            class="library-splitter relative w-px flex-none touch-none cursor-col-resize self-stretch bg-border focus-visible:outline-none"
             :data-dragging="dragging || undefined"
             role="separator"
             aria-orientation="vertical"
@@ -403,15 +442,15 @@ onMounted(() => {
             @keydown.right.prevent="nudge(STEP)"
         ></div>
 
-        <section v-if="reading" class="library-reader" aria-label="Selected source">
+        <section v-if="reading" class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Selected source">
             <!--
                 No title in this strip. A source's own view opens with its title as an editable field
                 — that is how a record is renamed — so a caption above it would be the same words
                 twice, once as a heading and once as a box. The list says which row is selected; this
                 strip is only the two things you can do to what is in it.
             -->
-            <header class="library-reader-head">
-                <span class="library-reader-spacer"></span>
+            <header class="flex flex-none items-center gap-2 border-b border-border py-1.5 pr-2 pl-[0.9rem]">
+                <span class="min-w-0 flex-1"></span>
                 <Button
                     variant="ghost"
                     size="icon"
@@ -452,7 +491,7 @@ onMounted(() => {
                     </svg>
                 </Button>
             </header>
-            <div ref="readerEl" class="library-reader-body"></div>
+            <div ref="readerEl" class="min-h-0 flex-1 overflow-hidden"></div>
         </section>
     </div>
 </template>

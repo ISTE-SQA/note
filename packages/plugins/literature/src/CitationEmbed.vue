@@ -18,8 +18,15 @@ const url = computed(() => sourceUrl(source.value));
 </script>
 
 <template>
-    <div class="citation">
-        <p class="citation-text">{{ citation }}</p>
-        <a v-if="url" class="citation-link" :href="url" target="_blank" rel="noreferrer noopener">{{ url }}</a>
+    <div class="flex flex-col gap-0.5 text-foreground">
+        <p class="text-sm/[1.5]">{{ citation }}</p>
+        <a
+            v-if="url"
+            class="text-[0.75rem] text-primary [overflow-wrap:anywhere]"
+            :href="url"
+            target="_blank"
+            rel="noreferrer noopener"
+            >{{ url }}</a
+        >
     </div>
 </template>

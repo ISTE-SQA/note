@@ -1,0 +1,42 @@
+/*
+ * The Tailwind entry every plugin's stylesheet imports (ADR 0026, last consequence).
+ *
+ * A plugin's own sheet is adopted into its shadow root *after* the shared `@note/ui` sheet, and that
+ * one is a full Tailwind build: preflight, the `@property` registrations and the theme, emitted to
+ * `html, :host` and `:root, :host` so both apply inside the root. All of it is therefore already
+ * present, paid once for the page rather than once per plugin. What is *not* present is any utility
+ * the plugin uses and the component library does not — that sheet is compiled from `components/ui`
+ * and cannot know about ours. So a plugin emits utilities, and nothing underneath them.
+ *
+ * `theme(reference)` is what makes that possible: it tells the compiler what the tokens *are* without
+ * emitting them a second time. Both lines are needed — the first is Tailwind's own scale (spacing,
+ * radii, breakpoints, containers), the second is this project's token mapping and its `dark` variant.
+ * The token *values* are declared on `:root` by the shell and reach the root by inheritance (§2.4.1),
+ * which is why the utilities compile to `var(--muted-foreground)` and one theme toggle stays correct
+ * in eleven shadow roots.
+ *
+ * ## The trap this file exists to prevent
+ *
+ * The obvious-looking `@reference "@note/ui/styles.css"` compiles, renders correctly, and silently
+ * inherits that file's `@source "./components/ui"` — so the plugin re-emits every utility the whole
+ * component library uses. Measured on the directory plugin: **41.3 kB instead of 5.5 kB**, for forty
+ * classes. Nothing looks wrong; only the byte count says so.
+ *
+ * ## Using it
+ *
+ * ```css
+ * @import "@note/ui/plugin.css";
+ * @source "./";
+ * ```
+ *
+ * The `@source` belongs to the plugin and not here, because it is resolved relative to the file it is
+ * written in — and it has to be explicit, or automatic detection walks up to the monorepo root and
+ * scans every package in the tree to compile one small plugin.
+ *
+ * mdeo-cloud scopes the equivalent output with `important: ".editor-model"`. That stays unnecessary
+ * here for the reason ADR 0026 gives: the shadow boundary is already the scope.
+ */
+@import "tailwindcss/theme.css" theme(reference);
+@import "@note/ui/theme.css" theme(reference);
+
+@import "tailwindcss/utilities.css" layer(utilities);

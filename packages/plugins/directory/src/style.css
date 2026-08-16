@@ -1,40 +1,8 @@
 /*
- * The directory plugin's stylesheet — which is now almost entirely the *absence* of one.
- *
- * This plugin's chrome is written as Tailwind utilities in its own templates, and this file is what
- * compiles them. It is adopted into the shadow root the platform creates for each instance (D4/§2.4),
- * after the shared `@note/ui` sheet, so anything here still wins against that one.
- *
- * ## Why this emits `utilities` and nothing else
- *
- * The shared sheet adopted before this one is a full Tailwind build: preflight, the `@property`
- * registrations and the theme, emitted to `html, :host` and `:root, :host` respectively — so all of
- * that is already in this root, paid once for the page rather than once per plugin. What is *not*
- * there is any utility this plugin uses and `@note/ui` does not, because that sheet is compiled from
- * the component library's sources and cannot know ours. So this file emits our utilities, and leans
- * on the shared one for everything underneath them.
- *
- * `theme(reference)` is how the compiler is told what the tokens *are* without emitting them a second
- * time. Both imports are needed and neither is redundant: the first is Tailwind's own scale (spacing,
- * radii, breakpoints), the second is this project's token mapping and its `dark` variant.
- *
- * The obvious-looking `@reference "@note/ui/styles.css"` is the trap. It works, and it also inherits
- * that file's `@source "./components/ui"` — so this plugin re-emits every utility the whole component
- * library uses. Measured: **41.3 kB instead of 5.5 kB**, for a plugin with about forty classes in it.
- * Nothing is broken by it, which is why it has to be written down rather than discovered.
- *
- * The token *values* stay where they have always been: declared on `:root` by the shell and inherited
- * across the boundary (§2.4.1). Nothing here declares a colour, which is what keeps one theme toggle
- * correct in eleven shadow roots — and why the utilities above compile to `var(--muted-foreground)`
- * rather than to a hex value baked in at build time.
+ * The directory plugin's stylesheet — which is now the *absence* of one. Its chrome is written as
+ * Tailwind utilities in `DirectoryView.vue` and `TypeIcon.vue`, and this file is what compiles them.
+ * `@note/ui/plugin.css` documents the contract, including why it is utilities and nothing else.
  */
-@import "tailwindcss/theme.css" theme(reference);
-@import "@note/ui/theme.css" theme(reference);
+@import "@note/ui/plugin.css";
 
-@import "tailwindcss/utilities.css" layer(utilities);
-
-/*
- * Explicit, because automatic source detection walks up from this file looking for a project root and
- * finds the monorepo's — scanning every package in the tree to compile one small plugin.
- */
 @source "./";

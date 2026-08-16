@@ -237,15 +237,35 @@ async function upload(file: File): Promise<void> {
         progress.value = undefined;
     }
 }
+
+// --- the chrome ---------------------------------------------------------------------------------
+
+/**
+ * Embedded and sidebar renderings are sized by their host and must not claim a viewport's height; a
+ * file in a tab of its own is a page and takes a page's inset. Branched here rather than written as
+ * two competing sets of utilities, because which padding wins would then be decided by the order
+ * Tailwind emits them in.
+ */
+const box = props.ctx.mode === "embed" || props.ctx.mode === "sidebar" ? "h-auto gap-2" : "h-full gap-3 px-6 py-4";
+
+/** "Download", "Open", "Show anyway" — a link that is a control, so it is drawn as one. */
+const action =
+    "inline-flex items-center rounded-lg border border-border px-3 py-1 text-[0.8125rem] text-inherit no-underline hover:bg-accent";
 </script>
 
 <template>
-    <div class="note-file" :data-mode="ctx.mode" :data-kind="kind" data-testid="file-view">
+    <div
+        class="note-file flex min-h-0 flex-col text-[0.9rem] text-foreground"
+        :class="box"
+        :data-mode="ctx.mode"
+        :data-kind="kind"
+        data-testid="file-view"
+    >
         <!-- One line, for the tree. Everything else is deliberately absent: the sidebar is a map. -->
         <template v-if="ctx.mode === 'sidebar'">
-            <span class="note-file-row" data-testid="file-row">
-                <span class="note-file-row-name">{{ config?.filename ?? ctx.container.value.title }}</span>
-                <span v-if="config" class="note-file-row-meta">{{ formatSize(config.size) }}</span>
+            <span class="flex min-w-0 items-baseline gap-2" data-testid="file-row">
+                <span class="truncate">{{ config?.filename ?? ctx.container.value.title }}</span>
+                <span v-if="config" class="text-[0.75rem] text-muted-foreground">{{ formatSize(config.size) }}</span>
             </span>
         </template>
 
@@ -257,19 +277,28 @@ async function upload(file: File): Promise<void> {
                 :failure="uploadFailure"
                 @pick="upload"
             />
-            <p v-else class="note-file-message" data-testid="file-empty">No file has been uploaded yet.</p>
+            <p v-else class="text-[0.875rem] text-muted-foreground" data-testid="file-empty">
+                No file has been uploaded yet.
+            </p>
         </template>
 
         <template v-else>
-            <header v-if="ctx.mode === 'full'" class="note-file-header">
-                <span class="note-file-name">{{ config.filename }}</span>
-                <span class="note-file-meta">{{ formatSize(config.size) }} · {{ config.contentType }}</span>
-                <a class="note-file-action" :href="downloadUrl" :download="config.filename" data-testid="file-download">
+            <header v-if="ctx.mode === 'full'" class="flex flex-wrap items-baseline gap-3 border-b border-border pb-3">
+                <span class="font-semibold [overflow-wrap:anywhere]">{{ config.filename }}</span>
+                <span class="text-[0.8125rem] text-muted-foreground"
+                    >{{ formatSize(config.size) }} · {{ config.contentType }}</span
+                >
+                <a
+                    :class="[action, 'ms-auto']"
+                    :href="downloadUrl"
+                    :download="config.filename"
+                    data-testid="file-download"
+                >
                     Download
                 </a>
             </header>
 
-            <p v-if="failure" class="note-file-error" data-testid="file-error">{{ failure }}</p>
+            <p v-if="failure" class="text-[0.875rem] text-destructive" data-testid="file-error">{{ failure }}</p>
 
             <!--
                 Nothing is known yet. Not the unsafe panel — that is an answer, and there isn't one —
@@ -277,7 +306,7 @@ async function upload(file: File): Promise<void> {
             -->
             <div
                 v-else-if="pending"
-                class="note-file-pending"
+                class="mx-auto w-full rounded-lg bg-muted"
                 :style="frame"
                 aria-busy="true"
                 data-testid="file-pending"
@@ -287,16 +316,20 @@ async function upload(file: File): Promise<void> {
                 The unsafe gate. Reached once the blob row has actually said so: a file nobody has
                 vouched for is described rather than rendered, which is the reason this view exists.
             -->
-            <div v-else-if="!previewable" class="note-file-unsafe" data-testid="file-unsafe-warning">
-                <p class="note-file-unsafe-title">This file has not been marked safe</p>
-                <p class="note-file-message">
+            <div
+                v-else-if="!previewable"
+                class="flex flex-col gap-2 rounded-lg border border-destructive px-5 py-4"
+                data-testid="file-unsafe-warning"
+            >
+                <p class="font-semibold text-destructive">This file has not been marked safe</p>
+                <p class="text-[0.875rem] text-muted-foreground">
                     It arrived from somewhere nobody has vouched for. It claims to be
                     {{ config.contentType }}, {{ formatSize(config.size) }}.
                 </p>
                 <!-- The download is the same control as everywhere else in this view. Downloading a
                      file nobody has vouched for is what a reader does *instead* of opening it here,
                      so making it look like the lesser of the two buttons had it backwards. -->
-                <div class="note-file-unsafe-actions">
+                <div class="flex items-center gap-3">
                     <Button
                         variant="outline"
                         size="sm"
@@ -322,7 +355,7 @@ async function upload(file: File): Promise<void> {
                         Mark it safe
                     </Button>
                     <a
-                        class="note-file-action"
+                        :class="action"
                         :href="downloadUrl"
                         :download="config.filename"
                         data-testid="file-unsafe-download"
@@ -332,7 +365,7 @@ async function upload(file: File): Promise<void> {
                 </div>
             </div>
 
-            <div v-else class="note-file-viewer" data-testid="file-viewer">
+            <div v-else class="flex min-h-0 flex-1 flex-col overflow-auto" data-testid="file-viewer">
                 <!-- Shown, and said. A picture opened by hand is not hidden behind a click (see
                      `previewable`), but "nobody has vouched for this" is still true and still worth a
                      line — with the one action that changes it.
@@ -340,7 +373,11 @@ async function upload(file: File): Promise<void> {
                      It stays after a reveal, too. Hiding it there read as "that answered it", and it
                      did not: revealing is for this look only, the flag is still unset, and the gate
                      is back the next time anybody opens the file. -->
-                <p v-if="unsafe" class="note-file-caution" data-testid="file-caution">
+                <p
+                    v-if="unsafe"
+                    class="mb-2 flex items-center gap-3 rounded-lg border border-border bg-muted px-[0.6rem] py-[0.35rem] text-[0.8125rem] text-muted-foreground [&_[data-slot=button]]:ms-auto"
+                    data-testid="file-caution"
+                >
                     <span>This file has not been marked safe.</span>
                     <Button
                         v-if="canVouch"
@@ -355,7 +392,7 @@ async function upload(file: File): Promise<void> {
                 </p>
                 <img
                     v-if="kind === 'image' && imageUrl"
-                    class="note-file-image"
+                    class="mx-auto block max-h-full max-w-full rounded-lg object-contain"
                     :src="imageUrl"
                     :alt="config.filename"
                     :width="config.width"
@@ -369,7 +406,7 @@ async function upload(file: File): Promise<void> {
                 -->
                 <div
                     v-else-if="kind === 'image'"
-                    class="note-file-pending"
+                    class="mx-auto w-full rounded-lg bg-muted"
                     :style="frame"
                     aria-busy="true"
                     data-testid="file-pending"
@@ -380,16 +417,17 @@ async function upload(file: File): Promise<void> {
                     :preview="ctx.mode !== 'full'"
                     @failed="failure = $event"
                 />
-                <p v-else-if="kind === 'pdf'" class="note-file-message">Loading…</p>
-                <div v-else class="note-file-card" data-testid="file-card">
-                    <p class="note-file-name">{{ config.filename }}</p>
-                    <p class="note-file-meta">{{ formatSize(config.size) }} · {{ config.contentType }}</p>
-                    <a
-                        class="note-file-action"
-                        :href="downloadUrl"
-                        :download="config.filename"
-                        data-testid="file-card-download"
-                    >
+                <p v-else-if="kind === 'pdf'" class="text-[0.875rem] text-muted-foreground">Loading…</p>
+                <div
+                    v-else
+                    class="flex flex-col items-start gap-2 rounded-lg border border-border p-5"
+                    data-testid="file-card"
+                >
+                    <p class="font-semibold [overflow-wrap:anywhere]">{{ config.filename }}</p>
+                    <p class="text-[0.8125rem] text-muted-foreground">
+                        {{ formatSize(config.size) }} · {{ config.contentType }}
+                    </p>
+                    <a :class="action" :href="downloadUrl" :download="config.filename" data-testid="file-card-download">
                         Download
                     </a>
                 </div>

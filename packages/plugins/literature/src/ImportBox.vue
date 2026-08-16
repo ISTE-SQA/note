@@ -225,11 +225,14 @@ defineExpose({
 </script>
 
 <template>
-    <section class="import" :class="{ 'is-dense': dense }">
-        <label class="import-label" :for="`import-${ctx.containerId}`">
+    <section
+        class="import-box flex max-w-[52rem] flex-col gap-1.5 rounded-md border border-border bg-[color-mix(in_oklch,var(--muted)_55%,transparent)]"
+        :class="dense ? 'px-2.5 py-2' : 'p-3'"
+    >
+        <label class="text-[0.75rem] font-medium text-muted-foreground" :for="`import-${ctx.containerId}`">
             Paste a DOI, an arXiv id, an ISBN, a link, or BibTeX
         </label>
-        <div class="import-row">
+        <div class="flex items-start gap-2">
             <Textarea
                 :id="`import-${ctx.containerId}`"
                 ref="input"
@@ -245,9 +248,11 @@ defineExpose({
                 {{ state === "looking" ? "Looking…" : "Add" }}
             </Button>
         </div>
-        <p v-if="state === 'failed'" class="import-error">{{ message }}</p>
+        <p v-if="state === 'failed'" class="text-[0.75rem] text-destructive">{{ message }}</p>
         <!-- The citation is already on screen by now; this says the paper is still coming. -->
-        <p v-else-if="attaching" class="import-hint" data-testid="import-fetching">Fetching the PDF…</p>
-        <p v-else class="import-hint">{{ examples }}</p>
+        <p v-else-if="attaching" class="text-[0.75rem] text-muted-foreground" data-testid="import-fetching">
+            Fetching the PDF…
+        </p>
+        <p v-else class="text-[0.75rem] text-muted-foreground">{{ examples }}</p>
     </section>
 </template>

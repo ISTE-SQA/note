@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
+import { uiSheet } from "@/lib/ui-stylesheet";
 import { api } from "@/state/auth";
 import { ensureContainer } from "@/state/containers";
 import { containerTypeFor, createContainerContext, ensurePluginsLoaded, stylesheetsFor } from "@/state/plugins";
@@ -34,6 +35,12 @@ const readinessPollMs = 50;
  * The platform's base sheet for the plugin's shadow root, the same one `ContainerHost` uses and for
  * the same reason: the design tokens cross the boundary by inheritance, and adopting the shell's own
  * stylesheet would hand the plugin every utility class we have.
+ *
+ * The shared `@note/ui` sheet is adopted next to it, exactly as a tab does. That is not a nicety: a
+ * plugin's own stylesheet is now Tailwind utilities compiled against the assumption that preflight,
+ * the `@property` block and the theme are already in the root (ADR 0026). Without it an export gets
+ * UA defaults underneath our utilities — bullets on lists, margins on paragraphs — in the one place
+ * nobody is looking at the screen.
  */
 const baseSheet = new CSSStyleSheet();
 baseSheet.replaceSync(`
@@ -133,7 +140,7 @@ async function run(): Promise<void> {
     // Its own shadow root, exactly as a tab would give it (ADR 0004): the plugin's stylesheet has
     // never been written to survive contact with anything else, and an export is no place to find out.
     const shadow = host.attachShadow({ mode: "open" });
-    shadow.adoptedStyleSheets = [baseSheet, ...stylesheetsFor(registration.pluginId)];
+    shadow.adoptedStyleSheets = [baseSheet, uiSheet, ...stylesheetsFor(registration.pluginId)];
     const point = document.createElement("div");
     point.className = "note-plugin-root";
     point.dataset.noteContainer = containerId;

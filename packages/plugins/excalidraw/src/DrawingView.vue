@@ -420,25 +420,33 @@ async function place(containerId: string, event: DragEvent, requested: "embed" |
     editorApi.setActiveTool({ type: "selection" });
     scene?.flush();
 }
+
+/**
+ * The two states that stand in front of the canvas — "opening" and "this could not be opened" — are
+ * the same surface, so they are named once. The cover that hides the first painted frame is the same
+ * surface again with nothing written on it; see `settling`.
+ */
+const curtain =
+    "absolute inset-0 z-1 flex flex-col items-center justify-center gap-[0.35rem] bg-background text-[0.9rem] text-muted-foreground";
 </script>
 
 <template>
-    <div class="note-drawing" @dragover.capture="onDragOver" @drop.capture="onDrop">
-        <div v-if="failure" class="note-drawing-failure">
+    <div class="relative size-full bg-background" @dragover.capture="onDragOver" @drop.capture="onDrop">
+        <div v-if="failure" :class="curtain">
             <p>This drawing could not be opened.</p>
-            <p class="note-drawing-detail">{{ failure }}</p>
+            <p class="max-w-[32rem] text-center text-[0.8rem]">{{ failure }}</p>
         </div>
-        <div v-else-if="loading" class="note-drawing-loading">Opening the canvas…</div>
+        <div v-else-if="loading" :class="curtain">Opening the canvas…</div>
         <!-- The frames between "mounted" and "painted", covered in the pane's own colour. Wordless:
              by here the wait is over, and a message appearing for two frames is its own flash. -->
-        <div v-else-if="settling" class="note-drawing-cover" aria-hidden="true"></div>
-        <div ref="host" class="note-drawing-canvas"></div>
+        <div v-else-if="settling" class="absolute inset-0 z-1 bg-background" aria-hidden="true"></div>
+        <div ref="host" class="size-full"></div>
         <!-- What a selected container is called, above it. Positioned by the canvas's own arithmetic;
              the badge itself is the shell's, mounted into this element. -->
         <div
             v-if="badge"
             ref="badgeHost"
-            class="note-drawing-badge"
+            class="absolute z-5 max-w-[22rem] -translate-y-[calc(100%+0.4rem)]"
             :style="{ left: `${badge.left}px`, top: `${badge.top}px` }"
         ></div>
     </div>

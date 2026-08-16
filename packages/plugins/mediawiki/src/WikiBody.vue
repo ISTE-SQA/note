@@ -152,7 +152,7 @@ function onClick(event: MouseEvent): void {
 </script>
 
 <template>
-    <div ref="root" class="wiki-body" @click="onClick">
+    <div ref="root" class="mx-auto w-full max-w-[46rem] px-6 pt-5" @click="onClick">
         <Rendered />
     </div>
 </template>

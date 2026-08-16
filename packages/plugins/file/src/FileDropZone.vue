@@ -52,7 +52,7 @@ function onDrop(event: DragEvent): void {
 
 <template>
     <div
-        class="note-file-drop"
+        class="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border px-6 py-10 text-center data-[busy=true]:opacity-70 data-[hovering=true]:border-primary data-[hovering=true]:bg-accent"
         :data-hovering="hovering"
         :data-busy="busy"
         data-testid="file-dropzone"
@@ -60,8 +60,8 @@ function onDrop(event: DragEvent): void {
         @dragleave="hovering = false"
         @drop="onDrop"
     >
-        <p class="note-file-drop-title">Drop a file here</p>
-        <p class="note-file-message">or</p>
+        <p class="font-semibold">Drop a file here</p>
+        <p class="text-[0.875rem] text-muted-foreground">or</p>
         <Button variant="outline" size="sm" type="button" :disabled="busy" data-testid="file-choose" @click="choose">
             Choose a file…
         </Button>
@@ -69,16 +69,16 @@ function onDrop(event: DragEvent): void {
              `click()`, and keeping it in the layout tree keeps it reachable from the button's label. -->
         <input
             ref="input"
-            class="note-file-hidden-input"
+            class="absolute size-px overflow-hidden p-0 whitespace-nowrap [clip-path:inset(50%)]"
             type="file"
             aria-label="File to upload"
             data-testid="file-input"
             @change="onSelected"
         />
 
-        <p v-if="busy" class="note-file-message" data-testid="file-upload-progress">
+        <p v-if="busy" class="text-[0.875rem] text-muted-foreground" data-testid="file-upload-progress">
             Uploading… {{ progress === undefined ? "" : `${Math.round(progress * 100)}%` }}
         </p>
-        <p v-if="failure" class="note-file-error" data-testid="file-upload-error">{{ failure }}</p>
+        <p v-if="failure" class="text-[0.875rem] text-destructive" data-testid="file-upload-error">{{ failure }}</p>
     </div>
 </template>

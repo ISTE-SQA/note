@@ -19,6 +19,7 @@
             "import": "./src/components/ui/*/index.ts"
         },
         "./base.css": "./src/base.css",
+        "./plugin.css": "./src/plugin.css",
         "./*": {
             "types": "./src/components/ui/*/index.ts",
             "import": "./src/components/ui/*/index.ts"

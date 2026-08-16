@@ -312,7 +312,7 @@ watch(
 <template>
     <div
         ref="rootEl"
-        class="note-file-pdf-page"
+        class="relative overflow-hidden bg-white shadow-[0_1px_3px_rgb(0_0_0/0.18)] [&_canvas]:block"
         :data-page="pageNumber"
         :data-painted="painted"
         :style="{
@@ -328,7 +328,7 @@ watch(
         <!-- Canvas and text sit at the scale they were drawn at; the wrapper is stretched to the
              scale the user has zoomed to until a fresh raster catches up. -->
         <div
-            class="note-file-pdf-raster"
+            class="absolute top-0 left-0 origin-top-left"
             :style="{
                 width: rasterViewport ? `${Math.floor(rasterViewport.width)}px` : undefined,
                 height: rasterViewport ? `${Math.floor(rasterViewport.height)}px` : undefined,
@@ -337,7 +337,7 @@ watch(
         >
             <canvas ref="canvasEl" />
             <div v-if="text" ref="textEl" class="textLayer" />
-            <div ref="highlightEl" class="note-file-pdf-hits" />
+            <div ref="highlightEl" class="pointer-events-none absolute inset-0" />
         </div>
     </div>
 </template>

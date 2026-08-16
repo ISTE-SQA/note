@@ -1,75 +1,31 @@
-/**
- * The MediaWiki plugin's styles, adopted into the shadow root the shell mounts each instance in.
- * Every colour is a platform token inherited through the boundary, so a page follows the theme
- * without knowing what the theme is.
+/*
+ * The MediaWiki plugin's stylesheet. The page's *chrome* — its header, its reading column, its
+ * category chips — is Tailwind utilities in `PageView.vue` and `WikiBody.vue`, and this file compiles
+ * them (`@note/ui/plugin.css` documents the contract).
+ *
+ * What is left below is everything that styles nodes **this plugin never writes**: the markdown
+ * renderer produces the headings, links and tables, and `WikiBody.vue` marks them afterwards. A
+ * utility class goes on an element in a template; there is no template for a `<th>` that arrived as a
+ * row of pipes, so those rules stay CSS. That line — template chrome as utilities, rendered content
+ * as rules — is where the conversion stops in every plugin that renders markdown.
  *
  * §7.8: "rendered like a document (slightly different layout)". The type scale, the spacing and the
  * code blocks are not merely *like* a document's — they are a document's, `@note/editor-document`'s
- * own stylesheet, adopted into this shadow root alongside this one. What is left here is the page
- * around the prose: its header, its reading column, its links, its tables, and none of it with a
- * caret in it.
+ * own stylesheet, adopted into this shadow root alongside this one. Every colour here is a platform
+ * token inherited through the boundary, so a page follows the theme without knowing what it is.
  */
+@import "@note/ui/plugin.css";
 
-.wiki {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    min-height: 0;
-    color: var(--foreground);
-    font-size: 0.9375rem;
-    line-height: 1.65;
-}
-
-.wiki-head {
-    display: flex;
-    gap: 0.5rem;
-    align-items: flex-start;
-    justify-content: space-between;
-    padding: 0.75rem 1rem;
-    border-bottom: 1px solid var(--border);
-}
-
-.wiki-head-text {
-    min-width: 0;
-}
-
-.wiki-title {
-    margin: 0;
-    font-size: 1.125rem;
-    font-weight: 600;
-    line-height: 1.3;
-}
-
-.wiki-sub {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-    margin: 0.15rem 0 0;
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-}
-
-.wiki-revision {
-    font-variant-numeric: tabular-nums;
-}
-
-.wiki-sub a {
-    color: var(--muted-foreground);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-}
+@source "./";
 
 /*
  * The manual "check now" — the same control the mail toolbar has, drawn the same way, because it is
  * the same promise: the mirror runs on its own timer and this only brings the next pass forward.
  *
  * The skin is `@note/ui`'s ghost icon button; what is left here is the one thing that is this
- * button's own — the arrow turning while the check runs.
+ * button's own — the arrow turning while the check runs. It is a rule rather than `animate-spin`
+ * because what turns is the `svg` *inside* the button, and the state lives on the button.
  */
-.wiki-icon-button {
-    flex: none;
-}
-
 .wiki-icon-button[data-busy] svg {
     animation: wiki-spin 0.9s linear infinite;
 }
@@ -85,22 +41,6 @@
     .wiki-icon-button[data-busy] svg {
         animation: none;
     }
-}
-
-/* The reading column, as a document has one. Prose set full-width is the thing that makes a mirrored
-   page feel like a data dump rather than like something written. */
-.wiki-scroll {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding-bottom: 3rem;
-}
-
-.wiki-body {
-    width: 100%;
-    max-width: 46rem;
-    margin: 0 auto;
-    padding: 1.25rem 1.5rem 0;
 }
 
 /*
@@ -209,33 +149,4 @@
 .wiki-markdown .wiki-link-missing {
     color: var(--muted-foreground);
     text-decoration: underline dotted;
-}
-
-.wiki-categories {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem;
-    width: 100%;
-    max-width: 46rem;
-    margin: 2rem auto 0;
-    padding: 0.75rem 1.5rem 0;
-    border-top: 1px solid var(--border);
-}
-
-.wiki-category {
-    padding: 0.15rem 0.55rem;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-}
-
-.wiki-note {
-    margin: 0;
-    padding: 1.25rem 1.5rem;
-    color: var(--muted-foreground);
-}
-
-.wiki-note-bad {
-    color: var(--destructive);
 }

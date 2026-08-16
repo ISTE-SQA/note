@@ -78,13 +78,13 @@ onMounted(async () => {
 
 <template>
     <!-- The render service waits for this attribute rather than for a timeout. -->
-    <div class="note-file-export" :data-export-ready="ready" data-testid="file-export">
+    <div class="p-6" :data-export-ready="ready" data-testid="file-export">
         <template v-if="!config">
-            <p class="note-file-message">No file has been uploaded yet.</p>
+            <p class="text-[0.875rem] text-muted-foreground">No file has been uploaded yet.</p>
         </template>
         <img
             v-else-if="kind === 'image'"
-            class="note-file-image"
+            class="mx-auto block max-w-full rounded-lg object-contain"
             :src="imageUrl"
             :alt="config.filename"
             @load="ready = true"
@@ -96,12 +96,14 @@ onMounted(async () => {
             @ready="ready = true"
             @failed="ready = true"
         />
-        <div v-else-if="kind === 'pdf'" class="note-file-card">
-            <p class="note-file-name">{{ config.filename }}</p>
+        <div v-else-if="kind === 'pdf'" class="flex flex-col items-start gap-2 rounded-lg border border-border p-5">
+            <p class="font-semibold [overflow-wrap:anywhere]">{{ config.filename }}</p>
         </div>
-        <div v-else class="note-file-card">
-            <p class="note-file-name">{{ config.filename }}</p>
-            <p class="note-file-meta">{{ formatSize(config.size) }} · {{ config.contentType }}</p>
+        <div v-else class="flex flex-col items-start gap-2 rounded-lg border border-border p-5">
+            <p class="font-semibold [overflow-wrap:anywhere]">{{ config.filename }}</p>
+            <p class="text-[0.8125rem] text-muted-foreground">
+                {{ formatSize(config.size) }} · {{ config.contentType }}
+            </p>
         </div>
     </div>
 </template>

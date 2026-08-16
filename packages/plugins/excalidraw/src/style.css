@@ -1,98 +1,13 @@
 /*
- * This plugin's own chrome: the frame the canvas sits in, and the still picture of a drawing.
+ * This plugin's own chrome — the frame the canvas sits in, and the still picture of a drawing — is
+ * written as Tailwind utilities in `DrawingView.vue` and `DrawingPreview.vue`, and this file is what
+ * compiles them. `@note/ui/plugin.css` documents the contract.
  *
- * Excalidraw's interface is not styled here — it is styled in `react/theme.css`, which is adopted as a
- * constructed sheet because half of it is drawn outside this shadow root. See `react/styles.ts`.
+ * Excalidraw's *interface* is not styled here and never was: it is styled in `react/theme.css`, which
+ * is adopted as a constructed sheet because half of it is drawn outside this shadow root. See
+ * `react/styles.ts`. That file stays hand-written — it restyles somebody else's class names, which is
+ * the one job a utility cannot do.
  */
+@import "@note/ui/plugin.css";
 
-.note-drawing {
-    position: relative;
-    block-size: 100%;
-    inline-size: 100%;
-    /* The canvas is the surface. Anything showing through around it would be a seam. */
-    background: var(--background);
-}
-
-.note-drawing-canvas {
-    block-size: 100%;
-    inline-size: 100%;
-}
-
-/*
- * The badge naming a selected container, floated over the element it belongs to. It sits *above* the
- * element's top-left corner and does not take the pointer except on itself, so selecting a shape and
- * then dragging it is not interrupted by a label appearing under the cursor.
- */
-.note-drawing-badge {
-    position: absolute;
-    z-index: 5;
-    transform: translateY(calc(-100% - 0.4rem));
-    max-inline-size: 22rem;
-}
-
-/*
- * The same surface as the loading state and none of its furniture — see `settling` in DrawingView.
- * It is only ever up for a few frames, so anything drawn on it would be the flash it exists to hide.
- */
-.note-drawing-cover {
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    background: var(--background);
-}
-
-.note-drawing-loading,
-.note-drawing-failure {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.35rem;
-    color: var(--muted-foreground);
-    font-size: 0.9rem;
-    /* Above the canvas Excalidraw is about to mount into, and gone the moment it has. */
-    z-index: 1;
-    background: var(--background);
-}
-
-.note-drawing-detail {
-    font-size: 0.8rem;
-    max-inline-size: 32rem;
-    text-align: center;
-}
-
-/* --- the still picture: an embed, a sidebar listing, an export ------------------------------------ */
-
-.note-drawing-preview {
-    display: flex;
-    inline-size: 100%;
-    justify-content: center;
-}
-
-/*
- * The frame is what is capped — its `max-inline-size` is set from the scene's own proportions when the
- * picture is drawn (`DrawingPreview.vue`). The picture then fills it exactly, so a drawing quoted in a
- * page has no band of background down either side.
- */
-.note-drawing-frame {
-    inline-size: 100%;
-    display: flex;
-    justify-content: center;
-}
-
-/*
- * The scene scales to the width it is given and never past its own size: a three-stroke sketch blown
- * up to fill a page is a picture of a sketch, not a sketch.
- */
-.note-drawing-frame svg {
-    inline-size: 100%;
-    block-size: auto;
-}
-
-.note-drawing-note {
-    color: var(--muted-foreground);
-    font-size: 0.9rem;
-    padding: 1rem 0;
-}
+@source "./";

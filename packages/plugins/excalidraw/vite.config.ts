@@ -1,3 +1,4 @@
+import tailwindcss from "@tailwindcss/vite";
 import { createRequire } from "node:module";
 import { cp, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -37,7 +38,7 @@ function excalidrawFonts(): Plugin {
 }
 
 export default defineConfig({
-    plugins: [vue(), excalidrawFonts(), ...notePlugin({ manifest })],
+    plugins: [vue(), tailwindcss(), excalidrawFonts(), ...notePlugin({ manifest })],
     // React reads `process.env.NODE_ENV` at module scope, and nothing defines `process` in a browser.
     // Vite substitutes this for an application build; a plugin is a library build, where it does not.
     define: { "process.env.NODE_ENV": JSON.stringify("production") }

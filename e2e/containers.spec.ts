@@ -228,6 +228,51 @@ test.describe("the container tree", () => {
     });
 
     /**
+     * The container picker, which is one component behind three doors — `ui.pickContainer` from a
+     * plugin, the document's `/embed`, and this: where the agent files new chats.
+     *
+     * It browses **one level at a time**, so the assertions are the two things that makes possible: a
+     * list that is replaced rather than extended, and a *current folder* that can be chosen without
+     * anything in the list being selected at all. The second is the half a tree could not express.
+     */
+    test("walks one level at a time and chooses the folder it is standing in", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const outer = `Outer ${stamp}`;
+        const inner = `Inner ${stamp}`;
+        const outerId = await createContainer(admin, await testsRootId(admin), "directory", outer);
+        await createContainer(admin, outerId, "directory", inner);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await page.getByTestId("shell-agent-button").click();
+        await page.getByTestId("agent-settings").click();
+        await page.getByTestId("chat-folder-choose").click();
+
+        const picker = page.getByRole("dialog");
+        await expect(picker).toBeVisible();
+        const option = (title: string) => picker.locator("[data-slot=picker-option]").filter({ hasText: title });
+
+        // The top level. Walking in replaces the list — the fixtures root is gone from it, and what
+        // is inside is what is there instead.
+        await option(testsRoot).first().click();
+        await expect(option(outer).first()).toBeVisible();
+        await expect(option(testsRoot)).toHaveCount(0);
+
+        await option(outer).first().click();
+        await expect(picker.getByTestId("picker-path")).toContainText(outer);
+        await expect(option(inner).first()).toBeVisible();
+
+        // Nothing in the list is selected, and the answer is the place itself.
+        await expect(picker.getByTestId("picker-confirm")).toContainText(outer);
+        await picker.getByTestId("picker-confirm").click();
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        await page.getByTestId("agent-settings").click();
+        await expect(page.getByTestId("chat-folder-name")).toHaveText(outer);
+    });
+
+    /**
      * The other half of that split, drawn where a person can see it: **a row that a click opens wears
      * its chevron on its icon.**
      *

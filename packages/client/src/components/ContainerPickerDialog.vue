@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import ContainerTreePicker from "@/components/ContainerTreePicker.vue";
+import ContainerPicker from "@/components/ContainerPicker.vue";
 import { Button } from "@note/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@note/ui/dialog";
 import { answerPick, pendingPick } from "@/state/picker";
 import { computed, nextTick, useTemplateRef, watch } from "vue";
 
@@ -9,11 +9,13 @@ import { computed, nextTick, useTemplateRef, watch } from "vue";
  * The single host for `UiApi.pickContainer`, mounted once in `App.vue` — in the shell's DOM, not in a
  * plugin's shadow root, for the same reasons as `ConfirmDialog`.
  *
- * All it does now is put {@link ContainerTreePicker} in a dialog and answer the promise. It used to be
- * the picker as well, and the picker was a search box over a flat list — which is a fine way to find
- * something you can name and a bad way to answer "which of these is the right folder". The tree is in
- * the component so that the search filter's *Inside* pill can host exactly the same thing in a
- * popover; two pickers that disagree about what a container is would be one too many.
+ * All it does now is put {@link ContainerPicker} in a dialog and answer the promise. The browsing
+ * lives in the component rather than here so that the search filter's *Inside* pill can host exactly
+ * the same thing in a popover; two pickers that disagree about what a container is would be one too
+ * many.
+ *
+ * The dialog no longer resizes as you look around, which is the whole reason the picker walks one
+ * level at a time: its list is a fixed height, so this box is the same box from the moment it opens.
  */
 const open = computed({
     get: () => pendingPick.value !== undefined,
@@ -24,7 +26,7 @@ const open = computed({
     }
 });
 
-const picker = useTemplateRef<InstanceType<typeof ContainerTreePicker>>("picker");
+const picker = useTemplateRef<InstanceType<typeof ContainerPicker>>("picker");
 
 watch(pendingPick, (request) => {
     if (request) {
@@ -41,11 +43,11 @@ watch(pendingPick, (request) => {
                 <DialogDescription>Browse your containers, or search every one you can read.</DialogDescription>
             </DialogHeader>
 
-            <ContainerTreePicker ref="picker" fill :types="pendingPick?.types" @pick="answerPick" />
-
-            <DialogFooter>
-                <Button variant="ghost" @click="answerPick(null)">Cancel</Button>
-            </DialogFooter>
+            <ContainerPicker ref="picker" fill :types="pendingPick?.types" @pick="answerPick">
+                <template #actions>
+                    <Button variant="ghost" size="sm" @click="answerPick(null)">Cancel</Button>
+                </template>
+            </ContainerPicker>
         </DialogContent>
     </Dialog>
 </template>

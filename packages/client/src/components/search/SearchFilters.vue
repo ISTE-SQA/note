@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import ContainerTreePicker from "@/components/ContainerTreePicker.vue";
+import ContainerPicker from "@/components/ContainerPicker.vue";
 import FilterBadge from "@/components/search/FilterBadge.vue";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { Button } from "@note/ui/button";
@@ -223,7 +223,7 @@ function chooseSubtree(id: string): void {
             testid="filter-inside"
             @clear="containerId = undefined"
         >
-            <ContainerTreePicker @pick="chooseSubtree" />
+            <ContainerPicker @pick="chooseSubtree" />
         </FilterBadge>
     </div>
 </template>

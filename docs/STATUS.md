@@ -3848,3 +3848,69 @@ words in different fields.
 
 Both browser runs are in the scratchpad rather than in `e2e/`: they drive a real IMAP server and a real
 mailbox, which the suite deliberately does not.
+
+---
+
+## 2026-08-16 — four things reported by eye: an Add button, a folder you can open, a picker that walks, and a white flash
+
+Four small reports, three of them about surfaces that had grown a shape nobody chose.
+
+### The library's import box is behind Add
+
+A two-line paste box above every bibliography is two lines of nothing most of the time — a shelf is
+read far more often than it is added to. `Add` is in the header, `ImportBox` exposes `focus()` so the
+box arrives with the caret in it, and the empty shelf says the same thing as a sentence with a button
+in it. It stays open once opened: bibliographies arrive in handfuls.
+
+### A directory opens as a pane on a double click (ADR 0028)
+
+`structural: true` was being read by three different pieces of code as "this type has no view", and it
+never meant that: it means **a single click on the row expands it**. The sidebar's second click now
+opens the folder, `openContainer` opens any structural container whose plugin actually draws one
+(`hasView(type)` — a property check on the impl, never a call), and `ContainerHost` asks `render(mode)`
+for every registered type instead of short-circuiting on the flag. A type that declines lands on the
+same sentence as before, now because the plugin said so.
+
+What is behind the door is the directory plugin's own listing, in both modes — the embed a document
+quotes and the pane a tab holds are one component and a different padding. Clicking a folder inside a
+folder pane therefore walks into it, which is what makes the pane worth opening.
+
+### The container picker walks one level at a time
+
+The picker was a nested tree inside a dialog that could not grow with it: two folders deep on a real
+account and the row you wanted was off the bottom, in a box that changed height every time you touched
+a chevron. It is now the shape of an Open Folder dialog — a text field, the path, and one level of
+contents in a **fixed-height** list, which is what stops the dialog moving under the pointer.
+
+The half a tree could not express is the important one: **the place you have walked to is itself an
+answer**. The footer names it (`Use "Projects"`) and Enter presses it, so "this folder" and "a folder
+in this folder" stop being the same click on the same row. Searching still reaches every container the
+index knows, and a hit that is a place has a chevron that goes _to_ it rather than choosing it.
+
+One component behind all three doors, as before: `ui.pickContainer`, the document's `/embed`, and the
+agent's "where new chats go". `ContainerTreePicker.vue` is now `ContainerPicker.vue`, and the dialog
+passes its Cancel into the picker's own footer row through a slot, so the box ends in one line of
+controls rather than two.
+
+### The drawing's white flash
+
+Excalidraw does not fold `initialData` into its state until after its first render, so the canvas is
+cleared with the library's default white for a few frames — measured at 58ms, and at its worst in the
+dark theme. `DrawingView` now holds a plain cover (the pane's own colour, no words) from the moment the
+editor mounts until `getAppState().viewBackgroundColor` is the one this drawing asked for, plus a
+frame. Bounded at 60 frames: a canvas nobody can see would be a worse bug than a flash.
+
+### How it was tested
+
+`npm run check` (1076 unit, 52 e2e including two new ones in `containers.spec.ts` — the folder pane and
+a picker walk that ends in `Use "…"`). In a browser, on the running instance: the Add button and its
+focus, a folder opening as a pane and a subfolder opening inside it, the picker at three depths with
+the dialog's box measured before and after (512×568 both times), its list scrolling, Backspace going
+up, and Enter choosing the folder on screen. The flash was measured rather than judged — a per-frame
+sample of the canvas's own middle pixel, white at 1692ms before the fix and covered until 1739ms
+after.
+
+### Notes for next time
+
+- `npm run check`'s `plugins.spec.ts › serves plugin assets` failure is still the documented one: its
+  `build` re-hashes without syncing. `plugins:sync`, re-run the spec, and sync again afterwards.

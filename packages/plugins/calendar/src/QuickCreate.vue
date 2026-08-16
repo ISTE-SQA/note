@@ -4,9 +4,10 @@ import { Label } from "@note/ui/label";
 import { Button } from "@note/ui/button";
 import DateField from "./DateField.vue";
 import TimeField from "./TimeField.vue";
-import { dismissible, keepOnScreen, untitled, type Anchor } from "./interaction";
+import { beside, dismissible, drawnBox, keepOnScreen, untitled, type Anchor } from "./interaction";
 import { endsAt, formatDay, formatTime, formatWhen, fromDayAndTime, startsAt, type EventFields } from "./model";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import type { ContainerContext } from "@note/plugin-api";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 /**
  * The popup a click on the grid opens (§7.9): a title, when it is, and two ways out.
@@ -21,8 +22,12 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
  * value of a quick create is that the common case is a title and a time.
  */
 const props = defineProps<{
+    ctx: ContainerContext;
     fields: EventFields;
+    /** Where the gesture ended. Only used when the event being written is not drawn anywhere. */
     at: Anchor;
+    /** The grid this is about, so the popup can open beside the block the calendar has drawn in it. */
+    surface?: HTMLElement;
     locale: string;
     weekStartsOn: number;
     today: Date;
@@ -112,19 +117,50 @@ watch([title, fields], () => emit("change", draft()), { deep: true });
 
 const position = ref<{ left: number; top: number }>({ left: props.at.x, top: props.at.y });
 
+/**
+ * Nothing is shown until it has been placed. It cannot be measured before it is in the document and it
+ * cannot be placed before it is measured, so the first frame is always at the fallback position — and
+ * now that the popup opens beside the event rather than under the pointer, that first frame is a jump
+ * across the pane rather than a couple of pixels.
+ */
+const placed = ref(false);
+
+/**
+ * The shell floats the agent's button over the bottom right corner of the pane, and a popup is exactly
+ * the kind of thing it lands on top of: the button is round, opaque and above everything, and what it
+ * covers here is Save. So the popup declares itself as space that must stay clear (ADR 0016) and the
+ * button climbs over it for as long as this is open. It is the popup's own box, not the pane's corner —
+ * a reservation is the visible thing (ADR 0017), and while this is up that is the whole card.
+ */
+let release: (() => void) | undefined;
+
 onMounted(async () => {
     await nextTick();
-    if (popup.value) {
-        position.value = keepOnScreen(popup.value, props.at);
-        popup.value.querySelector<HTMLInputElement>(".quick-title")?.focus();
+    const element = popup.value;
+    if (!element) {
+        return;
     }
+    // Beside what the grid has drawn, and only at the pointer when there is nothing drawn to be beside.
+    const drawn = drawnBox(props.surface);
+    position.value = drawn ? beside(element, drawn) : keepOnScreen(element, props.at);
+    placed.value = true;
+
+    // Both of these wait for the class to land. A `visibility: hidden` element cannot take focus, and
+    // the shell measures only what it can see (`state/reserved.ts`), so reserving a hidden box is a
+    // reservation the button ignores.
+    await nextTick();
+    release = props.ctx.ui.reserve(element);
+    element.querySelector<HTMLInputElement>(".quick-title")?.focus();
 });
+
+onBeforeUnmount(() => release?.());
 </script>
 
 <template>
     <div
         ref="popup"
         class="quick"
+        :class="{ 'is-placed': placed }"
         :style="{ left: `${position.left}px`, top: `${position.top}px` }"
         role="dialog"
         aria-label="New event"

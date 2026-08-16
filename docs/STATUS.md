@@ -3524,3 +3524,48 @@ it to whatever you have just written without running the baseline; that mistake 
 new tests were mutation-checked — neutering the merge in `resolveRoots` fails exactly the two that
 assert a shared root appears. Then against the live development stack: 123ms → 5.3ms, a byte-identical
 response, and 3 statements in the postgres log where there had been ~316.
+
+## 2026-08-16 — the quick-create popup belongs to the event, not to the pointer
+
+Three things asked for by eye, all in the calendar plugin.
+
+**The popup opens against what is being created.** It used to open at `anchorOf(event)` — wherever the
+mouse came up — which for a drag downwards is directly on top of the block it is describing, and for a
+drag upwards is somewhere with no relationship to it at all. The preview bar behind the popup is the
+whole point of drawing one, so covering it is the one placement that cannot be allowed.
+`interaction.ts` grew `drawnBox`, which measures the `.is-pending` marks the two grids draw (a run
+across a week is several of them, so the answer is the rectangle around all of them), and
+`placeBeside`, which puts the panel on the event's **short** axis: beside a two-hour block, underneath
+an all-day run or the day view's single column, because "beside" a box wider than the panel itself
+means out at the window's edge, over the shell's sidebar. Six tests in
+`test/interaction.test.ts` pin the rule, including a sweep asserting the popup never covers the block
+wherever in the window it was drawn. The pointer anchor is still there as the fallback for a draft
+that is drawn nowhere.
+
+**The popup reserves its own box** (`ctx.ui.reserve`, ADR 0016), so the agent's floating button climbs
+over it instead of sitting on Save. Measured on the running stack: with the popup in the corner the
+button's `bottom` goes 16px → 257px, and a Playwright trial click on Cancel succeeds.
+
+Two details, both of which were wrong first: the popup is `visibility: hidden` until it has been
+placed, because it cannot be measured before it is in the document and the first frame would otherwise
+be a jump across the pane; and both the focus and the reservation wait a tick for that class to land,
+since a hidden element takes neither focus nor a measurement the shell will look at.
+
+**Polish.** The week and day headers are a quiet weekday over a real day number, with today's in the
+same filled disc the month view uses; today's column and today's month cell carry a 6% wash of
+`--primary` (not in the day view, where the only column there is says nothing by being tinted); and
+the current-time line has a knob on its left end, without which it reads as one more hour rule.
+
+### Notes for next time
+
+**The week's all-day band still repeats a run's title once per day it covers.** The month view was
+taught not to do this (`layOutWeek`, and the ADR-worthy paragraph at the top of `MonthGrid.vue`); the
+band above the hours has no lanes and draws a chip per column, so a three-day conference appears three
+times. It wants the same treatment and did not get it here.
+
+### How it was tested
+
+`npm run check` in full, and then against the running development stack with Playwright — measuring
+boxes rather than trusting the screenshots: popup against drawn block in week, month and day view, the
+agent button's computed `bottom` with and without the popup, and a trial click on Cancel. Nothing was
+saved; every draft was abandoned with Escape, so the development tree is as it was.

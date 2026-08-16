@@ -18,6 +18,14 @@ export interface Anchor {
     y: number;
 }
 
+/** A rectangle on screen, in the same coordinates — what a popup is *about*, rather than where it opens. */
+export interface Box {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+}
+
 /** What a new event is called until it is called something. */
 export const untitled = "New event";
 
@@ -163,4 +171,92 @@ export function keepOnScreen(element: HTMLElement, at: Anchor, margin = 8): { le
     const left = Math.max(margin, Math.min(at.x, window.innerWidth - box.width - margin));
     const top = Math.max(margin, Math.min(at.y, window.innerHeight - box.height - margin));
     return { left, top };
+}
+
+/**
+ * Where the calendar is drawing the event that is being written, as one box.
+ *
+ * Both grids mark it the same way — `.is-pending`, which the stylesheet already treats as one thing —
+ * and a run across a week is several of those marks, one per row or column it covers, so the answer is
+ * the rectangle around all of them. The question is asked of the DOM rather than recomputed from the
+ * dates because the grids have already done that arithmetic, in lanes and percentages that only they
+ * know; measuring what they drew cannot disagree with it.
+ *
+ * `null` when nothing is drawn, which is the case for a draft on a day the current view does not show.
+ */
+export function drawnBox(root: HTMLElement | undefined): Box | null {
+    if (!root) {
+        return null;
+    }
+    let found: Box | null = null;
+    for (const mark of root.querySelectorAll<HTMLElement>(".is-pending")) {
+        const box = mark.getBoundingClientRect();
+        if (box.width <= 0 || box.height <= 0) {
+            continue;
+        }
+        found = found
+            ? {
+                  left: Math.min(found.left, box.left),
+                  top: Math.min(found.top, box.top),
+                  right: Math.max(found.right, box.right),
+                  bottom: Math.max(found.bottom, box.bottom)
+              }
+            : { left: box.left, top: box.top, right: box.right, bottom: box.bottom };
+    }
+    return found;
+}
+
+/**
+ * Puts a panel beside a box without covering it.
+ *
+ * **The popup belongs to the event, not to the pointer.** Opening it where the mouse came up puts the
+ * form over the very block it is describing about as often as not — and for a drag upwards, or one
+ * that ended on a "3 more", it lands somewhere with no relationship to what is about to be created at
+ * all. A form that hides its own subject is the one thing a preview behind it cannot survive. So it
+ * opens alongside the drawn event: to the right of it, which is where a left-to-right reader looks
+ * next, falling back to the left when the week has run out of room.
+ *
+ * **A wide bar gets it underneath instead.** The panel goes on the event's *short* axis: a two-hour
+ * block in a column is a tall sliver and has a side to be beside, but an all-day run across the month,
+ * or the single column of the day view, is wider than the panel itself — and "beside" one of those
+ * means somewhere off at the edge of the window, over the shell's own sidebar, with the event it
+ * belongs to a hand's width away.
+ *
+ * Whatever is chosen is then clamped, because a panel half off the bottom of the screen has lost its
+ * Save button, which is the same failure as covering the event by a different route.
+ */
+export function beside(element: HTMLElement, box: Box, margin = 8, gap = 10): { left: number; top: number } {
+    const { width, height } = element.getBoundingClientRect();
+    return placeBeside({ width, height }, box, { width: window.innerWidth, height: window.innerHeight }, margin, gap);
+}
+
+/** The rule itself, without a DOM: the part of {@link beside} worth testing. */
+export function placeBeside(
+    panel: { width: number; height: number },
+    box: Box,
+    room: { width: number; height: number },
+    margin = 8,
+    gap = 10
+): { left: number; top: number } {
+    const { width, height } = panel;
+
+    /** Aligned with the box's own edge, then pulled back inside the screen if that hangs off it. */
+    const clamp = (value: number, size: number, extent: number): number =>
+        Math.max(margin, Math.min(value, extent - size - margin));
+
+    const alongside = [
+        { left: box.right + gap, top: box.top, fits: box.right + gap + width <= room.width - margin },
+        { left: box.left - gap - width, top: box.top, fits: box.left - gap - width >= margin }
+    ];
+    const stacked = [
+        { left: box.left, top: box.bottom + gap, fits: box.bottom + gap + height <= room.height - margin },
+        { left: box.left, top: box.top - gap - height, fits: box.top - gap - height >= margin }
+    ];
+
+    const sides = box.right - box.left > width ? [...stacked, ...alongside] : [...alongside, ...stacked];
+    const chosen = sides.find((side) => side.fits) ?? sides[0];
+    return {
+        left: clamp(chosen.left, width, room.width),
+        top: clamp(chosen.top, height, room.height)
+    };
 }

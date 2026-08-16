@@ -585,8 +585,10 @@ function agendaDay(entry: CalendarEntry): string {
 
         <QuickCreate
             v-if="draft"
+            :ctx="ctx"
             :fields="draft.fields"
             :at="draft.at"
+            :surface="surface"
             :locale="locale"
             :week-starts-on="weekStartsOn"
             :today="now"

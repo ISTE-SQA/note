@@ -52,9 +52,18 @@ const hourLabels = computed(() => {
     return hours.map((hour) => format.format(new Date(2026, 0, 1, hour, 0, 0)));
 });
 
+/**
+ * The head of a column, as two things rather than one string.
+ *
+ * "Mon 17" in one run of small grey text makes every day look alike; what a reader is scanning for is
+ * the number, and today's number is what they are scanning for hardest. Split, the weekday can stay
+ * quiet above a figure that is big enough to find — and today's can be the same filled disc the month
+ * view marks it with, instead of the slightly bolder grey it used to be.
+ */
 const dayLabels = computed(() => {
-    const format = new Intl.DateTimeFormat(props.locale, { weekday: "short", day: "numeric" });
-    return props.days.map((day) => format.format(day));
+    const weekday = new Intl.DateTimeFormat(props.locale, { weekday: "short" });
+    const number = new Intl.NumberFormat(props.locale);
+    return props.days.map((day) => ({ weekday: weekday.format(day), number: number.format(day.getDate()) }));
 });
 
 function timedOn(day: Date): CalendarEntry[] {
@@ -282,7 +291,8 @@ onMounted(() => {
                 class="grid-dayhead"
                 :class="{ 'is-today': sameDay(day, today) }"
             >
-                {{ dayLabels[index] }}
+                <span class="grid-dayname">{{ dayLabels[index].weekday }}</span>
+                <span class="grid-daynumber">{{ dayLabels[index].number }}</span>
             </div>
         </div>
 
@@ -292,7 +302,7 @@ onMounted(() => {
                 v-for="(day, index) in days"
                 :key="day.toISOString()"
                 class="grid-allday-cell"
-                :class="{ 'is-editable': canEdit }"
+                :class="{ 'is-editable': canEdit, 'is-today': sameDay(day, today) }"
                 :data-day="day.getTime()"
                 @pointerdown="beginBandDrag(day, $event)"
                 @pointerenter="extendBandDrag(day)"
@@ -327,7 +337,7 @@ onMounted(() => {
                 v-for="(day, index) in days"
                 :key="day.toISOString()"
                 class="grid-column"
-                :class="{ 'is-editable': canEdit }"
+                :class="{ 'is-editable': canEdit, 'is-today': sameDay(day, today) }"
                 @pointerdown="beginDrag(day, $event)"
                 @contextmenu.prevent.stop="openColumnMenu(day, $event)"
             >

@@ -205,6 +205,11 @@
     background: color-mix(in oklch, var(--muted) 45%, transparent);
 }
 
+/* Today, washed the same faint colour as today's column in the week — one mark, three views. */
+.month-cell.is-today {
+    background: color-mix(in oklch, var(--primary) 6%, transparent);
+}
+
 .month-cell-head {
     display: flex;
     align-items: center;
@@ -392,7 +397,15 @@
     grid-template-columns: 3.5rem minmax(0, 1fr);
 }
 
+/*
+ * The weekday, quietly, over the number — and today's number in the same filled disc the month view
+ * uses, so "today" is one mark across the whole plugin rather than a different emphasis per view.
+ */
 .grid-dayhead {
+    display: flex;
+    flex-direction: column;
+    gap: 0.0625rem;
+    align-items: center;
     padding: 0.375rem 0.5rem;
     font-size: 0.75rem;
     font-weight: 500;
@@ -401,9 +414,29 @@
     border-left: 1px solid var(--border);
 }
 
-.grid-dayhead.is-today {
-    color: var(--foreground);
+.grid-dayname {
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: 0.6875rem;
+}
+
+.grid-daynumber {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.5rem;
+    height: 1.5rem;
+    padding: 0 0.375rem;
+    font-size: 0.9375rem;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--foreground);
+    border-radius: 999px;
+}
+
+.grid-dayhead.is-today .grid-daynumber {
+    color: var(--primary-foreground);
+    background: var(--primary);
 }
 
 .grid-allday {
@@ -482,6 +515,22 @@
 }
 
 /*
+ * Today's column, tinted. A week where every column is the same white asks you to find today by
+ * reading the headings; a wash faint enough not to compete with the blocks on it answers that from
+ * across the room. The same wash is on the all-day cell above it, so the day reads as one column.
+ */
+.grid-column.is-today,
+.grid-allday-cell.is-today {
+    background: color-mix(in oklch, var(--primary) 6%, transparent);
+}
+
+/* Except in the day view, where "today" is the only column there is and a tinted pane says nothing. */
+.grid.is-single .grid-column.is-today,
+.grid.is-single .grid-allday-cell.is-today {
+    background: transparent;
+}
+
+/*
  * The hours are lines now, not targets. A drag has to be able to stop at half past, so the column
  * itself takes the pointer and works the time out from where in it the pointer is — which is also
  * why these must not swallow the events on their way up.
@@ -544,6 +593,21 @@
     pointer-events: none;
 }
 
+/*
+ * A knob on the left end of the line. A hairline alone is easy to mistake for one more hour rule,
+ * especially where it lands on top of one; the dot is what says this line is the clock.
+ */
+.grid-now::before {
+    content: "";
+    position: absolute;
+    top: -4px;
+    left: -3px;
+    width: 7px;
+    height: 7px;
+    background: var(--destructive);
+    border-radius: 999px;
+}
+
 /* --- the agenda (embed mode) --------------------------------------------------------------------- */
 
 .agenda {
@@ -573,9 +637,13 @@
 /* --- the quick-create popup and the context menu -------------------------------------------------- */
 
 /*
- * Both are `fixed` and both are anchored at the pointer. Fixed because the grids scroll: a popup
- * positioned inside a scroller is clipped by it, and what gets cut off is the bottom — the Save
- * button, and the last item of the menu.
+ * All three are `fixed`, because the grids scroll: a popup positioned inside a scroller is clipped by
+ * it, and what gets cut off is the bottom — the Save button, and the last item of the menu.
+ *
+ * The menu and the picker are anchored at the pointer, which is what a menu is: an answer to a click,
+ * about whatever was under it. The quick-create popup is not — it opens beside the block the grid has
+ * drawn (`beside`, in `interaction.ts`), because what it is about is the event, and the pointer has
+ * usually finished a drag somewhere on top of it.
  */
 .quick,
 .calendar-menu,
@@ -595,6 +663,13 @@
     gap: 0.5rem;
     width: 19rem;
     padding: 0.75rem;
+    /* Placed before it is seen: it has to be in the document to be measured, and the frame before that
+       measurement is at the fallback position, which is now somewhere else entirely. */
+    visibility: hidden;
+}
+
+.quick.is-placed {
+    visibility: visible;
 }
 
 .quick-title {

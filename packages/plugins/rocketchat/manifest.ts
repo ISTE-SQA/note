@@ -76,7 +76,42 @@ export const manifest = {
                     }
                 }
             },
-            secrets: ["password"]
+            secrets: ["password"],
+            /**
+             * The chat half of the platform's contacts (§7.9): the people mirrored from this server,
+             * and a direct message as the way to invite one of them.
+             *
+             * Declared on the *server* rather than on the person, because "who do you know" is a
+             * question about the account, and the answer spans every person under it.
+             */
+            capabilities: [
+                {
+                    name: "contacts.search",
+                    description: "People on this chat server, by name or handle.",
+                    argsSchema: {
+                        type: "object",
+                        properties: {
+                            query: { type: "string" },
+                            limit: { type: "number" }
+                        }
+                    }
+                },
+                {
+                    name: "contacts.sendInvitation",
+                    description: "Sends an invitation to somebody here as a direct message.",
+                    // §8 again: the agent may write the guest list and may not tell anybody.
+                    humanOnly: true,
+                    argsSchema: {
+                        type: "object",
+                        properties: {
+                            containerId: { type: "string" },
+                            to: { type: "object" },
+                            invitation: { type: "object" }
+                        },
+                        required: ["to", "invitation"]
+                    }
+                }
+            ]
         },
         {
             /**

@@ -25,8 +25,16 @@ interface Provider {
     capability: Capability;
 }
 
-/** name → provider. First registration wins; a duplicate name is a packaging bug, not a fallback. */
-const providers = new Map<string, Provider>();
+/**
+ * name → the plugins that provide it, in registration order.
+ *
+ * **Several is not a bug for every capability.** It is for the ones with a single answer — two
+ * plugins claiming `calendar.readInvitation` is a packaging mistake and `get` keeps taking the first,
+ * as it always has. It is the whole point of the ones that gather: `contacts.search` is answered by
+ * everything that knows people, and the answer is the union (§7.9). Which kind a name is, is decided
+ * by the caller, through `get` or `all`.
+ */
+const providers = new Map<string, Provider[]>();
 
 export interface CapabilityCaller {
     pluginId: string;
@@ -45,22 +53,25 @@ export type ContainerContextFactory = (options: {
 
 export function registerCapabilities(pluginId: string, containerType: string, capabilities: Capability[]): void {
     for (const capability of capabilities) {
-        const existing = providers.get(capability.name);
-        if (existing) {
-            logger.warn(
-                `capability "${capability.name}" is already provided by ${existing.pluginId}; ` +
-                    `ignoring the declaration from ${pluginId}`
-            );
+        const registered = providers.get(capability.name) ?? [];
+        // The same plugin declaring it on two of its own container types is one provider, not two: a
+        // caller asking every provider must not be told the same thing twice because mail happens to
+        // publish `contacts.search` from both the account and the message.
+        if (registered.some((provider) => provider.pluginId === pluginId)) {
             continue;
         }
-        providers.set(capability.name, { pluginId, containerType, capability });
+        registered.push({ pluginId, containerType, capability });
+        providers.set(capability.name, registered);
     }
 }
 
 export function unregisterCapabilitiesOf(pluginId: string): void {
-    for (const [name, provider] of providers) {
-        if (provider.pluginId === pluginId) {
+    for (const [name, registered] of providers) {
+        const left = registered.filter((provider) => provider.pluginId !== pluginId);
+        if (left.length === 0) {
             providers.delete(name);
+        } else if (left.length !== registered.length) {
+            providers.set(name, left);
         }
     }
 }
@@ -71,19 +82,25 @@ export function capabilityNames(): string[] {
 }
 
 export function createCapabilityRegistry(caller: CapabilityCaller, openContext: ContainerContextFactory): CapabilityRegistry {
+    const handleFor = (name: string, provider: Provider): CapabilityHandle => ({
+        name,
+        providerId: provider.pluginId,
+        invoke: (args: unknown) => invoke(caller, provider, args, openContext)
+    });
+
     return {
         async get(name: string): Promise<CapabilityHandle | undefined> {
-            const provider = providers.get(name);
+            const [provider] = providers.get(name) ?? [];
             if (!provider) {
                 // Not an error: "is a calendar installed?" is a question plugins are meant to ask.
                 logger.debug(`capability "${name}" requested by ${caller.pluginId} is not provided`);
                 return undefined;
             }
-            return {
-                name,
-                providerId: provider.pluginId,
-                invoke: (args: unknown) => invoke(caller, provider, args, openContext)
-            };
+            return handleFor(name, provider);
+        },
+
+        async all(name: string): Promise<CapabilityHandle[]> {
+            return (providers.get(name) ?? []).map((provider) => handleFor(name, provider));
         },
 
         async list(): Promise<string[]> {

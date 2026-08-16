@@ -242,6 +242,11 @@ export class ImapMailProvider implements MailProvider {
             text: message.markdown,
             html: htmlOf(message.markdown),
             messageId,
+            // Nodemailer builds the alternative part and the `method=` parameter from this; a
+            // hand-assembled one is how invitations end up unreadable in exactly one client.
+            icalEvent: message.invitation
+                ? { method: message.invitation.method, filename: "invite.ics", content: message.invitation.ics }
+                : undefined,
             inReplyTo: message.inReplyTo,
             references: message.references,
             attachments: message.attachments?.map((attachment) => ({

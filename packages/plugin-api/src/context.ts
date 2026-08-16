@@ -231,7 +231,21 @@ export interface CapabilityHandle {
  * logged with both plugin ids.
  */
 export interface CapabilityRegistry {
+    /**
+     * The provider of `name`, or `undefined`. For the capabilities that have one answer: there is one
+     * thing "read this invitation" can mean, and the first plugin to claim it is the one that does it.
+     */
     get(name: string): Promise<CapabilityHandle | undefined>;
+    /**
+     * **Every** provider of `name`, in registration order.
+     *
+     * Some questions are the sum of who can answer them. "Which people do you know?" is one: the chat
+     * plugin knows the people on its servers, mail knows who has written to you, and a caller that
+     * took only the first would be showing half an address book with no way to tell which half. The
+     * caller merges what comes back — the platform will not pretend to know when two plugins mean the
+     * same person.
+     */
+    all(name: string): Promise<CapabilityHandle[]>;
     list(): Promise<string[]>;
 }
 

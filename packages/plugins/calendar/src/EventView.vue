@@ -6,6 +6,8 @@ import { Label } from "@note/ui/label";
 import { Button } from "@note/ui/button";
 import DateField from "./DateField.vue";
 import TimeField from "./TimeField.vue";
+import Invitees from "./Invitees.vue";
+import { invitationFor, sendInvitation } from "./invitations";
 import { weekStartsOn as weekStartFor } from "./locale";
 import { refile } from "./periods";
 import {
@@ -15,9 +17,11 @@ import {
     formatTime,
     formatWhen,
     fromDayAndTime,
+    inviteeKey,
     readEvent,
     startsAt,
-    type EventFields
+    type EventFields,
+    type Invitee
 } from "./model";
 import { appendProse, createProse, type ContainerContext } from "@note/plugin-api";
 import { ProseField } from "@note/editor-document/prose";
@@ -193,6 +197,105 @@ function toggleAllDay(value: boolean): void {
     gather();
 }
 
+// --- the guest list (§7.9) -------------------------------------------------------------------------
+
+const sending = ref(false);
+
+function addInvitee(invitee: Invitee): void {
+    if (fields.value.invitees.some((existing) => inviteeKey(existing) === inviteeKey(invitee))) {
+        return;
+    }
+    fields.value.invitees = [...fields.value.invitees, invitee];
+    void write();
+}
+
+function removeInvitee(invitee: Invitee): void {
+    fields.value.invitees = fields.value.invitees.filter((existing) => inviteeKey(existing) !== inviteeKey(invitee));
+    void write();
+}
+
+/**
+ * Sends to everybody who has not been invited yet, one at a time, and writes down what happened to
+ * each of them.
+ *
+ * **Sequential, and recorded as it goes.** Two people on two different channels are two different
+ * servers, and one of them being down is not a reason for the other's invitation to be lost or sent
+ * twice: each result lands on its own row before the next is attempted, so pressing the button again
+ * after a failure retries exactly the ones that failed.
+ *
+ * This is also the only path that sends anything. The agent may write this list — it is `config`, and
+ * `calendar.createEvent` takes it — and it cannot press this button (§8, D14).
+ */
+async function sendInvitations(): Promise<void> {
+    if (sending.value || !canEdit.value) {
+        return;
+    }
+    sending.value = true;
+    const invitation = invitationFor({
+        ctx: props.ctx,
+        title: title.value.trim() || "Untitled event",
+        fields: fields.value,
+        invitees: fields.value.invitees,
+        now: new Date()
+    });
+    let sent = 0;
+    let failed = 0;
+    try {
+        for (const invitee of [...fields.value.invitees]) {
+            if (invitee.sentAt) {
+                continue;
+            }
+            try {
+                const answer = await sendInvitation(props.ctx, invitee, invitation);
+                // Which plugin took it is worth writing down even when it was already known: for a
+                // typed address it is the only moment this is ever learned.
+                patchInvitee(invitee, { sentAt: answer.sentAt, providerId: answer.providerId });
+                sent++;
+            } catch (error) {
+                patchInvitee(invitee, { error: error instanceof Error ? error.message : String(error) });
+                failed++;
+            }
+            await write();
+        }
+    } finally {
+        sending.value = false;
+    }
+    if (failed === 0) {
+        props.ctx.ui.toast(`${sent} invitation${sent === 1 ? "" : "s"} sent`, { kind: "success" });
+    } else {
+        props.ctx.ui.toast(`${failed} invitation${failed === 1 ? "" : "s"} did not go`, {
+            kind: "error",
+            description: sent > 0 ? `${sent} of them did. The rows say which.` : "The rows say why."
+        });
+    }
+}
+
+/**
+ * Writes the outcome onto one row. `error` is *removed* rather than set to `undefined`, because a
+ * spread does not delete a key and a failure left behind under a row that now says "invited" is a
+ * row that contradicts itself.
+ */
+function patchInvitee(invitee: Invitee, patch: { sentAt?: string; error?: string; providerId?: string }): void {
+    fields.value.invitees = fields.value.invitees.map((existing) => {
+        if (inviteeKey(existing) !== inviteeKey(invitee)) {
+            return existing;
+        }
+        const next: Invitee = { ...existing };
+        if (patch.sentAt) {
+            next.sentAt = patch.sentAt;
+        }
+        if (patch.providerId) {
+            next.providerId = patch.providerId;
+        }
+        if (patch.error) {
+            next.error = patch.error;
+        } else {
+            delete next.error;
+        }
+        return next;
+    });
+}
+
 const summary = computed(() => formatWhen(fields.value, locale));
 </script>
 
@@ -275,6 +378,21 @@ const summary = computed(() => formatWhen(fields.value, locale));
                     :readonly="!canEdit"
                     placeholder="A room, a link, nothing"
                     @input="schedule"
+                />
+            </Field>
+
+            <!-- Who is coming, and how each of them will be told (§7.9). Below the where and above
+                 the notes, which is the order the questions are asked in: what, when, where, who. -->
+            <Field class="event-label">
+                <FieldLabel>People</FieldLabel>
+                <Invitees
+                    :ctx="ctx"
+                    :invitees="fields.invitees"
+                    :editable="canEdit"
+                    :sending="sending"
+                    @add="addInvitee"
+                    @remove="removeInvitee"
+                    @send="sendInvitations"
                 />
             </Field>
 

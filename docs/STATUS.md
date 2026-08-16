@@ -4391,3 +4391,41 @@ event row `273px → 59px` tall with it open, the time field `0 → 112px`, the 
 grid at 877px where it used to displace it, and the picker inside quick create leaving that popup at
 233px. Quick create: 8/8, including that opening and cancelling still writes nothing and that Save
 still creates exactly one event with the title that was typed.
+
+## Inviting people to an appointment (2026-08-16)
+
+§7.9's missing half, and the contacts concept the chat people were the first provider of. ADR 0029 has
+the reasoning; this is what is there.
+
+- **`contacts.search`**, answered by _every_ plugin that knows people. `CapabilityRegistry.all(name)`
+  is new and is what makes that possible — `get` still means "the one plugin that does this", and the
+  registry now keeps a list per name instead of dropping duplicates with a warning. Chat answers from
+  its mirrored people; mail answers from the `From`/`To`/`Cc` of everything mirrored under an account,
+  walked per account (never `listByType`, which is every mailbox in the instance), cached five minutes,
+  capped at 30,000 messages.
+- **A provider only offers channels it can deliver.** Chat knows everybody's mail address and does not
+  return it, because the caller sends through whoever offered the contact.
+- **The guest list is `channel` + `address`**, on the event's config. A contact from chat, one from a
+  mailbox and one typed into the box are the same kind of row, so inviting somebody this product has
+  never met is the ordinary case. `calendar.createEvent` takes `invitees` too, so the agent can write
+  a guest list — and cannot send to it.
+- **`contacts.sendInvitation`**, answered by the channel's own plugin: mail sends **iMIP**
+  (`METHOD:REQUEST`, RFC 6047 — nodemailer's `icalEvent`, so it is a real alternative part and not an
+  attachment nobody's client understands), chat posts the appointment in words through the direct
+  message it already knew how to open. `writeIcs` in the calendar is the only thing that writes
+  iCalendar, `UID` is the event's container id, and `DTEND` goes out exclusive as the RFC wants.
+- **The UI says how before it says whether**: every row wears its channel, and the button counts what
+  is about to leave — "Send 3 invitations — 1 mail, 2 messages". Results are written per row as they
+  happen, so pressing it again retries exactly what failed.
+- **`humanOnly`** on both delivery capabilities (new, optional, in the manifest schema). The agent's
+  tool set is fixed and does not reach the registry today; when that bridge is built it filters on
+  this. §8 stays true by construction rather than by nobody having got round to it.
+
+Verified in a browser, end to end, against the running dev stack: the picker offered chat people and a
+mail correspondent together, a typed address was added as a contact of its own, and pressing send put
+two direct messages into RocketChat and one iMIP mail through GreenMail — the mirrored copy in `Sent`
+carries `invite.ics`. 14/14, plus 14 unit tests over the writer and the guest list.
+
+Known limits, all deliberate: no replies (an acceptance is `readInvitation`'s side of the world, and
+`PARTSTAT` is not written by anybody yet), no updates or cancellations when an invited event moves,
+and one mail account is chosen by where the contact came from rather than asked about.

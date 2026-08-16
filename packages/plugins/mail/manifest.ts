@@ -110,7 +110,45 @@ export const manifest = {
                     }
                 }
             },
-            secrets: ["password"]
+            secrets: ["password"],
+            /**
+             * The mail half of the platform's contacts (§7.9). Both are declared here, on the
+             * account, because that is what a mailbox *is* to the rest of the product: the people it
+             * has corresponded with, and the way to reach one of them.
+             */
+            capabilities: [
+                {
+                    name: "contacts.search",
+                    description:
+                        "People this account has corresponded with, from what has been mirrored. " +
+                        "An empty query answers with the most recently seen.",
+                    argsSchema: {
+                        type: "object",
+                        properties: {
+                            query: { type: "string" },
+                            limit: { type: "number" }
+                        }
+                    }
+                },
+                {
+                    name: "contacts.sendInvitation",
+                    description:
+                        "Mails an invitation as iMIP: the appointment in words with METHOD:REQUEST " +
+                        "iCalendar beside it, sent through this account.",
+                    // Sending is a person's act (§8): the agent may draft a mail and may write a
+                    // guest list, and must never put either in front of anybody.
+                    humanOnly: true,
+                    argsSchema: {
+                        type: "object",
+                        properties: {
+                            containerId: { type: "string" },
+                            to: { type: "object" },
+                            invitation: { type: "object" }
+                        },
+                        required: ["to", "invitation"]
+                    }
+                }
+            ]
         },
         {
             type: "mail-folder",

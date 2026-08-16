@@ -1,4 +1,4 @@
-import { addDays, emptyFields, formatDay, type EventFields } from "./model.js";
+import { addDays, emptyFields, formatDay, isDateOnly, type EventFields } from "./model.js";
 
 /**
  * Reading an invitation: iCalendar text, and — when there is none — a date written in a sentence.
@@ -302,4 +302,123 @@ function readClock(text: string): { clock: Clock; index: number; length: number 
         hour = 0;
     }
     return { clock: { hour, minute }, index: match.index, length: match[0].length };
+}
+
+// --- writing one ----------------------------------------------------------------------------------
+
+/**
+ * The invitation half of §7.9: this event as iCalendar, `METHOD:REQUEST` (RFC 5546).
+ *
+ * It is written here, in the plugin that knows what an appointment is, and handed to whichever
+ * channel is delivering it (RFC 6047 calls the mail form iMIP). That split is the whole design: the
+ * calendar never learns SMTP, and mail never learns what a `DTEND` means.
+ *
+ * **`UID` is the event's container id.** An invitation is identified by its `UID` for the rest of its
+ * life — a reply quotes it, an update supersedes it, a cancellation names it — so it has to be the id
+ * of the thing that will still be here, not one minted per send.
+ *
+ * Time zones, again, are the known limit `parseIcs` documents above: instants go out as UTC
+ * (`...Z`), which is exactly right, and all-day events go out as floating `VALUE=DATE`, which is what
+ * every other client does with them.
+ */
+export function writeIcs(input: {
+    uid: string;
+    title: string;
+    fields: EventFields;
+    description?: string;
+    organizer?: { name: string; address: string };
+    attendees?: { name: string; address: string }[];
+    /** Stamped by the caller, so this stays a pure function and a test can pin it. */
+    now: Date;
+}): string {
+    const { fields } = input;
+    const lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Note//Calendar//EN",
+        "CALSCALE:GREGORIAN",
+        "METHOD:REQUEST",
+        "BEGIN:VEVENT",
+        `UID:${escapeText(input.uid)}`,
+        `DTSTAMP:${stampUtc(input.now)}`,
+        `SUMMARY:${escapeText(input.title)}`
+    ];
+
+    if (fields.allDay || isDateOnly(fields.start)) {
+        // `DTEND` is exclusive in iCalendar and inclusive in this plugin (see `EventFields.end`), so
+        // the last day goes out as the day after it. The parser undoes this on the way back in.
+        lines.push(`DTSTART;VALUE=DATE:${compactDay(fields.start)}`);
+        lines.push(`DTEND;VALUE=DATE:${compactDay(formatDay(addDays(localMidnightOf(fields.end), 1)))}`);
+    } else {
+        lines.push(`DTSTART:${stampUtc(new Date(fields.start))}`);
+        lines.push(`DTEND:${stampUtc(new Date(fields.end))}`);
+    }
+
+    if (fields.location) {
+        lines.push(`LOCATION:${escapeText(fields.location)}`);
+    }
+    if (input.description) {
+        lines.push(`DESCRIPTION:${escapeText(input.description)}`);
+    }
+    if (input.organizer?.address) {
+        lines.push(`ORGANIZER;CN=${escapeParam(input.organizer.name)}:mailto:${input.organizer.address}`);
+    }
+    for (const attendee of input.attendees ?? []) {
+        // `RSVP=TRUE` because this is a request and an answer is wanted; `NEEDS-ACTION` because
+        // nobody has answered yet and saying anything else here would be inventing a reply.
+        lines.push(
+            `ATTENDEE;CN=${escapeParam(attendee.name)};ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:` +
+                `mailto:${attendee.address}`
+        );
+    }
+    lines.push("END:VEVENT", "END:VCALENDAR");
+    return lines.map(fold).join("\r\n") + "\r\n";
+}
+
+/** `YYYYMMDDTHHMMSSZ`. */
+function stampUtc(date: Date): string {
+    return `${date
+        .toISOString()
+        .replace(/[-:]/g, "")
+        .replace(/\.\d{3}/, "")}`;
+}
+
+/** `YYYY-MM-DD` → `YYYYMMDD`, which is what `VALUE=DATE` wants. */
+function compactDay(value: string): string {
+    return value.replace(/-/g, "");
+}
+
+function localMidnightOf(day: string): Date {
+    const [year, month, date] = day.split("-").map(Number);
+    return new Date(year, (month ?? 1) - 1, date ?? 1);
+}
+
+function escapeText(value: string): string {
+    return value.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+}
+
+/** A parameter value: quoted, because `CN=Krieger, Niklas` would otherwise end the parameter. */
+function escapeParam(value: string): string {
+    return `"${value.replace(/"/g, "'")}"`;
+}
+
+/**
+ * Long lines are folded at 75 octets with a leading space on the continuation (RFC 5545 §3.1).
+ * Unfolded lines are what strict parsers reject, and a rejected invitation looks to the person who
+ * sent it exactly like one that was ignored.
+ */
+function fold(line: string): string {
+    if (line.length <= 75) {
+        return line;
+    }
+    const parts = [line.slice(0, 75)];
+    let rest = line.slice(75);
+    while (rest.length > 74) {
+        parts.push(` ${rest.slice(0, 74)}`);
+        rest = rest.slice(74);
+    }
+    if (rest) {
+        parts.push(` ${rest}`);
+    }
+    return parts.join("\r\n");
 }

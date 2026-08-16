@@ -5,6 +5,7 @@ import MailList from "./MailList.vue";
 import MailThread from "./MailThread.vue";
 import { readDraft } from "./draft";
 import { readMessage, senderLabel } from "./config";
+import { searchContacts, sendInvitation } from "./contacts";
 import { manifest } from "../manifest.js";
 import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import { CONTENT } from "@note/editor-document";
@@ -40,7 +41,8 @@ const account: ContainerTypeImpl = {
     async toText(ctx): Promise<string> {
         const page = await ctx.containers.children(ctx.containerId, { limit: 200 });
         return [ctx.container.value.title, ...page.items.map((folder) => folder.title)].join("\n");
-    }
+    },
+    capabilities: [searchContacts, sendInvitation]
 };
 
 const folder: ContainerTypeImpl = {

@@ -42,7 +42,25 @@ export const createEventArgs = {
         allDay: { type: "boolean" },
         location: { type: "string" },
         notes: { type: "string" },
-        source: { type: "string", description: "The container this event came from — a mail, a document." }
+        source: { type: "string", description: "The container this event came from — a mail, a document." },
+        /**
+         * The guest list (§7.9). Writing one is *not* sending to it: an invitation leaves only when a
+         * person presses the button on the event, which is what keeps §8's rule — the agent may draft
+         * a message and must never send one — true of invitations as well.
+         */
+        invitees: {
+            type: "array",
+            description: "Who to invite. Written down only; nothing is sent until somebody presses send.",
+            items: {
+                type: "object",
+                required: ["address"],
+                properties: {
+                    channel: { type: "string", enum: ["mail", "chat"], description: "Defaults to mail." },
+                    address: { type: "string", description: "A mail address, or a chat handle." },
+                    name: { type: "string" }
+                }
+            }
+        }
     }
 } as const;
 

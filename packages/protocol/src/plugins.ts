@@ -40,7 +40,19 @@ export const capabilityDeclarationSchema = z.object({
         .regex(/^[a-z][a-z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/, "Capability names look like `calendar.createEvent`"),
     description: z.string().max(2000).optional(),
     /** JSON Schema for `invoke`'s argument. Advisory: the provider validates, the platform routes. */
-    argsSchema: jsonSchemaSchema.optional()
+    argsSchema: jsonSchemaSchema.optional(),
+    /**
+     * This one may only be reached from something a **person** did (§8, D14).
+     *
+     * The agent may draft a mail or a chat message and must never send one. Today that holds because
+     * its tool set is fixed and does not include the capability registry at all; the moment the two
+     * are wired together — which `agent/tools.ts` says is the next step — the bridge has to filter on
+     * this, or every "send" a plugin publishes for its own UI becomes a tool the model can call.
+     *
+     * It is on the declaration rather than in the agent because the plugin is what knows: only the
+     * mail plugin can say that `mail.sendInvitation` puts a message on somebody else's mail server.
+     */
+    humanOnly: z.boolean().optional()
 });
 
 export type CapabilityDeclaration = z.infer<typeof capabilityDeclarationSchema>;

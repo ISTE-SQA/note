@@ -109,6 +109,12 @@ export interface OutgoingMail {
      * shipping its attachments up the wire a second time from the machine that is only asking.
      */
     attachments?: MailAttachment[];
+    /**
+     * An iCalendar payload to carry as `text/calendar` (RFC 6047), which is what makes a mail an
+     * *invitation* rather than a mail with a file on it: every mail client that knows about
+     * appointments reads this part and offers to answer it.
+     */
+    invitation?: { method: string; ics: string } | undefined;
     /** Set when this is a reply: the `Message-ID` it answers, so threading survives at the far end. */
     inReplyTo?: string | undefined;
     references?: string[] | undefined;

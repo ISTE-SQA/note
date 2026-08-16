@@ -1,6 +1,7 @@
 import { definePluginService, serveRpc, type Logger } from "@note/plugin-sdk-server";
 import type { Container, PluginRpcEnvelope } from "@note/protocol";
 import { ImapMailProvider } from "./imap.js";
+import { searchContacts } from "./contacts.js";
 import { MailMirror } from "./mirror.js";
 import { readSettings, type MailAttachment } from "./provider.js";
 
@@ -237,6 +238,80 @@ const rpc = serveRpc({
                 logger.warn(`sent ${sent.messageId} from ${account.title} but could not file a copy`, sent.appendError);
             }
             return { sent: true, filed: Boolean(sent.appended) };
+        },
+
+        /**
+         * An invitation, as iMIP (RFC 6047, §7.9): the same send, with the calendar's own iCalendar
+         * carried as `METHOD:REQUEST` beside the words.
+         *
+         * A separate handler rather than a flag on `send`, because the two are different acts with
+         * different rules — a mail is what a person wrote, an invitation is generated from an event
+         * and must never be editable text on its way out. It shares everything below the composition:
+         * the account's own settings, the same SMTP, the same copy filed in `Sent`.
+         */
+        sendInvitation: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as {
+                to?: string[];
+                subject?: string;
+                markdown?: string;
+                ics?: string;
+            };
+            const account = await service.client.getContainer(envelope.containerId);
+            if (account.type !== "mail-account") {
+                throw new Error("sendInvitation must be called on a mail account");
+            }
+            const to = (payload.to ?? []).filter((address) => address.includes("@"));
+            if (to.length === 0) {
+                throw new Error("An invitation needs somebody to go to");
+            }
+            if (!payload.ics?.includes("BEGIN:VCALENDAR")) {
+                throw new Error("An invitation needs its iCalendar");
+            }
+
+            const secrets = await service.client.getSecrets(account.id);
+            const settings = readSettings((account.config as Record<string, unknown>) ?? {}, secrets);
+            const provider = new ImapMailProvider(settings);
+            let sent;
+            try {
+                sent = await provider.send({
+                    to,
+                    cc: [],
+                    subject: payload.subject ?? "Invitation",
+                    markdown: payload.markdown ?? "",
+                    invitation: { method: "REQUEST", ics: payload.ics }
+                });
+            } finally {
+                await provider.close();
+            }
+            logger.info(`invited ${to.join(", ")} from ${account.title} (${sent.messageId})`);
+            // Same as a sent mail: the copy in `Sent` is the only record at this end, and the mirror
+            // pass that picks it up is not something the person pressing the button waits for.
+            mirror ??= new MailMirror({ client: service.client, logger });
+            void mirror.syncAccount(account.id).catch((error: unknown) => {
+                logger.warn(`could not mirror ${account.title} after inviting`, error);
+            });
+            return { sent: true, filed: Boolean(sent.appended) };
+        },
+
+        /**
+         * Who this mailbox has corresponded with (§7.9), for the contact picker.
+         *
+         * Reading only — it walks containers this service already wrote and talks to no mail server —
+         * and scoped to the one account the caller named, which the platform has already checked this
+         * user may read.
+         */
+        contacts: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as { query?: string; limit?: number };
+            const account = await service.client.getContainer(envelope.containerId);
+            if (account.type !== "mail-account") {
+                throw new Error("contacts must be called on a mail account");
+            }
+            const limit = Math.min(Math.max(payload.limit ?? 8, 1), 50);
+            const answer = await searchContacts(service.client, account, payload.query ?? "", limit);
+            if (answer.capped) {
+                logger.warn(`the address book of ${account.title} stopped at its cap; older mail was not read`);
+            }
+            return { contacts: answer.contacts };
         },
 
         /**

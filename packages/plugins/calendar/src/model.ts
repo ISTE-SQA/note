@@ -40,6 +40,38 @@ export interface EventFields {
     notesId: string | null;
     /** The container this event was made from — the mail that carried the invitation, usually. */
     source: string | null;
+    /** Who is being asked, and how each of them will hear about it (§7.9). */
+    invitees: Invitee[];
+}
+
+/**
+ * One person on the guest list, stored as **a channel and an address** rather than as a person.
+ *
+ * That is the deliberate part. A contact picked out of chat and a mail address somebody typed are
+ * the same kind of thing here, so writing to a colleague nobody has met yet is not a special case
+ * with a worse UI — it is the ordinary one. `containerId` is filled in when the invitee came from
+ * something openable, and is only ever a convenience.
+ *
+ * What is *not* here: whether they said yes. Replies come back as mail and as messages, and reading
+ * them is `calendar.readInvitation`'s side of the world (§7.9); a `PARTSTAT` written here by nobody
+ * would be a field that always says "no answer".
+ */
+export interface Invitee {
+    channel: "mail" | "chat";
+    /** The mail address or the chat handle. Identifies them on that channel, and dedupes the list. */
+    address: string;
+    name: string;
+    /** The plugin that will deliver to them, remembered so the list can say how before it is sent. */
+    providerId: string;
+    /** The person container this came from, when it came from one. */
+    containerId?: string;
+    /** The account it was found through — the mailbox, the chat server — so the invitation goes out
+     * from the same one rather than from whichever is first. */
+    via?: string;
+    /** When the invitation went, ISO. Absent while it has not. */
+    sentAt?: string;
+    /** What the channel said when it did not go. Cleared by a send that works. */
+    error?: string;
 }
 
 export const emptyFields: EventFields = {
@@ -49,7 +81,8 @@ export const emptyFields: EventFields = {
     location: "",
     notes: "",
     notesId: null,
-    source: null
+    source: null,
+    invitees: []
 };
 
 const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
@@ -86,8 +119,57 @@ export function readEvent(config: unknown, fallbackNow: Date = new Date()): Even
         location: string(raw.location),
         notes: string(raw.notes),
         notesId: typeof raw.notesId === "string" && raw.notesId.length > 0 ? raw.notesId : null,
-        source: typeof raw.source === "string" && raw.source.length > 0 ? raw.source : null
+        source: typeof raw.source === "string" && raw.source.length > 0 ? raw.source : null,
+        invitees: readInvitees(raw.invitees)
     };
+}
+
+/**
+ * The guest list, defensively.
+ *
+ * It is `config`, so it is JSON somebody else may have written — the agent through `edit`, an older
+ * version of this plugin, a hand-made container. An entry without an address cannot be delivered to
+ * and is dropped; everything else is filled in, because an invitee with a missing name is still a
+ * person to invite and refusing to draw the list would lose the ones that are fine.
+ */
+function readInvitees(value: unknown): Invitee[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    const seen = new Set<string>();
+    const invitees: Invitee[] = [];
+    for (const entry of value) {
+        if (typeof entry !== "object" || entry === null) {
+            continue;
+        }
+        const raw = entry as Record<string, unknown>;
+        const address = typeof raw.address === "string" ? raw.address.trim() : "";
+        if (!address) {
+            continue;
+        }
+        const channel = raw.channel === "chat" ? "chat" : "mail";
+        const key = `${channel}:${address.toLowerCase()}`;
+        if (seen.has(key)) {
+            continue;
+        }
+        seen.add(key);
+        invitees.push({
+            channel,
+            address,
+            name: typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : address,
+            providerId: typeof raw.providerId === "string" ? raw.providerId : "",
+            ...(typeof raw.containerId === "string" && raw.containerId ? { containerId: raw.containerId } : {}),
+            ...(typeof raw.via === "string" && raw.via ? { via: raw.via } : {}),
+            ...(typeof raw.sentAt === "string" && raw.sentAt ? { sentAt: raw.sentAt } : {}),
+            ...(typeof raw.error === "string" && raw.error ? { error: raw.error } : {})
+        });
+    }
+    return invitees;
+}
+
+/** `channel:address`, lower-cased — what makes two rows the same person on the same channel. */
+export function inviteeKey(invitee: Pick<Invitee, "channel" | "address">): string {
+    return `${invitee.channel}:${invitee.address.toLowerCase()}`;
 }
 
 /** The inverse: what goes into `container.config`. */
@@ -99,7 +181,8 @@ export function eventConfig(fields: EventFields): Record<string, unknown> {
         location: fields.location,
         notes: fields.notes,
         notesId: fields.notesId,
-        source: fields.source
+        source: fields.source,
+        invitees: fields.invitees
     };
 }
 

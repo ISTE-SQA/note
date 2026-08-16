@@ -4,6 +4,7 @@ import DraftView from "./DraftView.vue";
 import MessageView from "./MessageView.vue";
 import UserView from "./UserView.vue";
 import { readMessage, readRoom, speakerName } from "./config";
+import { searchContacts, sendInvitation } from "./contacts";
 import { manifest } from "../manifest.js";
 import { CONTENT } from "@note/editor-document";
 import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
@@ -42,7 +43,8 @@ const server: ContainerTypeImpl = {
             lines.push(...rooms.items.map((room) => `  ${room.title}`));
         }
         return lines.join("\n");
-    }
+    },
+    capabilities: [searchContacts, sendInvitation]
 };
 
 const group: ContainerTypeImpl = {

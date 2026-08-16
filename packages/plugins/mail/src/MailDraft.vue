@@ -273,8 +273,11 @@ async function discard(): Promise<void> {
     <!-- The reservation is the content, not the bar (ADR 0017): the shell keeps one distance from
          every reserved box, and measuring this one from the outside of the bar's padding would put
          the agent's button further from this composer than from the one next to it. -->
-    <section class="mail-compose" data-slot="mail-draft">
-        <div ref="box" class="mail-compose-body">
+    <section
+        class="mail-compose flex-none border-t border-border bg-background px-5 pt-[0.6rem] pb-3"
+        data-slot="mail-draft"
+    >
+        <div ref="box" class="flex flex-col items-start gap-2">
             <!--
                 No "Draft — not sent yet" banner here. A box with a To field, a Subject field and a
                 Send button under it is a reply being written; saying so in a badge on top of it is
@@ -284,11 +287,11 @@ async function discard(): Promise<void> {
             -->
             <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
 
-            <label class="mail-field">
-                <span class="mail-field-label">To</span>
+            <label class="flex w-full items-center gap-2">
+                <span class="w-14 flex-none text-[0.8125rem] text-muted-foreground">To</span>
                 <Input
                     v-model="toField"
-                    class="mail-filter"
+                    class="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-[0.6rem] focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
                     type="text"
                     autocomplete="off"
                     placeholder="somebody@example.com"
@@ -299,28 +302,28 @@ async function discard(): Promise<void> {
                     Cc
                 </Button>
             </label>
-            <label v-if="showCc" class="mail-field">
-                <span class="mail-field-label">Cc</span>
+            <label v-if="showCc" class="flex w-full items-center gap-2">
+                <span class="w-14 flex-none text-[0.8125rem] text-muted-foreground">Cc</span>
                 <Input
                     v-model="ccField"
-                    class="mail-filter"
+                    class="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-[0.6rem] focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
                     type="text"
                     autocomplete="off"
                     :readonly="!canEdit"
                     @input="scheduleHeaders"
                 />
             </label>
-            <label class="mail-field">
-                <span class="mail-field-label">Subject</span>
+            <label class="flex w-full items-center gap-2">
+                <span class="w-14 flex-none text-[0.8125rem] text-muted-foreground">Subject</span>
                 <Input
                     v-model="subjectField"
-                    class="mail-filter"
+                    class="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-[0.6rem] focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
                     type="text"
                     :readonly="!canEdit"
                     @input="scheduleHeaders"
                 />
             </label>
-            <p v-if="fields.attachmentIds.length > 0" class="mail-compose-head">
+            <p v-if="fields.attachmentIds.length > 0" class="text-[0.8125rem] text-muted-foreground">
                 Carrying {{ fields.attachmentIds.length }}
                 {{ fields.attachmentIds.length === 1 ? "attachment" : "attachments" }}.
             </p>
@@ -346,14 +349,14 @@ async function discard(): Promise<void> {
                 />
             </div>
 
-            <div class="mail-compose-actions">
+            <div class="flex items-center gap-2">
                 <Button size="sm" type="button" :disabled="sending || !canEdit" @click="send">
                     {{ sending ? "Sending…" : "Send" }}
                 </Button>
                 <Button v-if="canEdit" variant="ghost" size="sm" type="button" :disabled="sending" @click="discard">
                     Discard
                 </Button>
-                <span v-if="progress" class="mail-hint">{{ progress }}</span>
+                <span v-if="progress" class="text-[0.8125rem] text-muted-foreground">{{ progress }}</span>
             </div>
         </div>
     </section>

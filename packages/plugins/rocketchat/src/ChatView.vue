@@ -191,14 +191,25 @@ onMounted(() => {
 </script>
 
 <template>
-    <div ref="paneEl" class="chat-pane" :data-split="canSplit ? '' : undefined" data-slot="chat-view">
+    <div
+        ref="paneEl"
+        class="chat-pane flex h-full min-h-0 text-[0.875rem] text-foreground"
+        :data-split="canSplit ? '' : undefined"
+        data-slot="chat-view"
+    >
         <!-- A column of its own width wherever there is room for a conversation beside it, and the
              whole pane where there is not. -->
-        <nav class="chat-rail" :style="canSplit ? { flex: `0 0 ${railWidth}px` } : undefined" aria-label="Rooms">
-            <header class="chat-rail-head">
+        <nav
+            class="chat-rail flex min-w-0 flex-1 flex-col overflow-y-auto pb-3"
+            :style="canSplit ? { flex: `0 0 ${railWidth}px` } : undefined"
+            aria-label="Rooms"
+        >
+            <header
+                class="sticky top-0 z-1 flex flex-none items-center gap-2 border-b border-border bg-background px-3 [block-size:var(--chat-head)]"
+            >
                 <Input
                     v-model="filter"
-                    class="chat-filter"
+                    class="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-[0.6rem] text-[0.8125rem]"
                     type="search"
                     placeholder="Search rooms"
                     aria-label="Search rooms"
@@ -227,37 +238,41 @@ onMounted(() => {
                 </Button>
             </header>
 
-            <p v-if="failure" class="chat-note chat-note-bad">{{ failure }}</p>
-            <p v-else-if="loading" class="chat-note">Loading…</p>
-            <p v-else-if="!anyRooms" class="chat-note">
+            <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
+            <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground">Loading…</p>
+            <p v-else-if="!anyRooms" class="mt-[0.4rem] px-4 text-muted-foreground">
                 Nothing mirrored yet. “Check now” asks the server for the rooms this account is in.
             </p>
-            <p v-else-if="sections.length === 0" class="chat-note">No room matches “{{ filter }}”.</p>
+            <p v-else-if="sections.length === 0" class="mt-[0.4rem] px-4 text-muted-foreground">
+                No room matches “{{ filter }}”.
+            </p>
 
-            <section v-for="section in sections" :key="section.group" class="chat-section">
-                <div class="chat-section-head">
+            <section v-for="section in sections" :key="section.group" class="mt-2">
+                <div class="group/section flex items-center gap-1 pr-2 pl-1">
                     <button
-                        class="chat-section-toggle"
+                        class="flex flex-1 cursor-pointer items-center gap-[0.35rem] rounded-md border-0 bg-none px-[0.4rem] py-1 text-left text-[0.75rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase hover:text-foreground"
                         type="button"
                         :aria-expanded="!isCollapsed(section.group)"
                         @click="toggleSection(section.group)"
                     >
                         <span
-                            class="chat-caret"
+                            class="inline-block text-[0.7rem] transition-transform duration-[120ms] ease-in-out data-[open]:rotate-90"
                             :data-open="!isCollapsed(section.group) || undefined"
                             aria-hidden="true"
                             >▸</span
                         >
                         {{ section.title }}
-                        <span v-if="isCollapsed(section.group) && unreadIn(section) > 0" class="chat-unread">{{
-                            unreadIn(section)
-                        }}</span>
+                        <span
+                            v-if="isCollapsed(section.group) && unreadIn(section) > 0"
+                            class="px-[0.15rem] text-[0.6875rem]/[1.25rem] font-semibold text-muted-foreground tabular-nums group-data-[unread]/room:text-foreground"
+                            >{{ unreadIn(section) }}</span
+                        >
                     </button>
                     <!-- A section is a container: it can be opened, and then it is this view again
                          with only these rooms in it. -->
                     <Button
                         v-if="!isSection && sectionContainer(section.group)"
-                        class="chat-icon-button chat-section-open size-8 text-muted-foreground"
+                        class="chat-icon-button size-8 text-muted-foreground opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100"
                         variant="ghost"
                         size="icon"
                         type="button"
@@ -278,10 +293,10 @@ onMounted(() => {
                     </Button>
                 </div>
 
-                <ul v-if="!isCollapsed(section.group)" class="chat-rooms">
+                <ul v-if="!isCollapsed(section.group)" class="mt-[0.1rem] list-none p-0">
                     <li v-for="row in section.rooms" :key="row.container.id">
                         <button
-                            class="chat-room"
+                            class="group/room flex w-full cursor-pointer items-center gap-[0.45rem] rounded-md border-0 py-[0.3rem] pr-[0.6rem] pl-[0.65rem] text-left hover:bg-accent hover:text-accent-foreground data-[selected]:bg-secondary data-[selected]:font-medium data-[selected]:text-secondary-foreground"
                             type="button"
                             draggable="true"
                             :data-selected="row.container.id === showing || undefined"
@@ -291,12 +306,18 @@ onMounted(() => {
                             @dragstart="startChatDrag($event, row.container.id, row.container.title)"
                         >
                             <RoomMark
-                                class="chat-room-mark"
+                                class="inline-flex w-4 flex-none items-center justify-center text-muted-foreground"
                                 :kind="row.info.kind"
                                 :discussion="Boolean(row.info.parentRoomId)"
                             />
-                            <span class="chat-room-name">{{ row.container.title }}</span>
-                            <span v-if="row.info.unread > 0" class="chat-unread">{{ row.info.unread }}</span>
+                            <span class="min-w-0 flex-1 truncate group-data-[unread]/room:font-bold">{{
+                                row.container.title
+                            }}</span>
+                            <span
+                                v-if="row.info.unread > 0"
+                                class="px-[0.15rem] text-[0.6875rem]/[1.25rem] font-semibold text-muted-foreground tabular-nums group-data-[unread]/room:text-foreground"
+                                >{{ row.info.unread }}</span
+                            >
                         </button>
                     </li>
                 </ul>
@@ -305,7 +326,7 @@ onMounted(() => {
 
         <div
             v-if="canSplit"
-            class="chat-splitter"
+            class="chat-splitter relative w-px flex-none touch-none cursor-col-resize self-stretch bg-border focus-visible:outline-none"
             :data-dragging="dragging || undefined"
             role="separator"
             aria-orientation="vertical"
@@ -317,7 +338,9 @@ onMounted(() => {
             @keydown.right.prevent="nudge(STEP)"
         ></div>
 
-        <Conversation v-if="showing" :key="showing" :ctx="ctx" :room-id="showing" class="chat-selected" />
-        <p v-else-if="canSplit && anyRooms" class="chat-empty">Pick a room on the left.</p>
+        <Conversation v-if="showing" :key="showing" :ctx="ctx" :room-id="showing" class="min-w-0 flex-1" />
+        <p v-else-if="canSplit && anyRooms" class="flex-1 self-center text-center text-muted-foreground">
+            Pick a room on the left.
+        </p>
     </div>
 </template>

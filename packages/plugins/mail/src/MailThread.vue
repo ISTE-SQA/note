@@ -178,12 +178,16 @@ onMounted(() => {
             underneath repeating it is the same words twice.
         -->
         <!-- The conversation scrolls; the box you answer it in does not. -->
-        <div class="mail-scroll">
-            <h1 v-if="ctx.mode === 'full'" class="mail-subject">{{ ctx.container.value.title }}</h1>
+        <div class="mail-scroll flex min-h-0 flex-auto flex-col gap-3 overflow-y-auto px-5 pt-4 pb-6">
+            <h1 v-if="ctx.mode === 'full'" class="text-[1.125rem]/[1.4] font-semibold">
+                {{ ctx.container.value.title }}
+            </h1>
 
             <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
-            <p v-else-if="loading" class="mail-note">Loading…</p>
-            <p v-else-if="entries.length === 0" class="mail-note">This thread has no messages yet.</p>
+            <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
+            <p v-else-if="entries.length === 0" class="px-[0.1rem] py-2 text-muted-foreground">
+                This thread has no messages yet.
+            </p>
 
             <!--
                 The same mail as `MailMessage.vue` draws, several times over: a conversation is a stack
@@ -229,7 +233,7 @@ onMounted(() => {
             and a short conversation left it floating halfway up an empty pane with the reader's eye
             nowhere near it. This is where every mail client and every chat window puts the box.
         -->
-        <div v-if="drafts.length > 0" class="mail-drafts">
+        <div v-if="drafts.length > 0" class="max-h-[70%] flex-none overflow-y-auto">
             <MailDraft
                 v-for="draft in drafts"
                 :key="draft.id"

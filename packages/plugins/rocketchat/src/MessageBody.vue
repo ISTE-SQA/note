@@ -100,13 +100,13 @@ onMounted(async () => {
 </script>
 
 <template>
-    <div class="chat-body">
+    <div class="chat-body pt-[0.05rem]">
         <MarkdownView v-if="hasText" :source="body" />
-        <ul v-if="files.length > 0" class="chat-files">
+        <ul v-if="files.length > 0" class="mt-[0.35rem] flex list-none flex-wrap gap-[0.4rem] p-0">
             <li v-for="file in files" :key="file.container.id">
                 <button
                     v-if="file.imageUrl"
-                    class="chat-image"
+                    class="block cursor-zoom-in overflow-hidden rounded-lg border border-border bg-none p-0 [inline-size:min(28rem,100%,calc(20rem*var(--w,4)/var(--h,3)),calc(var(--w,448)*1px))] [&_img]:block [&_img]:h-auto [&_img]:w-full"
                     type="button"
                     :style="shapeOf(file.container.id)"
                     :aria-label="`Open ${file.filename}`"
@@ -114,7 +114,12 @@ onMounted(async () => {
                 >
                     <img :src="file.imageUrl" :alt="file.filename" @load="measure(file.container.id, $event)" />
                 </button>
-                <button v-else class="chat-file" type="button" @click="ctx.ui.open(file.container.id)">
+                <button
+                    v-else
+                    class="inline-flex cursor-pointer items-center gap-[0.35rem] rounded-full border border-border bg-background px-[0.55rem] py-[0.2rem] text-[0.8125rem] hover:bg-accent hover:text-accent-foreground"
+                    type="button"
+                    @click="ctx.ui.open(file.container.id)"
+                >
                     <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
                         <path
                             d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6"

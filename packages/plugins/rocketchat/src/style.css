@@ -1,12 +1,18 @@
-/**
- * The RocketChat plugin's styles, adopted into the shadow root the shell mounts each instance in.
- * Every colour is a platform token inherited through the boundary, so a chat follows the theme
- * without knowing what the theme is.
+/*
+ * The RocketChat plugin's stylesheet.
  *
  * The layout is RocketChat's own, because people already know it: rooms on the left grouped into
  * sections, the conversation in the middle, a thread beside it when one is open, and the box you
- * write in pinned to the bottom.
+ * write in pinned to the bottom. All of that is now Tailwind utilities in this plugin's components,
+ * and this file compiles them — `@note/ui/plugin.css` documents the contract.
+ *
+ * What is left is the four things a class list cannot hold: the two shared measurements, the
+ * scrollbar this shadow root has to restate for itself, the pseudo-elements (a splitter's hit strip
+ * and highlight, a day divider's two rules), and the one rule that reaches into rendered markdown.
  */
+@import "@note/ui/plugin.css";
+
+@source "./";
 
 /*
  * The platform's scrollbar, restated inside the shadow root.
@@ -53,198 +59,34 @@
     background-color: var(--muted-foreground, currentColor);
 }
 
-/* --- the pane: rail | splitter | conversation ------------------------------------------------- */
-
 /*
  * Every column's top bar is the same height, stated once.
  *
  * The rail's bar holds a text field, the conversation's holds a title and the thread's holds a close
  * button, and left to their own padding all three came out within a couple of pixels of each other —
  * which is worse than being obviously different, because the eye reads it as a wobble in the line
- * between them rather than as a decision. They sit side by side, so they are one strip.
+ * between them rather than as a decision. They sit side by side, so they are one strip. A custom
+ * property because three components in three files have to agree on the number.
  */
 :is(.chat-pane, .chat-conversation, .chat-single) {
     --chat-head: 3.25rem;
 }
 
-.chat-pane {
-    display: flex;
-    height: 100%;
-    min-height: 0;
-    color: var(--foreground);
-    font-size: 0.875rem;
-}
-
-.chat-rail {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-width: 0;
-    overflow-y: auto;
-    padding-bottom: 0.75rem;
+/*
+ * One line of the editor, borders included: its line box (`0.95rem × 1.65`, the editor's own), the
+ * padding `note-composer` puts above and below it, and the box's own hairline.
+ *
+ * Here for the same reason: two things have to agree on it. The button was a 2.25rem square beside a
+ * box five pixels taller, which reads as a button that did not quite fit rather than as a smaller one
+ * — so it is that height, and the box is at least that tall, and an empty composer is one clean row.
+ */
+.chat-composer-row {
+    --chat-line: calc(0.95rem * 1.65 + 0.9rem + 2px);
 }
 
 /* With a conversation open the rail is a column of its own width; alone, it fills the pane. */
 .chat-pane[data-split] .chat-rail {
     border-right: 1px solid var(--border);
-}
-
-.chat-rail-head {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    display: flex;
-    flex: none;
-    gap: 0.5rem;
-    align-items: center;
-    block-size: var(--chat-head);
-    padding: 0 0.75rem;
-    border-bottom: 1px solid var(--border);
-    background: var(--background);
-}
-
-.chat-filter {
-    flex: 1;
-    min-width: 0;
-    height: 2rem;
-    padding: 0 0.6rem;
-    border: 1px solid var(--border);
-    border-radius: calc(var(--radius) - 2px);
-    background: var(--background);
-    color: inherit;
-    font: inherit;
-    font-size: 0.8125rem;
-}
-
-.chat-section {
-    margin-top: 0.5rem;
-}
-
-.chat-section-head {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    padding: 0 0.5rem 0 0.25rem;
-}
-
-.chat-section-toggle {
-    display: flex;
-    flex: 1;
-    gap: 0.35rem;
-    align-items: center;
-    padding: 0.25rem 0.4rem;
-    border: 0;
-    border-radius: calc(var(--radius) - 2px);
-    background: none;
-    color: var(--muted-foreground);
-    font: inherit;
-    font-size: 0.75rem;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    text-align: left;
-    cursor: pointer;
-}
-
-.chat-section-toggle:hover {
-    color: var(--foreground);
-}
-
-.chat-caret {
-    display: inline-block;
-    transition: transform 120ms ease;
-    font-size: 0.7rem;
-}
-
-.chat-caret[data-open] {
-    transform: rotate(90deg);
-}
-
-/* The button that opens a section as a place of its own, shown when the section is pointed at. */
-.chat-section-open {
-    opacity: 0;
-}
-
-.chat-section-head:hover .chat-section-open,
-.chat-section-open:focus-visible {
-    opacity: 1;
-}
-
-.chat-rooms {
-    list-style: none;
-    margin: 0.1rem 0 0;
-    padding: 0;
-}
-
-.chat-room {
-    display: flex;
-    gap: 0.45rem;
-    align-items: center;
-    width: 100%;
-    padding: 0.3rem 0.6rem 0.3rem 0.65rem;
-    border: 0;
-    border-radius: calc(var(--radius) - 2px);
-    background: none;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-}
-
-.chat-room:hover {
-    background: var(--accent);
-    color: var(--accent-foreground);
-}
-
-.chat-room[data-selected] {
-    background: var(--secondary);
-    color: var(--secondary-foreground);
-    font-weight: 500;
-}
-
-.chat-room[data-unread] .chat-room-name {
-    font-weight: 700;
-}
-
-.chat-mark {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--muted-foreground);
-}
-
-.chat-room-mark {
-    width: 1rem;
-    flex: 0 0 1rem;
-}
-
-.chat-room-name {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-/*
- * How many messages are waiting, beside the room they are in.
- *
- * A count, not a badge. A filled pill in the brand colour on every unread row turns the rail into a
- * scoreboard — the eye goes to the loudest thing on it rather than to the conversation you came for,
- * and RocketChat's own sidebar is quieter than that. The row is already in bold; this only has to say
- * how many.
- */
-.chat-unread {
-    padding: 0 0.15rem;
-    color: var(--muted-foreground);
-    font-size: 0.6875rem;
-    font-weight: 600;
-    line-height: 1.25rem;
-    font-variant-numeric: tabular-nums;
-}
-
-.chat-room[data-unread] .chat-unread {
-    color: var(--foreground);
 }
 
 /*
@@ -257,15 +99,6 @@
  * either side of it, same brand highlight under the pointer and solid while it is dragged. If that
  * rule changes, this one changes with it.
  */
-.chat-splitter {
-    position: relative;
-    flex: none;
-    align-self: stretch;
-    width: 1px;
-    background: var(--border);
-    cursor: col-resize;
-    touch-action: none;
-}
 
 /* The hit area: wider than the line, and above the columns either side of it. */
 .chat-splitter::before {
@@ -296,130 +129,7 @@
     opacity: 1;
 }
 
-.chat-splitter:focus-visible {
-    outline: none;
-}
-
-.chat-selected {
-    flex: 1;
-    min-width: 0;
-}
-
-.chat-empty {
-    flex: 1;
-    align-self: center;
-    margin: 0;
-    color: var(--muted-foreground);
-    text-align: center;
-}
-
-/* --- the conversation --------------------------------------------------------------------------- */
-
-.chat-conversation {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    min-height: 0;
-    min-width: 0;
-    color: var(--foreground);
-    font-size: 0.875rem;
-}
-
-.chat-head {
-    display: flex;
-    flex: none;
-    gap: 0.5rem;
-    align-items: center;
-    block-size: var(--chat-head);
-    padding: 0 1rem;
-    border-bottom: 1px solid var(--border);
-}
-
-/* The name and the topic, on one baseline, as one thing to centre. */
-.chat-head-line {
-    display: flex;
-    flex: 1;
-    gap: 0.5rem;
-    align-items: baseline;
-    min-width: 0;
-}
-
-.chat-title {
-    display: flex;
-    gap: 0.3rem;
-    align-items: baseline;
-    margin: 0;
-    font-size: 1rem;
-    font-weight: 600;
-}
-
-.chat-title-mark {
-    color: var(--muted-foreground);
-}
-
-.chat-topic {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    margin: 0;
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.chat-head /* The skin is `@note/ui`'s ghost icon button; where it sits in the head is this stylesheet's. */
-.chat-head .chat-icon-button {
-    margin-left: auto;
-}
-
-.chat-columns {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-}
-
-.chat-main {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-}
-
-/* The log scrolls, the composer does not: a conversation grows upwards from where you type. */
-.chat-log {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 0.75rem 1rem 1rem;
-}
-
-/*
- * The top of what has been loaded: a page arrives as the reader reaches it, and this is what stands
- * there in the meantime. Also the button, for anybody who would rather ask than scroll.
- */
-.chat-older {
-    display: flex;
-    justify-content: center;
-    margin: 0.25rem 0 0.75rem;
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-}
-
-.chat-older-done {
-    opacity: 0.7;
-}
-
-.chat-day {
-    display: flex;
-    gap: 0.75rem;
-    align-items: center;
-    margin: 1rem 0 0.5rem;
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-}
-
+/* The rules either side of a date. */
 .chat-day::before,
 .chat-day::after {
     content: "";
@@ -428,398 +138,16 @@
     background: var(--border);
 }
 
-/* --- one message -------------------------------------------------------------------------------- */
-
-.chat-message {
-    display: flex;
-    gap: 0.65rem;
-    padding: 0.12rem 0.35rem;
-    border-radius: calc(var(--radius) - 2px);
-}
-
-.chat-message:hover {
-    background: color-mix(in oklab, var(--accent) 45%, transparent);
-}
-
-.chat-message[data-active] {
-    background: var(--secondary);
-}
-
-.chat-message-gutter {
-    flex: 0 0 2.25rem;
-    display: flex;
-    justify-content: center;
-    padding-top: 0.3rem;
-}
-
-.chat-message-main {
-    flex: 1;
-    min-width: 0;
-}
-
-.chat-avatar {
-    width: 2.25rem;
-    height: 2.25rem;
-    border-radius: calc(var(--radius) - 1px);
-    object-fit: cover;
-    background: var(--muted);
-}
-
-/*
- * The face: initials on a colour, with the photograph laid over them once it arrives.
- *
- * Two elements in one square rather than one swapped for the other. A picture that replaces a
- * placeholder is a flash of something else on every scroll, and the picture is fetched per person per
- * message row — this way the square is right from the first frame and the photograph only sharpens it.
- */
-.chat-avatar-initials {
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    font-size: 0.8125rem;
-    font-weight: 600;
-}
-
-.chat-avatar-photo {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-}
-
-/* A continued message keeps the column and shows its own time only when pointed at. */
-.chat-run-time {
-    color: var(--muted-foreground);
-    font-size: 0.6875rem;
-    font-variant-numeric: tabular-nums;
-    opacity: 0;
-}
-
-.chat-message:hover .chat-run-time {
-    opacity: 1;
-}
-
-.chat-meta {
-    display: flex;
-    gap: 0.4rem;
-    align-items: baseline;
-    margin: 0.25rem 0 0;
-}
-
-.chat-author {
-    font-weight: 600;
-}
-
-.chat-handle,
-.chat-when,
-.chat-edited {
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-}
-
-.chat-when {
-    font-variant-numeric: tabular-nums;
-}
-
-.chat-edited {
-    font-style: italic;
-}
-
-.chat-body {
-    padding-top: 0.05rem;
-}
-
 /*
  * A message starts at the left edge of the message, whatever the window is doing.
  *
  * `editor-document` centres its rendered markdown inside a 56rem measure, which is right for a page
  * and wrong for a line of speech: on a wide monitor it left every sentence floating in the middle of
  * the pane, a hand's width from the name and the face it belongs to. The measure stays — a paragraph
- * somebody pasted into a chat is still prose — but it is aligned rather than centred.
+ * somebody pasted into a chat is still prose — but it is aligned rather than centred. A rule, because
+ * `.note-markdown` is the renderer's element and not one this plugin writes.
  */
 .chat-body .note-markdown {
     margin-inline: 0;
     max-width: min(var(--note-measure, 56rem), 100%);
-}
-
-.chat-files {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    list-style: none;
-    margin: 0.35rem 0 0;
-    padding: 0;
-}
-
-.chat-file {
-    display: inline-flex;
-    gap: 0.35rem;
-    align-items: center;
-    padding: 0.2rem 0.55rem;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--background);
-    color: inherit;
-    font: inherit;
-    font-size: 0.8125rem;
-    cursor: pointer;
-}
-
-.chat-file:hover {
-    background: var(--accent);
-    color: var(--accent-foreground);
-}
-
-/*
- * A picture posted in a chat is the message, so it is shown rather than listed.
- *
- * **The frame is sized, and the picture fills it.** Capping the picture instead — `max-width` and
- * `max-height` on the `img` — leaves the box around it the wrong size: a browser works out how wide a
- * shrink-to-fit box must be by transferring the height cap through the picture's shape, and does not
- * apply a width cap written with a percentage in it to that answer. A 720×440 screenshot in a wide pane
- * therefore drew a 448px picture inside a 524px bordered box, which is what "the image looks broken"
- * was: a frame with the picture in the left of it.
- *
- * So the width is stated once, here, as everything it must be at most: the cap, the room there is, the
- * width this picture may have at the height cap, and the picture's own width — that last one because a
- * small picture is small, not blown up to fill the space allowed. `--w` and `--h` are the picture's
- * shape, set by `MessageBody` when the browser has it (there is no other way to know it), and the
- * fallbacks are a landscape guess for the moment before that.
- */
-.chat-image {
-    display: block;
-    inline-size: min(28rem, 100%, calc(20rem * var(--w, 4) / var(--h, 3)), calc(var(--w, 448) * 1px));
-    padding: 0;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: none;
-    overflow: hidden;
-    cursor: zoom-in;
-}
-
-.chat-image img {
-    display: block;
-    width: 100%;
-    height: auto;
-}
-
-.chat-reactions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem;
-    list-style: none;
-    margin: 0.3rem 0 0;
-    padding: 0;
-}
-
-.chat-reaction {
-    display: inline-flex;
-    gap: 0.25rem;
-    align-items: center;
-    padding: 0.05rem 0.4rem;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--background);
-    color: inherit;
-    font: inherit;
-    font-size: 0.75rem;
-    line-height: 1.35rem;
-    cursor: pointer;
-}
-
-.chat-reaction:hover:not(:disabled) {
-    border-color: var(--primary);
-}
-
-/* The ones this account pressed, which is what makes clicking again mean "take it back". */
-.chat-reaction[data-mine] {
-    border-color: var(--primary);
-    background: color-mix(in oklab, var(--primary) 15%, var(--background));
-}
-
-.chat-reaction-mark {
-    display: inline-flex;
-    align-items: center;
-    color: var(--muted-foreground);
-}
-
-.chat-reaction[data-mine] .chat-reaction-mark {
-    color: var(--primary);
-}
-
-/* The ones with no drawing of their own, shown as the word they are called by. */
-.chat-reaction-name {
-    font-size: 0.7rem;
-    letter-spacing: 0.01em;
-}
-
-.chat-reaction-count {
-    font-variant-numeric: tabular-nums;
-}
-
-.chat-thread-link,
-.chat-room-link {
-    display: inline-flex;
-    gap: 0.3rem;
-    align-items: center;
-    margin-top: 0.3rem;
-    padding: 0.1rem 0.4rem;
-    border: 0;
-    border-radius: calc(var(--radius) - 2px);
-    background: none;
-    color: var(--primary);
-    font: inherit;
-    font-size: 0.8125rem;
-    cursor: pointer;
-}
-
-.chat-thread-link:hover,
-.chat-room-link:hover {
-    background: var(--accent);
-}
-
-/* --- the thread beside the transcript ------------------------------------------------------------ */
-
-.chat-thread {
-    display: flex;
-    flex: 0 0 22rem;
-    flex-direction: column;
-    min-height: 0;
-    border-left: 1px solid var(--border);
-}
-
-.chat-thread-head {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: space-between;
-    block-size: var(--chat-head);
-    padding: 0 0.5rem 0 0.85rem;
-    border-bottom: 1px solid var(--border);
-    font-weight: 600;
-}
-
-.chat-thread-log {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 0.5rem 0.6rem;
-}
-
-/* --- writing ------------------------------------------------------------------------------------- */
-
-.chat-composer {
-    padding: 0.6rem 1rem 0.75rem;
-    border-top: 1px solid var(--border);
-}
-
-.chat-composer-row {
-    /*
-     * One line of the editor, borders included: its line box (`0.95rem × 1.65`, the editor's own),
-     * the padding `note-composer` puts above and below it, and the box's own hairline.
-     *
-     * Stated here because two things have to agree on it. The button was a 2.25rem square beside a box
-     * five pixels taller, which reads as a button that did not quite fit rather than as a smaller one —
-     * so it is that height, and the box is at least that tall, and an empty composer is one clean row.
-     */
-    --chat-line: calc(0.95rem * 1.65 + 0.9rem + 2px);
-
-    display: flex;
-    gap: 0.5rem;
-    align-items: flex-end;
-}
-
-.chat-editor {
-    flex: 1;
-    min-width: 0;
-    min-block-size: var(--chat-line);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--background);
-}
-
-/* "A box you type into is not a page" now lives with the editor, in `note-composer`. */
-
-/*
- * The composer before anybody has touched it.
- *
- * A draft is a container (§7.7), and a room that was opened and read must not gain one — so the box
- * starts as this: the same shape, the same placeholder, and nothing behind it. Clicking or tabbing to
- * it makes the draft and the real editor takes its place, focused. It has to look *exactly* like the
- * editor it becomes, or the composer would visibly change shape under the first click.
- */
-.chat-composer-start {
-    display: flex;
-    align-items: center;
-    inline-size: 100%;
-    min-block-size: calc(var(--chat-line) - 2px);
-    padding: 0.45rem 0.65rem;
-    border: 0;
-    border-radius: var(--radius);
-    background: transparent;
-    color: var(--muted-foreground);
-    font: inherit;
-    text-align: start;
-    cursor: text;
-}
-
-.chat-composer-start:disabled {
-    cursor: default;
-}
-
-/* A draft opened on its own: the composer, with a line above it saying what it is. */
-.chat-draft {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-    padding: 0.75rem;
-    block-size: 100%;
-    color: var(--foreground);
-    background: var(--background);
-}
-
-.chat-send {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    inline-size: var(--chat-line);
-    block-size: var(--chat-line);
-    border: 1px solid transparent;
-    border-radius: var(--radius);
-    background: var(--primary);
-    color: var(--primary-foreground);
-    cursor: pointer;
-}
-
-.chat-send:disabled {
-    opacity: 0.45;
-    cursor: default;
-}
-
-/* --- shared bits ---------------------------------------------------------------------------------- */
-
-@keyframes chat-spin {
-    to {
-        transform: rotate(360deg);
-    }
-}
-
-.chat-note {
-    margin: 0.4rem 0 0;
-    padding: 0 1rem;
-    color: var(--muted-foreground);
-}
-
-.chat-note-bad {
-    color: var(--destructive);
-}
-
-.chat-single {
-    display: flex;
-    gap: 0.65rem;
-    padding: 0.75rem 1rem;
 }

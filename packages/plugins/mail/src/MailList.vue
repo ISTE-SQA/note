@@ -677,22 +677,29 @@ onMounted(() => {
 </script>
 
 <template>
-    <div ref="paneEl" class="mail-pane" :data-split="reading ? '' : undefined" data-slot="mail-list">
+    <div
+        ref="paneEl"
+        class="mail-pane flex h-full min-h-0"
+        :data-split="reading ? '' : undefined"
+        data-slot="mail-list"
+    >
         <div
             ref="listEl"
-            class="mail-list"
+            class="mail-list flex h-full min-h-0 flex-col gap-3 overflow-y-auto px-5 pt-4 pb-8 text-[0.875rem] text-foreground"
             :style="reading ? { flex: `0 0 ${listWidth}px` } : undefined"
             @scroll.passive="onScroll"
         >
-            <header class="mail-list-head">
+            <header class="flex items-center gap-2">
                 <Input
                     v-model="filter"
-                    class="mail-filter"
+                    class="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-[0.6rem] focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
                     type="search"
                     placeholder="Search this folder"
                     aria-label="Search this folder"
                 />
-                <span v-if="checkedLabel" class="mail-checked">checked {{ checkedLabel }}</span>
+                <span v-if="checkedLabel" class="text-[0.75rem] whitespace-nowrap text-muted-foreground"
+                    >checked {{ checkedLabel }}</span
+                >
                 <Button
                     class="mail-icon-button size-8 text-muted-foreground"
                     variant="ghost"
@@ -719,11 +726,13 @@ onMounted(() => {
             </header>
 
             <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
-            <p v-else-if="loading" class="mail-note">Loading…</p>
-            <p v-else-if="rows.length === 0" class="mail-note">
+            <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
+            <p v-else-if="rows.length === 0" class="px-[0.1rem] py-2 text-muted-foreground">
                 Nothing mirrored here yet. The server checks every minute; the button checks now.
             </p>
-            <p v-else-if="shown.length === 0" class="mail-note">No thread matches “{{ filter }}”.</p>
+            <p v-else-if="shown.length === 0" class="px-[0.1rem] py-2 text-muted-foreground">
+                No thread matches “{{ filter }}”.
+            </p>
 
             <ul v-else class="mail-rows">
                 <li v-for="row in shown" :key="row.id">
@@ -752,7 +761,11 @@ onMounted(() => {
                         <span class="mail-row-from">
                             <!-- Said on the row, because a folder is where you go looking for the
                                  reply you never finished. -->
-                            <span v-if="row.draft" class="mail-draft-badge">Draft</span>
+                            <span
+                                v-if="row.draft"
+                                class="mail-draft-badge rounded-full bg-[color-mix(in_oklch,var(--primary)_18%,transparent)] px-[0.4rem] py-[0.05rem] text-[0.6875rem] font-semibold tracking-[0.02em] text-foreground uppercase"
+                                >Draft</span
+                            >
                             {{ row.from }}
                         </span>
                         <span class="mail-row-subject">{{ row.subject }}</span>
@@ -770,7 +783,7 @@ onMounted(() => {
         <!-- The border between the two columns, and the handle that moves it. -->
         <div
             v-if="reading"
-            class="mail-splitter"
+            class="mail-splitter relative w-px flex-none touch-none cursor-col-resize self-stretch bg-border focus-visible:outline-none"
             :data-dragging="dragging || undefined"
             role="separator"
             aria-orientation="vertical"
@@ -787,14 +800,21 @@ onMounted(() => {
             the pane with one open puts it back in a tab's worth of space rather than squeezing two
             columns into one.
         -->
-        <section v-if="reading" class="mail-reader" aria-label="Selected conversation">
+        <section v-if="reading" class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Selected conversation">
             <!--
                 One strip: what is being read, and the two things you can do to it. The embed below is
                 mounted with `chrome: "none"` precisely so that this is the only caption on screen.
             -->
-            <header class="mail-reader-head">
-                <span class="mail-reader-subject" :data-tip="readingSubject">{{ readingSubject }}</span>
-                <span v-if="readingCount > 1" class="mail-reader-count"> {{ readingCount }} messages </span>
+            <header class="flex items-center gap-2 border-b border-border py-[0.35rem] pr-2 pl-3">
+                <span class="min-w-0 flex-1 truncate font-semibold" :data-tip="readingSubject">{{
+                    readingSubject
+                }}</span>
+                <span
+                    v-if="readingCount > 1"
+                    class="flex-none rounded-full bg-muted px-[0.4rem] py-[0.0625rem] text-[0.6875rem] whitespace-nowrap text-muted-foreground"
+                >
+                    {{ readingCount }} messages
+                </span>
                 <Button
                     class="mail-icon-button size-8 text-muted-foreground"
                     variant="ghost"
@@ -836,7 +856,7 @@ onMounted(() => {
                 </Button>
             </header>
             <!-- The shell mounts the thread in here, in a shadow root of its own. -->
-            <div ref="readerEl" class="mail-reader-body"></div>
+            <div ref="readerEl" class="mail-reader-body min-h-0 flex-1 overflow-hidden"></div>
         </section>
     </div>
 </template>

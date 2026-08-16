@@ -468,20 +468,28 @@ onMounted(() => {
 </script>
 
 <template>
-    <div class="chat-conversation" data-slot="chat-conversation">
-        <header v-if="showHeader" class="chat-head">
+    <div
+        class="chat-conversation flex h-full min-h-0 min-w-0 flex-col text-[0.875rem] text-foreground"
+        data-slot="chat-conversation"
+    >
+        <header
+            v-if="showHeader"
+            class="flex flex-none items-center gap-2 border-b border-border px-4 [block-size:var(--chat-head)] [&_.chat-icon-button]:ml-auto"
+        >
             <!-- The name and the topic share a baseline; the group of them is centred in a bar whose
                  height is the rail's (`--chat-head`). Two alignments, so two boxes. -->
-            <div class="chat-head-line">
-                <h1 class="chat-title">
+            <div class="flex min-w-0 flex-1 items-baseline gap-2">
+                <h1 class="flex items-baseline gap-[0.3rem] text-[1rem] font-semibold">
                     <RoomMark
-                        class="chat-title-mark"
+                        class="text-muted-foreground"
                         :kind="info?.kind ?? 'c'"
                         :discussion="Boolean(info?.parentRoomId)"
                     />
                     {{ room?.title ?? "" }}
                 </h1>
-                <p v-if="info?.topic" class="chat-topic">{{ info.topic }}</p>
+                <p v-if="info?.topic" class="min-w-0 flex-1 truncate text-[0.8125rem] text-muted-foreground">
+                    {{ info.topic }}
+                </p>
             </div>
             <button
                 class="chat-icon-button"
@@ -505,23 +513,33 @@ onMounted(() => {
             </button>
         </header>
 
-        <div class="chat-columns">
-            <div class="chat-main">
-                <div ref="log" class="chat-log" @scroll.passive="onScroll">
-                    <p v-if="failure" class="chat-note chat-note-bad">{{ failure }}</p>
-                    <p v-else-if="loading" class="chat-note">Loading…</p>
-                    <p v-else-if="transcript.length === 0" class="chat-note">Nothing has been said in here yet.</p>
+        <div class="flex min-h-0 flex-1">
+            <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+                <div ref="log" class="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-4" @scroll.passive="onScroll">
+                    <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
+                    <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground">Loading…</p>
+                    <p v-else-if="transcript.length === 0" class="mt-[0.4rem] px-4 text-muted-foreground">
+                        Nothing has been said in here yet.
+                    </p>
 
                     <!-- The top of what is loaded. Reaching it *is* the request for more, so there is
                          nothing to press here: either a page is on its way, or this is the beginning
                          of the room and there is no page to ask for. -->
-                    <p v-else-if="paging" class="chat-older"><span>Loading earlier messages…</span></p>
-                    <p v-else-if="!hasOlder" class="chat-older chat-older-done">
+                    <p v-else-if="paging" class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground">
+                        <span>Loading earlier messages…</span>
+                    </p>
+                    <p
+                        v-else-if="!hasOlder"
+                        class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground opacity-70"
+                    >
                         <span>The beginning of the conversation</span>
                     </p>
 
                     <template v-for="entry in transcript" :key="entry.container.id">
-                        <p v-if="entry.day" class="chat-day">
+                        <p
+                            v-if="entry.day"
+                            class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
+                        >
                             <span>{{ entry.day }}</span>
                         </p>
                         <MessageRow
@@ -545,9 +563,15 @@ onMounted(() => {
 
             <!-- The thread panel: the message that started it, its replies, and a box that answers
                  into the thread rather than into the room. -->
-            <aside v-if="threadParent" class="chat-thread" aria-label="Thread">
-                <header class="chat-thread-head">
-                    <span class="chat-thread-title">Thread</span>
+            <aside
+                v-if="threadParent"
+                class="flex min-h-0 flex-none basis-[22rem] flex-col border-l border-border"
+                aria-label="Thread"
+            >
+                <header
+                    class="flex flex-none items-center justify-between border-b border-border pr-2 pl-[0.85rem] font-semibold [block-size:var(--chat-head)]"
+                >
+                    <span>Thread</span>
                     <button
                         class="chat-icon-button"
                         type="button"
@@ -565,7 +589,7 @@ onMounted(() => {
                         </svg>
                     </button>
                 </header>
-                <div class="chat-thread-log">
+                <div class="min-h-0 flex-1 overflow-y-auto px-[0.6rem] py-2">
                     <MessageRow
                         :ctx="ctx"
                         :container="threadParent.container"
@@ -576,7 +600,9 @@ onMounted(() => {
                         :server-id="server?.id ?? ''"
                         :self="self"
                     />
-                    <p class="chat-day"><span>Replies</span></p>
+                    <p class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground">
+                        <span>Replies</span>
+                    </p>
                     <MessageRow
                         v-for="reply in threadReplies"
                         :key="reply.container.id"

@@ -45,10 +45,12 @@ watchEffect(() => {
     <div class="mail-single" :data-mode="ctx.mode" data-slot="mail-message">
         <!-- The mail scrolls; the box you answer it in does not. Reading a long message and then
              hunting for the reply box at the bottom of it is the one thing a mail client is for. -->
-        <div class="mail-scroll">
+        <div class="mail-scroll flex min-h-0 flex-auto flex-col gap-3 overflow-y-auto px-5 pt-4 pb-6">
             <!-- Only when this mail is the page: every host that embeds it has already drawn a header
                  with the subject in it. -->
-            <h1 v-if="ctx.mode === 'full'" class="mail-subject">{{ ctx.container.value.title }}</h1>
+            <h1 v-if="ctx.mode === 'full'" class="text-[1.125rem]/[1.4] font-semibold">
+                {{ ctx.container.value.title }}
+            </h1>
 
             <MailEntry :ctx="ctx" :container="ctx.container.value" :info="info" :open="true" detailed />
 

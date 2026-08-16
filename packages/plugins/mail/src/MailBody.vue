@@ -160,7 +160,7 @@ watch(
 </script>
 
 <template>
-    <div class="mail-body">
+    <div class="p-0">
         <!--
             `htmlBlobId` and not `html`: whether this mail has an original is known from its config,
             synchronously, while the markup itself takes a fetch to arrive. Rendering the markdown in
@@ -168,20 +168,23 @@ watch(
             image URLs, the first of those two drew them from *this page*, where the platform's CSP
             refused them one console error at a time.
         -->
-        <p v-if="loading" class="mail-note">Loading…</p>
+        <p v-if="loading" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
         <MailHtmlView v-else-if="html" :ctx="ctx" :source="html" :container-id="container.id" :attachments="children" />
-        <p v-else-if="htmlBlobId && !htmlFailure" class="mail-note">Loading…</p>
+        <p v-else-if="htmlBlobId && !htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
         <MarkdownView v-else :source="body" />
 
-        <p v-if="htmlFailure" class="mail-note">{{ htmlFailure }}</p>
+        <p v-if="htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground">{{ htmlFailure }}</p>
 
         <!-- The calendar offer. Absent entirely when no calendar plugin is installed. -->
-        <div v-if="detected" class="mail-invite">
-            <div class="mail-invite-text">
-                <p class="mail-invite-title">{{ detected.title }}</p>
-                <p class="mail-invite-when">
+        <div
+            v-if="detected"
+            class="mt-3 flex items-center justify-between gap-3 rounded-md border border-border bg-[color-mix(in_oklch,var(--muted)_60%,transparent)] px-3 py-2"
+        >
+            <div class="[&_p]:m-0">
+                <p class="text-[0.875rem] font-medium">{{ detected.title }}</p>
+                <p class="text-[0.8125rem] text-muted-foreground">
                     {{ detected.label }}
-                    <span v-if="detected.source === 'text'" class="mail-invite-guess">— found in the message</span>
+                    <span v-if="detected.source === 'text'" class="italic">— found in the message</span>
                 </p>
             </div>
             <Button v-if="!added" variant="outline" size="sm" type="button" :disabled="adding" @click="onAddToCalendar">
@@ -198,10 +201,13 @@ watch(
             filing an invoice by dragging it into a directory is the whole reason a mail's files are
             containers rather than bytes on a message.
         -->
-        <ul v-if="attachments.filter((file) => !invitations.has(file.id)).length > 0" class="mail-attachments">
+        <ul
+            v-if="attachments.filter((file) => !invitations.has(file.id)).length > 0"
+            class="mt-3 flex list-none flex-wrap gap-[0.4rem] border-t border-border pt-3"
+        >
             <li v-for="attachment in attachments.filter((file) => !invitations.has(file.id))" :key="attachment.id">
                 <button
-                    class="mail-attachment"
+                    class="cursor-pointer rounded-full border border-border bg-background px-[0.6rem] py-1 text-[0.8125rem] hover:bg-accent hover:text-accent-foreground"
                     type="button"
                     draggable="true"
                     @click="ctx.ui.open(attachment.id)"

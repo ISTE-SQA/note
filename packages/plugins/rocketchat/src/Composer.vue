@@ -251,10 +251,13 @@ async function send(): Promise<void> {
          the agent's button wants, and used to be underneath it. The reservation is the *row* and not
          the bar around it (ADR 0017): the bar's padding is not a control, and clearing it as though it
          were put this composer's button ten pixels further from its content than every other one. -->
-    <section class="chat-composer" data-slot="chat-composer">
-        <p v-if="failure" class="chat-note chat-note-bad">{{ failure }}</p>
-        <div ref="box" class="chat-composer-row">
-            <div ref="host" class="chat-editor note-focus-ring">
+    <section class="border-t border-border px-4 pt-[0.6rem] pb-3" data-slot="chat-composer">
+        <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
+        <div ref="box" class="chat-composer-row flex items-end gap-2">
+            <div
+                ref="host"
+                class="note-focus-ring min-w-0 flex-1 rounded-lg border border-border bg-background [min-block-size:var(--chat-line)]"
+            >
                 <!-- `note-composer` is the editor's own class for "this is a box, not a page": it
                      undoes the 40vh of scroll room a document reserves under its last line. -->
                 <NoteEditor
@@ -273,7 +276,7 @@ async function send(): Promise<void> {
                      that was only read. -->
                 <button
                     v-else
-                    class="chat-composer-start"
+                    class="flex w-full cursor-text items-center rounded-lg border-0 bg-transparent px-[0.65rem] py-[0.45rem] text-start text-muted-foreground disabled:cursor-default [min-block-size:calc(var(--chat-line)-2px)]"
                     type="button"
                     :disabled="starting || ctx.permission.value === 'view'"
                     @click="begin"
@@ -283,7 +286,7 @@ async function send(): Promise<void> {
                 </button>
             </div>
             <button
-                class="chat-send"
+                class="flex flex-none cursor-pointer items-center justify-center rounded-lg border border-transparent bg-primary text-primary-foreground disabled:cursor-default disabled:opacity-45 [block-size:var(--chat-line)] [inline-size:var(--chat-line)]"
                 type="button"
                 :disabled="!canSend"
                 :aria-label="threadId ? 'Send the reply' : 'Send the message'"
@@ -300,6 +303,6 @@ async function send(): Promise<void> {
                 </svg>
             </button>
         </div>
-        <p v-if="progress" class="chat-note">{{ progress }}</p>
+        <p v-if="progress" class="mt-[0.4rem] px-4 text-muted-foreground">{{ progress }}</p>
     </section>
 </template>

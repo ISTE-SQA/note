@@ -26,7 +26,7 @@ const glyph = computed(() => {
 </script>
 
 <template>
-    <span class="chat-mark" aria-hidden="true">
+    <span class="inline-flex items-center justify-center text-muted-foreground" aria-hidden="true">
         <svg v-if="!glyph" viewBox="0 0 24 24" width="12" height="12">
             <path
                 d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"

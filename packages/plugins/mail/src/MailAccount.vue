@@ -152,7 +152,12 @@ onMounted(() => {
 </script>
 
 <template>
-    <div ref="paneEl" class="mail-account" :data-split="canSplit ? '' : undefined" data-slot="mail-account">
+    <div
+        ref="paneEl"
+        class="mail-account flex h-full min-h-0 text-[0.875rem] text-foreground"
+        :data-split="canSplit ? '' : undefined"
+        data-slot="mail-account"
+    >
         <!--
             An icon rail, the shape the shell's own is (§6.1): a strip of tiles, a tooltip each, the
             one you are in wearing the brand tint. Names are what the tooltip is for — a column wide
@@ -161,7 +166,10 @@ onMounted(() => {
             what the shell does for a workspace with no icon and for the same reason: a rail of
             identical folder glyphs distinguishes nothing.
         -->
-        <nav class="mail-rail" aria-label="Folders">
+        <nav
+            class="flex flex-none flex-col items-center gap-1 overflow-x-hidden overflow-y-auto border-r border-border py-1.5 [inline-size:3.5rem]"
+            aria-label="Folders"
+        >
             <!--
                 The one control here that is not navigation, and first because writing a mail is what
                 you came to do that the tree cannot do for you. It wears the brand outright rather than
@@ -188,20 +196,24 @@ onMounted(() => {
                     />
                 </svg>
             </button>
-            <div v-if="canEdit" class="mail-rail-rule" aria-hidden="true"></div>
+            <div
+                v-if="canEdit"
+                class="my-1 flex-none bg-border [block-size:1px] [inline-size:1.75rem]"
+                aria-hidden="true"
+            ></div>
 
             <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
-            <p v-else-if="loading" class="mail-note" aria-label="Loading">…</p>
+            <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground" aria-label="Loading">…</p>
             <p
                 v-else-if="entries.length === 0"
-                class="mail-note"
+                class="px-[0.1rem] py-2 text-muted-foreground"
                 data-tip="No folders yet. The server is checked every minute; a folder appears as soon as one is mirrored."
                 data-tip-side="right"
             >
                 —
             </p>
 
-            <ul v-else class="mail-rail-items">
+            <ul v-else class="m-0 flex w-full list-none flex-col items-center gap-1 p-0">
                 <li v-for="entry in entries" :key="entry.container.id">
                     <!--
                         A folder is a container: it is dragged into a document like anything else, and
@@ -232,7 +244,7 @@ onMounted(() => {
                                 stroke-linejoin="round"
                             />
                         </svg>
-                        <span v-else class="mail-rail-initial" aria-hidden="true">{{ entry.initial }}</span>
+                        <span v-else class="leading-none" aria-hidden="true">{{ entry.initial }}</span>
                     </button>
                 </li>
             </ul>
@@ -245,6 +257,8 @@ onMounted(() => {
             reading in it.
         -->
         <MailList v-if="showing" :key="showing" :ctx="ctx" :folder-id="showing" class="mail-account-list" />
-        <p v-else-if="canSplit && !loading" class="mail-empty">Pick a folder on the left.</p>
+        <p v-else-if="canSplit && !loading" class="flex flex-1 items-center justify-center p-8 text-muted-foreground">
+            Pick a folder on the left.
+        </p>
     </div>
 </template>

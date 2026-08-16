@@ -22,8 +22,8 @@ watchEffect(() => {
 </script>
 
 <template>
-    <div class="chat-draft" data-slot="chat-draft">
-        <p class="chat-note">Not sent yet.</p>
+    <div class="flex h-full flex-col gap-1 bg-background p-3 text-foreground" data-slot="chat-draft">
+        <p class="mt-[0.4rem] px-4 text-muted-foreground">Not sent yet.</p>
         <Composer
             v-if="roomId"
             :ctx="ctx"
@@ -31,6 +31,6 @@ watchEffect(() => {
             :thread-id="fields.threadId || undefined"
             placeholder="Write a message…"
         />
-        <p v-else class="chat-note chat-note-bad">This draft is not in a room.</p>
+        <p v-else class="mt-[0.4rem] px-4 text-destructive">This draft is not in a room.</p>
     </div>
 </template>

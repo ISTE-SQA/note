@@ -36,7 +36,10 @@ void props.ctx.document(props.ctx.containerId).then(async (handle) => {
 
 <template>
     <div class="note-table-export-root" :data-export-ready="ready" data-testid="table-export">
-        <table v-if="grid" class="note-table-export">
+        <table
+            v-if="grid"
+            class="border-collapse [&_td]:border [&_td]:border-border [&_td]:px-[0.6rem] [&_td]:py-[0.3rem] [&_td]:text-left [&_th]:border [&_th]:border-border [&_th]:px-[0.6rem] [&_th]:py-[0.3rem] [&_th]:text-left"
+        >
             <tbody>
                 <tr v-for="(row, rowIndex) in grid.rows" :key="row.id">
                     <component

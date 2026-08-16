@@ -3978,3 +3978,89 @@ three big ones **partially**, chrome and rows only, leaving their layout blocks 
 one failure is the documented `plugins.spec.ts › serves plugin assets` build-without-sync trap — green
 on its own after `plugins:sync`, which is the tell. Plus the browser probe above against the running
 instance, with a screenshot compared to the pane before the change.
+
+## Every plugin compiles its own Tailwind now (2026-08-16)
+
+The rest of ADR 0026's last consequence. Ten plugins joined directory; `@note/ui/plugin.css` is the
+shared entry they all import, so the preamble — and the `@reference` trap that costs 36 kB a plugin —
+is written once instead of eleven times.
+
+**5,273 lines of hand-written CSS became 2,573, and 2,247 declarations became 865.** The line count
+understates it: what is left is mostly the comments explaining why it is left.
+
+| plugin     | lines       | declarations |
+| ---------- | ----------- | ------------ |
+| rocketchat | 825 → 153   | 389 → 32     |
+| literature | 667 → 117   | 303 → 26     |
+| file       | 503 → 163   | 231 → 54     |
+| mail       | 1013 → 594  | 397 → 190    |
+| calendar   | 1254 → 1057 | 584 → 470    |
+| table      | 405 → 223   | 118 → 37     |
+| mediawiki  | 241 → 152   | 88 → 34      |
+| excalidraw | 98 → 13     | 39 → 0       |
+| document   | 56 → 12     | 13 → 0       |
+| directory  | 134 → 8     | 63 → 0       |
+| probe      | 77 → 81     | 22 → 22      |
+
+### Where the line falls, and it is the same line everywhere
+
+**A utility goes on an element in a template.** Everything that stayed is something with no template
+element to put a class on:
+
+- **Rendered content.** The markdown renderer's headings, links and tables (mediawiki), pdf.js's text
+  layer (file), the `.note-markdown` measure a chat message overrides (rocketchat). Those nodes are
+  created at render time by somebody else's code.
+- **Relationships between elements.** The table grid's `:has()` focus fill and `:first-child` edges,
+  mail's read/unread chain across four fields, the calendar's cells. Utilities can express a parent's
+  state with `group-*`, and that is used where it fits — a chat room's unread weight, a table's
+  reveal-on-hover — but not a rule whose subject is _which cell in the grid this is_.
+- **Pseudo-elements.** Four splitters' hit strips and highlights, the day divider's two rules, the
+  table menu's tick.
+- **Contracts made of custom properties.** `--chat-head`, `--note-table-grip`, and mail's
+  `--mail-embed-*`, which is the only way the reading pane can tell the conversation it mounted that
+  it is a pane. A custom property is the one thing that crosses a shadow boundary.
+- **The scrollbar**, restated per shadow root in five plugins, as it always was.
+
+**Calendar and mail kept the most, on purpose** — they are the two ADR 0026 named. A month is seven
+columns with a lane stack floating over each week; a mail row is a six-column grid reshaped by a
+**container query** on the list's own width. Written as utilities that is a class list computed in
+JavaScript, which is what the stylesheet exists to avoid. **The probe plugin was not converted at
+all**: its subject _is_ hand-written CSS reaching for things it should not.
+
+### Three traps, all found by measuring
+
+**Tailwind's `text-*` utilities also set `line-height`.** The CSS set `font-size` alone and inherited
+its line-height, so a bare `text-sm` silently retightened everything under it — 3px a row in the
+bibliography, 4px in a wiki page's header. The arbitrary form (`text-[0.875rem]`) sets size only. 22
+lines across the conversion had to be rewritten; a diff of added lines is how they were found.
+
+**A class combined with another class is not replaced by a text substitution.** `class="chat-editor
+note-focus-ring"` survived a `class="chat-editor"` → utilities pass untouched, so the composer lost
+its border and its `flex: 1` — visible only because the after-screenshot was compared. The check that
+finds these is mechanical: every class the old stylesheet defined, minus every class the new one
+still defines, intersected with what the templates still say.
+
+**The export route had no preflight.** `ExportView` mounted plugins with `[baseSheet, ...plugin]` and
+no `@note/ui` sheet, which was survivable while plugins wrote every rule themselves and is not now.
+Both hosts adopt the same constructed object from `lib/ui-stylesheet.ts`.
+
+### How it was tested
+
+A before/after screenshot of eleven plugin views in the running instance, diffed pixel by pixel over
+the **pane region only** — the sidebar and tab strip differ between runs for reasons that are the
+instance's, not the plugin's. **Ten of eleven are identical**; RocketChat's differs by 15 antialiased
+pixels on the send icon. The table has no pair (its target changed mid-run), so it was measured
+against the numbers its deleted CSS used to set instead: 10 of 10, down to `0.35rem` reading as
+5.6px. The calendar's quick-create popup is not in a resting screenshot either, so it was opened and
+measured: 6 of 6.
+
+`npm run check`: 1076 unit tests, and 52 e2e (6 skipped) run separately because a flaky unit test
+stopped the gate before that leg. Two known flakes, both documented and both green on a re-run:
+`search.integration.test.ts` and `plugins.spec.ts › serves plugin assets`.
+
+### Notes for next time
+
+- `@note/ui/plugin.css` is the entry. Never `@reference "@note/ui/styles.css"` — it inherits that
+  file's `@source` and re-emits the whole component library's utilities.
+- After converting a plugin, run the two mechanical checks above (orphaned classes, bare `text-*`)
+  before looking at anything.

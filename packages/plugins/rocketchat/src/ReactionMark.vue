@@ -48,7 +48,10 @@ const name = computed(() => props.emoji.replace(/^:|:$/g, "").replace(/_/g, " ")
 </script>
 
 <template>
-    <span class="chat-reaction-mark" :data-tip="name">
+    <span
+        class="inline-flex items-center text-muted-foreground group-data-[mine]/reaction:text-primary"
+        :data-tip="name"
+    >
         <svg v-if="mark" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none">
             <g stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <template v-if="mark === 'up' || mark === 'down'">
@@ -104,6 +107,6 @@ const name = computed(() => props.emoji.replace(/^:|:$/g, "").replace(/_/g, " ")
                 </template>
             </g>
         </svg>
-        <span v-else class="chat-reaction-name">{{ name }}</span>
+        <span v-else class="text-[0.7rem] tracking-[0.01em]">{{ name }}</span>
     </span>
 </template>

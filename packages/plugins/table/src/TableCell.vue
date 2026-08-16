@@ -119,11 +119,12 @@ function onKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-    <div class="note-table-cell" :class="{ 'note-table-cell-header': header }">
+    <div class="flex max-w-[26rem] min-w-28 flex-col gap-[0.35rem] px-[0.45rem] py-[0.3rem]">
         <textarea
             ref="field"
             v-model="draft"
-            class="note-table-field"
+            class="note-table-field field-sizing-content min-h-[1.5em] w-full resize-none overflow-hidden border-none bg-transparent leading-[1.45] outline-none"
+            :class="header && 'font-semibold'"
             rows="1"
             spellcheck="false"
             :readonly="!editable"

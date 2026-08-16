@@ -153,7 +153,7 @@ watch(
 </script>
 
 <template>
-    <div class="field-wrap">
+    <div class="relative flex min-w-0 flex-1">
         <Button
             ref="fieldRef"
             variant="outline"

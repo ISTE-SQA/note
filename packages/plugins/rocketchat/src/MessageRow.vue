@@ -88,36 +88,48 @@ async function react(emoji: string, on: boolean): Promise<void> {
 
 <template>
     <article
-        class="chat-message"
+        class="group/message flex gap-[0.65rem] rounded-md px-[0.35rem] py-[0.12rem] hover:bg-[color-mix(in_oklab,var(--accent)_45%,transparent)] data-[active]:bg-secondary"
         data-slot="chat-message"
         :data-run="run || undefined"
         :data-active="active || undefined"
         draggable="true"
         @dragstart="startChatDrag($event, container.id, container.title)"
     >
-        <div class="chat-message-gutter">
+        <div class="flex flex-none basis-9 justify-center pt-[0.3rem]">
             <!-- The initials are the picture's own backdrop rather than a state before it: a face that
                  fades up out of a coloured square with the right letters in it never flashes, and an
                  account with no photograph simply keeps the square. -->
             <span
                 v-if="!run"
-                class="chat-avatar chat-avatar-initials"
+                class="relative flex size-9 items-center justify-center overflow-hidden rounded-[calc(var(--radius)-1px)] bg-muted text-[0.8125rem] font-semibold object-cover"
                 :style="{ background: colours.background, color: colours.foreground }"
             >
                 <span aria-hidden="true">{{ initialsOf(info.authorName, info.username) }}</span>
-                <img v-if="avatarUrl" class="chat-avatar-photo" :src="avatarUrl" :alt="name" />
+                <img v-if="avatarUrl" class="absolute inset-0 size-full object-cover" :src="avatarUrl" :alt="name" />
             </span>
             <!-- The run's own timestamp, in the space the avatar would take. Shown on hover, because
                  a column of times beside every line is noise until the moment somebody wants one. -->
-            <span v-else class="chat-run-time" :data-tip="fullLabel(info.at)">{{ timeLabel(info.at) }}</span>
+            <span
+                v-else
+                class="text-[0.6875rem] text-muted-foreground tabular-nums opacity-0 group-hover/message:opacity-100"
+                :data-tip="fullLabel(info.at)"
+                >{{ timeLabel(info.at) }}</span
+            >
         </div>
 
-        <div class="chat-message-main">
-            <p v-if="!run" class="chat-meta">
-                <span class="chat-author">{{ name }}</span>
-                <span v-if="info.username" class="chat-handle">&#64;{{ info.username }}</span>
-                <span class="chat-when" :data-tip="fullLabel(info.at)">{{ timeLabel(info.at) }}</span>
-                <span v-if="info.editedAt" class="chat-edited" data-tip="Edited on the server">edited</span>
+        <div class="min-w-0 flex-1">
+            <p v-if="!run" class="mt-1 flex items-baseline gap-[0.4rem]">
+                <span class="font-semibold">{{ name }}</span>
+                <span v-if="info.username" class="text-[0.75rem] text-muted-foreground">&#64;{{ info.username }}</span>
+                <span class="text-[0.75rem] text-muted-foreground tabular-nums" :data-tip="fullLabel(info.at)">{{
+                    timeLabel(info.at)
+                }}</span>
+                <span
+                    v-if="info.editedAt"
+                    class="text-[0.75rem] text-muted-foreground italic"
+                    data-tip="Edited on the server"
+                    >edited</span
+                >
             </p>
 
             <MessageBody
@@ -128,10 +140,10 @@ async function react(emoji: string, on: boolean): Promise<void> {
                 @shown="emit('shown')"
             />
 
-            <ul v-if="info.reactions.length > 0" class="chat-reactions">
+            <ul v-if="info.reactions.length > 0" class="mt-[0.3rem] flex list-none flex-wrap gap-[0.3rem] p-0">
                 <li v-for="reaction in info.reactions" :key="reaction.emoji">
                     <button
-                        class="chat-reaction"
+                        class="group/reaction inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-background px-[0.4rem] py-[0.05rem] text-[0.75rem]/[1.35rem] not-disabled:hover:border-primary data-[mine]:border-primary data-[mine]:bg-[color-mix(in_oklab,var(--primary)_15%,var(--background))]"
                         type="button"
                         :data-mine="mine(reaction.usernames) || undefined"
                         :disabled="busy === reaction.emoji"
@@ -139,14 +151,14 @@ async function react(emoji: string, on: boolean): Promise<void> {
                         @click="react(reaction.emoji, !mine(reaction.usernames))"
                     >
                         <ReactionMark :emoji="reaction.emoji" />
-                        <span class="chat-reaction-count">{{ reaction.usernames.length }}</span>
+                        <span class="tabular-nums">{{ reaction.usernames.length }}</span>
                     </button>
                 </li>
             </ul>
 
             <button
                 v-if="info.replyCount > 0"
-                class="chat-thread-link"
+                class="inline-flex cursor-pointer items-center gap-[0.3rem] rounded-md border-0 bg-none mt-[0.3rem] px-[0.4rem] py-[0.1rem] text-[0.8125rem] text-primary hover:bg-accent"
                 type="button"
                 @click="emit('openThread', container)"
             >

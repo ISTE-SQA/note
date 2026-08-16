@@ -159,24 +159,30 @@ onBeforeUnmount(() => release?.());
 <template>
     <div
         ref="popup"
-        class="quick"
-        :class="{ 'is-placed': placed }"
+        class="quick fixed z-40 flex w-76 flex-col gap-2 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/12%)]"
+        :class="placed ? 'visible' : 'invisible'"
         :style="{ left: `${position.left}px`, top: `${position.top}px` }"
         role="dialog"
         aria-label="New event"
         @keydown.enter.prevent="emit('save', draft())"
     >
-        <input v-model="title" class="quick-title" type="text" aria-label="Title" placeholder="Add a title" />
+        <input
+            v-model="title"
+            class="border-0 border-b border-border bg-transparent px-0 py-0.5 text-[1rem] font-semibold text-foreground focus-visible:border-b-ring focus-visible:outline-none"
+            type="text"
+            aria-label="Title"
+            placeholder="Add a title"
+        />
 
-        <p class="quick-when">{{ summary }}</p>
+        <p class="text-[0.75rem] text-muted-foreground">{{ summary }}</p>
 
-        <div class="quick-fields">
-            <Label class="quick-check font-normal">
+        <div class="flex flex-col gap-1.5">
+            <Label class="flex items-center gap-1.5 text-[0.8125rem] font-normal">
                 <Checkbox :model-value="fields.allDay" @update:model-value="toggleAllDay(!fields.allDay)" />
                 All day
             </Label>
 
-            <div class="quick-row">
+            <div class="flex gap-1.5">
                 <DateField
                     v-model="startDay"
                     :today="today"
@@ -194,7 +200,7 @@ onBeforeUnmount(() => release?.());
                 />
             </div>
 
-            <div class="quick-row">
+            <div class="flex gap-1.5">
                 <DateField
                     v-model="endDay"
                     :today="today"
@@ -213,9 +219,9 @@ onBeforeUnmount(() => release?.());
             </div>
         </div>
 
-        <div class="quick-actions">
+        <div class="flex items-center gap-1.5">
             <Button variant="outline" size="sm" type="button" @click="emit('more', draft())">More options</Button>
-            <span class="quick-spacer"></span>
+            <span class="flex-1"></span>
             <Button variant="outline" size="sm" type="button" @click="emit('cancel')">Cancel</Button>
             <Button size="sm" type="button" @click="emit('save', draft())">Save</Button>
         </div>

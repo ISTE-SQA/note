@@ -1,95 +1,24 @@
 /*
- * The calendar's stylesheet, adopted into the shadow root of every instance (§2.4). Plain class
- * names, no prefix and no Tailwind: the shadow boundary is the namespace, and the design tokens
- * (`--foreground`, `--border`, `--primary`, `--radius`) inherit across it, which is what makes this
- * plugin follow the light/dark toggle without being told about it.
+ * The calendar's stylesheet.
+ *
+ * The chrome — the bar, the heading that is also the way to leave, the agenda an embed shows, the
+ * quick-create popup, the context menu, the date and time fields — is Tailwind utilities in this
+ * plugin's components, and this file compiles them (`@note/ui/plugin.css` documents the contract).
+ *
+ * **What is left is the two grids, and they stay CSS on purpose.** This is the other plugin ADR 0026
+ * named, and reading it confirms the judgement: a month is seven columns of cells with a lane stack
+ * floating over each week so a multi-day event can span them; a week is a scrolling column per day
+ * with absolutely-positioned blocks laid out from arithmetic. Almost every rule here is a *relative*
+ * one — `:first-child`, `.is-today`, a hover on a cell revealing the `+` inside it, a chip that knows
+ * it is continued from the week before. Written as utilities that is a class list per cell computed
+ * in JavaScript, which is the thing the stylesheet exists to avoid.
+ *
+ * The design tokens (`--foreground`, `--border`, `--primary`, `--radius`) inherit across the shadow
+ * boundary, which is what makes this plugin follow the light/dark toggle without being told about it.
  */
+@import "@note/ui/plugin.css";
 
-.calendar {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    min-height: 0;
-    color: var(--foreground);
-    background: var(--background);
-}
-
-.calendar.is-embed {
-    height: auto;
-}
-
-/*
- * What moves when the calendar moves. It is a wrapper and nothing else — the grids inside keep their
- * own scrolling, and the clip is here so the nudge cannot push a horizontal scrollbar onto the pane.
- */
-.calendar-surface {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-height: 0;
-    overflow: hidden;
-}
-
-.calendar.is-embed .calendar-surface {
-    flex: none;
-    overflow: visible;
-}
-
-/* --- the bar ---------------------------------------------------------------------------------- */
-
-.calendar-bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.625rem 0.75rem;
-    border-bottom: 1px solid var(--border);
-}
-
-.calendar-heading {
-    margin: 0;
-    font-size: 0.9375rem;
-    font-weight: 600;
-}
-
-/* The heading names where you are, so it is also the way to leave: it opens the month picker. */
-.calendar-jump {
-    padding: 0.125rem 0.5rem;
-    font: inherit;
-    color: inherit;
-    cursor: pointer;
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: calc(var(--radius) - 2px);
-}
-
-.calendar-jump:hover {
-    background: var(--accent);
-    color: var(--accent-foreground);
-}
-
-.calendar-jump:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 1px;
-}
-
-.calendar-nav,
-.calendar-modes {
-    display: flex;
-    gap: 0.25rem;
-    align-items: center;
-}
-
-.calendar-note {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    margin: 0;
-    padding: 0.5rem 0.75rem;
-    font-size: 0.8125rem;
-    color: var(--muted-foreground);
-}
+@source "./";
 
 /* --- the month -------------------------------------------------------------------------------- */
 
@@ -117,6 +46,7 @@
  * Six equal rows that share whatever height the pane has, down to a floor of 4.5rem — below which
  * the weeks scroll instead of squeezing three chips into a centimetre.
  */
+
 .month-grid {
     display: grid;
     flex: 1;
@@ -133,6 +63,7 @@
  * `--calendar-lane` and `--calendar-head` are read by `MonthGrid` to work out how many lanes fit in
  * whatever height the pane has; keep the two in step.
  */
+
 .month-week {
     position: relative;
     min-height: 0;
@@ -150,6 +81,7 @@
  * have to agree about where Thursday is, so both are pinned the same way and the chips are told they
  * may be narrower than their text.
  */
+
 .month-week-cells {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -175,6 +107,7 @@
 }
 
 /* While a span is being drawn, even the bars step out of the way of the pointer. */
+
 .month-grid.is-dragging {
     user-select: none;
 }
@@ -206,6 +139,7 @@
 }
 
 /* Today, washed the same faint colour as today's column in the week — one mark, three views. */
+
 .month-cell.is-today {
     background: color-mix(in oklch, var(--primary) 6%, transparent);
 }
@@ -309,6 +243,7 @@
 }
 
 /* A bar in the lane layer fills the columns it was given, with a hair of air around it. */
+
 .month-week-lanes .chip {
     align-self: center;
     height: calc(var(--calendar-lane) - 3px);
@@ -325,6 +260,7 @@
  * only thing on screen that says "this continues" — without it, Sunday and the following Monday are
  * two events with the same name.
  */
+
 .month-week-lanes .chip.is-continued-before {
     margin-left: 0;
     border-top-left-radius: 0;
@@ -362,6 +298,7 @@
  * the only difference, and it is there to say the one thing the shape cannot: this is not saved yet.
  * It takes no pointers, so the drag that is drawing it goes on being drawn.
  */
+
 .chip.is-pending {
     background: color-mix(in oklch, var(--primary) 20%, transparent);
     outline: 1px dashed var(--primary);
@@ -401,6 +338,7 @@
  * The weekday, quietly, over the number — and today's number in the same filled disc the month view
  * uses, so "today" is one mark across the whole plugin rather than a different emphasis per view.
  */
+
 .grid-dayhead {
     display: flex;
     flex-direction: column;
@@ -500,6 +438,7 @@
  * An hour's label sits on its line, which means half of it is above the row it belongs to — except
  * for the first, whose line is the top of the scroller and which would be clipped by it.
  */
+
 .grid-hourlabel span {
     position: relative;
     top: -0.5em;
@@ -519,12 +458,14 @@
  * reading the headings; a wash faint enough not to compete with the blocks on it answers that from
  * across the room. The same wash is on the all-day cell above it, so the day reads as one column.
  */
+
 .grid-column.is-today,
 .grid-allday-cell.is-today {
     background: color-mix(in oklch, var(--primary) 6%, transparent);
 }
 
 /* Except in the day view, where "today" is the only column there is and a tinted pane says nothing. */
+
 .grid.is-single .grid-column.is-today,
 .grid.is-single .grid-allday-cell.is-today {
     background: transparent;
@@ -535,6 +476,7 @@
  * itself takes the pointer and works the time out from where in it the pointer is — which is also
  * why these must not swallow the events on their way up.
  */
+
 .grid-hour {
     height: 3rem;
     border-top: 1px solid color-mix(in oklch, var(--border) 60%, transparent);
@@ -565,6 +507,7 @@
 }
 
 /* The span being drawn, and then the one the popup is holding open: the block itself, ringed. */
+
 .grid-block.is-pending {
     background: color-mix(in oklch, var(--primary) 78%, transparent);
     outline: 1px dashed color-mix(in oklch, var(--primary-foreground) 70%, transparent);
@@ -597,6 +540,7 @@
  * A knob on the left end of the line. A hairline alone is easy to mistake for one more hour rule,
  * especially where it lands on top of one; the dot is what says this line is the clock.
  */
+
 .grid-now::before {
     content: "";
     position: absolute;
@@ -608,146 +552,12 @@
     border-radius: 999px;
 }
 
-/* --- the agenda (embed mode) --------------------------------------------------------------------- */
-
-.agenda {
-    display: flex;
-    flex-direction: column;
-    margin: 0;
-    padding: 0.25rem;
-    list-style: none;
-}
-
-.agenda-day {
-    font-variant-numeric: tabular-nums;
-    color: var(--muted-foreground);
-}
-
-.agenda-when {
-    font-size: 0.75rem;
-    color: var(--muted-foreground);
-}
-
-.agenda-empty {
-    padding: 0.5rem;
-    font-size: 0.8125rem;
-    color: var(--muted-foreground);
-}
-
-/* --- the quick-create popup and the context menu -------------------------------------------------- */
-
-/*
- * All three are `fixed`, because the grids scroll: a popup positioned inside a scroller is clipped by
- * it, and what gets cut off is the bottom — the Save button, and the last item of the menu.
- *
- * The menu and the picker are anchored at the pointer, which is what a menu is: an answer to a click,
- * about whatever was under it. The quick-create popup is not — it opens beside the block the grid has
- * drawn (`beside`, in `interaction.ts`), because what it is about is the event, and the pointer has
- * usually finished a drag somewhere on top of it.
- */
-.quick,
-.calendar-menu,
-.picker {
-    position: fixed;
-    z-index: 40;
-    color: var(--popover-foreground, var(--foreground));
-    background: var(--popover, var(--background));
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
-}
-
-.quick {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    width: 19rem;
-    padding: 0.75rem;
-    /* Placed before it is seen: it has to be in the document to be measured, and the frame before that
-       measurement is at the fallback position, which is now somewhere else entirely. */
-    visibility: hidden;
-}
-
-.quick.is-placed {
-    visibility: visible;
-}
-
-.quick-title {
-    font: inherit;
-    font-size: 1rem;
-    font-weight: 600;
-    color: var(--foreground);
-    background: transparent;
-    border: 0;
-    border-bottom: 1px solid var(--border);
-    padding: 0.125rem 0;
-}
-
-.quick-title:focus-visible {
-    border-bottom-color: var(--ring);
-    outline: none;
-}
-
-.quick-when {
-    margin: 0;
-    font-size: 0.75rem;
-    color: var(--muted-foreground);
-}
-
-.quick-fields {
-    display: flex;
-    flex-direction: column;
-    gap: 0.375rem;
-}
-
-.quick-row {
-    display: flex;
-    gap: 0.375rem;
-}
-
-.quick-check {
-    display: flex;
-    gap: 0.375rem;
-    align-items: center;
-    font-size: 0.8125rem;
-}
-
-.quick-actions {
-    display: flex;
-    gap: 0.375rem;
-    align-items: center;
-}
-
-.quick-spacer {
-    flex: 1;
-}
-
-.calendar-menu {
-    display: flex;
-    flex-direction: column;
-    min-width: 10rem;
-    padding: 0.25rem;
-}
-
-/* --- a date and a time field ------------------------------------------------------------------- */
-
-/*
- * These replace `<input type="date">` and `type="time"`, which draw the operating system's own popup
- * — a different control on every machine, in the platform's colours rather than the theme's — and
- * only offer it from a small icon at the end of the field.
- */
-.field-wrap {
-    position: relative;
-    display: flex;
-    flex: 1;
-    min-width: 0;
-}
-
 /*
  * Shared by the date trigger (a `Button`) and the time box (an `Input`), so it carries layout and the
  * one typographic thing a clock needs — figures of equal width — and no skin at all. It used to hold
  * both, which is how the two ended up different heights the moment one of them became `@note/ui`'s.
  */
+
 .field {
     flex: 1;
     width: 100%;
@@ -760,6 +570,7 @@
  * has to be obvious that it *is* active — `:focus`, not `:focus-visible`, because that is true
  * whether the focus arrived by tab or by pointer.
  */
+
 .field:focus,
 .field.is-open {
     outline: 2px solid var(--ring);
@@ -767,17 +578,8 @@
     border-color: var(--ring);
 }
 
-.field-popup {
-    position: fixed;
-    z-index: 50;
-    color: var(--popover-foreground, var(--foreground));
-    background: var(--popover, var(--background));
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
-}
-
 /* The date popup is the picker's card, one month tall — it has no year pane to leave room for. */
+
 .picker-stage.is-compact {
     min-height: 0;
 }
@@ -791,13 +593,6 @@
 .picker-title.is-static:hover {
     background: transparent;
     color: inherit;
-}
-
-/* --- the list of times -------------------------------------------------------------------------- */
-
-.times {
-    width: 8.5rem;
-    padding: 0.25rem;
 }
 
 .times-list {
@@ -849,6 +644,7 @@
 }
 
 /* The month name is a control: it turns the day grid into twelve months. */
+
 .picker-title {
     flex: 1;
     padding: 0.1875rem 0.5rem;
@@ -898,6 +694,7 @@
  * The stage the two panes slide through. It is as tall as the *day* grid, which is the taller of
  * them, so flipping to the months does not make the card jump under the pointer that flipped it.
  */
+
 .picker-stage {
     position: relative;
     display: grid;
@@ -911,6 +708,7 @@
  * to auto, so the months collapsed to their three rows and sat at the top of a hole. An auto track
  * stretches to fill instead, which is the whole difference.
  */
+
 .picker-pane {
     display: flex;
     grid-area: 1 / 1;
@@ -966,6 +764,7 @@
  * one of its children has nothing to resolve against — the months sat at the top with a hole under
  * them until this was a flex grow instead.
  */
+
 .picker-months {
     display: grid;
     flex: 1;
@@ -989,6 +788,7 @@
  * Two different questions, so two different marks: filled is where the calendar is *pointed*, and
  * outlined is today. They coincide often enough that one of them alone would read as both.
  */
+
 .picker-day.is-active,
 .picker-month.is-active {
     color: var(--primary-foreground);
@@ -1010,6 +810,7 @@
  * The leaving pane is taken out of the flow so the two occupy the same box and pass each other,
  * rather than the old one pushing the new one down the card for the length of the animation.
  */
+
 .picker-next-leave-active,
 .picker-previous-leave-active,
 .picker-fade-leave-active {
@@ -1054,6 +855,7 @@
 }
 
 /* Somebody who has asked for less movement gets the change, not the journey. */
+
 @media (prefers-reduced-motion: reduce) {
     .picker-next-enter-active,
     .picker-next-leave-active,
@@ -1154,6 +956,7 @@
  * this form's own measurements. The wrapper used to paint its contents `--muted-foreground`, which
  * claimed the *value* as well as the caption once the controls became shadcn's.
  */
+
 .event-label {
     display: flex;
     flex-direction: column;

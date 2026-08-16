@@ -496,19 +496,27 @@ function agendaDay(entry: CalendarEntry): string {
 </script>
 
 <template>
-    <div class="calendar" :class="{ 'is-embed': isEmbed }">
-        <header v-if="!isEmbed" class="calendar-bar">
-            <div class="calendar-nav">
+    <div class="flex flex-col bg-background text-foreground" :class="isEmbed ? 'h-auto' : 'h-full min-h-0'">
+        <header
+            v-if="!isEmbed"
+            class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2.5"
+        >
+            <div class="flex items-center gap-1">
                 <Button variant="outline" size="sm" type="button" aria-label="Previous" @click="step(-1)">‹</Button>
                 <Button variant="outline" size="sm" type="button" @click="goToday">Today</Button>
                 <Button variant="outline" size="sm" type="button" aria-label="Next" @click="step(1)">›</Button>
             </div>
-            <h2 class="calendar-heading">
-                <button class="calendar-jump" type="button" data-tip="Go to month" @click="openPicker">
+            <h2 class="text-[0.9375rem] font-semibold">
+                <button
+                    class="cursor-pointer rounded-md border border-transparent bg-transparent px-2 py-0.5 hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                    type="button"
+                    data-tip="Go to month"
+                    @click="openPicker"
+                >
                     {{ heading }}
                 </button>
             </h2>
-            <div class="calendar-modes">
+            <div class="flex items-center gap-1">
                 <!-- The view you are on is the button that is filled, which is what `secondary` is
                      for. It used to be a `.is-active` class on a hand-written skin. -->
                 <Button
@@ -525,18 +533,25 @@ function agendaDay(entry: CalendarEntry): string {
             </div>
         </header>
 
-        <p v-if="status === 'failed'" class="calendar-note">
+        <p v-if="status === 'failed'" class="flex items-center gap-2 px-3 py-2 text-[0.8125rem] text-muted-foreground">
             The entries could not be read.
             <Button variant="outline" size="sm" type="button" @click="load()">Try again</Button>
         </p>
-        <p v-else-if="truncated" class="calendar-note">
+        <p v-else-if="truncated" class="flex items-center gap-2 px-3 py-2 text-[0.8125rem] text-muted-foreground">
             This calendar has more entries than one view reads; the most recent are shown.
         </p>
 
         <!-- The thing that moves when the calendar does. It survives every step; only what it holds changes. -->
-        <div ref="surface" class="calendar-surface">
+        <!-- What moves when the calendar moves. A wrapper and nothing else — the grids inside keep their
+             own scrolling, and the clip is here so the nudge cannot push a horizontal scrollbar onto
+             the pane. An embed has no pane to clip against and is as tall as its agenda. -->
+        <div
+            ref="surface"
+            class="calendar-surface flex min-h-0 flex-col"
+            :class="isEmbed ? 'flex-none overflow-visible' : 'flex-1 overflow-hidden'"
+        >
             <template v-if="isEmbed">
-                <ul class="agenda">
+                <ul class="flex list-none flex-col p-1">
                     <li v-for="entry in agenda" :key="entry.container.id" class="agenda-row">
                         <button
                             class="agenda-button"
@@ -544,12 +559,17 @@ function agendaDay(entry: CalendarEntry): string {
                             @click="ctx.ui.open(entry.container.id)"
                             @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
                         >
-                            <span class="agenda-day">{{ agendaDay(entry) }}</span>
+                            <span class="text-muted-foreground tabular-nums">{{ agendaDay(entry) }}</span>
                             <span class="agenda-title">{{ entry.title }}</span>
-                            <span class="agenda-when">{{ whenLabel(entry) }}</span>
+                            <span class="text-[0.75rem] text-muted-foreground">{{ whenLabel(entry) }}</span>
                         </button>
                     </li>
-                    <li v-if="agenda.length === 0 && status === 'ready'" class="agenda-empty">Nothing coming up.</li>
+                    <li
+                        v-if="agenda.length === 0 && status === 'ready'"
+                        class="p-2 text-[0.8125rem] text-muted-foreground"
+                    >
+                        Nothing coming up.
+                    </li>
                 </ul>
             </template>
 

@@ -276,9 +276,12 @@ watch(dark, draw);
 </script>
 
 <template>
-    <div class="mail-html">
-        <div v-if="blocked.length > 0" class="mail-html-bar">
-            <span class="mail-html-bar-text">
+    <div class="flex flex-col gap-2">
+        <div
+            v-if="blocked.length > 0"
+            class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted px-[0.6rem] py-[0.45rem]"
+        >
+            <span class="min-w-48 flex-1 text-[0.8125rem] text-muted-foreground">
                 {{ blocked.length }} remote {{ blocked.length === 1 ? "image" : "images" }} not loaded
             </span>
             <button
@@ -297,7 +300,7 @@ watch(dark, draw);
              screen reader has nothing else to announce this by. -->
         <iframe
             ref="frame"
-            class="mail-html-frame"
+            class="block h-[28rem] w-full border-0 bg-transparent"
             title="Message, as it was sent"
             sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"
             referrerpolicy="no-referrer"

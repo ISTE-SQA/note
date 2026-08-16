@@ -1,13 +1,20 @@
 /*
- * The table container's styling.
+ * The table container's stylesheet.
  *
- * Plain CSS and design tokens, like the editor's: this is adopted into the shadow root the platform
- * creates for each instance, so `--foreground`, `--border` and the rest are inherited across the
- * boundary and the table follows the theme without knowing which one is on.
+ * The chrome — the page inset, the cell box, the grips, the footer, the menu — is Tailwind utilities
+ * in `TableView.vue`, `TableCell.vue` and `TableExport.vue`; `@note/ui/plugin.css` documents that
+ * contract. What is left here is the **grid**, and it stays CSS for a reason that is worth stating
+ * once: none of it is a property of an element a template writes. It is the relationship *between*
+ * cells — which edge each one owns, which four are the corners, what the cell containing the caret
+ * looks like — expressed in `:has()`, `:first-child` and descendant selectors that no class on a
+ * `<td>` can replace. Converting it would mean computing every cell's borders in JavaScript.
  *
  * Classes are `note-table-*`. There is no markdown table to collide with: the dialect has none, and
  * pipe syntax survives only as the import format `table-import.ts` reads on its way to this type.
  */
+@import "@note/ui/plugin.css";
+
+@source "./";
 
 /*
  * The same scrollbar the shell draws with reka-ui's `ScrollArea`, for the one native scroller here.
@@ -61,38 +68,13 @@
  * already empty. It also puts every control on one side — "add a column" and "add a row" were there
  * already — and the grid's left edge now lines up with the paragraph above it, which is the thing a
  * reader actually notices.
+ *
+ * The width is a custom property because three different elements are that square: the two grips and
+ * the gutter they stand in. The rest of what `.note-table` used to say — the column, the gap, the
+ * type size — is on the element in `TableView.vue`.
  */
 .note-table {
     --note-table-grip: 1.25rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-    color: var(--foreground, inherit);
-    font-size: 0.95rem;
-}
-
-/*
- * A table in a tab of its own is a page, and a page's content does not start at the window's edge.
- * The same inset the file container uses, so two containers opened side by side line up.
- *
- * Only in `full`. Embedded, the table is part of somebody else's text and takes the margins that text
- * already has — the grid's left edge lining up with the paragraph above it is the thing a reader
- * notices, and a padding of its own would step it in twice.
- */
-.note-table-page {
-    height: 100%;
-    padding: 1rem 1.5rem;
-    overflow-y: auto;
-}
-
-.note-table-loading {
-    padding: 0.75rem;
-    color: var(--muted-foreground, inherit);
-    font-size: 0.9rem;
-}
-
-.note-table-scroll {
-    overflow-x: auto;
 }
 
 /*
@@ -105,7 +87,7 @@
  *
  * `max-content` rather than `auto` so the columns size to their text rather than to the space
  * available, and the cell's own `max-width` is what stops one long paragraph making a column half a
- * screen wide. Past that the scroller above takes over, which is why nothing here caps the table.
+ * screen wide. Past that the scroller takes over, which is why nothing here caps the table.
  */
 .note-table table {
     /*
@@ -178,40 +160,6 @@
     background: color-mix(in oklch, var(--primary, currentColor) 6%, transparent);
 }
 
-/* --- the cell ---------------------------------------------------------------------------------- */
-
-.note-table-cell {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-    min-width: 7rem;
-    max-width: 26rem;
-    padding: 0.3rem 0.45rem;
-}
-
-/*
- * A textarea, so what comes back is exactly what was typed — no markup, nothing to escape.
- * `field-sizing` handles the growth where it is supported; the component sets an explicit height
- * everywhere else.
- */
-.note-table-field {
-    font: inherit;
-    color: inherit;
-    background: none;
-    border: none;
-    outline: none;
-    resize: none;
-    overflow: hidden;
-    width: 100%;
-    min-height: 1.5em;
-    line-height: 1.45;
-    field-sizing: content;
-}
-
-.note-table-cell-header .note-table-field {
-    font-weight: 600;
-}
-
 /*
  * The cell the caret is in, as a fill rather than a ring.
  *
@@ -221,9 +169,9 @@
  * was not the cell. A fill says the same thing along the edges that are already on screen.
  *
  * On the `td` and found with `:has()`, because the colour has to reach the grid lines and pick up the
- * corner radius at the four corners; `.note-table-cell` is the padded box inside it and stops short of
- * both. The `:has()` takes its specificity from the argument, which is what puts this above `-head`
- * and `-hot` — a focused heading and a focused cell in a hot row both need to win.
+ * corner radius at the four corners; the cell's padded box inside it stops short of both. The
+ * `:has()` takes its specificity from the argument, which is what puts this above `-head` and `-hot`
+ * — a focused heading and a focused cell in a hot row both need to win.
  *
  * `:focus`, not `:focus-visible`: this is no longer a focus *ring*, it is "the cell you are in", and
  * that is as true when the cell was clicked as when it was arrowed into.
@@ -244,8 +192,6 @@
 .note-table td[data-cell]:has(.note-table-field:focus) {
     background: var(--brand-tint, color-mix(in oklch, var(--brand, currentColor) 18%, transparent));
 }
-
-/* --- row and column controls -------------------------------------------------------------------- */
 
 /*
  * The gutter is exactly a grip wide, so a hovered row does not change the width of the grid, and it
@@ -270,136 +216,8 @@
     line-height: 0;
 }
 
-.note-table-colgrip {
-    height: var(--note-table-grip);
-    text-align: center;
-}
-
-/*
- * Every control is the same square.
- *
- * Explicit width *and* height, and a flex centre for the glyph: `padding` alone gives each button
- * whatever size its own character happens to have, so `⋮`, `⋯` and `+` came out three different
- * shapes in the same strip. The square is the grip width, which is also the gutter width, so a
- * control never changes the geometry of the grid it sits beside.
- */
-.note-table-grip,
-.note-table-add button,
-/* Direct child: the header-row Checkbox is a <button> too, and this is the grip's skin. */
-.note-table-footer > button {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--note-table-grip);
-    height: var(--note-table-grip);
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--muted-foreground, inherit);
-    cursor: pointer;
-    font: inherit;
-    font-size: 0.8rem;
-    line-height: 1;
-    border-radius: 3px;
-}
-
-/*
- * Chrome appears when the pointer is on the table, and not before.
- *
- * A table being read should look like a table: no grips down the side, no `+` hanging off the
- * corner. Opacity rather than `display`, so nothing moves when it fades in — the space was always
- * reserved, which is what stops the grid jumping sideways under the pointer.
- */
-.note-table-grip,
-.note-table-add button,
-.note-table-footer {
-    opacity: 0;
-    transition: opacity 120ms ease;
-}
-
-.note-table:hover .note-table-add button,
-.note-table:hover .note-table-footer,
-.note-table-open .note-table-add button,
-.note-table-open .note-table-footer {
-    opacity: 1;
-}
-
-/* A grip needs its own row or column hovered, not just the table — otherwise all of them light up. */
-.note-table-grip.note-table-active,
-.note-table-grip:focus-visible,
-.note-table-footer:focus-within {
-    opacity: 1;
-}
-
-.note-table-grip:hover,
-.note-table-add button:hover,
-.note-table-footer > button:hover {
-    background: var(--muted, rgb(0 0 0 / 8%));
-    color: var(--foreground, inherit);
-}
-
-/* Fixed, and positioned by the component: the scroll container would otherwise clip it. */
-.note-table-menu {
-    position: fixed;
-    z-index: 40;
-    display: flex;
-    flex-direction: column;
-    min-width: 9rem;
-    padding: 0.25rem;
-    background: var(--popover, var(--background, white));
-    color: var(--popover-foreground, var(--foreground, inherit));
-    border: 1px solid var(--border, currentColor);
-    border-radius: var(--radius, 0.625rem);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
-    text-align: left;
-}
-
-/*
- * The items are `@note/ui` ghost buttons now, so their skin, hover and disabled states are not here.
- * What stays is what belongs to *this* menu: the popover box it lives in, the tick on the chosen
- * alignment, the separator, and the one item that is destructive.
- */
-
+/* The tick on the chosen alignment. A pseudo-element, so it belongs to a rule rather than to a class
+   list — and it is content, which is the other thing a utility cannot carry. */
 .note-table-menu-on::after {
     content: " ✓";
-}
-
-.note-table-menu-danger {
-    color: var(--destructive, oklch(58% 0.22 27));
-}
-
-.note-table-menu-sep {
-    height: 1px;
-    margin: 0.25rem 0;
-    background: var(--border, currentColor);
-}
-
-/* --- footer ------------------------------------------------------------------------------------- */
-
-.note-table-footer {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.8rem;
-    color: var(--muted-foreground, inherit);
-}
-
-.note-table-footer label {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-    cursor: pointer;
-}
-
-/* --- export ------------------------------------------------------------------------------------- */
-
-.note-table-export {
-    border-collapse: collapse;
-}
-
-.note-table-export th,
-.note-table-export td {
-    border: 1px solid var(--border, currentColor);
-    padding: 0.3rem 0.6rem;
-    text-align: left;
 }

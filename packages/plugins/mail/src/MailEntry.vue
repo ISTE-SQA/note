@@ -74,21 +74,29 @@ function onHeaderClick(): void {
                 >{{ initialsOf(info) }}</span
             >
 
-            <div class="mail-entry-who">
-                <p class="mail-entry-from">
+            <div class="min-w-0">
+                <p class="font-semibold">
                     {{ senderLabel(info) }}
-                    <span v-if="info.from && info.fromName" class="mail-entry-address">&lt;{{ info.from }}&gt;</span>
+                    <span v-if="info.from && info.fromName" class="text-[0.8125rem] font-normal text-muted-foreground"
+                        >&lt;{{ info.from }}&gt;</span
+                    >
                 </p>
                 <template v-if="open && detailed">
-                    <p v-if="info.to.length > 0" class="mail-entry-line">to {{ info.to.join(", ") }}</p>
-                    <p v-if="info.cc.length > 0" class="mail-entry-line">cc {{ info.cc.join(", ") }}</p>
+                    <p v-if="info.to.length > 0" class="truncate text-[0.8125rem] text-muted-foreground">
+                        to {{ info.to.join(", ") }}
+                    </p>
+                    <p v-if="info.cc.length > 0" class="truncate text-[0.8125rem] text-muted-foreground">
+                        cc {{ info.cc.join(", ") }}
+                    </p>
                 </template>
                 <!-- Closed: the opening words, which is what tells you whether this is the message you
                      were looking for without opening every one of them. -->
                 <p v-else-if="!open" class="mail-entry-line mail-entry-preview">{{ info.preview }}</p>
             </div>
 
-            <span class="mail-entry-when" :data-tip="info.date">{{ whenLabel(info.date) }}</span>
+            <span class="text-[0.8125rem] whitespace-nowrap text-muted-foreground" :data-tip="info.date">{{
+                whenLabel(info.date)
+            }}</span>
         </div>
 
         <MailBody v-if="open" :ctx="ctx" :container="container" :info="info" />

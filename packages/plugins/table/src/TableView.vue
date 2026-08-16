@@ -325,25 +325,53 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
     field.focus();
     field.setSelectionRange(at, at);
 }
+
+// --- the chrome ---------------------------------------------------------------------------------
+
+/**
+ * Every control is the same square.
+ *
+ * Explicit width *and* height, and a flex centre for the glyph: padding alone gives each button
+ * whatever size its own character happens to have, so `⋮`, `⋯` and `+` came out three different
+ * shapes in the same strip. The square is the grip width, which is also the gutter width, so a
+ * control never changes the geometry of the grid it sits beside.
+ */
+const control =
+    "inline-flex size-[var(--note-table-grip)] cursor-pointer items-center justify-center rounded-[3px] p-0 text-[0.8rem]/none text-muted-foreground hover:bg-muted hover:text-foreground";
+
+/**
+ * Chrome appears when the pointer is on the table, and not before — a table being read should look
+ * like a table, with no grips down its side and no `+` hanging off the corner. Opacity rather than
+ * `display`, so nothing moves when it fades in: the space was always reserved, which is what stops
+ * the grid jumping sideways under the pointer. `group-data-[open]` keeps it up while a menu is open,
+ * because the pointer is then on the menu rather than on the table.
+ */
+const reveal =
+    "opacity-0 transition-opacity duration-[120ms] ease-in-out group-hover:opacity-100 group-data-[open]:opacity-100";
+
+/**
+ * A grip is the same square, but it needs *its own* row or column hovered rather than the table —
+ * revealing all of them at once turns a quiet grid into a dotted margin.
+ */
+const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[120ms] ease-in-out focus-visible:opacity-100`;
 </script>
 
 <template>
-    <div v-if="!grid" class="note-table-loading">Opening…</div>
+    <div v-if="!grid" class="p-3 text-[0.9rem] text-muted-foreground">Opening…</div>
 
     <div
         v-else
         ref="root"
-        class="note-table"
-        :class="{
-            'note-table-readonly': !editable,
-            'note-table-open': !!menu,
+        class="note-table group flex flex-col gap-[0.4rem] text-[0.95rem] text-foreground"
+        :data-open="menu ? '' : undefined"
+        :class="
             // A table in a tab of its own is the whole page, and a page's content does not begin at
             // the window's edge. Embedded it takes the host's margins instead — the document around it
             // has already decided where the text starts, and a second inset would step it in twice.
-            'note-table-page': ctx.mode === 'full'
-        }"
+            ctx.mode === 'full' && 'h-full overflow-y-auto px-6 py-4'
+        "
     >
-        <div class="note-table-scroll">
+        <div class="overflow-x-auto">
             <!--
                 The grid is as wide as its columns and no wider, so a table embedded in a document
                 leaves the right-hand side of the frame it was given empty. Marking it says how far
@@ -360,17 +388,17 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
                         <th
                             v-for="(column, index) in columns"
                             :key="column.id"
-                            class="note-table-colgrip"
+                            class="h-[var(--note-table-grip)] text-center"
                             @mouseenter="hoverColumn = column.id"
                             @mouseleave="hoverColumn = null"
                         >
                             <button
                                 v-tip="`Column ${index + 1}`"
                                 type="button"
-                                class="note-table-grip"
-                                :class="{
-                                    'note-table-active': hoverColumn === column.id || hotColumn === column.id
-                                }"
+                                :class="[
+                                    grip,
+                                    hoverColumn === column.id || hotColumn === column.id ? 'opacity-100' : ''
+                                ]"
                                 :aria-label="`Column ${index + 1}`"
                                 @mouseenter="gripColumn = column.id"
                                 @mouseleave="gripColumn = null"
@@ -379,10 +407,11 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
                                 ⋯
                             </button>
                         </th>
-                        <th class="note-table-add">
+                        <th>
                             <button
                                 v-tip="'Add a column'"
                                 type="button"
+                                :class="[control, reveal]"
                                 aria-label="Add a column"
                                 @click="addColumn(doc())"
                             >
@@ -434,8 +463,7 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
                             <button
                                 v-tip="`Row ${rowIndex + 1}`"
                                 type="button"
-                                class="note-table-grip"
-                                :class="{ 'note-table-active': hoverRow === row.id || hotRow === row.id }"
+                                :class="[grip, hoverRow === row.id || hotRow === row.id ? 'opacity-100' : '']"
                                 :aria-label="`Row ${rowIndex + 1}`"
                                 @mouseenter="gripRow = row.id"
                                 @mouseleave="gripRow = null"
@@ -449,16 +477,26 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
             </table>
         </div>
 
-        <div v-if="editable" class="note-table-footer">
-            <button v-tip="'Add a row'" type="button" aria-label="Add a row" @click="addRow(doc())">+</button>
-            <Label class="flex items-center gap-2 font-normal">
+        <div
+            v-if="editable"
+            class="flex items-center gap-2 text-[0.8rem] text-muted-foreground focus-within:opacity-100"
+            :class="reveal"
+        >
+            <button v-tip="'Add a row'" type="button" :class="control" aria-label="Add a row" @click="addRow(doc())">
+                +
+            </button>
+            <Label class="flex cursor-pointer items-center gap-[0.3rem] font-normal">
                 <Checkbox :model-value="headerRow" @update:model-value="setHeaderRow(doc(), !headerRow)" />
                 Header row
             </Label>
         </div>
 
         <!-- One menu for both axes; the labels are the only difference. -->
-        <div v-if="menu" class="note-table-menu" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }">
+        <div
+            v-if="menu"
+            class="fixed z-40 flex min-w-36 flex-col rounded-lg border border-border bg-popover p-1 text-left text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/12%)]"
+            :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
+        >
             <template v-if="menu.kind === 'row'">
                 <Button
                     variant="ghost"
@@ -496,11 +534,11 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
                 >
                     Move down
                 </Button>
-                <div class="note-table-menu-sep"></div>
+                <div class="my-1 h-px bg-border"></div>
                 <Button
                     variant="ghost"
                     size="sm"
-                    class="note-table-menu-danger justify-start"
+                    class="justify-start text-destructive"
                     type="button"
                     @click="run((open) => confirmRemove('row', open.id, open.index))"
                 >
@@ -545,7 +583,7 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
                 >
                     Move right
                 </Button>
-                <div class="note-table-menu-sep"></div>
+                <div class="my-1 h-px bg-border"></div>
                 <Button
                     v-for="option in ALIGNMENTS"
                     :key="option.value"
@@ -558,11 +596,11 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
                 >
                     {{ option.label }}
                 </Button>
-                <div class="note-table-menu-sep"></div>
+                <div class="my-1 h-px bg-border"></div>
                 <Button
                     variant="ghost"
                     size="sm"
-                    class="note-table-menu-danger justify-start"
+                    class="justify-start text-destructive"
                     type="button"
                     @click="run((open) => confirmRemove('column', open.id, open.index))"
                 >

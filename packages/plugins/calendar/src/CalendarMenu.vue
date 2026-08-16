@@ -39,7 +39,12 @@ onMounted(async () => {
 </script>
 
 <template>
-    <div ref="menu" class="calendar-menu" :style="{ left: `${position.left}px`, top: `${position.top}px` }" role="menu">
+    <div
+        ref="menu"
+        class="fixed z-40 rounded-lg border border-border bg-popover text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/12%)] flex min-w-40 flex-col p-1"
+        :style="{ left: `${position.left}px`, top: `${position.top}px` }"
+        role="menu"
+    >
         <template v-for="item in props.items" :key="item.id">
             <div v-if="item.danger" class="calendar-menu-sep"></div>
             <button

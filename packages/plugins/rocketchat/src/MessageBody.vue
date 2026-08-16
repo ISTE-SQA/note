@@ -46,6 +46,30 @@ const ready = ref(false);
 const hasText = computed(() => props.body.trim().length > 0);
 
 /**
+ * The pictures in this message, as the shell's viewer wants them.
+ *
+ * Clicking one used to open the *file container* in a tab, which is a detour: what somebody clicking a
+ * screenshot in a chat wants is the screenshot, bigger. The file is still one press away — the viewer
+ * offers it, which is what `containerId` is for — and the arrow keys walk the pictures of a message
+ * that carried several.
+ */
+const pictures = computed(() =>
+    files.value
+        .filter((file) => file.imageUrl)
+        .map((file) => ({
+            src: file.imageUrl,
+            alt: file.filename,
+            caption: file.filename,
+            containerId: file.container.id
+        }))
+);
+
+function preview(containerId: string): void {
+    const index = pictures.value.findIndex((picture) => picture.containerId === containerId);
+    props.ctx.ui.previewImage(pictures.value, { index: Math.max(index, 0) });
+}
+
+/**
  * Each picture's shape, learnt when it arrives, and handed to CSS as `--w` and `--h`.
  *
  * The frame around a picture has to be the size of the picture, and a picture capped in *both*
@@ -109,8 +133,8 @@ onMounted(async () => {
                     class="block cursor-zoom-in overflow-hidden rounded-lg border border-border bg-none p-0 [inline-size:min(28rem,100%,calc(20rem*var(--w,4)/var(--h,3)),calc(var(--w,448)*1px))] [&_img]:block [&_img]:h-auto [&_img]:w-full"
                     type="button"
                     :style="shapeOf(file.container.id)"
-                    :aria-label="`Open ${file.filename}`"
-                    @click="ctx.ui.open(file.container.id)"
+                    :aria-label="`Show ${file.filename}`"
+                    @click="preview(file.container.id)"
                 >
                     <img :src="file.imageUrl" :alt="file.filename" @load="measure(file.container.id, $event)" />
                 </button>

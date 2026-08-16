@@ -1,7 +1,16 @@
 import { fileURLToPath } from "node:url";
+import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+    /*
+     * Single-file components, for the tests that reach code which imports one.
+     *
+     * Nothing here mounts an application — that is what the e2e suite is for — but a module can pull a
+     * `.vue` in on the way to what is being tested: the markdown renderer imports its code block and
+     * embed host, and without a transform the import is a syntax error rather than a test failure.
+     */
+    plugins: [vue()],
     resolve: {
         // The client's own `@/` alias, repeated here because these tests run from the repo root and
         // never see `packages/client/vite.config.ts`. No other package uses the prefix.

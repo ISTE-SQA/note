@@ -4,6 +4,7 @@ import { findAllMarked, findEntry } from "./embed-nav.js";
 import { removeEmbed, selectEmbed } from "./embed-select.js";
 import { showIcon } from "./icons.js";
 import { openMenu } from "./menu.js";
+import { askForImagePreview } from "../preview.js";
 import type { EmbedRef } from "@note/editor-model";
 import { EMBED_EXTENT_ATTRIBUTE } from "@note/plugin-api";
 
@@ -277,6 +278,20 @@ export class ImageWidget extends WidgetType {
         image.className = "cm-note-image";
         image.src = this.src;
         image.alt = this.alt;
+        /*
+         * A picture in a document opens the same viewer as a picture anywhere else (`preview.ts`).
+         *
+         * **`mousedown`, and prevented.** On `click` this never fired: pressing on a widget moves the
+         * caret onto the line it stands for, live preview reveals that line's source, and the `<img>`
+         * this listener is attached to is gone before the mouse comes up. Preventing the default is
+         * what keeps it there — and is the better gesture anyway, since a picture that vanished into
+         * `![alt](url)` the instant it was clicked would be a picture nobody could open twice. The
+         * caret still reaches the line by arrow key, or by a click on the text either side of it.
+         */
+        image.addEventListener("mousedown", (event) => {
+            event.preventDefault();
+            askForImagePreview(image, [{ src: this.src, alt: this.alt }]);
+        });
         return image;
     }
 

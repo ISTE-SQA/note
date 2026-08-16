@@ -148,6 +148,42 @@ function onFrameLoad(): void {
         observer = new ResizeObserver(() => measure());
         observer.observe(document.body);
     }
+    watchForPictures(document);
+}
+
+/**
+ * A picture in a mail opens at the size of the window, like a picture anywhere else.
+ *
+ * The listener goes on the *frame's* document, which is reachable only because of `allow-same-origin`
+ * — the same property the height measurement above depends on, and for the same one-directional
+ * reason: this component reads the frame, nothing in the frame runs. The images are `data:` URIs by
+ * then (`withInlineParts`, `withImages`), so the viewer needs nothing further to show them, and every
+ * picture in the mail is the gallery the arrow keys walk.
+ *
+ * Re-attached on every load because a new `srcdoc` is a new document. The listener dies with it.
+ */
+function watchForPictures(frameDocument: Document): void {
+    frameDocument.addEventListener("click", (event) => {
+        const image = (event.target as Element | null)?.closest?.("img");
+        if (!(image instanceof frameDocument.defaultView!.HTMLImageElement) || !image.src) {
+            return;
+        }
+        // A picture that is also a link is a link: the sender wrote it that way, and the frame's own
+        // `allow-popups` is what handles it.
+        // A blocked remote image is not a picture yet — it is the marker standing where one would be
+        // if the reader asked for it.
+        if (image.closest("a") || image.hasAttribute("data-note-blocked-src")) {
+            return;
+        }
+        const pictures = [...frameDocument.querySelectorAll("img")]
+            .filter(
+                (candidate) =>
+                    candidate.src && !candidate.closest("a") && !candidate.hasAttribute("data-note-blocked-src")
+            )
+            .map((candidate) => ({ src: candidate.src, alt: candidate.alt || undefined }));
+        const index = pictures.findIndex((candidate) => candidate.src === image.src);
+        props.ctx.ui.previewImage(pictures, { index: Math.max(index, 0) });
+    });
 }
 
 function parse(): void {

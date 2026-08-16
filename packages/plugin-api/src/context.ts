@@ -266,6 +266,20 @@ export interface SettingsApi {
     setUser(values: Record<string, unknown>): Promise<void>;
 }
 
+/** One picture the shell can show at the size of the window. See {@link UiApi.previewImage}. */
+export interface PreviewableImage {
+    /** Anything an `<img src>` takes: a platform URL, a `blob:` the plugin made, a `data:` URI. */
+    src: string;
+    alt?: string;
+    /** A line under the picture — a filename, a sender, a caption. */
+    caption?: string;
+    /**
+     * The container this picture *is*, when it is one. The viewer offers to open it, which is how
+     * somebody gets from a thumbnail in a chat to the file's own view, its size and its download.
+     */
+    containerId?: string;
+}
+
 export interface UiApi {
     toast(message: string, options?: { description?: string; kind?: "info" | "success" | "warning" | "error" }): void;
     confirm(question: string, options?: { description?: string; confirmLabel?: string }): Promise<boolean>;
@@ -359,6 +373,24 @@ export interface UiApi {
         label: string | Ref<string>,
         options?: { side?: "top" | "bottom" | "left" | "right" }
     ): () => void;
+    /**
+     * Shows a picture at the size of the window, over everything (§3.3).
+     *
+     * The viewer is the shell's for the same reason the tooltip is: a plugin is mounted *inside* a
+     * pane, so the biggest thing it can draw is that pane — with the sidebar, the tab strip and the
+     * other pane still around it, and its own scroll containers clipping the picture. A photograph in
+     * a chat message and a photograph in a mail should also open the same way, and they cannot if each
+     * plugin brings its own.
+     *
+     * Pass several images and it is a gallery: the arrow keys step through them, which is what makes
+     * a mail with eight screenshots readable without closing and reopening eight times. `index` says
+     * which one was clicked.
+     *
+     * **In rendered markdown and in the editor, this is already wired** — an `<img>` in either
+     * dispatches `note:preview-image`, which the shell listens for through shadow roots. This one is
+     * for pictures a plugin draws itself: a chat attachment, a file's thumbnail, a mail's inline part.
+     */
+    previewImage(images: PreviewableImage | PreviewableImage[], options?: { index?: number }): void;
     /**
      * "Do not float anything over this." Returns the release.
      *

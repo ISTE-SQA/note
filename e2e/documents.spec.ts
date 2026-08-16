@@ -676,6 +676,40 @@ test.describe("the document editor", () => {
         await expect(content(page)).toContainText("Before the embed");
     });
 
+    /**
+     * A picture, at the size of the window (§3.3).
+     *
+     * The wiring under this is one composed `CustomEvent` — the editor's image widget dispatches it,
+     * and the shell listens for it at the document — so the assertion that matters is that a click
+     * *inside a plugin's shadow root* reaches a viewer drawn *outside* it. Everything else about the
+     * viewer is unit-tested; a shadow boundary is not something a unit test can be wrong about
+     * quietly.
+     *
+     * `/favicon.svg` because it is a real image on this origin: `data:` URLs are refused at the AST
+     * (`editor-model/urls.ts`), and a broken picture would not prove the click landed on one.
+     */
+    test("opens a picture in a document at the size of the window", async ({ page }) => {
+        const title = `Pictures ${Date.now()}`;
+        await signIn(page);
+        await createDocument(page, title);
+
+        // The line the caret is on shows its source, so the caret has to leave for the widget to draw.
+        await type(page, "![The mark](/favicon.svg)\n");
+        const picture = content(page).locator("img.cm-note-image").first();
+        await expect(picture).toBeVisible({ timeout: 15_000 });
+
+        await picture.click();
+        const viewer = page.locator("[data-slot=image-preview]");
+        await expect(viewer).toBeVisible();
+        await expect(viewer.getByTestId("image-preview-image")).toHaveAttribute("src", /favicon\.svg$/);
+        // One picture is not a gallery, and a viewer that says "1 / 1" is a viewer with a control on
+        // it that never does anything.
+        await expect(viewer.getByTestId("image-preview-gallery")).toHaveCount(0);
+
+        await page.keyboard.press("Escape");
+        await expect(viewer).toHaveCount(0);
+    });
+
     test("projects a document to text without a browser", async ({ page }) => {
         await signIn(page);
         const title = `Projected ${Date.now()}`;

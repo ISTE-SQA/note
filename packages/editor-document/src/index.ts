@@ -11,6 +11,7 @@ import "./style.css";
 export { default as NoteEditor } from "./editor/NoteEditor.vue";
 export { default as MarkdownView } from "./render/MarkdownView.vue";
 export { renderBlocks, type RenderOptions } from "./render/nodes.js";
+export { askForImagePreview, previewEventName, type PreviewEventDetail, type PreviewImage } from "./preview.js";
 export { highlightsSettled } from "./render/CodeBlock.vue";
 
 export { editorSetup, type EditorSetupOptions } from "./editor/setup.js";

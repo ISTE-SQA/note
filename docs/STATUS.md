@@ -4253,3 +4253,52 @@ _definite_ height; under a `max-height` it does not.
 Ten unit tests over the scorer, two e2e (walking by click and by typed path, and that a second
 `Report …` in another folder loses to the one in this one), and both hosts looked at in a browser in
 both themes.
+
+## A picture at the size of the window, from anywhere (2026-08-16)
+
+Every place the product showed an image showed it at whatever size the pane it was in happened to be,
+and clicking it did nothing — or, in a chat, opened the _file container_ in a tab, which is a detour
+away from the thing somebody wanted to look at. There is one viewer now, drawn once in the shell
+(`components/ImagePreview.vue`, `state/lightbox.ts`), and everything opens it.
+
+It has to be the shell's: a plugin is mounted inside a pane, so the biggest thing it can draw is that
+pane — with the sidebar still beside it and its own scroll containers clipping the picture.
+
+### Two ways in, because two of the callers have no `ctx`
+
+- **`UiApi.previewImage(images, { index })`** for pictures a plugin draws itself: a chat attachment, a
+  file's thumbnail, a mail's inline parts.
+- **A composed `note:preview-image` event** for the two that are shared _packages_ rather than plugins
+  — the markdown renderer and the editor's image widget. The shell listens once at the document, the
+  same way it watches for `data-tip` (ADR 0018). `composed: true` is load-bearing: without it the event
+  dies at the shadow boundary of whichever plugin is rendering, which is all of them.
+
+Wired: rendered markdown everywhere it appears (documents, wiki pages, plain-text mail, chat messages,
+the agent's answers, a document's sections), the editor's own image widgets, chat attachments, HTML
+mail (a listener on the frame's document — the same `allow-same-origin` the height measurement needs),
+and a file container's thumbnail in embed, sidebar and reference modes. **Not** a file container's own
+`full` view: that is already the picture at the size of the pane.
+
+The viewer: fit ↔ actual size on a click, Ctrl-wheel to zoom _around the pointer_, a plain wheel to
+step through the pictures (or to pan, once one is bigger than the window), drag to pan, arrows on both
+edges and a counter, and the file it came from one press away.
+
+### Two things that bit
+
+**`click` never fires on an editor widget.** Pressing on one moves the caret to the line it stands for,
+live preview reveals that line's source, and the `<img>` the listener is on is gone before the mouse
+comes up. It is `mousedown`, prevented — which is also the better gesture: a picture that turned into
+`![alt](url)` the moment it was clicked could not be opened twice.
+
+**A gallery is per render, not per image.** `renderBlocks` collects the pictures it emits and hands the
+whole list to each one, so clicking the third screenshot in a mail opens at the third and the arrow
+keys reach the other seven. The array is made once per top-level call and carried through the
+recursion; a fresh one per nested call would make every list item its own gallery of one.
+
+### How it was tested
+
+Three unit tests over the renderer's event (jsdom — `vitest.config.ts` gained `@vitejs/plugin-vue` so a
+test can reach a module that imports an SFC), one e2e that clicks a picture inside a plugin's shadow
+root and finds the viewer outside it, and a browser sweep of all five surfaces: chat, wiki, HTML mail,
+a file thumbnail, and a file's own view staying alone. Wheel gestures measured in a real mail with
+three pictures: `1 / 3` → `2 / 3` on a scroll, `Fit` → `182%` on a Ctrl-scroll.

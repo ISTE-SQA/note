@@ -80,6 +80,25 @@ const unsafe = computed(() => blob.value?.safety === "unsafe");
  * opening it means running a document format's interpreter over bytes nobody has vouched for.
  */
 const openedByHand = computed(() => props.ctx.mode === "full" && kind.value === "image");
+
+/**
+ * The picture, at the size of the window.
+ *
+ * Only from a thumbnail — an embed in a document, a preview in the sidebar, an attachment on a chat
+ * message. In `full` mode the pane is already the viewer.
+ */
+function showPicture(): void {
+    if (!imageUrl.value) {
+        return;
+    }
+    const filename = config.value?.filename;
+    props.ctx.ui.previewImage({
+        src: imageUrl.value,
+        alt: filename,
+        caption: filename,
+        containerId: props.ctx.containerId
+    });
+}
 const previewable = computed(
     () =>
         (blob.value !== undefined && !unsafe.value) ||
@@ -390,14 +409,23 @@ const action =
                         Mark it safe
                     </Button>
                 </p>
+                <!--
+                    Clicking it opens the shell's viewer — **except in `full` mode**, where this view
+                    *is* the picture at the size of the pane and a viewer over it would be one more
+                    Escape to press for nothing.
+                -->
                 <img
                     v-if="kind === 'image' && imageUrl"
-                    class="mx-auto block max-h-full max-w-full rounded-lg object-contain"
+                    :class="[
+                        'mx-auto block max-h-full max-w-full rounded-lg object-contain',
+                        ctx.mode !== 'full' && 'cursor-zoom-in'
+                    ]"
                     :src="imageUrl"
                     :alt="config.filename"
                     :width="config.width"
                     :height="config.height"
                     data-testid="file-image"
+                    @click="ctx.mode !== 'full' && showPicture()"
                 />
                 <!--
                     An `<img>` with no `src` is not an empty box, it is a broken-image icon and the

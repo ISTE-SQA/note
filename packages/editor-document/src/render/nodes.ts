@@ -1,3 +1,4 @@
+import { askForImagePreview, type PreviewImage } from "../preview.js";
 import type { EmbedRenderer } from "../editor/widgets.js";
 import CodeBlock from "./CodeBlock.vue";
 import EmbedHost from "./EmbedHost.vue";
@@ -27,11 +28,24 @@ export interface RenderOptions {
     embedLabel?: (containerId: string) => string | undefined;
 }
 
-export function renderBlocks(blocks: Block[], options: RenderOptions = {}): VNode[] {
-    return blocks.map((block, index) => renderBlock(block, options, index));
+/**
+ * The options, plus the pictures found so far.
+ *
+ * Every image in one `renderBlocks` call is a gallery, in document order, so that clicking the third
+ * screenshot in a mail opens at the third and the arrow keys reach the other seven. The array is made
+ * once per top-level call and carried down through the recursion — a fresh one per nested call would
+ * make every list item its own gallery of one.
+ */
+interface RenderContext extends RenderOptions {
+    gallery?: PreviewImage[];
 }
 
-function renderBlock(block: Block, options: RenderOptions, key: number): VNode {
+export function renderBlocks(blocks: Block[], options: RenderOptions = {}): VNode[] {
+    const context: RenderContext = { ...options, gallery: (options as RenderContext).gallery ?? [] };
+    return blocks.map((block, index) => renderBlock(block, context, index));
+}
+
+function renderBlock(block: Block, options: RenderContext, key: number): VNode {
     switch (block.kind) {
         case "paragraph":
             return h("p", { key }, renderInlines(block.children, options));
@@ -77,11 +91,11 @@ function renderBlock(block: Block, options: RenderOptions, key: number): VNode {
     }
 }
 
-function renderInlines(inlines: Inline[], options: RenderOptions): (VNode | string)[] {
+function renderInlines(inlines: Inline[], options: RenderContext): (VNode | string)[] {
     return inlines.map((inline, key) => renderInline(inline, options, key));
 }
 
-function renderInline(inline: Inline, options: RenderOptions, key: number): VNode | string {
+function renderInline(inline: Inline, options: RenderContext, key: number): VNode | string {
     switch (inline.kind) {
         case "text":
             return inline.value;
@@ -111,8 +125,27 @@ function renderInline(inline: Inline, options: RenderOptions, key: number): VNod
                 },
                 renderInlines(inline.children, options)
             );
-        case "image":
-            return h("img", { key, src: inline.src, alt: inline.alt, "data-tip": inline.title });
+        case "image": {
+            // Clicking it opens the shell's viewer, wherever this is being rendered — see
+            // `preview.ts`. The cursor says so; without that the picture looks like an illustration
+            // and the gesture is one nobody tries.
+            const gallery = options.gallery ?? [];
+            const index = gallery.length;
+            gallery.push({ src: inline.src, alt: inline.alt, caption: inline.title ?? inline.alt });
+            return h("img", {
+                key,
+                src: inline.src,
+                alt: inline.alt,
+                "data-tip": inline.title,
+                class: "note-image",
+                onClick: (event: MouseEvent) => {
+                    const target = event.currentTarget;
+                    if (target) {
+                        askForImagePreview(target, gallery, index);
+                    }
+                }
+            });
+        }
         case "embed":
             return h(EmbedHost, {
                 key,

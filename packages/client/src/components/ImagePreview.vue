@@ -1,0 +1,415 @@
+<script setup lang="ts">
+import { openContainer } from "@/components/search/navigate";
+import { closePreview, pendingPreview, stepPreview } from "@/state/lightbox";
+import { ChevronLeft, ChevronRight, ExternalLink, Minus, Plus, Scan, X } from "@lucide/vue";
+import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
+import { computed, ref, watch } from "vue";
+
+/**
+ * A picture at the size of the window, over everything — for every place the product shows one: a
+ * screenshot in a chat, a photograph in a mail, a diagram in a document, a file's own thumbnail.
+ *
+ * Mounted once in `App.vue` and driven by `state/lightbox.ts`, because a plugin can only draw inside
+ * its pane and this has to cover the whole window. The only picture that does *not* open it is a file
+ * container's own view: that is already the picture, at the size of the pane, and a viewer over a
+ * viewer is a second Escape to press.
+ *
+ * ## What it does, and what it deliberately does not
+ *
+ * **Two zoom states, not a slider.** Fit, and actual size; a click toggles between them, and the
+ * buttons step by a quarter in between for the cases where neither is right. Everything a person does
+ * to a photograph in a viewer is one of those two — see the whole thing, or look closely at part of it
+ * — and a control that offers 37% offers a decision nobody wanted to make.
+ *
+ * **Panning is a drag**, and only while the picture is bigger than the window. The cursor says which
+ * of the two it is (`zoom-in`, `grab`, `grabbing`), because a picture that can be dragged and one that
+ * cannot look identical.
+ *
+ * **A gallery has arrows and a counter.** Everything on the page it came from is in the list, so a
+ * mail with eight screenshots is eight pictures rather than eight round trips through Escape.
+ *
+ * No rotate, no slideshow, no filmstrip. The frequency of wanting them here is not zero, but it is a
+ * long way below the cost of a viewer that has a toolbar.
+ */
+
+const open = computed({
+    get: () => pendingPreview.value !== undefined,
+    set: (value: boolean) => {
+        if (!value) {
+            closePreview();
+        }
+    }
+});
+
+const current = computed(() => {
+    const preview = pendingPreview.value;
+    return preview ? preview.images[preview.index] : undefined;
+});
+const count = computed(() => pendingPreview.value?.images.length ?? 0);
+const at = computed(() => (pendingPreview.value?.index ?? 0) + 1);
+
+/** 1 is actual size; `fit` is the picture scaled down to the window, which is where it opens. */
+const zoom = ref(1);
+const fitting = ref(true);
+const pan = ref({ x: 0, y: 0 });
+const dragging = ref(false);
+let from = { x: 0, y: 0, panX: 0, panY: 0 };
+
+/** Natural size, once the browser knows it: what decides whether zooming in is even possible. */
+const natural = ref<{ width: number; height: number }>();
+const frame = ref<HTMLElement>();
+
+/** Whether the picture at its current zoom is larger than the space it is shown in. */
+const overflowing = computed(() => {
+    const size = natural.value;
+    const box = frame.value?.getBoundingClientRect();
+    if (!size || !box) {
+        return false;
+    }
+    return size.width * zoom.value > box.width || size.height * zoom.value > box.height;
+});
+
+function reset(): void {
+    zoom.value = 1;
+    fitting.value = true;
+    pan.value = { x: 0, y: 0 };
+    natural.value = undefined;
+}
+
+// A new picture always opens fitted: carrying a zoom from the last one lands somebody in the middle
+// of an image they have not seen yet.
+watch(current, reset);
+
+function onLoad(event: Event): void {
+    const image = event.target as HTMLImageElement;
+    natural.value = { width: image.naturalWidth, height: image.naturalHeight };
+}
+
+function toggleZoom(): void {
+    if (fitting.value) {
+        fitting.value = false;
+        zoom.value = 1;
+    } else {
+        fitting.value = true;
+        zoom.value = 1;
+        pan.value = { x: 0, y: 0 };
+    }
+}
+
+/**
+ * The scale the picture is *shown* at while fitted — natural size scaled down to the frame.
+ *
+ * Leaving fit has to start from here rather than from 1, or the first notch of a zoom is a jump from
+ * "the whole of a 4000px screenshot" to a quarter of one corner of it.
+ */
+const fittedScale = computed(() => {
+    const size = natural.value;
+    const box = frame.value?.getBoundingClientRect();
+    if (!size || !box || size.width === 0 || size.height === 0) {
+        return 1;
+    }
+    return Math.min(1, box.width / size.width, box.height / size.height);
+});
+
+const clamp = (value: number): number => Math.min(Math.max(value, 0.25), 8);
+
+/**
+ * Zooms to a scale, keeping a point of the picture under a point of the window.
+ *
+ * Without the anchor, zooming always grows from the centre — so looking closely at the top left corner
+ * of a screenshot means zoom, drag, zoom, drag. With it, Ctrl-scroll over a detail keeps that detail
+ * under the pointer, which is what every map and every image viewer does.
+ */
+function applyZoom(next: number, anchor?: { x: number; y: number }): void {
+    const box = frame.value?.getBoundingClientRect();
+    const previous = fitting.value ? fittedScale.value : zoom.value;
+    const scale = clamp(next);
+    if (box && anchor) {
+        const offsetX = anchor.x - (box.x + box.width / 2);
+        const offsetY = anchor.y - (box.y + box.height / 2);
+        // Where in the picture the pointer is, in units of the picture's own pixels…
+        const pointX = (offsetX - (fitting.value ? 0 : pan.value.x)) / previous;
+        const pointY = (offsetY - (fitting.value ? 0 : pan.value.y)) / previous;
+        // …and where the pan has to be for that same point to stay there at the new scale.
+        pan.value = { x: offsetX - pointX * scale, y: offsetY - pointY * scale };
+    }
+    fitting.value = false;
+    zoom.value = scale;
+    if (!overflowing.value) {
+        pan.value = { x: 0, y: 0 };
+    }
+}
+
+function step(by: number): void {
+    applyZoom((fitting.value ? fittedScale.value : zoom.value) + by);
+}
+
+/** One picture per gesture: a trackpad's inertia is thirty events, not thirty pictures. */
+let lastStep = 0;
+let scrolled = 0;
+
+/**
+ * The wheel, which means three different things and says which by what is under it.
+ *
+ * - **Ctrl (or ⌘) held: zoom**, around the pointer. That gesture is the browser's page zoom
+ *   everywhere else, so the event is taken rather than shared — a viewer that zoomed the application
+ *   underneath itself would be worse than not handling the wheel at all.
+ * - **A picture larger than the window: pan.** Scrolling something that does not fit means moving it,
+ *   and stepping to the next picture there would throw away the zoom somebody just set up.
+ * - **Otherwise: the next picture, or the previous one.** Which is what a wheel does in a gallery.
+ */
+function onWheel(event: WheelEvent): void {
+    event.preventDefault();
+    if (event.ctrlKey || event.metaKey) {
+        // Exponential rather than additive: a notch should be the same *proportion* at 40% as at 400%.
+        const previous = fitting.value ? fittedScale.value : zoom.value;
+        applyZoom(previous * Math.exp(-event.deltaY / 400), { x: event.clientX, y: event.clientY });
+        return;
+    }
+    if (!fitting.value && overflowing.value) {
+        pan.value = { x: pan.value.x - event.deltaX, y: pan.value.y - event.deltaY };
+        return;
+    }
+    if (count.value < 2) {
+        return;
+    }
+    const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+    if (event.timeStamp - lastStep < 350) {
+        return;
+    }
+    scrolled += delta;
+    if (Math.abs(scrolled) < 30) {
+        return;
+    }
+    stepPreview(Math.sign(scrolled));
+    scrolled = 0;
+    lastStep = event.timeStamp;
+}
+
+function onPointerDown(event: PointerEvent): void {
+    if (fitting.value || !overflowing.value) {
+        return;
+    }
+    dragging.value = true;
+    from = { x: event.clientX, y: event.clientY, panX: pan.value.x, panY: pan.value.y };
+    (event.target as HTMLElement).setPointerCapture(event.pointerId);
+}
+
+function onPointerMove(event: PointerEvent): void {
+    if (!dragging.value) {
+        return;
+    }
+    pan.value = { x: from.panX + (event.clientX - from.x), y: from.panY + (event.clientY - from.y) };
+}
+
+function onPointerUp(event: PointerEvent): void {
+    if (!dragging.value) {
+        return;
+    }
+    dragging.value = false;
+    (event.target as HTMLElement).releasePointerCapture?.(event.pointerId);
+}
+
+/** A click that did not move is a click; one that moved was a drag, and must not also toggle zoom. */
+function onImageClick(event: MouseEvent): void {
+    if (Math.abs(event.clientX - from.x) > 4 || Math.abs(event.clientY - from.y) > 4) {
+        return;
+    }
+    toggleZoom();
+}
+
+function onKeydown(event: KeyboardEvent): void {
+    switch (event.key) {
+        case "ArrowRight":
+            event.preventDefault();
+            stepPreview(1);
+            return;
+        case "ArrowLeft":
+            event.preventDefault();
+            stepPreview(-1);
+            return;
+        case "+":
+        case "=":
+            event.preventDefault();
+            step(0.25);
+            return;
+        case "-":
+            event.preventDefault();
+            step(-0.25);
+            return;
+        case "0":
+            event.preventDefault();
+            toggleZoom();
+            return;
+        default:
+            return;
+    }
+}
+
+async function openTheContainer(): Promise<void> {
+    const containerId = current.value?.containerId;
+    if (!containerId) {
+        return;
+    }
+    closePreview();
+    await openContainer(containerId);
+}
+
+/** The transform, as one string: scale and pan, with fit expressed as "no scale at all". */
+const style = computed(() => ({
+    transform: fitting.value ? undefined : `translate(${pan.value.x}px, ${pan.value.y}px) scale(${zoom.value})`,
+    cursor: cursor.value
+}));
+
+const cursor = computed(() => {
+    if (fitting.value) {
+        return "zoom-in";
+    }
+    if (!overflowing.value) {
+        return "zoom-out";
+    }
+    return dragging.value ? "grabbing" : "grab";
+});
+</script>
+
+<template>
+    <DialogRoot v-model:open="open">
+        <DialogPortal>
+            <DialogOverlay
+                class="fixed inset-0 z-[80] bg-black/90 backdrop-blur-[2px] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
+            />
+            <DialogContent
+                class="fixed inset-0 z-[80] flex flex-col outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
+                data-slot="image-preview"
+                @keydown="onKeydown"
+            >
+                <DialogTitle class="sr-only">{{ current?.caption || current?.alt || "Image" }}</DialogTitle>
+                <DialogDescription class="sr-only">
+                    Press Escape to close. Arrow keys step through the pictures on this page.
+                </DialogDescription>
+
+                <!-- The controls float on the picture rather than sitting in a bar above it: a bar
+                     costs the same height on every image, and the tall ones need it most. -->
+                <div class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start gap-2 p-3">
+                    <p
+                        class="pointer-events-auto min-w-0 flex-1 truncate rounded-md bg-black/40 px-2.5 py-1.5 text-sm text-white/90"
+                    >
+                        {{ current?.caption || current?.alt || "" }}
+                    </p>
+                    <div class="pointer-events-auto flex items-center gap-1 rounded-md bg-black/40 p-1 text-white">
+                        <button
+                            type="button"
+                            class="flex size-8 items-center justify-center rounded hover:bg-white/15"
+                            aria-label="Zoom out"
+                            @click="step(-0.25)"
+                        >
+                            <Minus class="size-4" />
+                        </button>
+                        <span class="min-w-11 text-center text-xs tabular-nums" data-testid="image-preview-zoom">
+                            {{ fitting ? "Fit" : `${Math.round(zoom * 100)}%` }}
+                        </span>
+                        <button
+                            type="button"
+                            class="flex size-8 items-center justify-center rounded hover:bg-white/15"
+                            aria-label="Zoom in"
+                            @click="step(0.25)"
+                        >
+                            <Plus class="size-4" />
+                        </button>
+                        <button
+                            type="button"
+                            class="flex size-8 items-center justify-center rounded hover:bg-white/15"
+                            :aria-label="fitting ? 'Actual size' : 'Fit to the window'"
+                            @click="toggleZoom"
+                        >
+                            <Scan class="size-4" />
+                        </button>
+                        <button
+                            v-if="current?.containerId"
+                            type="button"
+                            class="flex size-8 items-center justify-center rounded hover:bg-white/15"
+                            aria-label="Open this file"
+                            data-testid="image-preview-open"
+                            @click="openTheContainer"
+                        >
+                            <ExternalLink class="size-4" />
+                        </button>
+                        <button
+                            type="button"
+                            class="flex size-8 items-center justify-center rounded hover:bg-white/15"
+                            aria-label="Close"
+                            data-testid="image-preview-close"
+                            @click="closePreview"
+                        >
+                            <X class="size-4" />
+                        </button>
+                    </div>
+                </div>
+
+                <!-- The backdrop closes. The picture does not: a click on it zooms, and a viewer that
+                     shuts when somebody clicks what they are looking at is a viewer that shuts by
+                     accident. -->
+                <div
+                    ref="frame"
+                    class="flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4"
+                    @click.self="closePreview"
+                    @wheel="onWheel"
+                >
+                    <img
+                        v-if="current"
+                        :src="current.src"
+                        :alt="current.alt ?? current.caption ?? ''"
+                        :class="[
+                            'select-none',
+                            fitting ? 'max-h-full max-w-full object-contain' : 'max-h-none max-w-none'
+                        ]"
+                        :style="style"
+                        draggable="false"
+                        data-testid="image-preview-image"
+                        @load="onLoad"
+                        @click="onImageClick"
+                        @pointerdown="onPointerDown"
+                        @pointermove="onPointerMove"
+                        @pointerup="onPointerUp"
+                        @pointercancel="onPointerUp"
+                    />
+                </div>
+
+                <!--
+                    On the edges, not only under the picture: that is where the pointer already is when
+                    somebody is looking at a wide photograph, and a control at the bottom of a 1400px
+                    window is a journey. Hidden at the ends rather than disabled — an arrow pointing at
+                    nothing is a control that looks broken.
+                -->
+                <template v-if="count > 1">
+                    <button
+                        v-if="at > 1"
+                        type="button"
+                        class="absolute top-1/2 left-3 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white hover:bg-white/20"
+                        aria-label="Previous image"
+                        data-testid="image-preview-previous"
+                        @click="stepPreview(-1)"
+                    >
+                        <ChevronLeft class="size-6" />
+                    </button>
+                    <button
+                        v-if="at < count"
+                        type="button"
+                        class="absolute top-1/2 right-3 flex size-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-white hover:bg-white/20"
+                        aria-label="Next image"
+                        data-testid="image-preview-next"
+                        @click="stepPreview(1)"
+                    >
+                        <ChevronRight class="size-6" />
+                    </button>
+                    <p
+                        class="pointer-events-none shrink-0 pb-3 text-center text-sm tabular-nums text-white/80"
+                        data-testid="image-preview-gallery"
+                    >
+                        {{ at }} / {{ count }}
+                    </p>
+                </template>
+            </DialogContent>
+        </DialogPortal>
+    </DialogRoot>
+</template>

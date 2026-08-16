@@ -586,6 +586,9 @@
 .cm-note-image {
     max-width: 100%;
     border-radius: var(--radius, 0.625rem);
+    /* It opens the shell's viewer (`preview.ts`), and a picture that can be enlarged has to look
+       different from one that cannot — a click is not discoverable any other way. */
+    cursor: zoom-in;
 }
 
 /* --- floating chrome: the format bar and the context menu -------------------------------------
@@ -1183,6 +1186,7 @@
 .note-markdown img {
     max-width: 100%;
     border-radius: var(--radius, 0.625rem);
+    cursor: zoom-in;
 }
 
 .note-markdown hr {

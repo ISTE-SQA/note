@@ -2,6 +2,7 @@
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import ConfigureContainerDialog from "@/components/ConfigureContainerDialog.vue";
 import ContainerPickerDialog from "@/components/ContainerPickerDialog.vue";
+import ImagePreview from "@/components/ImagePreview.vue";
 import NotificationCentre from "@/components/notifications/NotificationCentre.vue";
 import PluginTooltip from "@/components/PluginTooltip.vue";
 import SearchPalette from "@/components/search/SearchPalette.vue";
@@ -9,6 +10,7 @@ import { Toaster } from "@note/ui/sonner";
 import { TooltipProvider } from "@note/ui/tooltip";
 import { installShellBindings } from "@/lib/shell-bindings";
 import { installTips } from "@/state/tooltip";
+import { watchForImagePreviews } from "@/state/lightbox";
 import { theme } from "@/lib/theme";
 import { onBeforeUnmount, onMounted } from "vue";
 
@@ -27,6 +29,10 @@ let disposeTips: (() => void) | undefined;
 onMounted(() => {
     disposeBindings = installShellBindings();
     disposeTips = installTips();
+    // The other half of the same idea: an `<img>` in rendered markdown or in the editor asks for the
+    // viewer by dispatching a composed event, and this is what hears it — through shadow roots, for
+    // every plugin at once. See `state/lightbox.ts`.
+    watchForImagePreviews();
 });
 onBeforeUnmount(() => {
     disposeBindings?.();
@@ -50,6 +56,9 @@ onBeforeUnmount(() => {
         <!-- The tooltip a plugin asks for. It is not reka's, because what it labels is inside a shadow
              root: there is no trigger element out here to wrap. -->
         <PluginTooltip />
+        <!-- A picture at the size of the window, from anywhere in the product. Here rather than in a
+             pane because a pane is exactly what it has to cover. -->
+        <ImagePreview />
         <!-- Mounted next to the other shell dialogs, and for the same reason: they are opened from a
              global shortcut that no single view owns, and must survive whichever view is on screen. -->
         <SearchPalette />

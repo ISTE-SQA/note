@@ -257,6 +257,10 @@ export function renderableDocument(
   }
   /* A mail's own table layout is load-bearing; only stop it from forcing a horizontal scrollbar. */
   img, table { max-width: 100%; }
+  /* A picture opens the shell's viewer: the host listens for clicks on this document, in
+     MailHtmlView.vue. One the sender made into a link stays a link. */
+  img { cursor: zoom-in; }
+  a img { cursor: pointer; }
   img { height: auto; }
   /*
    * A blocked image is a 1x1 transparent pixel, and a 1x1 pixel with the sender's width=600 on it and

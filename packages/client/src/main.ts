@@ -18,3 +18,15 @@ import "vue-sonner/style.css";
 registerServiceWorker();
 
 createApp(App).use(router).mount("#app");
+
+/*
+ * The ground colour `public/theme.js` painted before the first paint, handed back to the stylesheet.
+ *
+ * That script writes `background-color` and `color-scheme` straight onto `<html>` so the document is
+ * never white while the CSS is still on its way. They are inline styles, which outrank the sheet, so
+ * leaving them there would freeze both properties at whatever the theme was on load — the toggle in
+ * settings would stop changing the ground under the app. By here the sheet is applied and `:root` and
+ * `.dark` can have the job back.
+ */
+document.documentElement.style.removeProperty("background-color");
+document.documentElement.style.removeProperty("color-scheme");

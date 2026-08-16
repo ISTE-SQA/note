@@ -38,9 +38,9 @@ const loading = ref(true);
  * white — measured at 58ms on a first open, and at its worst in the dark theme, where the pane goes
  * from dark to a full white rectangle and back. It is not a load: the scene is already in hand.
  *
- * So the surface stays covered — by a plain rectangle of the pane's own colour, not by the "opening"
- * message, which has done its job by then — until the editor confirms it is drawing the background
- * this drawing actually has. See {@link uncover}.
+ * So the editor is not shown at all — `opacity-0` on the element it is mounted into, leaving the pane's
+ * own colour, and not the "opening" message, which has done its job by then — until it confirms it is
+ * drawing the background this drawing actually has. See {@link uncover}.
  */
 const settling = ref(true);
 
@@ -423,15 +423,13 @@ async function place(containerId: string, event: DragEvent, requested: "embed" |
 
 /**
  * The two states that stand in front of the canvas — "opening" and "this could not be opened" — are
- * the same surface, so they are named once. The cover that hides the first painted frame is the same
- * surface again with nothing written on it; see `settling`.
+ * the same surface, so they are named once.
  *
- * **`z-10`, and the number is load-bearing.** These used to be `z-1`, which is the same layer
- * Excalidraw gives its static canvas (`--zIndex-canvas: 1`) — and on a tie the later element in the
- * document wins, which is always the canvas, because it is mounted into the host below. So the cover
- * was in the DOM, `aria-hidden`, the right size and the right colour, and painted *underneath* the
- * thing it exists to hide: the white frame it was written to stop went on showing for as long as it
- * ever had. Above the canvas layers (1–3) and the editor's own UI (4), below its modals (1000).
+ * `z-10` puts them above the canvas layers (1–3) and the editor's own interface (4) and below its
+ * modals (1000). The number is load-bearing: at `z-1` they sit on the layer Excalidraw gives its static
+ * canvas (`--zIndex-canvas: 1`), and a tie is broken by document order, which the canvas always wins
+ * because it is mounted into the host *below* these. That is how a cover can be in the DOM, the right
+ * size and the right colour, and paint underneath the thing it exists to hide.
  */
 const curtain =
     "absolute inset-0 z-10 flex flex-col items-center justify-center gap-[0.35rem] bg-background text-[0.9rem] text-muted-foreground";
@@ -444,15 +442,15 @@ const curtain =
             <p class="max-w-[32rem] text-center text-[0.8rem]">{{ failure }}</p>
         </div>
         <div v-else-if="loading" :class="curtain" data-slot="drawing-curtain">Opening the canvas…</div>
-        <!-- The frames between "mounted" and "painted", covered in the pane's own colour. Wordless:
-             by here the wait is over, and a message appearing for two frames is its own flash. -->
-        <div
-            v-else-if="settling"
-            class="absolute inset-0 z-10 bg-background"
-            data-slot="drawing-cover"
-            aria-hidden="true"
-        ></div>
-        <div ref="host" class="size-full"></div>
+        <!-- The frames between "mounted" and "painted": the editor is *not shown*, rather than covered
+             by a rectangle of the pane's colour. A cover has to win a stacking contest against the very
+             thing it hides, and it lost that contest silently for weeks — see `curtain`. Opacity has no
+             contest to win: it applies to the whole subtree at once and nothing inside can opt out of
+             it, which `visibility` cannot say (Excalidraw's own stylesheet sets `visibility: visible` in
+             several places). The pane's `bg-background` is what shows through, which is the colour the
+             cover was painting anyway. Wordless: by here the wait is over, and a message that appears
+             for two frames is its own flash. -->
+        <div ref="host" class="size-full" :class="{ 'opacity-0': settling }" data-slot="drawing-surface"></div>
         <!-- What a selected container is called, above it. Positioned by the canvas's own arithmetic;
              the badge itself is the shell's, mounted into this element. -->
         <div

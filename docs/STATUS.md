@@ -4153,3 +4153,57 @@ the conversion. A hook a probe depends on should be an attribute, not a class th
 **"The element is there" is not "the element is visible".** Anything that covers, overlays or hides
 has to be verified by asking what is topmost at a point, never by asking whether it is in the tree —
 and inside a plugin that means walking `shadowRoot.elementFromPoint` down by hand.
+
+## The flash was never the canvas (2026-08-16)
+
+Reported a third time, with the same words: the flash of unstyled background is still there. It is,
+and neither of the two previous entries touched it. **The document has no background until its
+stylesheet arrives, and in dev the stylesheet arrives with the module graph.** So every load and
+every reload paints one white viewport-sized rectangle first — measured at 165ms here, and at 1.3s
+with the CPU throttled 8× — and the largest part of that rectangle is whichever container is open,
+which is why it reads as the pane flashing rather than as the page.
+
+`public/theme.js` already ran before the first paint to set the `dark` class. A class only decides
+which custom properties win _once there is a sheet to declare them_, so it now also paints the ground
+colour, from a literal, because `var(--background)` is exactly the thing it is racing. `main.ts`
+removes both properties after the app mounts — an inline style outranks the sheet, and leaving it
+would freeze the background at load time and quietly break the theme toggle.
+
+```
+before   0ms rgb(255,255,255) … 104ms rgb(3,7,18)     ← reload, dark theme
+after    0ms rgb(3,7,18)                              ← every frame
+```
+
+`packages/client/test/theme-boot.test.ts` guards the duplicated token: it reads `--background` out of
+`:root` and `.dark` in `index.css` and requires both literals to appear in the script.
+
+### The canvas cover was solving a problem that does not reach the screen
+
+Worth writing down, because two sessions were spent on it. Excalidraw renders dark mode as a filter
+over its own canvas — `theme--dark canvas { filter: invert(93%) hue-rotate(180deg) }` — so the white
+its backing store holds before `initialData` is folded in composites as `#121212`. Every probe that
+reported "the canvas is white at 164ms" was reading `getImageData` from that backing store: true
+about the bitmap, false about the pixels. With the cover _deliberately_ put back on the canvas's own
+layer (an injected sheet forcing `z-index: 1` in every shadow root), the middle of the pane still
+never went light — at 6× throttle, sampled every ~50ms, it goes straight from the pane's colour to
+`rgb(18,18,18)`.
+
+The cover is kept, as `opacity-0` on the element the editor mounts into rather than a rectangle over
+it: it costs nothing, it still guards the light theme and the frames before `theme--dark` lands, and
+opacity applies to a whole subtree with nothing inside able to opt out — which is not true of a cover
+(it has to win a stacking contest against what it hides) and not true of `visibility` either
+(Excalidraw's stylesheet sets `visibility: visible` in several places).
+
+### How it was tested
+
+In pixels, not in the DOM: clipped screenshots in a loop, decoded through a canvas in a second page,
+with `Emulation.setCPUThrottlingRate` stretching every transition 6–8× so a three-frame event cannot
+hide between samples. Paths swept, all clean: cold open, warm re-open, a second drawing as a new tab,
+tab switch both ways, a brand-new empty drawing, and reload. CDP's screencast was tried first and
+discarded — it emits nothing while a page is still, which is easy to misread as "no frames".
+
+### Notes for next time
+
+**Before believing an instrument, put the bug back and check that it screams.** Two sessions of
+probes agreed with each other about a canvas that was never white on screen; one run with the fix
+deliberately undone would have said so on the first day.

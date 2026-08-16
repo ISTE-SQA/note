@@ -1,0 +1,101 @@
+import type { PluginServiceClient } from "@note/plugin-sdk-server";
+import type { Container } from "@note/protocol";
+
+/**
+ * A platform, as much of one as this plugin's service touches: containers in a map, content in
+ * another, blobs counted.
+ *
+ * Shared by the mirror's tests and the drafts index's, because they are two halves of one service and
+ * a second fake would be a second set of rules about what a container is — the sort of divergence that
+ * lets a test pass against a platform the real one does not resemble.
+ */
+
+let nextId = 0;
+
+export function fakePlatform() {
+    const containers = new Map<string, Container>();
+    const content = new Map<string, string>();
+    const blobs: { containerId: string; bytes: number }[] = [];
+
+    const make = (input: Record<string, unknown>): Container => {
+        const id = `c${++nextId}`;
+        const container: Container = {
+            id,
+            type: String(input.type),
+            pluginId: "dev.note.mail",
+            parentId: (input.parentId as string | null) ?? null,
+            sortKey: id,
+            title: String(input.title ?? ""),
+            icon: null,
+            color: null,
+            ownerId: "owner",
+            config: (input.config as Record<string, unknown> | null) ?? null,
+            linkTo: (input.linkTo as string | null) ?? null,
+            hasChildren: false,
+            permission: "edit",
+            createdAt: new Date(0).toISOString(),
+            updatedAt: new Date(0).toISOString(),
+            deletedAt: null
+        };
+        containers.set(id, container);
+        return container;
+    };
+
+    const client = {
+        async *iterateByType(type: string) {
+            for (const container of containers.values()) {
+                if (container.type === type) {
+                    yield container;
+                }
+            }
+        },
+        async *iterateChildren(parentId: string) {
+            for (const container of containers.values()) {
+                if (container.parentId === parentId) {
+                    yield container;
+                }
+            }
+        },
+        async getContainer(id: string) {
+            return containers.get(id)!;
+        },
+        async getSecrets() {
+            return { password: "hunter2" };
+        },
+        async createContainer(input: Record<string, unknown>) {
+            return make(input);
+        },
+        async updateContainer(id: string, patch: { config?: Record<string, unknown> }) {
+            const existing = containers.get(id)!;
+            const updated = { ...existing, config: patch.config ?? existing.config };
+            containers.set(id, updated);
+            return updated;
+        },
+        async moveContainer(id: string, request: { parentId: string | null }) {
+            const existing = containers.get(id)!;
+            const moved = { ...existing, parentId: request.parentId };
+            containers.set(id, moved);
+            return moved;
+        },
+        async deleteContainer(id: string) {
+            containers.delete(id);
+        },
+        async writeContent(id: string, text: string) {
+            content.set(id, text);
+            return text.length;
+        },
+        async uploadBlob(containerId: string, bytes: Uint8Array) {
+            blobs.push({ containerId, bytes: bytes.byteLength });
+            return { id: `b${blobs.length}`, sha256: "x".repeat(64), size: bytes.byteLength } as never;
+        }
+    } as unknown as PluginServiceClient;
+
+    return { client, containers, content, blobs, make };
+}
+
+export const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
+
+/** Containers of one type, in insertion order. */
+export function ofType(platform: ReturnType<typeof fakePlatform>, type: string): Container[] {
+    return [...platform.containers.values()].filter((container) => container.type === type);
+}

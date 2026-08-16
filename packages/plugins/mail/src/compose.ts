@@ -124,8 +124,27 @@ export function draftFor(
         subject: prefixed(options.subject, "Re"),
         body: "",
         inReplyTo: info.messageId || undefined,
-        references: info.messageId ? [info.messageId] : []
+        references: referencesFor(info)
     };
+}
+
+/**
+ * The `References` of a reply: **the conversation's root first**, then the message being answered.
+ *
+ * It used to be the answered message alone, which is wrong in the one way that matters and was
+ * invisible for as long as sent mail went nowhere. Every mail client — including this plugin's own
+ * mirror — threads on the *first* entry of `References` (`mirror.ts`), so a reply to the third message
+ * of a conversation, quoting only that message, announces itself as the start of a new conversation
+ * about the same subject. At the far end that splits the thread; here it meant the copy filed in
+ * `Sent` came back as a mail of its own instead of joining the exchange it answers (ADR 0027).
+ *
+ * The root is what the mirror stored as `threadKey`, which is exactly the `Message-ID` the
+ * conversation is keyed by. Two entries rather than the whole chain: RFC 5322 asks for the parent's
+ * references plus the parent, this plugin does not keep the chain, and root-plus-parent is what every
+ * client actually needs to place the mail.
+ */
+function referencesFor(info: MessageInfo): string[] {
+    return unique([info.threadKey, info.messageId].filter(Boolean));
 }
 
 /** Splits what somebody typed into a recipients field. Commas and semicolons both, because both. */

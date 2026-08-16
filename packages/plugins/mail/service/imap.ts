@@ -2,6 +2,8 @@ import { astToHtml, toAst } from "@note/editor-model";
 import { ImapFlow } from "imapflow";
 import { simpleParser, type AddressObject, type ParsedMail } from "mailparser";
 import { createTransport } from "nodemailer";
+import MailComposer from "nodemailer/lib/mail-composer/index.js";
+import { randomUUID } from "node:crypto";
 import TurndownService from "turndown";
 import type {
     FolderCursor,
@@ -10,9 +12,11 @@ import type {
     MailAddress,
     MailAttachment,
     MailFolder,
+    MailFolderRole,
     MailMessage,
     MailProvider,
-    OutgoingMail
+    OutgoingMail,
+    SentMail
 } from "./provider.js";
 
 /**
@@ -109,7 +113,8 @@ export class ImapMailProvider implements MailProvider {
         return list.map((entry) => ({
             path: entry.path,
             name: entry.name,
-            noSelect: entry.flags.has("\\Noselect")
+            noSelect: entry.flags.has("\\Noselect"),
+            specialUse: roleOf(entry.specialUse)
         }));
     }
 
@@ -201,17 +206,53 @@ export class ImapMailProvider implements MailProvider {
     }
 
     /**
-     * Sends, as **mail-safe HTML** plus a plain-text alternative (§7.6).
+     * Sends, as **mail-safe HTML** plus a plain-text alternative (§7.6), and files the copy.
      *
      * The HTML comes from the platform's own markdown-to-HTML projection — the same one the clipboard
      * uses, which is pure and therefore runs here in Node with no DOM. That matters more than it
      * sounds: a reply written in the document editor arrives at the far end as the document said,
      * rather than as a second renderer's opinion of it, and there is one implementation to be wrong.
      *
+     * **The message is built once and then used twice.** Nodemailer would happily compose it again for
+     * the copy, but a second composition is a second `Message-ID`, a second boundary and a second set
+     * of dates — so the record in `Sent` would be a mail that resembles the one that was sent rather
+     * than being it. Composing to MIME here and handing the same bytes to SMTP and to `APPEND` makes
+     * the copy exact, which is the whole point of keeping one.
+     *
+     * **The `APPEND` is not optional and not fatal.** SMTP tells nobody at this end that a mail
+     * existed; the copy in `Sent` is the only record, and every other client reads it from there. But
+     * a server that refuses the append has still *delivered* the mail, and reporting that as a failure
+     * would invite somebody to send it a second time — so it is logged by the caller and the send
+     * stands.
+     *
      * What is deliberately *not* here: inlined CSS, embedded images, and embeds converted to
      * attachments. Those are the export pipeline's job (D13) and are carried forward.
      */
-    async send(message: OutgoingMail): Promise<void> {
+    async send(message: OutgoingMail): Promise<SentMail> {
+        const from = this.settings.address || this.settings.username;
+        // Ours rather than nodemailer's, because the mirror will read this mail back off the server in
+        // a minute and has to recognise it: `Message-ID` is what a conversation is keyed on, and the
+        // one the far end quotes in its reply.
+        const messageId = `<${randomUUID()}@${domainOf(from)}>`;
+        const raw = await new MailComposer({
+            from,
+            to: message.to,
+            cc: message.cc.length > 0 ? message.cc : undefined,
+            subject: message.subject,
+            text: message.markdown,
+            html: htmlOf(message.markdown),
+            messageId,
+            inReplyTo: message.inReplyTo,
+            references: message.references,
+            attachments: message.attachments?.map((attachment) => ({
+                filename: attachment.filename,
+                contentType: attachment.contentType,
+                content: Buffer.from(attachment.content)
+            }))
+        })
+            .compile()
+            .build();
+
         const transport = createTransport({
             host: this.settings.smtpHost,
             port: this.settings.smtpPort,
@@ -222,24 +263,56 @@ export class ImapMailProvider implements MailProvider {
             tls: { rejectUnauthorized: process.env.MAIL_TLS_INSECURE !== "true" }
         });
         try {
+            // The envelope has to be spelled out beside a raw message: nodemailer builds one from the
+            // fields it composed, and there are none here for it to read.
             await transport.sendMail({
-                from: this.settings.address || this.settings.username,
-                to: message.to,
-                cc: message.cc.length > 0 ? message.cc : undefined,
-                subject: message.subject,
-                text: message.markdown,
-                html: htmlOf(message.markdown),
-                inReplyTo: message.inReplyTo,
-                references: message.references,
-                attachments: message.attachments?.map((attachment) => ({
-                    filename: attachment.filename,
-                    contentType: attachment.contentType,
-                    content: Buffer.from(attachment.content)
-                }))
+                raw,
+                envelope: { from, to: [...message.to, ...message.cc] }
             });
         } finally {
             transport.close();
         }
+
+        try {
+            return { messageId, appended: await this.fileCopy(raw) };
+        } catch (error) {
+            // Reported, never raised. The mail has left; a rejection here would tell the person it did
+            // not, and the next thing anybody does about that is send it again.
+            return { messageId, appendError: error instanceof Error ? error.message : String(error) };
+        }
+    }
+
+    /**
+     * The copy in `Sent`, appended and flagged read.
+     *
+     * `\Seen` because you wrote it: a folder of your own mail arriving in bold, every one of them
+     * asking to be marked as read, is a mail client telling you about your own outbox.
+     *
+     * The folder is the one the server says is for this (`\Sent`), and if the account has none, one is
+     * created — a mailbox with nowhere to file sent mail is a mailbox nobody has sent from yet, not a
+     * mailbox that has refused. What comes back is the uid, when the server supports `UIDPLUS`, which
+     * is only ever used for logging: the mirror reads this folder like any other and finds the message
+     * on its own.
+     */
+    private async fileCopy(raw: Buffer): Promise<SentMail["appended"]> {
+        const client = await this.connected();
+        const path = await this.sentPath();
+        const appended = await client.append(path, raw, ["\\Seen"]);
+        return { path, uid: appended === false ? undefined : appended.uid };
+    }
+
+    /** Where this account files sent mail: what the server says, what it is usually called, or a new one. */
+    private async sentPath(): Promise<string> {
+        const folders = await this.listFolders();
+        const declared = folders.find((folder) => folder.specialUse === "sent");
+        if (declared) {
+            return declared.path;
+        }
+        // imapflow already matches the localised names it knows, so reaching this means the account
+        // genuinely has no sent folder. `Sent` is the name every client creates and every client
+        // recognises afterwards.
+        const created = await this.connected().then((client) => client.mailboxCreate("Sent").catch(() => undefined));
+        return created?.path ?? "Sent";
     }
 
     async close(): Promise<void> {
@@ -264,4 +337,35 @@ export class ImapMailProvider implements MailProvider {
 function htmlOf(markdown: string): string {
     const body = astToHtml(toAst(markdown));
     return `<!doctype html><html><body style="font-family:sans-serif;font-size:14px;line-height:1.5">${body}</body></html>`;
+}
+
+/**
+ * A folder's declared purpose, as one of the words the rest of the plugin uses.
+ *
+ * imapflow answers with the IMAP flag (`\Sent`) when the server supports `SPECIAL-USE` **and** with
+ * one it inferred from the name when it does not, which is why nothing above this line has to know
+ * that `Gesendete Objekte` is a sent folder.
+ */
+function roleOf(specialUse: string | undefined): MailFolderRole | undefined {
+    switch (specialUse) {
+        case "\\Inbox":
+            return "inbox";
+        case "\\Sent":
+            return "sent";
+        case "\\Drafts":
+            return "drafts";
+        case "\\Junk":
+            return "junk";
+        case "\\Trash":
+            return "trash";
+        case "\\Archive":
+            return "archive";
+        default:
+            return undefined;
+    }
+}
+
+/** The right-hand side of the account's own address, for a `Message-ID` that looks like it belongs. */
+function domainOf(address: string): string {
+    return address.split("@")[1]?.trim() || "note.local";
 }

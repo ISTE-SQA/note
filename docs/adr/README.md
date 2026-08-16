@@ -63,3 +63,7 @@ What this makes easy, what it makes hard, and what would have to change to rever
 | [0021](0021-an-event-is-configuration-not-a-document.md)                   | An event is configuration, not a document — and so is a literature source           | accepted |
 | [0022](0022-the-pane-tree-draws-itself.md)                                 | The pane tree draws itself: flexbox and our own divider, not a splitter component   | accepted |
 | [0023](0023-a-mirror-lists-by-itself-and-fetches-when-asked.md)            | A mirror lists by itself and fetches when asked — plus plugin context-menu actions  | accepted |
+| [0024](0024-the-prose-of-a-record-is-a-document-under-it.md)               | The prose of a record is a document under it, not a field in it                     | accepted |
+| [0025](0025-an-unsent-message-is-a-container.md)                           | An unsent message is a container, filed where it will be sent from                  | accepted |
+| [0026](0026-a-shared-ui-library-crosses-into-plugins.md)                   | A shared UI library crosses into plugins                                            | accepted |
+| [0027](0027-a-conversation-belongs-to-the-account.md)                      | A conversation belongs to the account, and a folder can point at it                 | accepted |

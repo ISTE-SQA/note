@@ -1,5 +1,6 @@
 import type { Container } from "@note/protocol";
 import type { Logger, PluginServiceClient } from "@note/plugin-sdk-server";
+import { DraftIndex } from "./drafts.js";
 import { ImapMailProvider } from "./imap.js";
 // Shared with the browser half deliberately: the mirror computes a preview when a mail arrives, and
 // the list computes one for anything mirrored before previews existed. Two implementations would mean
@@ -19,6 +20,14 @@ import { readSettings, type MailMessage, type MailProvider } from "./provider.js
  * point {@link MailMirror.promote} builds the thread and moves the original into it, and from then on
  * the shape is the one it always was.
  *
+ * **A conversation belongs to the account, not to a folder** (ADR 0027). The mail you send is filed by
+ * the server in `Sent` and the reply to it arrives in `INBOX`, so a mirror that threads within a folder
+ * splits every conversation you take part in down the middle: your half in one place, theirs in
+ * another, neither of them the conversation. So a message joins its conversation wherever that
+ * conversation already is, and the folder it physically arrived in gets a **link** to it — the
+ * platform's own second-name-for-a-container (§2.3), which opens, drags and reveals like the thing it
+ * points at. One mail, one container, in as many folders as the server put it.
+ *
  * **The containers are the state.** This service keeps nothing across a restart — no cursor file, no
  * database — because the platform already holds the answer to every question it needs: which folders
  * exist, which messages are already here, and how far each folder has been read (`config.lastUid`).
@@ -33,6 +42,15 @@ import { readSettings, type MailMessage, type MailProvider } from "./provider.js
 /** How a message's `config` is shaped. The message list reads these without opening any body. */
 export interface MailMessageConfig {
     uid: number;
+    /**
+     * The folder path this mail was read from, upstream.
+     *
+     * A uid means nothing without it, and since a conversation is account-wide the container's own
+     * parent no longer answers the question: a reply you sent lives inside the thread in `INBOX` and
+     * its uid belongs to `Sent`. Marking it read against the folder it *sits* in would flag whichever
+     * unlucky message happens to hold that uid there.
+     */
+    path: string;
     messageId: string;
     from: string;
     fromName: string;
@@ -107,6 +125,22 @@ export interface MirrorDeps {
     connect?: (settings: ReturnType<typeof readSettings>) => MailProvider;
 }
 
+/**
+ * What is already in this account, keyed the way a mail arriving has to ask about it.
+ *
+ * Built once per pass from the same listings each folder needed anyway, and *mutated* as the pass goes
+ * — a mail that starts a conversation in `INBOX` is the conversation the reply lands in ten lines
+ * later, and re-reading the folder to discover that would be a listing per message.
+ */
+interface AccountIndex {
+    /** Conversations by thread key, wherever in the account they live. */
+    threads: Map<string, Container>;
+    /** Mails still on their own, by thread key. The next message of that conversation promotes them. */
+    singles: Map<string, Container>;
+    /** Per folder, what it already links to — so a re-read window does not stack up second links. */
+    links: Map<string, Set<string>>;
+}
+
 export class MailMirror {
     /**
      * The pass currently running for each account, so two never run at once.
@@ -119,7 +153,15 @@ export class MailMirror {
      */
     private readonly running = new Map<string, Promise<void>>();
 
-    constructor(private readonly deps: MirrorDeps) {}
+    /**
+     * The drafts folder and its links. Owned here because the account pass is what creates the folder,
+     * and public because the *events* that keep it up to date arrive at the service, not at the mirror.
+     */
+    readonly drafts: DraftIndex;
+
+    constructor(private readonly deps: MirrorDeps) {
+        this.drafts = new DraftIndex(deps);
+    }
 
     /** Every account this service can see. What runs on connect, and on the poll timer. */
     async syncAll(): Promise<void> {
@@ -156,14 +198,17 @@ export class MailMirror {
         const provider = this.deps.connect?.(settings) ?? new ImapMailProvider(settings);
         try {
             const folders = await provider.listFolders();
+            const children: Container[] = [];
             const existing = new Map<string, Container>();
             for await (const child of this.deps.client.iterateChildren(accountId)) {
+                children.push(child);
                 const path = textAt(child, "path");
                 if (path) {
                     existing.set(path, child);
                 }
             }
 
+            const mirrored: Container[] = [];
             for (const folder of folders) {
                 if (folder.noSelect) {
                     continue;
@@ -174,22 +219,83 @@ export class MailMirror {
                         type: "mail-folder",
                         parentId: accountId,
                         title: folder.name,
-                        config: { path: folder.path }
+                        config: { path: folder.path, ...(folder.specialUse ? { role: folder.specialUse } : {}) }
+                    });
+                } else if (folder.specialUse && textAt(container, "role") !== folder.specialUse) {
+                    // What the folder is *for*, recorded the first time this account is read by a
+                    // version that asks. The account's rail is built from it, and a folder that has
+                    // been in the tree since before roles existed would otherwise never gain one.
+                    container = await this.deps.client.updateContainer(container.id, {
+                        config: { ...configOf(container), role: folder.specialUse }
                     });
                 }
-                await this.syncFolder(provider, container, settings.recent);
+                // Collapsed here rather than inside the pass: the shape it repairs is the shape the
+                // index below reads, and the container it returns is the one carrying the flag that
+                // says so — writing the folder's high-water mark from a copy taken before this would
+                // put the flag straight back to where it was and run the migration again for ever.
+                mirrored.push(await this.collapseSingles(container));
+            }
+
+            // Somewhere to find what has been started and not sent. Not an upstream folder unless the
+            // server declares one, and never polled — see `drafts.ts`.
+            const draftsFolder = await this.drafts.ensureFolder(accountId, [...children, ...mirrored]);
+            await this.drafts.backfill(account, draftsFolder).catch((error: unknown) => {
+                this.deps.logger.warn(`could not index the existing drafts of ${account.title}`, error);
+            });
+
+            // One index for the whole account, because a conversation is account-wide: the reply in
+            // `Sent` belongs to the thread in `INBOX`, and neither folder can answer that on its own.
+            const index = await this.indexAccount(mirrored);
+            for (const folder of mirrored) {
+                await this.syncFolder(provider, folder, settings.recent, index);
             }
         } finally {
             await provider.close();
         }
     }
 
-    private async syncFolder(provider: MailProvider, provided: Container, recent: number): Promise<void> {
-        const path = textAt(provided, "path");
+    /**
+     * Everything already mirrored into this account, by conversation.
+     *
+     * One listing per folder, which is what each folder used to do for itself. The saving is not the
+     * point; being able to answer "where is this conversation" across folders is.
+     */
+    private async indexAccount(folders: Container[]): Promise<AccountIndex> {
+        const index: AccountIndex = { threads: new Map(), singles: new Map(), links: new Map() };
+        for (const folder of folders) {
+            const linked = new Set<string>();
+            for await (const child of this.deps.client.iterateChildren(folder.id)) {
+                if (child.type === "link") {
+                    if (child.linkTo) {
+                        linked.add(child.linkTo);
+                    }
+                    continue;
+                }
+                const key = textAt(child, "threadKey");
+                if (!key) {
+                    continue;
+                }
+                if (child.type === "mail-thread") {
+                    index.threads.set(key, child);
+                } else if (child.type === "mail-message") {
+                    index.singles.set(key, child);
+                }
+            }
+            index.links.set(folder.id, linked);
+        }
+        return index;
+    }
+
+    private async syncFolder(
+        provider: MailProvider,
+        folder: Container,
+        recent: number,
+        index: AccountIndex
+    ): Promise<void> {
+        const path = textAt(folder, "path");
         if (!path) {
             return;
         }
-        const folder = await this.collapseSingles(provided);
         const lastUid = numberAt(folder, "lastUid");
         const uidValidity = numberAt(folder, "uidValidity");
         // The cursor is only offered when both halves are known. A mark stored before this plugin
@@ -216,23 +322,6 @@ export class MailMirror {
             return;
         }
 
-        // What is already in this folder, by conversation key: the threads, and the mails that are
-        // still on their own. Loaded once per pass rather than per message — a folder with fifty
-        // conversations in it would otherwise be fifty listings.
-        const threads = new Map<string, Container>();
-        const singles = new Map<string, Container>();
-        for await (const child of this.deps.client.iterateChildren(folder.id)) {
-            const key = textAt(child, "threadKey");
-            if (!key) {
-                continue;
-            }
-            if (child.type === "mail-thread") {
-                threads.set(key, child);
-            } else if (child.type === "mail-message") {
-                singles.set(key, child);
-            }
-        }
-
         // Where the mark starts from — and **zero when the validity changed**, because the uids in
         // hand are from a mailbox that began counting again. Comparing them against the old mark
         // would leave it stuck above every uid the server now has, so the folder would re-read its
@@ -242,25 +331,32 @@ export class MailMirror {
         for (const message of messages) {
             try {
                 const key = threadKeyOf(message);
-                const thread = threads.get(key);
+                const thread = index.threads.get(key);
                 if (thread) {
-                    await this.storeIntoThread(thread, message);
+                    // The conversation exists — here, or in whichever folder it started in. The mail
+                    // goes into it either way, and this folder gets a link when it is somewhere else.
+                    const stored = await this.storeIntoThread(thread, message, path);
+                    await this.fileHere(folder, thread, stored, index);
                 } else {
-                    const lone = singles.get(key);
+                    const lone = index.singles.get(key);
                     if (!lone) {
-                        // Nothing of this conversation here yet: the mail goes straight into the
-                        // folder, and stays there unless somebody answers it.
-                        singles.set(key, await this.createMessage(folder, message, key));
+                        // Nothing of this conversation anywhere yet: the mail goes straight into the
+                        // folder it arrived in, and stays there unless somebody answers it.
+                        index.singles.set(key, await this.createMessage(folder, message, path, key));
                     } else if (textAt(lone, "messageId") === message.messageId) {
-                        // The same mail again — a re-read window, or a pass that died partway. Its
-                        // attachments are finished; nothing else is touched.
+                        // The same mail again — a re-read window, a pass that died partway, or the
+                        // one message filed in two folders upstream. Its attachments are finished;
+                        // nothing else is touched but the link that makes it visible from here.
                         await this.storeAttachments(lone, message);
+                        await this.fileHere(folder, lone, lone, index);
                     } else {
-                        // The reply that turns a mail into a conversation.
-                        const promoted = await this.promote(folder, lone, key);
-                        threads.set(key, promoted);
-                        singles.delete(key);
-                        await this.createMessage(promoted, message);
+                        // The reply that turns a mail into a conversation. The thread is built where
+                        // the *first* mail is, which is where the conversation started.
+                        const promoted = await this.promote(lone, key);
+                        index.threads.set(key, promoted);
+                        index.singles.delete(key);
+                        const stored = await this.createMessage(promoted, message, path);
+                        await this.fileHere(folder, promoted, stored, index);
                     }
                 }
                 highest = Math.max(highest, message.uid);
@@ -290,28 +386,64 @@ export class MailMirror {
      * permanently, since the next pass sees the message and leaves. So each piece is checked for
      * itself, and anything already there is left alone.
      */
-    private async storeIntoThread(thread: Container, message: MailMessage): Promise<void> {
+    private async storeIntoThread(thread: Container, message: MailMessage, path: string): Promise<Container> {
         for await (const child of this.deps.client.iterateChildren(thread.id)) {
             if (textAt(child, "messageId") === message.messageId) {
                 await this.storeAttachments(child, message);
-                return;
+                return child;
             }
         }
-        await this.createMessage(thread, message);
+        return await this.createMessage(thread, message, path);
+    }
+
+    /**
+     * This folder's own view of a mail that is filed somewhere else: a link, or nothing when the mail
+     * is already here (ADR 0027).
+     *
+     * The link points at the **message**, not at the conversation holding it, because the folder is a
+     * record of what the server put in it: a `Sent` folder whose rows were conversations would show
+     * you the last thing the *other* person said under the heading "Sent". Opening one still lands in
+     * the conversation — the reader walks up — so nothing is lost by pointing at the smaller thing.
+     */
+    private async fileHere(folder: Container, home: Container, target: Container, index: AccountIndex): Promise<void> {
+        if (home.parentId === folder.id) {
+            return;
+        }
+        const linked = index.links.get(folder.id) ?? new Set<string>();
+        if (linked.has(target.id)) {
+            return;
+        }
+        // No title: a link's title is its target's (§2.3), and a copy taken now is a copy that goes
+        // stale the first time the subject is corrected.
+        await this.deps.client.createContainer({
+            type: "link",
+            parentId: folder.id,
+            title: "",
+            linkTo: target.id
+        });
+        linked.add(target.id);
+        index.links.set(folder.id, linked);
     }
 
     /**
      * A mail turning into a conversation: the thread it should have been in, with it moved inside.
+     *
+     * The thread is built **where the first mail is** — which since ADR 0027 need not be the folder the
+     * reply arrived in: you send a mail, it is filed in `Sent`, and the answer lands in `INBOX`. The
+     * conversation belongs where it started, and `INBOX` gets a link to the reply.
      *
      * The thread takes the **first** message's subject, not the reply's, for the same reason it always
      * did — a later "Re:" does not rename a conversation — and the mail is moved rather than copied so
      * that everything already pointing at it keeps pointing at it: an embed in somebody's notes, a
      * search hit, a link in a chat.
      */
-    private async promote(folder: Container, lone: Container, key: string): Promise<Container> {
+    private async promote(lone: Container, key: string): Promise<Container> {
+        if (!lone.parentId) {
+            throw new Error("That message is not in a folder");
+        }
         const thread = await this.deps.client.createContainer({
             type: "mail-thread",
-            parentId: folder.id,
+            parentId: lone.parentId,
             title: lone.title,
             config: { threadKey: key }
         });
@@ -320,9 +452,15 @@ export class MailMirror {
     }
 
     /** One message: the container, its body, its HTML and its attachments. */
-    private async createMessage(parent: Container, message: MailMessage, threadKey?: string): Promise<Container> {
+    private async createMessage(
+        parent: Container,
+        message: MailMessage,
+        path: string,
+        threadKey?: string
+    ): Promise<Container> {
         const config: MailMessageConfig = {
             uid: message.uid,
+            path,
             messageId: message.messageId,
             from: message.from?.address ?? "",
             fromName: message.from?.name ?? "",

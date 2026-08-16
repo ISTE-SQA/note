@@ -27,12 +27,32 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
  * Those bodies *are* read, once, for the rows actually on screen and no more (see {@link backfill}) —
  * a list where half the rows have no content line looks broken in a way that is worth one bounded
  * fetch to avoid.
+ *
+ * **A row can also be a link** (ADR 0027). A conversation belongs to the account rather than to a
+ * folder, so the reply you sent lives in the thread it answers and `Sent` holds a pointer to it. The
+ * row is drawn from what the link points at, because that is what the folder is a record of; only the
+ * opening differs, and only in that it lands in the conversation rather than on the mail alone.
  */
-const props = defineProps<{ ctx: ContainerContext }>();
+const props = defineProps<{
+    ctx: ContainerContext;
+    /**
+     * The folder to list, when this list is a column of something bigger — the account view hands it
+     * one and draws the rail beside it. Absent when the folder *is* the view, which is what opening a
+     * folder from the tree does, and then the container this instance was mounted for is the answer.
+     */
+    folderId?: string;
+}>();
 
 interface Row {
-    /** The container this row opens: a `mail-thread`, or a `mail-message` that is still on its own. */
+    /**
+     * The container this row *is*: the mail, or the link standing in for one filed in another folder.
+     * Distinct from {@link Row.container} only for a link, and it is what the row is keyed by.
+     */
+    id: string;
+    /** The container this row is about: a `mail-thread`, or a `mail-message` that is still on its own. */
     container: Container;
+    /** True when the folder holds a pointer rather than the mail — see {@link openThread}. */
+    linked: boolean;
     subject: string;
     from: string;
     info: MessageInfo | undefined;
@@ -55,6 +75,9 @@ const failure = ref("");
 const refreshing = ref(false);
 const checkedAt = ref<number>();
 
+/** The folder being listed: the one the account view handed over, or the one this view is. */
+const folderId = computed(() => props.folderId ?? props.ctx.containerId);
+
 /**
  * What this view is *doing* — what was typed into the filter, which conversation is open beside the
  * list, how far down it was scrolled — kept in the view rather than in this component (`ctx.view`).
@@ -63,11 +86,20 @@ const checkedAt = ref<number>();
  * splitting a pane is enough, and so is dragging the tab into another pane. None of that is a change
  * to *this* view, and before this the mail you were reading closed itself because a window was
  * rearranged somewhere else on the screen.
+ *
+ * **Keyed by the folder** when there is one to key by. Inside the account view this component is
+ * rebuilt every time the rail moves, and one shared `selected` would mean coming back to the inbox
+ * with the reader still pointed at something in `Sent`. Per folder, each one remembers where you were
+ * — which is what makes the rail feel like places rather than like a filter.
  */
-const filter = props.ctx.view.ref("filter", "");
-const selected = props.ctx.view.ref<string | undefined>("selected", undefined);
+const scope = (name: string): string => (props.folderId ? `${props.folderId}:${name}` : name);
+
+const filter = props.ctx.view.ref(scope("filter"), "");
+const selected = props.ctx.view.ref<string | undefined>(scope("selected"), undefined);
+/** The subject of what is open beside the list, for the reader's header when it is not a row here. */
+const selectedSubject = props.ctx.view.ref(scope("selectedSubject"), "");
 /** The list's scroll offset. Written as it scrolls, applied once the rows are on screen. */
-const scrollTop = props.ctx.view.ref("scrollTop", 0);
+const scrollTop = props.ctx.view.ref(scope("scrollTop"), 0);
 /** How wide the list is with a conversation open beside it, in pixels — dragged by the separator. */
 const listWidth = props.ctx.view.ref("listWidth", 384);
 const listEl = ref<HTMLElement>();
@@ -88,12 +120,45 @@ const shown = computed(() => {
     );
 });
 
-/** A row for one child of the folder, whichever of the three shapes it is. */
-async function describe(child: Container): Promise<Row> {
+/** A row for one child of the folder, whichever of the four shapes it is. */
+async function describe(child: Container): Promise<Row | undefined> {
     if (child.type === "mail-message") {
         return describeMessage(child);
     }
-    return child.type === "mail-draft" ? describeDraft(child) : await describeThread(child);
+    if (child.type === "mail-draft") {
+        return describeDraft(child);
+    }
+    if (child.type === "mail-thread") {
+        return await describeThread(child);
+    }
+    return child.type === "link" ? await describeLink(child) : undefined;
+}
+
+/**
+ * A mail this folder points at rather than holds (ADR 0027): the reply filed into its conversation,
+ * the draft being written inside one.
+ *
+ * Drawn as whatever it points at — a link has no sender, no date and no preview of its own, and a
+ * `Sent` folder listing the word "link" forty times would be a folder that had forgotten what it was
+ * for. The cost is one read per link, which is why the mirror links to the **message** and not to its
+ * conversation: describing a thread costs a listing on top of that.
+ *
+ * A link that will not resolve is dropped rather than drawn as a broken row. The platform deletes a
+ * link whose target is purged, so the state this covers is a target the reader may not see — and the
+ * honest thing to show for a mail you are not allowed to read is nothing.
+ */
+async function describeLink(link: Container): Promise<Row | undefined> {
+    if (!link.linkTo) {
+        return undefined;
+    }
+    try {
+        // Never itself a link: the platform collapses a chain to what it ends at when the link is
+        // made, so one hop is all there ever is.
+        const row = await describe(await props.ctx.containers.get(link.linkTo));
+        return row ? { ...row, id: link.id, linked: true } : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 /**
@@ -105,7 +170,9 @@ async function describe(child: Container): Promise<Row> {
 function describeDraft(container: Container): Row {
     const fields = readDraft(container);
     return {
+        id: container.id,
         container,
+        linked: false,
         subject: fields.subject || container.title,
         from: fields.to.join(", "),
         info: undefined,
@@ -130,7 +197,9 @@ function describeDraft(container: Container): Row {
 function describeMessage(container: Container): Row {
     const info = readMessage(container);
     return {
+        id: container.id,
         container,
+        linked: false,
         subject: container.title,
         from: senderLabel(info),
         info,
@@ -154,7 +223,9 @@ async function describeThread(thread: Container): Promise<Row> {
     const last = messages.at(-1);
     const lastContainer = items.at(-1);
     return {
+        id: thread.id,
         container: thread,
+        linked: false,
         subject: thread.title,
         from: last ? senderLabel(last) : "",
         info: last,
@@ -182,18 +253,11 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
     }
     failure.value = "";
     try {
-        const page = await props.ctx.containers.children(props.ctx.containerId, { limit: 200 });
-        const described = await Promise.all(
-            page.items
-                .filter(
-                    (child) =>
-                        child.type === "mail-thread" || child.type === "mail-message" || child.type === "mail-draft"
-                )
-                .map((child) => describe(child))
-        );
+        const page = await props.ctx.containers.children(folderId.value, { limit: 200 });
+        const described = await Promise.all(page.items.map((child) => describe(child)));
         // Newest conversation first, which is what every mail client does and what the tree cannot
         // do: the sidebar orders by sort key, and a thread's position there is where it was created.
-        rows.value = described.sort((left, right) => right.at - left.at);
+        rows.value = described.filter((row): row is Row => row !== undefined).sort((left, right) => right.at - left.at);
         void follow();
         void backfill();
         if (!options.quiet) {
@@ -218,13 +282,20 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
  * and the folder's own reload is what answers for it.
  */
 async function refreshRow(containerId: string): Promise<void> {
-    if (!rows.value.some((row) => row.container.id === containerId)) {
+    const existing = rows.value.find((row) => row.container.id === containerId);
+    if (!existing) {
         return;
     }
     try {
         const container = await props.ctx.containers.get(containerId);
         const described = await describe(container);
-        rows.value = rows.value.map((row) => (row.container.id === containerId ? described : row));
+        if (!described) {
+            return;
+        }
+        // The row keeps its own identity: for a link, that is the link's id and not the mail's, and
+        // re-describing the target must not turn the row into the thing it points at.
+        const replacement = { ...described, id: existing.id, linked: existing.linked };
+        rows.value = rows.value.map((row) => (row.container.id === containerId ? replacement : row));
     } catch {
         // Gone, or no longer readable. The row stays as it was until the folder is listed again,
         // which is better than a hole in the list and much better than an error over one line of it.
@@ -298,7 +369,7 @@ async function backfill(): Promise<void> {
 async function refresh(): Promise<void> {
     refreshing.value = true;
     try {
-        await props.ctx.rpc({ containerId: props.ctx.containerId, action: "refresh" });
+        await props.ctx.rpc({ containerId: folderId.value, action: "refresh" });
         await load();
         checkedAt.value = Date.now();
     } catch (error) {
@@ -332,6 +403,9 @@ const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
 const reading = computed(() => (canSplit.value ? selected.value : undefined));
 /** The row being read, for the reader's header — which is the only caption that conversation gets. */
 const readingRow = computed(() => rows.value.find((row) => row.container.id === reading.value));
+/** …falling back to what the row said when it was clicked, for a conversation that is not a row here. */
+const readingSubject = computed(() => readingRow.value?.subject ?? selectedSubject.value);
+const readingCount = computed(() => readingRow.value?.count ?? 0);
 
 /**
  * The mail being read has become a conversation: read the conversation.
@@ -376,16 +450,41 @@ async function follow(): Promise<void> {
     }
 }
 
-function openThread(row: Row): void {
+/**
+ * What a row opens.
+ *
+ * For a mail this folder holds, itself. For a **link** — the reply filed into its conversation, the
+ * draft being written in one — the *conversation*, because a mail you sent read on its own is half of
+ * an exchange with no sign of the other half, and the conversation is the thing that answers "what was
+ * this about". That is the whole of what the user asked for when they said the sent mail is sometimes
+ * a thread.
+ *
+ * The lookup happens here rather than while the list is drawn: it is one request on a click instead of
+ * one per row on every listing, and a `Sent` folder of fifty rows is fifty conversations nobody has
+ * asked about yet.
+ */
+async function openThread(row: Row): Promise<void> {
+    let target = row.container.id;
+    if (row.linked && row.container.parentId) {
+        const parent = await props.ctx.containers.get(row.container.parentId).catch(() => undefined);
+        if (parent?.type === "mail-thread") {
+            target = parent.id;
+        }
+    }
     if (canSplit.value) {
-        selected.value = row.container.id;
+        selected.value = target;
+        // What the reader's header says. A conversation opened from a link is not a row of this
+        // folder, so the header has nothing of its own to read — and an empty strip above a mail is
+        // worse than the subject that was on the row you clicked.
+        selectedSubject.value = row.subject;
         return;
     }
-    props.ctx.ui.open(row.container.id);
+    props.ctx.ui.open(target);
 }
 
 function closeReader(): void {
     selected.value = undefined;
+    selectedSubject.value = "";
 }
 
 /** Out to a tab, from the reader's own header: the one control that escalates a glance to a place. */
@@ -545,13 +644,21 @@ onMounted(() => {
             later();
             return;
         }
-        if (event.parentId === props.ctx.containerId) {
+        if (event.parentId === folderId.value) {
             reloading = true;
             later();
         }
     });
 
-    props.ctx.onDispose(() => {
+    /**
+     * Torn down on *unmount*, not on the view's disposal.
+     *
+     * Inside the account view this component is rebuilt every time the rail moves — `ctx.onDispose`
+     * fires when the whole view closes, so hooking it here would leave a subscription and a resize
+     * observer behind for every folder anybody visited, all of them still redrawing a list that is no
+     * longer on screen.
+     */
+    onBeforeUnmount(() => {
         clearTimeout(pending);
         stop();
     });
@@ -565,7 +672,7 @@ onMounted(() => {
         paneWidth.value = paneEl.value.getBoundingClientRect().width;
         observer.observe(paneEl.value);
     }
-    props.ctx.onDispose(() => observer.disconnect());
+    onBeforeUnmount(() => observer.disconnect());
 });
 </script>
 
@@ -619,7 +726,7 @@ onMounted(() => {
             <p v-else-if="shown.length === 0" class="mail-note">No thread matches “{{ filter }}”.</p>
 
             <ul v-else class="mail-rows">
-                <li v-for="row in shown" :key="row.container.id">
+                <li v-for="row in shown" :key="row.id">
                     <button
                         class="mail-row"
                         type="button"
@@ -686,10 +793,8 @@ onMounted(() => {
                 mounted with `chrome: "none"` precisely so that this is the only caption on screen.
             -->
             <header class="mail-reader-head">
-                <span class="mail-reader-subject" :data-tip="readingRow?.subject">{{ readingRow?.subject }}</span>
-                <span v-if="(readingRow?.count ?? 0) > 1" class="mail-reader-count">
-                    {{ readingRow?.count }} messages
-                </span>
+                <span class="mail-reader-subject" :data-tip="readingSubject">{{ readingSubject }}</span>
+                <span v-if="readingCount > 1" class="mail-reader-count"> {{ readingCount }} messages </span>
                 <Button
                     class="mail-icon-button size-8 text-muted-foreground"
                     variant="ghost"

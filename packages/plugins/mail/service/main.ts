@@ -130,6 +130,11 @@ const service = definePluginService({
         await mirror.syncAll();
     },
     onContainerChanged: async (event, client) => {
+        mirror ??= new MailMirror({ client, logger });
+        // An unsent mail appearing or leaving, wherever in the account it is: the drafts folder lists
+        // every one of them, and it is kept by these events rather than by a walk (`drafts.ts`).
+        await mirror.drafts.follow(event);
+
         // An account that was just created or reconfigured is worth reading immediately: the person
         // who typed the password is watching the sidebar for a folder to appear.
         if (event.change !== "created" && event.change !== "updated") {
@@ -137,7 +142,6 @@ const service = definePluginService({
         }
         const container = await client.getContainer(event.containerId).catch(() => undefined);
         if (container?.type === "mail-account") {
-            mirror ??= new MailMirror({ client, logger });
             await mirror.syncAccount(container.id);
         }
     }
@@ -203,8 +207,9 @@ const rpc = serveRpc({
             const secrets = await service.client.getSecrets(account.id);
             const settings = readSettings((account.config as Record<string, unknown>) ?? {}, secrets);
             const provider = new ImapMailProvider(settings);
+            let sent;
             try {
-                await provider.send({
+                sent = await provider.send({
                     to: payload.to ?? [],
                     cc: payload.cc ?? [],
                     subject: payload.subject ?? "",
@@ -216,8 +221,22 @@ const rpc = serveRpc({
             } finally {
                 await provider.close();
             }
-            logger.info(`sent a message from ${account.title}`);
-            return { sent: true };
+
+            if (sent.appended) {
+                logger.info(`sent ${sent.messageId} from ${account.title}, filed in ${sent.appended.path}`);
+                // The copy is upstream; the container that shows it is one mirror pass away. Started
+                // rather than awaited: the person pressing Send is waiting on this call, and reading
+                // the account is seconds of IMAP that has nothing to do with whether the mail went.
+                mirror ??= new MailMirror({ client: service.client, logger });
+                void mirror.syncAccount(account.id).catch((error: unknown) => {
+                    logger.warn(`could not mirror ${account.title} after sending`, error);
+                });
+            } else {
+                // Said once, plainly. The mail has gone; what is missing is the record of it, and a
+                // person who sees nothing in Sent afterwards deserves this line in the log.
+                logger.warn(`sent ${sent.messageId} from ${account.title} but could not file a copy`, sent.appendError);
+            }
+            return { sent: true, filed: Boolean(sent.appended) };
         },
 
         /**
@@ -368,31 +387,55 @@ const rpc = serveRpc({
                 return { read: 0 };
             }
 
+            /**
+             * Grouped by the folder each message came *from*, which is not the folder it sits in.
+             *
+             * A conversation is account-wide (ADR 0027): the reply you sent is filed by the server in
+             * `Sent` and lives here inside the thread in `INBOX`, so its uid belongs to a mailbox its
+             * parent knows nothing about. Marking it read against the thread's folder would `STORE`
+             * that uid in `INBOX` — flagging whichever unrelated mail happens to hold it.
+             *
+             * The path each message was mirrored from is on the message. The folder above is the
+             * fallback for anything mirrored before it was.
+             */
             const folder = await ancestorOfType(target, "mail-folder");
-            const path = configOf(folder).path;
-            if (typeof path !== "string" || !path) {
+            const fallback = configOf(folder).path;
+            const byPath = new Map<string, number[]>();
+            const upstream: Container[] = [];
+            for (const message of flagged) {
+                const path = configOf(message).path ?? fallback;
+                if (typeof path !== "string" || !path) {
+                    continue;
+                }
+                byPath.set(path, [...(byPath.get(path) ?? []), configOf(message).uid as number]);
+                upstream.push(message);
+            }
+            if (byPath.size === 0) {
                 throw new Error("That folder has no upstream path");
             }
+
             const account = await ancestorOfType(folder, "mail-account");
             const secrets = await service.client.getSecrets(account.id);
             const settings = readSettings(configOf(account), secrets);
             const provider = new ImapMailProvider(settings);
             try {
-                await provider.markSeen(
-                    path,
-                    flagged.map((message) => configOf(message).uid as number)
-                );
+                for (const [path, uids] of byPath) {
+                    await provider.markSeen(path, uids);
+                }
             } finally {
                 await provider.close();
             }
 
-            for (const message of flagged) {
+            // Only the ones the server was actually told about: a mail we call read and the server
+            // still calls new is the one state nothing will ever correct, because nothing will ever
+            // tell us about it again.
+            for (const message of upstream) {
                 await service.client.updateContainer(message.id, {
                     config: { ...configOf(message), seen: true }
                 });
             }
-            logger.info(`marked ${flagged.length} message(s) read in ${path}`);
-            return { read: flagged.length };
+            logger.info(`marked ${upstream.length} message(s) read in ${[...byPath.keys()].join(", ")}`);
+            return { read: upstream.length };
         },
 
         /** "Check for new mail now", from the folder view's refresh button. */

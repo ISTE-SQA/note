@@ -5,6 +5,9 @@ import { describe, expect, it } from "vitest";
 const message: MessageInfo = {
     uid: 1,
     messageId: "<abc@note.test>",
+    // The third message of a conversation that started somewhere else — which is what a reply is
+    // usually answering, and the case the References header used to get wrong.
+    threadKey: "<root@note.test>",
     from: "bob@note.test",
     fromName: "Bob Fischer",
     to: ["alice@note.test", "carol@note.test"],
@@ -41,6 +44,14 @@ describe("draftFor", () => {
         expect(draft.cc).toEqual([]);
         expect(draft.subject).toBe("Re: Lunch");
         expect(draft.inReplyTo).toBe("<abc@note.test>");
+        // Root first, then what is being answered. The first entry is what every client threads on —
+        // including this plugin's own mirror when the copy comes back from `Sent`.
+        expect(draft.references).toEqual(["<root@note.test>", "<abc@note.test>"]);
+    });
+
+    it("does not repeat the root when the reply answers it", () => {
+        const draft = draftFor("reply", { ...message, threadKey: "<abc@note.test>" }, options);
+        expect(draft.references).toEqual(["<abc@note.test>"]);
     });
 
     it("replies to everyone except me", () => {

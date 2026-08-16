@@ -50,7 +50,11 @@ export const manifest = {
             icon: "mail",
             creatableIn: ["directory"],
             contains: ["mail-folder"],
-            structural: true,
+            // Not structural any more: an account *is* the mail client — the rail of folders, the list
+            // and the mail beside it — and a place the shell refuses to open is a place nobody can use
+            // as one. Its folders are still in the tree and still open there, which is the same trade
+            // the RocketChat server made (§7.7) for the same reason.
+            structural: false,
             referencable: true,
             // An account is a live connection to somebody else's server. A second copy of the row
             // would be a second client polling the same mailbox.
@@ -121,7 +125,11 @@ export const manifest = {
             // the move that promotes a mail out of its thread until it was, which is the check doing
             // exactly what it is for. A `mail-draft` is a mail that has not gone yet, and a new one
             // written to somebody who is not already in a conversation belongs directly in a folder.
-            contains: ["mail-folder", "mail-thread", "mail-message", "mail-draft"],
+            //
+            // And a **link**, which is how a folder holds mail that is filed elsewhere (ADR 0027): the
+            // reply you sent lives in the conversation it answers, and `Sent` says so by pointing at
+            // it rather than by keeping a second copy that drifts.
+            contains: ["mail-folder", "mail-thread", "mail-message", "mail-draft", "link"],
             offered: false,
             // Not structural: opening a folder shows its messages (§7.6). It has children *and* a view.
             structural: false,

@@ -12,6 +12,14 @@ import type { Container } from "@note/protocol";
 export interface MessageInfo {
     uid: number;
     messageId: string;
+    /**
+     * The conversation this message belongs to, as the mirror keyed it — which is the `Message-ID` of
+     * whatever started the conversation.
+     *
+     * Read here because a reply has to *say* it: `References` is what threads a mail at the far end,
+     * and what this plugin's own mirror threads on when the copy comes back from `Sent` (ADR 0027).
+     */
+    threadKey: string;
     from: string;
     fromName: string;
     to: string[];
@@ -46,6 +54,7 @@ export function readMessage(container: Container): MessageInfo {
     return {
         uid: typeof raw.uid === "number" ? raw.uid : 0,
         messageId: text(container, "messageId"),
+        threadKey: text(container, "threadKey"),
         from: text(container, "from"),
         fromName: text(container, "fromName"),
         to: list(container, "to"),

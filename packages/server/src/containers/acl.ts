@@ -263,7 +263,7 @@ export class AclService {
     /**
      * Whether `childType` inside this parent is the agreed-upon arrangement described in
      * {@link resolveService}: the parent is one of the service's own types, and the two manifests name
-     * each other without a wildcard.
+     * each other.
      *
      * Answers false when no type registry was injected, which is the safe direction: a deployment
      * without one has the narrower rule, not the wider one.
@@ -287,13 +287,27 @@ export class AclService {
         return this.typesNameEachOther(parent.type, childType);
     }
 
-    /** Both halves of the containment rule, stated as types rather than as wildcards. */
+    /**
+     * Both halves of the containment rule, with the wildcard allowed on **one side only**.
+     *
+     * The parent must name the child type outright. That is the half that decides how far a service
+     * reaches past its own types, and a `contains: ["*"]` read as consent here would hand the service
+     * of any plugin whose container holds anything — a directory, a document section — edit on every
+     * type in the product inside it. So a wildcard there still means no.
+     *
+     * The child's half may be a wildcard, because `creatableIn: ["*"]` is a type saying "wherever I am
+     * accepted", which is a claim about nothing until a parent accepts it. A `link` is the one that
+     * matters: it is how a mail folder holds a mail filed in another folder (ADR 0027), and
+     * `mail-folder` names `link` in its `contains` explicitly. Refusing that combination did not make
+     * the boundary tighter — it made a plugin unable to place a pointer inside its own container.
+     */
     private async typesNameEachOther(parentType: string, childType: string): Promise<boolean> {
         const map = await this.types!.ready();
         const parent = map.get(parentType);
         const child = map.get(childType);
         return parent !== undefined && child !== undefined
-            ? parent.contains.includes(childType) && child.creatableIn.includes(parentType)
+            ? parent.contains.includes(childType) &&
+                  (child.creatableIn.includes(parentType) || child.creatableIn.includes("*"))
             : false;
     }
 

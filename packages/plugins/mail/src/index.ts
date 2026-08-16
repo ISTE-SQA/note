@@ -1,3 +1,4 @@
+import MailAccount from "./MailAccount.vue";
 import MailBodyOnly from "./MailMessage.vue";
 import MailDraftView from "./MailDraftView.vue";
 import MailList from "./MailList.vue";
@@ -11,12 +12,13 @@ import type { Component } from "vue";
 import "./style.css";
 
 /**
- * Mail in the browser (§7.6). The four types the manifest declares, three of which have a view.
+ * Mail in the browser (§7.6). The five types the manifest declares, every one of which has a view.
  *
- * An **account** has none: it is structural, a place in the tree whose whole content is the folders
- * under it. A **folder** is a searchable list of threads, a **thread** is the conversation with a
- * composer, and a **message** is one mail — the last of those exists mostly so that a mail found
- * through search, or embedded in somebody's notes, has something to be.
+ * An **account** is the mail client: the rail of folders, the list, and the conversation beside it. A
+ * **folder** is a searchable list of threads — the middle column of that account view, and a place of
+ * its own when opened from the tree. A **thread** is the conversation with a composer, and a
+ * **message** is one mail; the last of those exists mostly so that a mail found through search, or
+ * embedded in somebody's notes, has something to be.
  *
  * `toText` matters more here than in most plugins: it is what the agent reads, and mail is the thing
  * people most want to ask an agent about. Every type answers with what it honestly has — a folder
@@ -32,10 +34,8 @@ async function bodyOf(ctx: ContainerContext, containerId: string): Promise<strin
 
 const account: ContainerTypeImpl = {
     type: "mail-account",
-    // Structural: the shell expands it rather than opening it, and never asks for `full`. It is
-    // declared here anyway so that an embed of an account in a document has something to draw.
     render(): Component {
-        return MailList;
+        return MailAccount;
     },
     async toText(ctx): Promise<string> {
         const page = await ctx.containers.children(ctx.containerId, { limit: 200 });

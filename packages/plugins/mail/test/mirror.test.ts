@@ -1,8 +1,8 @@
-import type { PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 import { MailMirror } from "../service/mirror.js";
-import type { MailMessage, MailProvider } from "../service/provider.js";
+import { fakePlatform, ofType, silent } from "./platform.js";
+import type { MailFolderRole, MailMessage, MailProvider } from "../service/provider.js";
 
 /**
  * The mirror, against a mailbox that is an array and a platform that is a Map.
@@ -12,92 +12,6 @@ import type { MailMessage, MailProvider } from "../service/provider.js";
  * never "does one pass work" but "what does the second pass do". Both bugs this file pins down were
  * found by running it twice in a browser rather than once.
  */
-
-let nextId = 0;
-
-/** A platform, as much of one as the mirror touches. Containers in a map, content in another. */
-function fakePlatform() {
-    const containers = new Map<string, Container>();
-    const content = new Map<string, string>();
-    const blobs: { containerId: string; bytes: number }[] = [];
-
-    const make = (input: Record<string, unknown>): Container => {
-        const id = `c${++nextId}`;
-        const container: Container = {
-            id,
-            type: String(input.type),
-            pluginId: "dev.note.mail",
-            parentId: (input.parentId as string | null) ?? null,
-            sortKey: id,
-            title: String(input.title ?? ""),
-            icon: null,
-            color: null,
-            ownerId: "owner",
-            config: (input.config as Record<string, unknown> | null) ?? null,
-            linkTo: null,
-            hasChildren: false,
-            permission: "edit",
-            createdAt: new Date(0).toISOString(),
-            updatedAt: new Date(0).toISOString(),
-            deletedAt: null
-        };
-        containers.set(id, container);
-        return container;
-    };
-
-    const client = {
-        async *iterateByType(type: string) {
-            for (const container of containers.values()) {
-                if (container.type === type) {
-                    yield container;
-                }
-            }
-        },
-        async *iterateChildren(parentId: string) {
-            for (const container of containers.values()) {
-                if (container.parentId === parentId) {
-                    yield container;
-                }
-            }
-        },
-        async getContainer(id: string) {
-            return containers.get(id)!;
-        },
-        async getSecrets() {
-            return { password: "hunter2" };
-        },
-        async createContainer(input: Record<string, unknown>) {
-            return make(input);
-        },
-        async updateContainer(id: string, patch: { config?: Record<string, unknown> }) {
-            const existing = containers.get(id)!;
-            const updated = { ...existing, config: patch.config ?? existing.config };
-            containers.set(id, updated);
-            return updated;
-        },
-        async moveContainer(id: string, request: { parentId: string | null }) {
-            const existing = containers.get(id)!;
-            const moved = { ...existing, parentId: request.parentId };
-            containers.set(id, moved);
-            return moved;
-        },
-        async deleteContainer(id: string) {
-            containers.delete(id);
-        },
-        async writeContent(id: string, text: string) {
-            content.set(id, text);
-            return text.length;
-        },
-        async uploadBlob(containerId: string, bytes: Uint8Array) {
-            blobs.push({ containerId, bytes: bytes.byteLength });
-            return { id: `b${blobs.length}`, sha256: "x".repeat(64), size: bytes.byteLength } as never;
-        }
-    } as unknown as PluginServiceClient;
-
-    return { client, containers, content, blobs, make };
-}
-
-const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
 
 function message(uid: number, subject: string, extra: Partial<MailMessage> = {}): MailMessage {
     return {
@@ -148,10 +62,39 @@ function fakeProvider(messages: MailMessage[], uidValidity = 1) {
                 }
             }
         },
-        send: async () => undefined,
+        send: async () => ({ messageId: "<sent@note.test>", appended: { path: "Sent", uid: 1 } }),
         close: async () => undefined
     };
     return { provider, asked, flagged, state };
+}
+
+/**
+ * A mailbox with more than one folder — which is what an account actually is, and what a conversation
+ * spanning `INBOX` and `Sent` needs before it can be tested at all.
+ */
+function fakeMailbox(folders: { path: string; name?: string; specialUse?: MailFolderRole; messages: MailMessage[] }[]) {
+    const state = new Map(folders.map((folder) => [folder.path, folder.messages]));
+    const provider: MailProvider = {
+        listFolders: async () =>
+            folders.map((folder) => ({
+                path: folder.path,
+                name: folder.name ?? folder.path,
+                noSelect: false,
+                specialUse: folder.specialUse
+            })),
+        fetchRecent: async (path, limit, cursor) => {
+            const messages = state.get(path) ?? [];
+            const sinceUid = cursor?.uid;
+            return {
+                messages: messages.filter((entry) => !sinceUid || entry.uid > sinceUid).slice(-limit),
+                uidValidity: 1
+            };
+        },
+        markSeen: async () => undefined,
+        send: async () => ({ messageId: "<sent@note.test>", appended: { path: "Sent", uid: 1 } }),
+        close: async () => undefined
+    };
+    return { provider, state };
 }
 
 function mirrorFor(platform: ReturnType<typeof fakePlatform>, provider: MailProvider): MailMirror {
@@ -165,11 +108,6 @@ function accountIn(platform: ReturnType<typeof fakePlatform>): Container {
         title: "Alice",
         config: { address: "alice@note.test", host: "imap.test", username: "alice", recent: 20 }
     });
-}
-
-/** Containers of one type, in insertion order. */
-function ofType(platform: ReturnType<typeof fakePlatform>, type: string): Container[] {
-    return [...platform.containers.values()].filter((container) => container.type === type);
 }
 
 describe("mirroring a mailbox", () => {
@@ -372,5 +310,98 @@ describe("mirroring a mailbox", () => {
         expect(asked).toHaveLength(1);
         const messages = [...platform.containers.values()].filter((container) => container.type === "mail-message");
         expect(messages).toHaveLength(1);
+    });
+});
+
+/**
+ * A conversation belongs to the account, not to a folder (ADR 0027).
+ *
+ * This is what the mail you send has always needed and never had: SMTP puts the copy in `Sent`, the
+ * answer to it arrives in `INBOX`, and a mirror that threads inside a folder files the two halves of
+ * one exchange in two places and calls neither of them the conversation.
+ */
+describe("a conversation across folders", () => {
+    /** A mail from this account, as the server's own copy in `Sent` looks when it is read back. */
+    function outgoing(uid: number, subject: string): MailMessage {
+        return message(uid, subject, {
+            messageId: `<sent-${uid}@note.test>`,
+            from: { name: "Alice", address: "alice@note.test" },
+            to: [{ name: "Bob", address: "bob@note.test" }],
+            seen: true
+        });
+    }
+
+    it("files a reply into the conversation it answers, and links it from the folder it arrived in", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = fakeMailbox([
+            { path: "INBOX", messages: [] },
+            { path: "Sent", specialUse: "sent", messages: [outgoing(1, "Lunch?")] }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+
+        await mirror.syncAccount(account.id);
+        const sent = ofType(platform, "mail-folder").find((folder) => folder.title === "Sent")!;
+        const inbox = ofType(platform, "mail-folder").find((folder) => folder.title === "INBOX")!;
+        // Nobody has answered it yet, so it is a mail on its own — in Sent, where the server put it.
+        expect(ofType(platform, "mail-message").map((entry) => entry.parentId)).toEqual([sent.id]);
+
+        // Bob answers. It arrives in INBOX, and it belongs to the conversation that started in Sent.
+        state.set("INBOX", [
+            message(1, "Re: Lunch?", { references: ["<sent-1@note.test>"], inReplyTo: "<sent-1@note.test>" })
+        ]);
+        await mirror.syncAccount(account.id);
+
+        const threads = ofType(platform, "mail-thread");
+        expect(threads).toHaveLength(1);
+        // The conversation is where it started, and holds both halves of itself.
+        expect(threads[0]!.parentId).toBe(sent.id);
+        const messages = ofType(platform, "mail-message");
+        expect(messages).toHaveLength(2);
+        expect(messages.every((entry) => entry.parentId === threads[0]!.id)).toBe(true);
+
+        // And INBOX — where the reply actually arrived — points at it rather than keeping a copy.
+        const links = ofType(platform, "link");
+        expect(links).toHaveLength(1);
+        expect(links[0]!.parentId).toBe(inbox.id);
+        expect(links[0]!.linkTo).toBe(messages.find((entry) => entry.title === "Re: Lunch?")!.id);
+    });
+
+    it("does not stack up a second link when the same window is read again", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = fakeMailbox([
+            { path: "INBOX", messages: [message(1, "Re: Lunch?", { references: ["<sent-1@note.test>"] })] },
+            { path: "Sent", specialUse: "sent", messages: [outgoing(1, "Lunch?")] }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+
+        await mirror.syncAccount(account.id);
+        // A folder whose mark was lost — a pass that died, a rebuilt server — reads its window again.
+        const inbox = ofType(platform, "mail-folder").find((folder) => folder.title === "INBOX")!;
+        await platform.client.updateContainer(inbox.id, { config: { path: "INBOX" } });
+        await mirror.syncAccount(account.id);
+
+        expect(ofType(platform, "link")).toHaveLength(1);
+        expect(ofType(platform, "mail-message")).toHaveLength(2);
+    });
+
+    it("records the folder each mail was read from, so it can be flagged where it lives upstream", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = fakeMailbox([
+            { path: "INBOX", specialUse: "inbox", messages: [message(1, "Hello")] },
+            { path: "Sent", specialUse: "sent", messages: [outgoing(2, "Lunch?")] }
+        ]);
+
+        await mirrorFor(platform, provider).syncAccount(account.id);
+
+        const paths = ofType(platform, "mail-message").map((entry) => (entry.config as Record<string, unknown>).path);
+        expect(paths.sort()).toEqual(["INBOX", "Sent"]);
+        // And what each folder is *for*, which is what the account's rail is built from.
+        const roles = ofType(platform, "mail-folder").map((folder) => (folder.config as Record<string, unknown>).role);
+        expect(roles).toContain("inbox");
+        expect(roles).toContain("sent");
+        expect(roles).toContain("drafts");
     });
 });

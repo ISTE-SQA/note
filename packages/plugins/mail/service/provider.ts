@@ -22,6 +22,39 @@ export interface MailFolder {
     name: string;
     /** True for a folder that cannot hold messages, only other folders. */
     noSelect: boolean;
+    /**
+     * What the server says this folder is *for* — `\Sent`, `\Drafts`, `\Junk`, `\Trash`, `\Archive`,
+     * or absent for an ordinary one.
+     *
+     * It is the only reliable way to find the Sent folder, and finding it is what makes a mail you
+     * sent something you can look at afterwards. The name will not do: it is `Sent`, `Sent Items`,
+     * `Gesendet`, `INBOX.Sent` or whatever the person who set the account up called it, and guessing
+     * wrong means quietly filing the record of everything you send into a folder of its own that no
+     * other client will ever show you.
+     */
+    specialUse?: MailFolderRole;
+}
+
+/**
+ * The roles a mirrored folder can have, as the mirror records them on the container (`config.role`).
+ *
+ * Stored because the account view's rail is built from them: "Inbox, Sent, Drafts" is three folders
+ * picked out of a list that also holds Junk, Trash and whatever else the account has, and picking them
+ * out by title is the same guess this exists to avoid.
+ */
+export type MailFolderRole = "inbox" | "sent" | "drafts" | "junk" | "trash" | "archive";
+
+/** What the platform learns about a mail once it has gone. */
+export interface SentMail {
+    /** The `Message-ID` it went out with — the key its replies will thread on. */
+    messageId: string;
+    /**
+     * Where the copy was filed upstream, when it could be. Absent means the mail was sent and the
+     * server would not take a copy of it, which is worth saying out loud rather than pretending.
+     */
+    appended?: { path: string; uid?: number };
+    /** Why there is no copy, when there is not. Reported rather than raised: the mail did go. */
+    appendError?: string;
 }
 
 export interface MailAttachment {
@@ -127,7 +160,16 @@ export interface MailProvider {
      * sequence number is how a client marks the wrong one.
      */
     markSeen(path: string, uids: number[]): Promise<void>;
-    send(message: OutgoingMail): Promise<void>;
+    /**
+     * Sends, and files the copy (§7.6).
+     *
+     * Both halves, in one call, because a mail client that only does the first one is the reason
+     * "where is everything I sent?" is a question at all: SMTP hands the message to the far end and
+     * tells nobody at this end that it existed. IMAP has no notion of an outbox — the copy in `Sent`
+     * is put there by the client that sent it, with `APPEND` — so a send that skips it leaves the
+     * mailbox with no record, here or on the phone in your pocket.
+     */
+    send(message: OutgoingMail): Promise<SentMail>;
     close(): Promise<void>;
 }
 

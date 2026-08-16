@@ -107,6 +107,121 @@
     background-color: var(--muted-foreground, currentColor);
 }
 
+/* --- the account: folders, the list, and the mail being read ------------------------------------ */
+
+/*
+ * Three columns, and the third of them is the list's own — `MailAccount` draws the rail and hands
+ * `MailList` a folder, and `MailList` has split itself against a reader since it was written. Which is
+ * why there is no grid here: each level decides for itself whether it has the room, from the width it
+ * measures rather than from a breakpoint that cannot see how much of the window this pane has.
+ */
+.mail-account {
+    display: flex;
+    height: 100%;
+    min-height: 0;
+    color: var(--foreground);
+    font-size: 0.875rem;
+}
+
+.mail-account > .mail-account-list {
+    flex: 1;
+    min-width: 0;
+}
+
+.mail-rail {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    padding-bottom: 0.75rem;
+    overflow-y: auto;
+}
+
+.mail-account[data-split] .mail-rail {
+    border-right: 1px solid var(--border);
+}
+
+.mail-rail-head {
+    display: flex;
+    flex: none;
+    gap: 0.5rem;
+    align-items: center;
+    padding: 0.75rem 0.75rem 0.5rem;
+}
+
+/* The one filled control on screen. Writing a mail is the thing the tree cannot do for you. */
+.mail-write {
+    flex: 1;
+    gap: 0.4rem;
+    min-width: 0;
+}
+
+.mail-rail-items {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0 0.5rem;
+    list-style: none;
+}
+
+.mail-rail-item {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+    width: 100%;
+    padding: 0.4rem 0.5rem;
+    border: 0;
+    border-radius: calc(var(--radius) - 2px);
+    background: none;
+    color: var(--muted-foreground);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.mail-rail-item:hover {
+    background: var(--accent);
+    color: var(--foreground);
+}
+
+/*
+ * The selected folder, marked the way the message list marks the mail being read — same token, same
+ * weight — because they are the same statement one column apart: this is what you are looking at.
+ */
+.mail-rail-item[data-selected] {
+    background: var(--accent);
+    color: var(--foreground);
+    font-weight: 600;
+}
+
+.mail-rail-item:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+
+.mail-rail-icon {
+    flex: none;
+    opacity: 0.85;
+}
+
+.mail-rail-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.mail-empty {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 2rem;
+    color: var(--muted-foreground);
+}
+
 /* --- a folder, and the thread being read beside it ---------------------------------------------- */
 
 /*

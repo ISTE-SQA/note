@@ -521,6 +521,45 @@ test.describe("the document editor", () => {
         expect(Math.abs(edges.ring.top - cells.top), "on the top edge as well as the right").toBeLessThan(4);
     });
 
+    /**
+     * Each grip is centred on the row or the column it opens the menu for.
+     *
+     * Worth a test rather than an eye because both ways of getting it wrong are silent and neither
+     * changes the layout: the row gutter's `vertical-align: middle` was a single class against
+     * `.note-table td`'s class-and-element and simply lost, and once it won, the strut under the
+     * button's baseline still held the ⋮ a constant few pixels low. Nothing moves, nothing errors, and
+     * a control that is four pixels off the row it belongs to is exactly the kind of thing that is
+     * noticed and never reported.
+     */
+    test("centres a grip on the row or column it belongs to", async ({ page }) => {
+        await signIn(page);
+        await createDocument(page, `Grips ${Date.now()}`);
+
+        await type(page, "/table");
+        const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+        await expect(command).toBeVisible({ timeout: 10_000 });
+        await command.click();
+        await expect(shown(page).locator("td[data-cell]").first()).toBeVisible({ timeout: 20_000 });
+
+        // Boxes, not visibility: a grip is transparent until the pointer is on the table, and it has
+        // occupied its square the whole time — that is what stops the grid moving when it fades in.
+        const centre = async (locator: ReturnType<typeof shown>) => {
+            const box = await locator.boundingBox();
+            expect(box, "the control is laid out").not.toBeNull();
+            return { x: (box?.x ?? 0) + (box?.width ?? 0) / 2, y: (box?.y ?? 0) + (box?.height ?? 0) / 2 };
+        };
+
+        const row = shown(page).locator("tbody tr").first();
+        const rowCentre = await centre(row.locator("td[data-cell]").first());
+        const rowGrip = await centre(row.locator(".note-table-rowgrip .note-table-grip"));
+        expect(Math.abs(rowGrip.y - rowCentre.y), "the ⋮ sits on its row's middle").toBeLessThan(1);
+
+        const column = shown(page).locator("thead th").first();
+        const columnCentre = await centre(column);
+        const columnGrip = await centre(column.locator(".note-table-grip"));
+        expect(Math.abs(columnGrip.x - columnCentre.x), "as the ⋯ does on its column's").toBeLessThan(1);
+    });
+
     test("references another container from the slash menu", async ({ page }) => {
         const stamp = Date.now();
         await seedDirectory(`Ref target ${stamp}`);

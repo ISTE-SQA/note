@@ -3722,3 +3722,29 @@ the old page-wide ring with nothing to show for it.
 
 By eye as well, against the running stack: the ring on the header row and the last column's edge where
 the frame ends 120px further right, and a card-chrome embed's ring still exactly on its card.
+
+## 2026-08-16 — the row grips were never centred
+
+Reported by eye: the column grips sit in the middle of their columns and the row grips did not sit in
+the middle of their rows. Two causes, one on top of the other, and neither moves anything or errors.
+
+**`vertical-align: middle` was losing on specificity.** `.note-table-rowgrip` is one class; the rule it
+had to beat is `.note-table td { vertical-align: top }`, a class _and_ an element, which is right for a
+cell full of text and wrong for a control standing beside it. Qualified to `.note-table
+.note-table-rowgrip` it wins.
+
+**And centring the cell's content is not centring the button.** The content is a line box with the
+button on its baseline, so the strut's descender space rode along underneath and held the ⋮ a constant
+4.4px low — the same 4.4px on a 34px row and on a 90px one, which is the tell that it is the line box
+and not the alignment. `line-height: 0` on the gutter cell makes the line box the button and nothing
+else; the button carries its own `line-height: 1`.
+
+### How it was tested
+
+Measured in the browser, grip centre minus row centre, before and after: `+2.0` with the alignment
+lost, `+4.4` once it applied, `0.0` with the line box collapsed — including on a row stretched to 90px,
+which is where the difference is visible rather than merely present.
+
+A new e2e test, `centres a grip on the row or column it belongs to`, asserts both axes within a pixel.
+It was checked to fail without the fix (`the ⋮ sits on its row's middle`, off by 4), because a test
+that passes either way is worse than none here: nothing about this is visible to any other assertion.

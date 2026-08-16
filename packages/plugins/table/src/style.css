@@ -250,11 +250,24 @@
 /*
  * The gutter is exactly a grip wide, so a hovered row does not change the width of the grid, and it
  * shares its column with the "add a column" button in the strip above.
+ *
+ * Qualified by `.note-table` only so that the centring beats `.note-table td`'s `vertical-align: top`,
+ * which is right for a cell full of text and wrong for a control standing beside it: unqualified, this
+ * rule was a class against a class-and-element and quietly lost, leaving the ⋮ near the top of its row
+ * while the column grips above were centred on their columns. It is barely visible on a one-line row
+ * and unmistakable on a row that has wrapped to three.
  */
-.note-table-rowgrip {
+.note-table .note-table-rowgrip {
     width: var(--note-table-grip);
     min-width: var(--note-table-grip);
     vertical-align: middle;
+    /*
+     * And the line box is the button, nothing more. `vertical-align: middle` centres the cell's
+     * *content*, and the content of this one is a line box with the button sitting on its baseline —
+     * so the strut's descender space rode along underneath and pushed the ⋮ a constant 4px down,
+     * whatever the row's height. The button carries its own `line-height: 1`.
+     */
+    line-height: 0;
 }
 
 .note-table-colgrip {

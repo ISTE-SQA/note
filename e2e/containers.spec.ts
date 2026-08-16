@@ -231,9 +231,11 @@ test.describe("the container tree", () => {
      * The container picker, which is one component behind three doors — `ui.pickContainer` from a
      * plugin, the document's `/embed`, and this: where the agent files new chats.
      *
-     * It browses **one level at a time**, so the assertions are the two things that makes possible: a
-     * list that is replaced rather than extended, and a *current folder* that can be chosen without
-     * anything in the list being selected at all. The second is the half a tree could not express.
+     * It is a quick pick: one field, a list under it, and the place drawn as breadcrumbs *inside* the
+     * field. So the assertions are the three things that shape makes possible — a list that is
+     * replaced rather than extended, a folder that is *walked into* by clicking it rather than chosen
+     * by it, and the folder you are standing in offered as a row of the list rather than as a button
+     * in a footer.
      */
     test("walks one level at a time and chooses the folder it is standing in", async ({ page }) => {
         const admin = await adminApi();
@@ -253,23 +255,74 @@ test.describe("the container tree", () => {
         const picker = page.getByRole("dialog");
         await expect(picker).toBeVisible();
         const option = (title: string) => picker.locator("[data-slot=picker-option]").filter({ hasText: title });
+        const into = (title: string) =>
+            picker.locator("li").filter({ hasText: title }).getByTestId("picker-enter").first();
 
-        // The top level. Walking in replaces the list — the fixtures root is gone from it, and what
-        // is inside is what is there instead.
-        await option(testsRoot).first().click();
+        // The chevron goes in without choosing. Walking in replaces the list — the fixtures root is
+        // gone from it, and what is inside is what is there instead.
+        await into(testsRoot).click();
         await expect(option(outer).first()).toBeVisible();
         await expect(option(testsRoot)).toHaveCount(0);
 
-        await option(outer).first().click();
+        await into(outer).click();
         await expect(picker.getByTestId("picker-path")).toContainText(outer);
         await expect(option(inner).first()).toBeVisible();
 
-        // Nothing in the list is selected, and the answer is the place itself.
+        // Nothing in the list is selected, and the answer is the place itself — the first row.
         await expect(picker.getByTestId("picker-confirm")).toContainText(outer);
         await picker.getByTestId("picker-confirm").click();
         await expect(page.getByRole("dialog")).toHaveCount(0);
         await page.getByTestId("agent-settings").click();
         await expect(page.getByTestId("chat-folder-name")).toHaveText(outer);
+    });
+
+    /**
+     * The other way into a folder, and the one that needs no mouse at all: **type the path**. A `/`
+     * commits the best match in front of it, exactly as it does in a terminal, and what follows is a
+     * search inside the folder that just became the scope.
+     */
+    test("walks by typing a path, and prefers what is in the folder it is standing in", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const place = `Place ${stamp}`;
+        const near = `Report ${stamp}`;
+        const far = `Report far ${stamp}`;
+        const rootId = await testsRootId(admin);
+        const placeId = await createContainer(admin, rootId, "directory", place);
+        await createContainer(admin, placeId, "directory", near);
+        await createContainer(admin, rootId, "directory", far);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await page.getByTestId("shell-agent-button").click();
+        await page.getByTestId("agent-settings").click();
+        await page.getByTestId("chat-folder-choose").click();
+
+        const picker = page.getByRole("dialog");
+        const box = picker.getByTestId("picker-input");
+        await expect(box).toBeVisible();
+
+        // Two slashes, two levels: the fixtures root, then the folder inside it.
+        await box.fill(`${testsRoot}/`);
+        await expect(picker.getByTestId("picker-path")).toContainText(testsRoot);
+        await box.fill(`${place}/`);
+        await expect(picker.getByTestId("picker-path")).toContainText(place);
+
+        // Both containers are called "Report …"; the one in this folder is the one on top.
+        await box.fill("Report");
+        const first = picker.locator("[data-slot=picker-option]").first();
+        await expect(first).toContainText(near);
+        await expect(picker.locator("[data-slot=picker-option]").filter({ hasText: far })).toHaveCount(1);
+
+        // And clicking it goes in rather than answering: a folder is chosen from inside it, by the row
+        // that names where you are standing.
+        await first.click();
+        await expect(picker.getByTestId("picker-path")).toContainText(near);
+        await picker.getByTestId("picker-confirm").click();
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        await page.getByTestId("agent-settings").click();
+        await expect(page.getByTestId("chat-folder-name")).toHaveText(near);
     });
 
     /**

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import ContainerPicker from "@/components/ContainerPicker.vue";
+import ContainerQuickPick from "@/components/ContainerQuickPick.vue";
 import FilterBadge from "@/components/search/FilterBadge.vue";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { Button } from "@note/ui/button";
@@ -219,11 +219,16 @@ function chooseSubtree(id: string): void {
             v-model:open="insideOpen"
             label="Inside"
             :chips="insideChips"
-            menu-class="w-80 p-2"
+            menu-class="w-[22rem] overflow-hidden p-0"
             testid="filter-inside"
             @clear="containerId = undefined"
         >
-            <ContainerPicker @pick="chooseSubtree" />
+            <ContainerQuickPick
+                variant="inline"
+                placeholder="Search, or type a path"
+                @pick="chooseSubtree"
+                @close="insideOpen = false"
+            />
         </FilterBadge>
     </div>
 </template>

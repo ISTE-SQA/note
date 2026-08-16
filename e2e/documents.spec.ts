@@ -645,7 +645,10 @@ test.describe("the document editor", () => {
         const picker = page.getByRole("dialog");
         await expect(picker).toBeVisible();
         await picker.getByLabel("Search containers").fill(embedTarget);
+        // A folder is walked into, not chosen by the click; what answers is the row naming where the
+        // picker is standing. See `ContainerQuickPick.vue`.
         await picker.locator("[data-slot=picker-option]").first().click();
+        await picker.getByTestId("picker-confirm").click();
 
         // The cursor is left inside the embed's own line, where live preview shows source, not a
         // widget. Moving off it is what makes the embed render — which is the behaviour under test.

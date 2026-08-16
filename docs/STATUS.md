@@ -4207,3 +4207,49 @@ discarded — it emits nothing while a page is still, which is easy to misread a
 **Before believing an instrument, put the bug back and check that it screams.** Two sessions of
 probes agreed with each other about a canvas that was never white on screen; one run with the fix
 deliberately undone would have said so on the first day.
+
+## The container picker is a quick pick now (2026-08-16)
+
+Two surfaces asked for a container — `ui.pickContainer`'s dialog and the search page's *Inside* pill —
+and both were a form: a title, a description, a bordered list box, a breadcrumb strip and a footer of
+buttons, for a question with one answer. They also had a seam down the middle. While the box was empty
+it was a browser; the moment it was not it became a result list; and nobody could say "the spec, **in
+this project**", which is how people actually name things.
+
+`ContainerQuickPick.vue` replaces `ContainerPicker.vue` with one field and a list under it:
+
+- **The place lives in the field**, as breadcrumb chips before the caret. Walking in pushes a chip and
+  empties the text; Backspace on an empty field pops one.
+- **Typing a `/` walks.** `proj/spec` is "into the best match for proj, then search for spec" — the
+  same gesture as a path in a terminal, and no mouse at all.
+- **What is here comes first.** `lib/quick-pick.ts` scores a title match (exact 200, prefix 100, word
+  85, substring 70, subsequence 45 less its gaps) and adds 60 for being in the folder you are standing
+  in, 25 for being under it. So a substring match here outranks a prefix match elsewhere, and only an
+  exact title match is out of the bonus's reach. Body-only hits from the index survive at 10, under
+  every title match — browsing cannot find those at all.
+- **A folder is walked into, never chosen by clicking it.** That is what a click on a folder means
+  everywhere else in the product, and a picker where it silently means "this one, done" answers a
+  question the user is still in the middle of asking. "Folder" is `structural` from the type catalogue,
+  not "has children": a document with sections is a thing, and its chevron is what looks inside.
+- **The folder you are in is the first row** — `Use “Projects”` — so choosing one works the same way
+  at every level, the top included, and Enter finds it before anything is highlighted.
+
+The modal host keeps the dialog *primitives* (focus trap, Escape, click-outside, `role="dialog"`) and
+drops everything that made it read as a form: it is a 38rem panel at 12vh over a `black/25` scrim, and
+the caller's `title` is now the field's placeholder — "Where new chats go" is a prompt, and a prompt
+belongs where the typing happens.
+
+### The trap in it, for next time
+
+`<ScrollArea class="max-h-72">` does not bound anything. Its viewport is `size-full`, so with no
+definite height to resolve against, 100% becomes auto: the viewport grows to its content and spills
+out through a root whose `overflow` is `visible` — rows drawn over the hint strip, the last of them
+unreachable, and no scrollbar. The cap belongs on the scrolling element itself:
+`[&>[data-slot=scroll-area-viewport]]:max-h-72`. `min-h-0 flex-1` only works where an ancestor has a
+*definite* height; under a `max-height` it does not.
+
+### How it was tested
+
+Ten unit tests over the scorer, two e2e (walking by click and by typed path, and that a second
+`Report …` in another folder loses to the one in this one), and both hosts looked at in a browser in
+both themes.

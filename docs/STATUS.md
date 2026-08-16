@@ -4360,3 +4360,34 @@ the containers it writes, and status changes by the minute.
 The platform-level **contacts** (§7.9) these people are the first provider of: a `contacts.search`
 capability that mail and chat both answer, a picker in the shell, and calendar invitations delivered
 per channel — an iMIP mail through the mail service, a message through this one.
+
+## The event form, and the popups a refactor flattened (2026-08-16)
+
+Four things in the calendar, three of them one bug.
+
+**"More options" is gone from quick create.** It was the only control in that popup that wrote a
+container — the full editor edits a container, so handing it what had been typed meant saving it
+first — which made a _Cancel_ sitting beside it a lie. Location and notes live in the event's own
+view, reached once there is an event. While in there: the popup's title field now wears the
+`.quick-title` class the mount code has been trying to focus since it was written, so the first thing
+typed lands in the box rather than in the grid behind it.
+
+**The date picker was drawing itself inside the form.** `8d3b8c7` (compile every plugin's CSS with
+Tailwind) moved `.quick` and `.calendar-menu` into class lists on their own elements and dropped the
+rule the three of them shared — `.picker` was left behind, so the card that places itself with
+`left`/`top` from a `getBoundingClientRect` had `position: static`, no ground and no border. In the
+event tab that meant the month grid shoving _Ends_ down the page; in the toolbar's go-to it meant the
+same thing over the month. It is a rule again, in one place, because two templates wear it.
+
+**The time box beside a date field was 0px wide.** `flex-1 min-w-0` next to a labelled field that
+takes everything it is given is a sliver, not a control; it has a `min-w-28` floor now.
+
+**The list of times scrolled natively**, which is the operating system's scrollbar down the side of a
+popup in a product that draws its own. It is a `ScrollArea` (CLAUDE.md §3), capped on the viewport
+rather than the root — the trick `ContainerQuickPick` documents.
+
+Measured in a browser before and after, on all four surfaces: the picker `static → fixed` and the
+event row `273px → 59px` tall with it open, the time field `0 → 112px`, the go-to leaving the month
+grid at 877px where it used to displace it, and the picker inside quick create leaving that popup at
+233px. Quick create: 8/8, including that opening and cancelling still writes nothing and that Save
+still creates exactly one event with the title that was typed.

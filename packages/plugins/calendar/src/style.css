@@ -595,12 +595,15 @@
     color: inherit;
 }
 
+/*
+ * The rows only. What scrolls is the `ScrollArea` around this (CLAUDE.md §3) — the list used to be a
+ * native scrolling div, which put the operating system's scrollbar down the side of a popup in a
+ * product that draws its own everywhere else.
+ */
+
 .times-list {
     display: flex;
     flex-direction: column;
-    /* About eight rows, then scroll: enough to see the shape of an afternoon without covering the form. */
-    max-height: 14rem;
-    overflow-y: auto;
 }
 
 .times-option {
@@ -628,12 +631,27 @@
 
 /* --- the go-to picker ------------------------------------------------------------------------- */
 
+/*
+ * A card over the form, in viewport coordinates — both the things wearing this place themselves with
+ * `left`/`top` from a `getBoundingClientRect`, and neither said so, so the picker laid itself out
+ * *inside* the row it belongs to: the month grid shoved the Ends field down the page and squeezed the
+ * time box to nothing. It is the same skin as the quick-create popup, because it is the same kind of
+ * thing.
+ */
+
 .picker {
+    position: fixed;
+    z-index: 50;
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
     padding: 0.625rem;
     width: 16.5rem;
+    color: var(--popover-foreground);
+    background: var(--popover);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
 }
 
 .picker-head {

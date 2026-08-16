@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Input } from "@note/ui/input";
+import { ScrollArea } from "@note/ui/scroll-area";
 import { dismissible, keepOnScreen, type Anchor } from "./interaction";
 import { usesTwelveHourClock } from "./locale";
 import { computed, nextTick, ref, watch } from "vue";
@@ -235,7 +236,9 @@ watch(
 </script>
 
 <template>
-    <div class="relative flex min-w-0 flex-1">
+    <!-- `min-w-28`, because this shares a row with a labelled date field that will take everything it
+         is given: without a floor the clock ends up a 0px sliver at the end of the line. -->
+    <div class="relative flex min-w-28 flex-1">
         <Input
             ref="fieldRef"
             v-model="typed"
@@ -262,21 +265,25 @@ watch(
             role="listbox"
             :aria-label="props.label"
         >
-            <div ref="list" class="times-list">
-                <button
-                    v-for="option in matching"
-                    :key="option.value"
-                    class="times-option"
-                    :class="{ 'is-active': option.value === modelValue }"
-                    type="button"
-                    role="option"
-                    :aria-selected="option.value === modelValue"
-                    @mousedown.prevent
-                    @click="choose(option.value)"
-                >
-                    {{ option.label }}
-                </button>
-            </div>
+            <!-- The cap is on the viewport rather than on the root: see `ContainerQuickPick`. About
+                 eight rows, then it scrolls — enough to see the shape of an afternoon. -->
+            <ScrollArea class="[&>[data-slot=scroll-area-viewport]]:max-h-56">
+                <div ref="list" class="times-list">
+                    <button
+                        v-for="option in matching"
+                        :key="option.value"
+                        class="times-option"
+                        :class="{ 'is-active': option.value === modelValue }"
+                        type="button"
+                        role="option"
+                        :aria-selected="option.value === modelValue"
+                        @mousedown.prevent
+                        @click="choose(option.value)"
+                    >
+                        {{ option.label }}
+                    </button>
+                </div>
+            </ScrollArea>
         </div>
     </div>
 </template>

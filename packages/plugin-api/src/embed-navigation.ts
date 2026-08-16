@@ -26,20 +26,32 @@
 export const EMBED_ENTRY_ATTRIBUTE = "data-note-embed-entry";
 
 /**
- * Marks how far the container's drawing actually reaches, when that is narrower than the frame it was
- * given: `data-note-embed-extent` on the element whose right-hand edge is the real edge of the thing.
+ * Marks how far the container's drawing actually reaches, when that is smaller than the frame it was
+ * given: `data-note-embed-extent` on the element whose edges are the real edges of the thing.
  *
  * A host frames an embed at the width of the page, because the alternative — a frame that measures
  * what is inside it — makes a document as wide as the widest table in it (see `contain: inline-size`
  * in `editor-document`'s stylesheet). Most containers fill that frame and there is nothing to say. A
  * table does not: three short columns are three short columns, and the space to the right of them is
- * empty. The host's own chrome was pinned to the frame, so a table's ⋯ button sat a hand's width away
- * from the grid it belonged to, pointing at nothing.
+ * empty. Everything the host drew against the frame was therefore out in that empty space — a table's
+ * ⋯ button a hand's width from the grid it belonged to, and the ring around a selected table a
+ * page-wide rectangle with a table in one corner of it.
  *
- * Optional, and it should mark the **outermost** thing that is drawn — the grid *and* the controls
- * beside it, not the grid alone — since what the host wants to know is where its own controls stop
- * colliding. A container that marks nothing keeps the frame's corner, which is the old behaviour and
- * the right one for anything that fills the width.
+ * Optional, and marked twice over, because the host is asking two questions that have different
+ * answers wherever a container has controls of its own:
+ *
+ * - **`data-note-embed-extent`** — the *outermost* thing drawn, the grid **and** the grips beside it.
+ *   This is what the host keeps its own chrome clear of, so that a ⋯ button does not land on a
+ *   control of yours.
+ * - **`data-note-embed-extent="content"`** — what a reader would draw a line around, which for a
+ *   table is the cells and nothing else: the strip of column grips above them and the column of row
+ *   grips beside them are invisible until the pointer is on them, and a ring around them is a ring
+ *   around empty space. The selection ring traces this. It may be on **several** elements — the union
+ *   of them is the region — because the thing meant is often not an element: a table marks its two
+ *   opposite corner cells rather than restructuring its grid around the host's ring.
+ *
+ * Either mark alone means the same thing by both. A container that marks nothing keeps the frame's own
+ * edges, which is the old behaviour and the right one for anything that fills the width.
  */
 export const EMBED_EXTENT_ATTRIBUTE = "data-note-embed-extent";
 

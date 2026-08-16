@@ -1,6 +1,6 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
 import type { Line } from "@codemirror/state";
-import { findEntry, findMarked } from "./embed-nav.js";
+import { findAllMarked, findEntry } from "./embed-nav.js";
 import { removeEmbed, selectEmbed } from "./embed-select.js";
 import { showIcon } from "./icons.js";
 import { openMenu } from "./menu.js";
@@ -312,7 +312,7 @@ function alignGripToFirstRow(wrapper: HTMLElement, host: HTMLElement): () => voi
     let frame = 0;
     const measure = (): void => {
         const box = wrapper.getBoundingClientRect();
-        alignMenuToExtent(wrapper, host, box);
+        traceExtent(wrapper, host, box);
         const entry = findEntry(host.shadowRoot ?? host, "start");
         if (!entry) {
             return;
@@ -337,44 +337,107 @@ function alignGripToFirstRow(wrapper: HTMLElement, host: HTMLElement): () => voi
 }
 
 /**
- * Brings the ⋯ button in from the frame's corner to the edge of what the container actually drew.
+ * Where the container's own edges are, as insets from the frame it was given.
  *
  * The frame is the width of the page and stays that way — a frame that measured its contents would
  * make the document as wide as the widest table in it, which is what `contain: inline-size` on the
  * card is there to prevent. So a table three short columns wide sits in a box far wider than itself,
- * and the button pinned to that box's corner ended up a hand's width to the right of the grid, next to
- * nothing, pointing at nothing.
+ * and everything the editor drew against that box was out in the empty part of it: the ⋯ button a
+ * hand's width to the right of the grid, and the selection ring a page-wide rectangle around a
+ * half-page table.
  *
- * A container that knows it is narrower than its frame says so by marking the outermost thing it drew
- * (`EMBED_EXTENT_ATTRIBUTE`), grips and all, and the button follows that edge instead. Anything that
- * marks nothing — a document, a drawing, a PDF, all of which fill the width — keeps the corner it had.
+ * A container that knows it is smaller than its frame says so by marking what it drew
+ * (`EMBED_EXTENT_ATTRIBUTE`). It marks it twice over, because the host asks two different questions:
  *
- * Clamped to the frame, because a table *wider* than the page is scrolled inside its own box: its
- * right edge is then somewhere off the side of the pane, and a button that followed it there would be
- * a button nobody can reach.
+ * - **Where does your chrome end**, so that mine does not land on top of it. That is the *outer*
+ *   mark, grips and all, and it is where the ⋯ button stands beside.
+ * - **What would a reader draw a line around.** That is the `"content"` mark — a table's grid without
+ *   the strip of column grips over it or the column of row grips beside it, neither of which is even
+ *   visible until the pointer is on them — and it is what the selection ring traces. Several elements
+ *   may carry it; the union is the region, which is how a table marks two opposite corner cells.
+ *
+ * Measured through both shadow roots, which a stylesheet could not do, and published as five custom
+ * properties. Anything that marks nothing — a document, a drawing, a PDF, all of which fill the width
+ * — keeps the frame's own edges, which is what the properties fall back to.
+ *
+ * Every inset is clamped at zero, because a table *wider* than the page is scrolled inside its own
+ * box: its edges are then off the side of the pane, and chrome that followed them there would be
+ * chrome nobody can reach.
  */
 /** `0.4rem`, the inset `.cm-note-embed-menu` keeps from the frame's corner on its own. */
 const CORNER_GAP = 6.4;
 /** The air between the container's own edge and the button, when there is room to stand beside it. */
 const GAP_BESIDE = 6;
 
-function alignMenuToExtent(wrapper: HTMLElement, host: HTMLElement, box: DOMRect): void {
-    const menu = wrapper.querySelector<HTMLElement>(".cm-note-embed-menu");
-    const extent = findMarked(host.shadowRoot ?? host, `[${EMBED_EXTENT_ATTRIBUTE}]`);
-    const drawn = extent?.getBoundingClientRect();
-    if (!menu || !drawn || drawn.width === 0) {
-        wrapper.style.removeProperty("--cm-note-embed-inset");
+const CONTENT_EXTENT = `[${EMBED_EXTENT_ATTRIBUTE}="content"]`;
+const OUTER_EXTENT = `[${EMBED_EXTENT_ATTRIBUTE}]:not(${CONTENT_EXTENT})`;
+
+const DRAWN_PROPERTIES = [
+    "--cm-note-embed-inset",
+    "--cm-note-embed-drawn-top",
+    "--cm-note-embed-drawn-right",
+    "--cm-note-embed-drawn-bottom",
+    "--cm-note-embed-drawn-left"
+];
+
+interface Box {
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+}
+
+/** The union of everything marked with this selector, or null if nothing marked is on screen. */
+function markedBox(root: ParentNode, selector: string): Box | null {
+    let box: Box | null = null;
+    for (const element of findAllMarked(root, selector)) {
+        const rect = element.getBoundingClientRect();
+        if (rect.width === 0) {
+            continue;
+        }
+        box = box
+            ? {
+                  top: Math.min(box.top, rect.top),
+                  right: Math.max(box.right, rect.right),
+                  bottom: Math.max(box.bottom, rect.bottom),
+                  left: Math.min(box.left, rect.left)
+              }
+            : { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left };
+    }
+    return box;
+}
+
+function traceExtent(wrapper: HTMLElement, host: HTMLElement, box: DOMRect): void {
+    const root = host.shadowRoot ?? host;
+    const outer = markedBox(root, OUTER_EXTENT);
+    // A container that marks only one of the two means the same thing by both.
+    const drawn = markedBox(root, CONTENT_EXTENT) ?? outer;
+    const chrome = outer ?? drawn;
+    if (!drawn || !chrome) {
+        for (const property of DRAWN_PROPERTIES) {
+            wrapper.style.removeProperty(property);
+        }
         return;
     }
-    // *Beside* what was drawn, not on top of it: the last column of a table has a header and a grip of
-    // its own in exactly the corner this would otherwise cover. `Math.max(0, …)` is what happens when
-    // the container fills its frame, or is wider than it and scrolling — the button goes back to the
-    // corner, which is the only place left for it.
-    // What this sets is the *extra* inset the stylesheet adds to its own corner gap, so that gap is
-    // part of the sum — without subtracting it the button lands flush against the grid beside it.
+    const inset = (value: number): string => `${Math.max(0, value)}px`;
+    wrapper.style.setProperty("--cm-note-embed-drawn-top", inset(drawn.top - box.top));
+    wrapper.style.setProperty("--cm-note-embed-drawn-right", inset(box.right - drawn.right));
+    wrapper.style.setProperty("--cm-note-embed-drawn-bottom", inset(box.bottom - drawn.bottom));
+    wrapper.style.setProperty("--cm-note-embed-drawn-left", inset(drawn.left - box.left));
+    const menu = wrapper.querySelector<HTMLElement>(".cm-note-embed-menu");
+    if (!menu) {
+        return;
+    }
+    // The button goes *beside* what was drawn, not on top of it: the last column of a table has a
+    // header and a grip of its own in exactly the corner this would otherwise cover. So it is placed
+    // against the outer mark rather than the ring's, and what is set is the extra inset the
+    // stylesheet adds to its own corner gap — that gap is part of the sum, since without subtracting
+    // it the button lands flush against the grid beside it.
     const button = menu.getBoundingClientRect();
-    const inset = Math.max(0, box.right - drawn.right - GAP_BESIDE - button.width - CORNER_GAP);
-    wrapper.style.setProperty("--cm-note-embed-inset", `${inset}px`);
+    wrapper.style.setProperty(
+        "--cm-note-embed-inset",
+        inset(box.right - chrome.right - GAP_BESIDE - button.width - CORNER_GAP)
+    );
 }
 
 /**

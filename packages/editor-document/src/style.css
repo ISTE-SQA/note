@@ -761,21 +761,43 @@
  *
  * The caret never lands on a card's line any more, so this is what standing on an embed looks like:
  * the ring the drop indicator and the focus ring are already drawn in, and a wash of the same colour
- * behind whatever the container renders. It is drawn on the *card*, not the wrapper, so it traces the
- * shape the reader sees — including a table's, which has asked for no card at all and gets the ring
- * around its own edge.
+ * behind whatever the container renders.
  *
- * `outline` rather than `border`, because a border would be a second frame two pixels inside the
- * first and would move the container's content when it appeared. An outline is drawn outside the box
- * and takes no space, which is also why `overflow: hidden` on the card does not clip it.
+ * ## It traces what the container drew, not the frame it was given
+ *
+ * The frame is the width of the page and has to stay that way (`contain: inline-size` on the card,
+ * above) — so a ring on the card was a page-wide box around a table half that wide, with a hand's
+ * width of blue nothing on the right of it. `widgets.ts` measures the element a container marks as its
+ * extent and writes the four insets below; here they are, defaulting to the frame's own edges for
+ * everything that fills it. A table therefore gets the ring around its grid, and around its rounded
+ * corners, without this rule knowing what a table is.
+ *
+ * ## Why a pseudo-element rather than an outline on the card
+ *
+ * Because the box being drawn is no longer the card's box, and nothing else can be given those
+ * measurements without moving the container's content: a `border` would be a second frame inside the
+ * first, and shrinking the card is exactly what the containment above forbids. So the ring is drawn
+ * *over* the wrapper's own area, at `z-index: -1` — behind the container's rendering, in the same band
+ * `drawSelection` puts its rectangles in, so a table's opaque rows stay legible and the wash is only
+ * visible around them. `pointer-events: none` because it covers the card, and a click on the card is
+ * how the card is selected in the first place.
  *
  * The same class is set for an ordinary range selection that runs across a card, which is the point:
  * dragging from a paragraph above to a paragraph below shows the embed as part of what is selected,
  * rather than as a rectangle of accent colour painted over a plugin's own rendering.
  */
-.cm-note-embed-block.cm-note-embed-selected > .cm-note-embed {
+.cm-note-embed-block.cm-note-embed-selected::after {
+    content: "";
+    position: absolute;
+    /* The fallback is the card's own box: the wrapper's padding above and below it, nothing beside. */
+    inset: var(--cm-note-embed-drawn-top, 0.5rem) var(--cm-note-embed-drawn-right, 0px)
+        var(--cm-note-embed-drawn-bottom, 0.5rem) var(--cm-note-embed-drawn-left, 0px);
+    z-index: -1;
+    pointer-events: none;
     outline: 2px solid var(--brand, currentColor);
     outline-offset: 1px;
+    /* Rounded like everything else the product frames, including a table's own corner cells. */
+    border-radius: var(--radius, 0.625rem);
     /*
      * A tenth rather than `--brand-tint`, which is the token for a *surface* that is brand-coloured
      * and is far too much behind one: at 18% it washed an embedded table's own rows blue and the grid
@@ -783,6 +805,14 @@
      * belongs to everything inside it.
      */
     background: color-mix(in oklch, var(--brand, currentColor) 10%, transparent);
+    /* Measured, so it follows a column being typed into rather than jumping a centimetre per keystroke. */
+    transition: inset 140ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cm-note-embed-block.cm-note-embed-selected::after {
+        transition: none;
+    }
 }
 
 /*

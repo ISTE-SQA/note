@@ -444,6 +444,83 @@ test.describe("the document editor", () => {
         expect(outline).toBe("none");
     });
 
+    /**
+     * The ring around a **selected** table is drawn at the cells' edge — not at the frame's, and not
+     * at the table's either.
+     *
+     * The frame an embed is given is the width of the page and has to stay that way (`contain:
+     * inline-size`), so the ring on the card was a page-wide rectangle around a table half that wide.
+     * What replaced it is measured (`widgets.ts`, `EMBED_EXTENT_ATTRIBUTE`), and a measurement is
+     * exactly the kind of thing that goes quietly wrong: a marker that stops being rendered, or a rect
+     * taken before the grid is laid out, both leave the inset at zero, which is the old page-wide ring
+     * back again with nothing to show for it.
+     *
+     * Three positions, then, all read off the same drawn frame: the empty part of it to the right of
+     * the table, the column of row grips between the table's edge and its cells' — chrome that is
+     * invisible until it is pointed at, so the ring belongs inside it — and where the ring actually
+     * landed.
+     */
+    test("rings a selected table at the cells' edge, not the page's", async ({ page }) => {
+        await signIn(page);
+        await createDocument(page, `Ring ${Date.now()}`);
+
+        await type(page, "/table");
+        const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+        await expect(command).toBeVisible({ timeout: 10_000 });
+        await command.click();
+
+        const wrapper = shown(page).locator(".cm-note-embed-block").first();
+        await expect(shown(page).locator("td[data-cell]").first()).toBeVisible({ timeout: 20_000 });
+
+        // The command leaves the caret on the line *under* the card it just made, in a focused
+        // editor, and an arrow key that reaches a block embed selects it (§7.1).
+        await page.keyboard.press("ArrowUp");
+        await expect(wrapper).toHaveClass(/cm-note-embed-selected/, { timeout: 10_000 });
+
+        const edges = await wrapper.evaluate((element) => {
+            const style = getComputedStyle(element);
+            const inset = (name: string): number => {
+                const value = parseFloat(style.getPropertyValue(name));
+                return Number.isFinite(value) ? value : 0;
+            };
+            // Everything the table drew is two shadow roots down: one the shell opened, one the
+            // plugin did, and `querySelector` sees through neither.
+            const deep = (root: ParentNode, selector: string): Element[] => {
+                const found = [...root.querySelectorAll(selector)];
+                for (const child of root.querySelectorAll("*")) {
+                    if (child.shadowRoot) {
+                        found.push(...deep(child.shadowRoot, selector));
+                    }
+                }
+                return found;
+            };
+            const frame = element.getBoundingClientRect();
+            const table = deep(element, "[data-note-embed-extent]:not([data-note-embed-extent=content])")[0];
+            const cells = deep(element, "td[data-cell]").map((cell) => cell.getBoundingClientRect());
+            return {
+                frame: frame.right,
+                ring: {
+                    top: frame.top + inset("--cm-note-embed-drawn-top"),
+                    right: frame.right - inset("--cm-note-embed-drawn-right")
+                },
+                table: table?.getBoundingClientRect().right ?? null,
+                cells: cells.length
+                    ? { top: Math.min(...cells.map((c) => c.top)), right: Math.max(...cells.map((c) => c.right)) }
+                    : null
+            };
+        });
+
+        expect(edges.table, "the table marks how far it reaches").not.toBeNull();
+        expect(edges.cells, "and its cells are on screen to be measured").not.toBeNull();
+        const table = edges.table ?? 0;
+        const cells = edges.cells ?? { top: 0, right: 0 };
+
+        expect(edges.frame - table, "the frame is much wider than the table in it").toBeGreaterThan(40);
+        expect(table - cells.right, "the grips stand outside the cells").toBeGreaterThan(4);
+        expect(Math.abs(edges.ring.right - cells.right), "and the ring is drawn at the cells").toBeLessThan(4);
+        expect(Math.abs(edges.ring.top - cells.top), "on the top edge as well as the right").toBeLessThan(4);
+    });
+
     test("references another container from the slash menu", async ({ page }) => {
         const stamp = Date.now();
         await seedDirectory(`Ref target ${stamp}`);

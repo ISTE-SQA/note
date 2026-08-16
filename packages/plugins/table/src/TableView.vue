@@ -210,6 +210,23 @@ function entryEdge(rowIndex: number, columnIndex: number): "start" | "end" | und
     return undefined;
 }
 
+/**
+ * The corners of the grid **proper**, for the ring the host draws around a selected table.
+ *
+ * The `<table>` below is marked as the extent, and it has to be — it is what the ⋯ button stands
+ * beside, and it includes the row grips, which the button would otherwise cover. It is the wrong
+ * shape for a ring: the grips and the strip of column headers above them are invisible until the
+ * pointer is on them, so a ring around the whole table is a ring with an empty margin on two sides.
+ * The union of these two cells is the grid without them (`EMBED_EXTENT_ATTRIBUTE`).
+ *
+ * The same two cells as the caret's entry stops, which is not a coincidence — the first place a caret
+ * can be and the last are the corners of the content by definition — so they are asked of the one
+ * function rather than spelled out a third time.
+ */
+function gridCorner(rowIndex: number, columnIndex: number): "content" | undefined {
+    return entryEdge(rowIndex, columnIndex) ? "content" : undefined;
+}
+
 function move(row: number, column: number, step: Step, column0: number, event: KeyboardEvent): void {
     const lastColumn = columns.value.length - 1;
     let target: { row: number; column: number };
@@ -330,10 +347,12 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
             <!--
                 The grid is as wide as its columns and no wider, so a table embedded in a document
                 leaves the right-hand side of the frame it was given empty. Marking it says how far
-                the table really reaches, and the host brings its own ⋯ button in to that edge rather
-                than leaving it out in the empty part (`EMBED_EXTENT_ATTRIBUTE`). The `<table>` and not
-                the scroller, because the scroller is the full width — and the row grips live in the
-                grid's last column, so this covers them too.
+                the table really reaches, and the host brings its ⋯ button in to that edge rather than
+                leaving it out in the empty part (`EMBED_EXTENT_ATTRIBUTE`). The `<table>` and not the
+                scroller, because the scroller is the full width — and the row grips live in the grid's
+                last column, so this covers them too, which is the point: the button has to clear them.
+                Where the *ring* goes is a different question with a different answer, two corner cells
+                below.
             -->
             <table data-note-embed-extent>
                 <thead v-if="editable">
@@ -385,6 +404,7 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
                             :key="column.id"
                             :data-cell="`${rowIndex}-${columnIndex}`"
                             :data-note-embed-entry="entryEdge(rowIndex, columnIndex)"
+                            :data-note-embed-extent="gridCorner(rowIndex, columnIndex)"
                             :class="{
                                 'note-table-head': headerRow && rowIndex === 0,
                                 'note-table-hot': hotColumn === column.id || hotRow === row.id,

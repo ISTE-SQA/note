@@ -96,7 +96,7 @@ export function findEntry(root: ParentNode, edge: EmbedEdge): HTMLElement | null
  * The descent is the whole point, and it is why this exists rather than a `querySelector` at the call
  * site: everything a container marks for its host is two shadow roots down, one the shell opened and
  * one the plugin did. Shared with the extent marker (`EMBED_EXTENT_ATTRIBUTE`), which the embed's ⋯
- * button aims at.
+ * button and its selection ring are both drawn against.
  */
 export function findMarked(root: ParentNode, selector: string): HTMLElement | null {
     const direct = root.querySelector<HTMLElement>(selector);
@@ -112,6 +112,24 @@ export function findMarked(root: ParentNode, selector: string): HTMLElement | nu
         }
     }
     return null;
+}
+
+/**
+ * Every element in this tree matching the selector, **through shadow roots**.
+ *
+ * The plural exists because some of what a container marks is a *region* rather than an element: a
+ * table's grid of cells is the table minus the strip of grips above it and the column of grips beside
+ * it, and there is no single element that is only that. Marking its two opposite corners and taking
+ * the union says it exactly, without the plugin restructuring its markup around the host's chrome.
+ */
+export function findAllMarked(root: ParentNode, selector: string): HTMLElement[] {
+    const found = [...root.querySelectorAll<HTMLElement>(selector)];
+    for (const element of root.querySelectorAll("*")) {
+        if (element.shadowRoot) {
+            found.push(...findAllMarked(element.shadowRoot, selector));
+        }
+    }
+    return found;
 }
 
 const FOCUSABLE = "textarea, input, select, button, [contenteditable], [tabindex]";

@@ -3680,3 +3680,45 @@ against 483), the bullet widget's presence with the caret on each line of a wrap
 `padding-inline-end` at rest and hovered (10px → 40px → 10px) with the button's opacity beside it, and
 the ⋯'s box against the table's. Screenshots for each, because a measurement says a rule applied and a
 picture says it looks right.
+
+## 2026-08-16 — the ring round a table
+
+Follows straight on from the section above, and closes the "notes for next time" item in it: the
+selection ring on an embedded table was the width of the page, with a hand's width of blue nothing to
+the right of the grid it was supposed to be around.
+
+**The ring is now measured, like the ⋯ button beside it.** `traceExtent` (was `alignMenuToExtent`)
+publishes the marked extent as four insets from the frame — `--cm-note-embed-drawn-{top,right,bottom,
+left}`. The stylesheet draws the ring against those, defaulting to the frame's edges, so a container
+that marks nothing is unchanged.
+
+**The extent is marked twice, because the host asks two questions.** The first ring hugged the
+`<table>`, which was still too big: it enclosed the strip of column grips above the cells and the
+column of row grips beside them, both invisible until the pointer is on them, so the ring had an empty
+margin down two sides. But the ⋯ button _does_ have to clear those grips — it stands where a row's
+grip is. So `data-note-embed-extent` now means "the outermost thing I drew", which is what chrome
+keeps clear of, and `data-note-embed-extent="content"` means "what a reader would draw a line around",
+which is what the ring traces. Either alone means both. The content mark may be on **several**
+elements and the union is the region, because what is meant is often not an element: the table marks
+its two opposite corner cells — the same two the caret enters and leaves by, which is not a
+coincidence — rather than restructuring its grid around the host's ring.
+
+**It is a pseudo-element on the wrapper, not an outline on the card.** The card's box is the page's
+width and has to stay that way, so nothing that traces the card can trace the table; a border inside it
+would move the container's content, and shrinking the card is what `contain: inline-size` forbids. The
+`::after` is at `z-index: -1` — behind the container's rendering, in the band `drawSelection` puts its
+own rectangles in — so a table's opaque rows stay legible and the 10% wash only shows around them, and
+`pointer-events: none` because it lies over the card that a click has to reach.
+
+### How it was tested
+
+A new e2e test — `rings a selected table at the cells' edge, not the page's` — inserts a table with
+`/table`, presses ↑ onto the card (the slash command leaves the caret on the line under it) and reads
+three positions off the drawn frame: the empty part of it to the right of the table (more than 40px),
+the column of grips between the table's edge and its cells' (more than 4px, so the two are genuinely
+different places), and where the ring landed — within 4px of the cells, on the top edge as well as the
+right. All three matter, because a marker that stops being rendered leaves the inset at zero, which is
+the old page-wide ring with nothing to show for it.
+
+By eye as well, against the running stack: the ring on the header row and the last column's edge where
+the frame ends 120px further right, and a card-chrome embed's ring still exactly on its card.

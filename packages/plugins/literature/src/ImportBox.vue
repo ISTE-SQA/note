@@ -237,7 +237,7 @@ defineExpose({
                 :id="`import-${ctx.containerId}`"
                 ref="input"
                 v-model="query"
-                class="import-input resize-none"
+                class="flex-1 resize-none font-mono"
                 :rows="dense ? 1 : 2"
                 spellcheck="false"
                 placeholder="10.1145/3292500.3330701"

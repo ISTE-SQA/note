@@ -103,7 +103,7 @@ async function begin(mode: ComposeMode): Promise<void> {
 
 <template>
     <div class="flex flex-wrap items-center gap-2 pt-1" data-slot="mail-actions">
-        <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
+        <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
         <template v-if="canEdit">
             <Button variant="outline" size="sm" type="button" :disabled="busy" @click="begin('reply')">Reply</Button>
             <Button variant="outline" size="sm" type="button" :disabled="busy" @click="begin('replyAll')"

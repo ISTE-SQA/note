@@ -257,7 +257,7 @@ watch(
         <div
             v-if="showing"
             ref="popup"
-            class="field-popup times"
+            class="fixed z-50 rounded-lg border border-border bg-popover text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/12%)] w-34 p-1"
             :style="{ left: `${position.left}px`, top: `${position.top}px` }"
             role="listbox"
             :aria-label="props.label"

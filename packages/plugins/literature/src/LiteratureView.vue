@@ -414,7 +414,9 @@ async function applyBibtex(): Promise<void> {
             />
         </section>
 
-        <details class="literature-details literature-bibtex">
+        <details
+            class="max-w-[52rem] [&>summary]:cursor-pointer [&>summary::marker]:text-muted-foreground [&_textarea]:w-full [&_textarea]:max-w-[52rem] [&_textarea]:font-mono [&_textarea]:text-xs"
+        >
             <summary class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">BibTeX</summary>
             <!-- A rendering of the fields above, not a second place to keep them: copied far more
                  often than it is edited, so it is a code block first and a text box on request. -->

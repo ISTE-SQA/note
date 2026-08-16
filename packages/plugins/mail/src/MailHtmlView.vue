@@ -294,7 +294,7 @@ watch(dark, draw);
                 {{ loadingImages ? "Loading…" : "Load images" }}
             </button>
         </div>
-        <p v-if="imageFailure" class="mail-note mail-note-bad">{{ imageFailure }}</p>
+        <p v-if="imageFailure" class="px-[0.1rem] py-2 text-destructive">{{ imageFailure }}</p>
 
         <!-- `title` on a frame is its name, not a tooltip: no browser draws one over a frame, and a
              screen reader has nothing else to announce this by. -->

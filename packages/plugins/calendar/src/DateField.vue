@@ -174,7 +174,7 @@ watch(
         <div
             v-if="showing"
             ref="popup"
-            class="picker field-popup"
+            class="picker z-50"
             :style="{ left: `${position.left}px`, top: `${position.top}px` }"
             role="dialog"
             :aria-label="props.label"

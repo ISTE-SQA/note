@@ -725,7 +725,7 @@ onMounted(() => {
                 </Button>
             </header>
 
-            <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
+            <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
             <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
             <p v-else-if="rows.length === 0" class="px-[0.1rem] py-2 text-muted-foreground">
                 Nothing mirrored here yet. The server checks every minute; the button checks now.

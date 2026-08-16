@@ -285,7 +285,7 @@ async function discard(): Promise<void> {
                 is a row among mails that did go — the folder listing and the tree, which both mark
                 it — because that is where the two are otherwise indistinguishable.
             -->
-            <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
+            <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
 
             <label class="flex w-full items-center gap-2">
                 <span class="w-14 flex-none text-[0.8125rem] text-muted-foreground">To</span>
@@ -333,7 +333,9 @@ async function discard(): Promise<void> {
                  for "this is a box, not a page" — it drops the 40vh of scroll room a document reserves
                  under its last line, and the reading measure that would otherwise centre a reply in
                  the middle of a wide pane. -->
-            <div class="mail-compose-editor note-focus-ring">
+            <div
+                class="mail-compose-editor note-focus-ring w-full overflow-hidden rounded-lg border border-border bg-background"
+            >
                 <NoteEditor
                     v-if="handle"
                     ref="editor"

@@ -202,7 +202,7 @@ onMounted(() => {
                 aria-hidden="true"
             ></div>
 
-            <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
+            <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
             <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground" aria-label="Loading">…</p>
             <p
                 v-else-if="entries.length === 0"

@@ -4064,3 +4064,49 @@ stopped the gate before that leg. Two known flakes, both documented and both gre
   file's `@source` and re-emits the whole component library's utilities.
 - After converting a plugin, run the two mechanical checks above (orphaned classes, bare `text-*`)
   before looking at anything.
+
+## The reply box, and the check that was too weak to find it (2026-08-16)
+
+Reported by eye immediately after the conversion above: **a mail's reply field had lost its box.**
+
+`class="mail-compose-editor note-focus-ring"`. The conversion replaced `class="x"` with a utility
+string by text substitution, and an attribute holding _two_ classes never matched — so the editor kept
+the two `.cm-*` descendant rules it still has in CSS and lost the border, the radius, the fill and the
+width that were on the element itself. It is the same shape as the RocketChat composer bug found
+during the conversion; what let it through a second time is that **the check written for it was not
+run against mail and calendar**, and would not have found this one anyway: it asked "is this class
+still styled?", and `.mail-compose-editor` still is — by rules that select on its _descendants_.
+
+The check now asks the right question — does a rule **select on** this class, not merely mention it —
+and it is worth keeping:
+
+```
+for each plugin: classes the old stylesheet selected on
+                 ∩ classes still written in a template
+                 − classes the new stylesheet selects on
+```
+
+Run across all ten it found six more, all of them a second class sharing the attribute:
+
+- `mail-note mail-note-bad` in **six** components — the error line under a folder, a thread, an
+  account, the HTML view and the composer lost its padding and its muted colour, keeping only the red.
+- `field-popup times` — the time picker's popup lost its skin **entirely**: not fixed, no card, no
+  background. Anything below it on the page showed through.
+- `picker field-popup` — the date picker kept `.picker`'s card and dropped only its layer, 50 → 40.
+- `import-input resize-none` — the DOI box stopped being elastic and stopped being monospace.
+- `literature-details literature-bibtex` — the BibTeX block lost its 52rem cap and its summary marker.
+
+Three of the ten remaining hits are deliberate hooks with no rule of their own (`calendar-surface`,
+`quick`, `chat-icon-button`, the last read by `[&_.chat-icon-button]:ml-auto`).
+
+### How it was tested
+
+The reply box measured in a browser against the numbers its deleted rule set: full width of its row,
+1px `--border` hairline, 10px radius, painted, clipping, and about six lines tall — 8 of 9, and the
+ninth is the assertion's own fault (the composer autofocuses on Reply, so the resting border was read
+from an already-focused box). `npm run typecheck`, 1076 unit tests and 52 e2e (6 skipped) all pass.
+
+### Notes for next time
+
+**A text substitution over `class="x"` is not a refactor.** If a conversion like this happens again,
+enumerate the sites first — `class="[^"]*\bx\b[^"]*"` — rather than replacing the exact attribute.

@@ -183,7 +183,7 @@ onMounted(() => {
                 {{ ctx.container.value.title }}
             </h1>
 
-            <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
+            <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
             <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
             <p v-else-if="entries.length === 0" class="px-[0.1rem] py-2 text-muted-foreground">
                 This thread has no messages yet.

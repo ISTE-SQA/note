@@ -128,88 +128,102 @@
     min-width: 0;
 }
 
+/*
+ * **The shell's own side rail, restated** (§6.1). A stylesheet is adopted per shadow root, so the
+ * rules that dress the workspace rail on the far left (`client/src/index.css`) do not reach in here —
+ * and two rails on one screen that are nearly but not quite the same is exactly what a reader
+ * notices. Same width, same tile, same radius, same two states: the brand as a *tint* for "you are
+ * here", the neutral accent for a hover. If that rail changes, this one changes with it.
+ */
 .mail-rail {
     display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-width: 0;
-    padding-bottom: 0.75rem;
-    overflow-y: auto;
-}
-
-.mail-account[data-split] .mail-rail {
-    border-right: 1px solid var(--border);
-}
-
-.mail-rail-head {
-    display: flex;
     flex: none;
-    gap: 0.5rem;
+    flex-direction: column;
     align-items: center;
-    padding: 0.75rem 0.75rem 0.5rem;
-}
-
-/* The one filled control on screen. Writing a mail is the thing the tree cannot do for you. */
-.mail-write {
-    flex: 1;
-    gap: 0.4rem;
-    min-width: 0;
+    gap: 0.25rem;
+    inline-size: 3.5rem;
+    padding: 0.375rem 0;
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
+    overflow-x: hidden;
 }
 
 .mail-rail-items {
     display: flex;
     flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+    width: 100%;
     margin: 0;
-    padding: 0 0.5rem;
+    padding: 0;
     list-style: none;
 }
 
-.mail-rail-item {
+.mail-rail-tile {
     display: flex;
-    gap: 0.6rem;
+    flex: none;
     align-items: center;
-    width: 100%;
-    padding: 0.4rem 0.5rem;
+    justify-content: center;
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
     border: 0;
-    border-radius: calc(var(--radius) - 2px);
+    border-radius: calc(var(--radius) + 2px);
     background: none;
-    color: var(--muted-foreground);
+    color: color-mix(in oklab, var(--foreground) 70%, transparent);
     font: inherit;
-    text-align: start;
+    font-size: 0.875rem;
+    font-weight: 500;
     cursor: pointer;
+    transition:
+        background-color 120ms ease,
+        color 120ms ease;
 }
 
-.mail-rail-item:hover {
+.mail-rail-tile:hover:not(:disabled) {
     background: var(--accent);
-    color: var(--foreground);
+    color: var(--accent-foreground);
 }
 
-/*
- * The selected folder, marked the way the message list marks the mail being read — same token, same
- * weight — because they are the same statement one column apart: this is what you are looking at.
- */
-.mail-rail-item[data-selected] {
-    background: var(--accent);
-    color: var(--foreground);
-    font-weight: 600;
+/* "You are here", worn as a tint rather than a fill — at this size a filled tile reads as a button
+   asking to be pressed, and what this one has to say is where you are. */
+.mail-rail-tile[data-selected] {
+    background: var(--brand-tint, color-mix(in oklch, var(--brand, currentColor) 18%, transparent));
+    color: var(--brand, currentColor);
 }
 
-.mail-rail-item:focus-visible {
+.mail-rail-tile:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
 }
 
-.mail-rail-icon {
-    flex: none;
-    opacity: 0.85;
+.mail-rail-tile:disabled {
+    opacity: 0.5;
+    cursor: default;
 }
 
-.mail-rail-label {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+/* The one filled control on the rail: writing a mail is an action, not a place. */
+.mail-write {
+    background: var(--brand, var(--primary));
+    color: var(--brand-foreground, var(--primary-foreground));
+}
+
+.mail-write:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--brand, var(--primary)) 88%, black);
+    color: var(--brand-foreground, var(--primary-foreground));
+}
+
+/* The letter a folder the server declares no purpose for wears instead of a glyph. */
+.mail-rail-initial {
+    line-height: 1;
+}
+
+/* The shell's rail separates its logo from the workspaces the same way: a short rule, not a border. */
+.mail-rail-rule {
+    flex: none;
+    inline-size: 1.75rem;
+    block-size: 1px;
+    margin: 0.25rem 0;
+    background: var(--border);
 }
 
 .mail-empty {

@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Button } from "@note/ui/button";
 import MailList from "./MailList.vue";
 import { draftConfig } from "./draft";
 import { railEntries, type RailEntry } from "./folders";
@@ -32,7 +31,6 @@ const composing = ref(false);
 
 /** Which folder the rail has selected, kept in the view so a split pane does not send you back to Inbox. */
 const selected = props.ctx.view.ref<string | undefined>("folder", undefined);
-const railWidth = props.ctx.view.ref("railWidth", 208);
 
 const paneEl = ref<HTMLElement>();
 const paneWidth = ref(0);
@@ -40,12 +38,12 @@ const paneWidth = ref(0);
 /**
  * Below this the pane holds the rail and nothing else, and a folder opens in a tab of its own — the
  * same rule `MailList` applies one level down, and the reason a narrow account pane is a usable folder
- * picker rather than three columns of forty pixels each.
+ * picker rather than two columns of forty pixels each.
+ *
+ * Much lower than it was, because the rail is now a strip of icons rather than a column of names: what
+ * has to fit beside it is one list, not a list and a caption.
  */
-const SPLIT_AT = 620;
-const MIN_RAIL = 168;
-const MIN_LIST = 360;
-const STEP = 16;
+const SPLIT_AT = 420;
 
 const entries = computed(() => railEntries(folders.value));
 const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
@@ -128,46 +126,6 @@ async function compose(): Promise<void> {
     }
 }
 
-/**
- * The separator between the rail and the list. The same control the folder list has one level down and
- * the chat rail has in the other plugin, for the same reason: a column that is right on a laptop is a
- * third of a wide monitor. Pointer capture is what keeps the drag alive once the pointer leaves the
- * strip, which at any real speed is immediately.
- */
-const dragging = ref(false);
-
-function clampWidth(px: number): number {
-    const room = paneWidth.value || px + MIN_LIST;
-    return Math.max(MIN_RAIL, Math.min(px, room - MIN_LIST));
-}
-
-function startResize(event: PointerEvent): void {
-    const handle = event.currentTarget as HTMLElement;
-    const startX = event.clientX;
-    const startWidth = railWidth.value;
-    handle.setPointerCapture(event.pointerId);
-    dragging.value = true;
-
-    const move = (moved: PointerEvent): void => {
-        railWidth.value = clampWidth(startWidth + (moved.clientX - startX));
-    };
-    const stop = (): void => {
-        dragging.value = false;
-        handle.removeEventListener("pointermove", move);
-        handle.removeEventListener("pointerup", stop);
-        handle.removeEventListener("pointercancel", stop);
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", stop);
-    handle.addEventListener("pointercancel", stop);
-    event.preventDefault();
-}
-
-/** The keyboard half of the same control: a separator nobody can reach with a key is not a control. */
-function nudge(by: number): void {
-    railWidth.value = clampWidth(railWidth.value + by);
-}
-
 onMounted(() => {
     void load();
 
@@ -195,40 +153,52 @@ onMounted(() => {
 
 <template>
     <div ref="paneEl" class="mail-account" :data-split="canSplit ? '' : undefined" data-slot="mail-account">
-        <nav class="mail-rail" :style="canSplit ? { flex: `0 0 ${railWidth}px` } : undefined" aria-label="Folders">
-            <header class="mail-rail-head">
-                <!--
-                    The one control this view adds that is not navigation. It is first, and it is the
-                    only filled button on screen, because writing a mail is the thing you came to do
-                    that the tree cannot do for you.
-                -->
-                <Button
-                    v-if="canEdit"
-                    class="mail-write"
-                    size="sm"
-                    type="button"
-                    :disabled="composing || !draftsFolder"
-                    data-tip="Write a new mail"
-                    @click="compose"
-                >
-                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                        <path
-                            d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        />
-                    </svg>
-                    Write
-                </Button>
-            </header>
+        <!--
+            An icon rail, the shape the shell's own is (§6.1): a strip of tiles, a tooltip each, the
+            one you are in wearing the brand tint. Names are what the tooltip is for — a column wide
+            enough for "Gesendete Objekte" is a column of mostly nothing, and the folders anybody
+            visits are the three at the top, which have glyphs. The rest carry their initial, which is
+            what the shell does for a workspace with no icon and for the same reason: a rail of
+            identical folder glyphs distinguishes nothing.
+        -->
+        <nav class="mail-rail" aria-label="Folders">
+            <!--
+                The one control here that is not navigation, and first because writing a mail is what
+                you came to do that the tree cannot do for you. It wears the brand outright rather than
+                as a tint: the tiles below say "you are here", and this one says "press me".
+            -->
+            <button
+                v-if="canEdit"
+                class="mail-rail-tile mail-write"
+                type="button"
+                :disabled="composing || !draftsFolder"
+                aria-label="Write a new mail"
+                data-tip="Write a new mail"
+                data-tip-side="right"
+                @click="compose"
+            >
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                    <path
+                        d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                    />
+                </svg>
+            </button>
+            <div v-if="canEdit" class="mail-rail-rule" aria-hidden="true"></div>
 
             <p v-if="failure" class="mail-note mail-note-bad">{{ failure }}</p>
-            <p v-else-if="loading" class="mail-note">Loading…</p>
-            <p v-else-if="entries.length === 0" class="mail-note">
-                No folders yet. The server is checked every minute; a folder appears here as soon as one is mirrored.
+            <p v-else-if="loading" class="mail-note" aria-label="Loading">…</p>
+            <p
+                v-else-if="entries.length === 0"
+                class="mail-note"
+                data-tip="No folders yet. The server is checked every minute; a folder appears as soon as one is mirrored."
+                data-tip-side="right"
+            >
+                —
             </p>
 
             <ul v-else class="mail-rail-items">
@@ -239,15 +209,18 @@ onMounted(() => {
                         rail is for.
                     -->
                     <button
-                        class="mail-rail-item"
+                        class="mail-rail-tile"
                         type="button"
                         draggable="true"
                         :data-selected="entry.container.id === showing || undefined"
                         :aria-current="entry.container.id === showing ? 'true' : undefined"
+                        :aria-label="entry.label"
+                        :data-tip="entry.label"
+                        data-tip-side="right"
                         @click="select(entry)"
                         @dragstart="startMailDrag($event, entry.container.id, entry.label)"
                     >
-                        <svg class="mail-rail-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <svg v-if="entry.icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                             <path
                                 v-for="(d, index) in entry.icon"
                                 :key="index"
@@ -259,25 +232,11 @@ onMounted(() => {
                                 stroke-linejoin="round"
                             />
                         </svg>
-                        <span class="mail-rail-label">{{ entry.label }}</span>
+                        <span v-else class="mail-rail-initial" aria-hidden="true">{{ entry.initial }}</span>
                     </button>
                 </li>
             </ul>
         </nav>
-
-        <div
-            v-if="canSplit"
-            class="mail-splitter"
-            :data-dragging="dragging || undefined"
-            role="separator"
-            aria-orientation="vertical"
-            :aria-valuenow="Math.round(railWidth)"
-            aria-label="Resize the folder list"
-            tabindex="0"
-            @pointerdown="startResize"
-            @keydown.left.prevent="nudge(-STEP)"
-            @keydown.right.prevent="nudge(STEP)"
-        ></div>
 
         <!--
             Keyed by the folder, so switching folders is a fresh list rather than one that has to be

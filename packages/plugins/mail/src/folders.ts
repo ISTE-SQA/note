@@ -18,8 +18,16 @@ export interface RailEntry {
     container: Container;
     role: FolderRole | undefined;
     label: string;
-    /** The glyph, as the `d` of one or more SVG paths. Inline, because a plugin's icons are its bundle. */
-    icon: string[];
+    /**
+     * The glyph, as the `d` of one or more SVG paths. Inline, because a plugin's icons are its bundle.
+     *
+     * Only the folders that *have* a role get one. A rail of identical folder glyphs says nothing —
+     * which is why the shell's own rail falls back to a letter for a workspace with no icon, and why
+     * this does the same (see {@link RailEntry.initial}).
+     */
+    icon: string[] | undefined;
+    /** The first letter, for a folder the server declares no purpose for: `A` for Archive-of-2019. */
+    initial: string;
 }
 
 /** Read from a folder container, tolerant of a folder mirrored before roles were recorded. */
@@ -41,7 +49,7 @@ export function roleOf(folder: Container): FolderRole | undefined {
  * Inline rather than imported: a plugin is loaded as a bundle of its own, and pulling an icon library
  * into it to draw six glyphs would cost more than the rest of this view put together.
  */
-const icons: Record<FolderRole | "folder", string[]> = {
+const icons: Record<FolderRole, string[]> = {
     inbox: [
         "M22 12h-6l-2 3h-4l-2-3H2",
         "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"
@@ -54,10 +62,7 @@ const icons: Record<FolderRole | "folder", string[]> = {
         "M12 8v4",
         "M12 16h.01"
     ],
-    trash: ["M3 6h18", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"],
-    folder: [
-        "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
-    ]
+    trash: ["M3 6h18", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"]
 };
 
 /** Where each role sits in the rail. Everything without one lands between the useful and the disposable. */
@@ -75,14 +80,16 @@ export function railEntries(folders: Container[]): RailEntry[] {
     return folders
         .map((container, index) => {
             const role = roleOf(container);
+            const label = container.title;
             return {
                 container,
                 role,
-                label: container.title,
-                icon: icons[role ?? "folder"],
+                label,
+                icon: role ? icons[role] : undefined,
+                initial: [...label.trim()][0]?.toUpperCase() ?? "?",
                 order: [role ? rank[role] : 3, index] as const
             };
         })
         .sort((left, right) => left.order[0] - right.order[0] || left.order[1] - right.order[1])
-        .map(({ container, role, label, icon }) => ({ container, role, label, icon }));
+        .map(({ container, role, label, icon, initial }) => ({ container, role, label, icon, initial }));
 }

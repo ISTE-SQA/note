@@ -3748,3 +3748,103 @@ which is where the difference is visible rather than merely present.
 A new e2e test, `centres a grip on the row or column it belongs to`, asserts both axes within a pixel.
 It was checked to fail without the fix (`the ⋮ sits on its row's middle`, off by 4), because a test
 that passes either way is worse than none here: nothing about this is visible to any other assertion.
+
+## 2026-08-16 — Sent, Drafts, a mail client, and a shelf for the papers
+
+Two requests, both about a place that did not exist.
+
+### Mail: a conversation belongs to the account (ADR 0027)
+
+**Nothing was ever put in `Sent`.** The composer handed the message to SMTP, deleted the draft, and
+carried a comment saying the copy "comes back through the mirror as a message in the Sent folder". It
+does not: SMTP delivers to the far end and tells this end nothing, IMAP has no outbox, and the copy in
+`Sent` is put there by the client with `APPEND`. Every mail sent from this product left no record
+anywhere — not here, not on the phone in your pocket. `send` now composes to MIME **once** and uses it
+twice, so the record is the mail that was sent rather than something resembling it; the folder is found
+by `SPECIAL-USE` (imapflow matches the localised names too), and created if the account has none. A
+server that refuses the append is reported, not raised — the mail has gone, and saying otherwise is how
+it gets sent twice.
+
+**Filing the copy is only half of it.** The reply you send lands in `Sent` and the answer to it in
+`INBOX`, so a mirror that threads within a folder splits every conversation you take part in down the
+middle. The mirror now builds one thread-key index per **account** pass — from the same listings each
+folder needed anyway — and a message joins its conversation wherever that conversation already is. The
+folder it physically arrived in gets a `link`, the platform's own second name for a container: one
+mail, one container, in as many folders as the server put it. The thread is built where the _first_
+message is, which is where the conversation started.
+
+Two consequences worth knowing about:
+
+- **`config.path` is on every message now**, and `read` groups by it before flagging `\Seen`. A reply
+  living inside the `INBOX` thread carries a `Sent` uid; flagging that uid against `INBOX` would mark
+  whichever unrelated mail holds it as read. Messages mirrored before this fall back to their folder.
+- **A reply's `References` named only the message it answered.** Every client — including this
+  plugin's own mirror — threads on the _first_ entry, so the copy came back from `Sent` announcing
+  itself as the start of a new conversation about the same subject. It now names the conversation root
+  first, which is what `config.threadKey` already held. This was invisible for as long as sent mail
+  went nowhere, and is the reason the first browser run filed the reply as a mail of its own.
+
+**Drafts got a folder made of links**, kept by `container.changed` rather than by sweeping — drafts are
+made and destroyed by people far more often than a mailbox is polled, and walking every conversation
+once a minute to find the two that hold one is the bulk-loading pattern the risk register is about.
+What events cannot cover (drafts written before the folder existed) is a one-time backfill, recorded on
+the account. Nothing moves: the reply is still written inside the conversation it answers (ADR 0025).
+
+**The account stops being `structural`** and opens as the client: the rail of folders, the list, the
+mail. The rail is ordered by what a folder is _for_ (`config.role`, from `SPECIAL-USE`) rather than by
+what it is called, because `Sent`, `Sent Items` and `Gesendete Objekte` are the same folder and only the
+server can say so. `MailList` takes an optional `folderId` and is the middle column unchanged, so
+opening a folder from the tree still works and there is one implementation of a mail list. The `Write`
+button is the first way this product has had to write to somebody it was not already talking to.
+
+**One platform change came with it.** `AclService.typesNameEachOther` refused a wildcard on either
+side, and `link` declares `creatableIn: ["*"]`, so the mail service could not put one inside its own
+folder. The wildcard is now honoured on the **child's** side only — the parent must still name the
+child type outright, because that half is what bounds how far a service reaches past its own types.
+
+### Literature: a library is a shelf that knows what is on it
+
+`literature-library` holds nothing but sources. The manifest used to argue against exactly this, and
+one third of the argument was wrong: `literature` is creatable in a directory _and_ in a library, so a
+source still sits next to the paper that cites it. What a library adds is what a directory cannot have
+— it can assume every child is a citation, so it draws them as one and can search by author, sort four
+ways, count the entry types and hand the shelf back as one `.bib` file. `contains: ["literature"]` is
+the promise the view is built on, and the platform enforces it rather than the plugin.
+
+Every row is free: a source keeps its record in `container.config`, so one listing is the whole
+dataset. That is the difference between this and a folder of mail, where a row costs a request, and it
+is why the search box filters as you type. `ImportBox` gained a `createIn` and is the same component in
+both hosts, so what a DOI is and when the PDF is fetched have one answer.
+
+### Notes for next time
+
+- **A manifest change still needs the dev stack restarted**, and it bit twice in one session: the first
+  `plugins:sync` published a manifest missing the `link` entry, and the mail service spent ten minutes
+  logging "A Link cannot be put inside a Mail folder" against a `manifest.ts` that plainly said
+  otherwise. `scripts/plugin-dev.mjs` restarts the watcher, but a stack that was already running has
+  the old children.
+- **`npm run check` fails `plugins.spec.ts › serves plugin assets from the service worker`** on its
+  own, deterministically, because its `build` re-hashes every bundle and does not sync. `plugins:sync`
+  and re-run the spec; it passes.
+- The account view's rail draws **no unread counts**. An honest one needs each thread's messages, which
+  is a listing per conversation on every draw. The list bolds unread rows, which is where the
+  information already is.
+
+### How it was tested
+
+Unit: the mirror against a fake mailbox with **more than one folder** (`fakeMailbox`), which is what
+the cross-folder cases need before they can be written at all — a reply filed into the conversation
+that started in `Sent`, no second link on a re-read window, `path` and `role` recorded. The drafts
+index has its own file, including the case that would otherwise loop: the link it writes arrives back
+through the same event stream. `platform.ts` is now shared by both, because a second fake platform
+would be a second set of rules about what a container is.
+
+In a browser, against the running GreenMail account, twice: once for the account view (three columns,
+the Write button, a mail actually sent and mirrored back into `Sent`), and once for the links (Drafts
+rows drawn as the drafts they point at, a reply sent from a conversation appearing in `Sent` as a link
+into it, and opening that row landing in the conversation rather than on the mail alone). The library
+the same way, including the platform refusing a document inside it and the search box filtering on two
+words in different fields.
+
+Both browser runs are in the scratchpad rather than in `e2e/`: they drive a real IMAP server and a real
+mailbox, which the suite deliberately does not.

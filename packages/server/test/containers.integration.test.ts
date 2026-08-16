@@ -105,6 +105,64 @@ describe("roots", () => {
         const strangerRoots = await service.roots(stranger.id);
         expect(ownerRoots.map((root) => root.id)).not.toContain(strangerRoots[0]!.id);
     });
+
+    /**
+     * The listing's whole reason for looking past the caller's own root, and until now the one thing
+     * about it with no test. `roots` was rewritten to ask the grants which roots are visible rather
+     * than to resolve every root on the instance; these pin the behaviour that rewrite has to keep.
+     */
+    it("lists a root somebody shared, at the level they granted, after the caller's own", async () => {
+        const friendRoot = await service.ensureUserRoot(friend.id);
+        const ownRoot = await service.ensureUserRoot(stranger.id);
+        await acl.replaceGrants(friendRoot.id, friend.id, [
+            { subjectType: "user", subjectId: stranger.id, level: "comment" }
+        ]);
+
+        const roots = await service.roots(stranger.id);
+        expect(roots.map((root) => root.id)).toEqual([ownRoot.id, friendRoot.id]);
+        expect(roots[0]!.permission).toBe("admin");
+        expect(roots[1]!.permission).toBe("comment");
+
+        await acl.replaceGrants(friendRoot.id, friend.id, []);
+        expect(await service.roots(stranger.id)).toHaveLength(1);
+    });
+
+    it("does not promote a shared container to a root when it is not at the top level", async () => {
+        const friendRoot = await service.ensureUserRoot(friend.id);
+        const nested = await service.create(friend.id, {
+            type: "directory",
+            parentId: friendRoot.id,
+            title: "Shared but nested",
+            icon: null,
+            config: null
+        });
+        await acl.replaceGrants(nested.id, friend.id, [{ subjectType: "user", subjectId: stranger.id, level: "edit" }]);
+
+        // Reachable directly — it is genuinely shared — but the sidebar's top level is roots only.
+        expect(await acl.resolve(stranger.id, nested.id)).toBe("edit");
+        expect((await service.roots(stranger.id)).map((root) => root.id)).not.toContain(nested.id);
+
+        await acl.replaceGrants(nested.id, friend.id, []);
+    });
+
+    it("reports hasChildren for a shared root, not only for the caller's own", async () => {
+        const friendRoot = await service.ensureUserRoot(friend.id);
+        await service.create(friend.id, {
+            type: "directory",
+            parentId: friendRoot.id,
+            title: "Something inside",
+            icon: null,
+            config: null
+        });
+        await acl.replaceGrants(friendRoot.id, friend.id, [
+            { subjectType: "user", subjectId: stranger.id, level: "view" }
+        ]);
+
+        const shared = (await service.roots(stranger.id)).find((root) => root.id === friendRoot.id);
+        expect(shared?.hasChildren).toBe(true);
+
+        await acl.replaceGrants(friendRoot.id, friend.id, []);
+    });
 });
 
 describe("the tree", () => {

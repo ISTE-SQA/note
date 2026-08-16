@@ -85,6 +85,62 @@ export class AclService {
     }
 
     /**
+     * Every top-level container this user can see, and how strongly — the sidebar's whole top level,
+     * in one query.
+     *
+     * This exists because the obvious reading of {@link resolve} is quadratic in the wrong variable.
+     * Asked "which roots are mine?", the natural implementation lists the top-level containers and
+     * resolves each one; but a top-level container is *by construction* somebody's private root —
+     * `create` refuses a null parent and `move` refuses the top level, so the only writer is
+     * `ensureUserRoot` and the set is exactly one row per account. Filtering it therefore costs one
+     * permission walk per account on the instance, to answer a question about the handful of roots
+     * that were actually shared. On a database with 105 accounts and no grants at all that was 104
+     * walks, ~123ms, and every result discarded.
+     *
+     * So it is asked from the other end: what do *I* hold? Both arms are index lookups —
+     * `container_owner_idx` for the root a user owns, `acl_grant_subject_idx` for the ones granted to
+     * them — and neither reads a row belonging to anybody else. The cost stops tracking how many
+     * accounts exist and starts tracking how much is shared with this one, which is the number the
+     * answer is actually about.
+     *
+     * No recursion, because a root has nothing above it to inherit from: `resolve`'s `chain` for a
+     * container with a null parent is that container alone, so the walk it would do is the join below.
+     */
+    async resolveRoots(userId: string): Promise<Map<string, PermissionLevel>> {
+        const rows = await this.db.execute<{ id: string; level: number | null }>(sql`
+            -- The root this user owns: admin outright, the same answer ownership gives anywhere.
+            -- Unaliased throughout: the shared grantRank fragment below names the grant table in
+            -- full, and an alias here would put it out of scope.
+            select ${containers.id} as id, 4 as level
+            from ${containers}
+            where ${containers.ownerId} = ${userId}
+                and ${containers.parentId} is null
+                and ${containers.deletedAt} is null
+            union all
+            -- Roots somebody else shared, at the strongest level they were granted at.
+            select ${containers.id} as id, max(${grantRank}) as level
+            from ${aclGrants}
+            join ${containers} on ${containers.id} = ${aclGrants.containerId}
+            where ${aclGrants.subjectType} = 'user'
+                and ${aclGrants.subjectId} = ${userId}
+                and ${containers.parentId} is null
+                and ${containers.deletedAt} is null
+            group by ${containers.id}
+        `);
+
+        // `union all` rather than `union`, so a root that is both owned and granted appears twice and
+        // the stronger of the two wins here — the same "strongest claim" rule the walk applies.
+        const result = new Map<string, PermissionLevel>();
+        for (const row of rows) {
+            const level = levelFromRank(row.level);
+            if (level && !permissionAtLeast(result.get(row.id), level)) {
+                result.set(row.id, level);
+            }
+        }
+        return result;
+    }
+
+    /**
      * Derives children's permissions from their parent's, which the caller has already resolved.
      * Equivalent to running the full walk per child, but one query instead of N: the recursive
      * definition means a child that inherits simply gets the parent's effective level.

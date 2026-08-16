@@ -3437,3 +3437,90 @@ browser: the ring measured going `none` → 3px in RocketChat and across the pro
 boundaries; `cursor: pointer` confirmed in the light DOM and inside a plugin root; the date picker
 opened without throwing, from the new-event popup the report came from; and every control's colour
 measured against the `--muted-foreground` of its own shadow root.
+
+## The sidebar's top level cost 105 permission walks (2026-08-16)
+
+`GET /api/containers/roots` took **123–132ms** to return **384 bytes** — one row, the caller's `Home`.
+Every other endpoint measured 1–13ms. It was found by timing the API against the development database
+(8,798 containers, 105 accounts), not by anybody noticing: at localhost latency it hides inside a page
+load, and the reason to go looking was a report of slow pages that turned out to be the tunnel to the
+development VM.
+
+### What it was doing
+
+`roots()` listed **every top-level container on the instance** and resolved permission on each one in
+turn. Postgres's statement log for a single request: 104 executions of the recursive ACL walk, one per
+candidate, sequential. The database was not the problem — mean statement duration 0.111ms, 45.6ms of
+execution across the whole window against 132ms of wall clock. It was 104 await cycles, each paying a
+parse and a plan for a walk that could not walk anywhere.
+
+Two facts make the shape wrong rather than merely unbatched:
+
+- **A top-level container is always somebody's private root.** `create` refuses a null parent and
+  `move` refuses the top level, so the only writer is `ensureUserRoot` and the set is exactly one row
+  per account. The listing was reading every account's row to answer a question about the caller.
+- **A root has nothing above it.** `resolve`'s recursive `chain` for a container with a null parent is
+  that container alone — the `union all` branch matches no rows. The comment above the loop already
+  said "the walk is one step" and the loop still ran 104 of them.
+
+So the cost tracked _how many accounts had ever existed_, and the output tracked how much was shared.
+On this database that ratio was 104:0 — there were **no ACL grants at all**, and all 104 results were
+discarded. Most of the candidates are e2e residue: `global-setup.ts` deletes the `Tests` directory,
+not the accounts it invited, so every suite run had made this endpoint permanently slower.
+
+### What replaced it
+
+`AclService.resolveRoots` asks from the other end — what does this user hold? — as one query with two
+index-driven arms: `container_owner_idx` for the root they own, `acl_grant_subject_idx` for the ones
+granted to them. Neither reads a row belonging to anybody else. `roots()` then batches what is left:
+one `inArray` for the shared rows and the existing `childCounts` for their chevrons, run together, and
+skipped entirely in the common case of nothing shared.
+
+```
+                       before    after
+statements per call     ~316        3
+wall clock              123ms    5.3ms
+response                384 B    384 B   (byte-identical)
+```
+
+Measured alternatives, for the record: the same 105 walks issued concurrently instead of sequentially
+were 20.2ms, and prepared rather than unprepared were 40.3ms. Batching is worth more than either.
+
+**`db.execute(sql\`…\`)`does not prepare.** Every one shows up in the log as`execute <unnamed>`, so
+postgres re-parses and re-plans it — measured at 1.05ms per call against 0.38ms prepared, on a query
+whose `EXPLAIN` reports 0.998ms of planning against 0.104ms of execution. It only mattered here because
+it was multiplied by 105, but it is a floor under every raw-SQL path in the server.
+
+### What sharing actually does, since nothing tested it
+
+Verified against the running stack before the rewrite, and now pinned by three tests in
+`containers.integration.test.ts` (there were none):
+
+- sharing a container **nested** inside a root does not add a root — it is reachable directly and does
+  not appear at the sidebar's top level;
+- sharing a **private root itself** does, at the level granted, after the caller's own;
+- a shared root gets its `hasChildren` flag like any other.
+
+### Notes for next time
+
+**The other findings from the same measurement pass are not done.** A cold boot pulls **5.64 MB of
+plugin JavaScript, uncompressed**, of which **1.35 MB is byte-identical files fetched again under a
+different plugin id** — `dist-CSvwjJbC.js` (264 kB) three times, for document, mail and rocketchat,
+because only `vue`, `loro-crdt` and `reka-ui` are shared through `__noteRuntime` and
+`@note/editor-document` is not. Mail and rocketchat have 120 of 120 chunk names in common. Nothing on
+the server compresses: `@fastify/compress` is not installed and nothing in `infra/` fronts it, while
+`gzip -6` takes all plugin JS from 20.5 MB to 6.7 MB. And three stores refetch on the _first_ socket
+connect rather than only on a reconnect — `container-types.ts:174`, `notifications.ts:368`,
+`plugins.ts:1152` — costing three round-trips and 42 kB on every boot, the last of them landing a full
+second after everything else had settled.
+
+**`search.integration.test.ts` is flaky, and it is not new.** It failed roughly one run in five at a
+commit with no changes at all, always in the same file, on a different test each time. Do not attribute
+it to whatever you have just written without running the baseline; that mistake was made here first.
+
+### How it was tested
+
+`npm run check` in full: typecheck, lint, format, **1037 unit tests**, 48 e2e (6 skipped). The three
+new tests were mutation-checked — neutering the merge in `resolveRoots` fails exactly the two that
+assert a shared root appears. Then against the live development stack: 123ms → 5.3ms, a byte-identical
+response, and 3 statements in the postgres log where there had been ~316.

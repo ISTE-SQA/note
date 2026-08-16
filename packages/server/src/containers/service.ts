@@ -114,25 +114,23 @@ export class ContainerService {
     async roots(userId: string): Promise<Container[]> {
         const own = await this.ensureUserRoot(userId);
 
-        // Shared roots: anything at the top level the user has a grant on. Resolved individually
-        // because a root has no parent to inherit from, so the walk is one step.
-        const candidates = await this.db
-            .select()
-            .from(containers)
-            .where(and(isNull(containers.parentId), isNull(containers.deletedAt)))
-            .orderBy(asc(containers.sortKey));
-
-        const result: Container[] = [];
-        for (const row of candidates) {
-            if (row.id === own.id) {
-                continue;
-            }
-            const permission = await this.acl.resolve(userId, row.id);
-            if (permission) {
-                result.push(toDto(row, permission, await this.hasChildren(row.id)));
-            }
+        // Shared roots: the top-level containers somebody granted this user, asked from the grants
+        // rather than by filtering every root on the instance (see `AclService.resolveRoots`).
+        const permissions = await this.acl.resolveRoots(userId);
+        permissions.delete(own.id);
+        if (permissions.size === 0) {
+            // The overwhelmingly common case — nothing is shared at the top level — and it costs
+            // nothing beyond the index probe that established it.
+            return [own];
         }
-        return [own, ...result];
+
+        const ids = [...permissions.keys()];
+        const [rows, counts] = await Promise.all([
+            this.db.select().from(containers).where(inArray(containers.id, ids)).orderBy(asc(containers.sortKey)),
+            this.childCounts(ids)
+        ]);
+
+        return [own, ...rows.map((row) => toDto(row, permissions.get(row.id)!, counts.get(row.id) ?? false))];
     }
 
     async get(actor: Actor, containerId: string): Promise<Container> {

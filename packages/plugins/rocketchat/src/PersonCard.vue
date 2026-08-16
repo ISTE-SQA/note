@@ -171,15 +171,27 @@ async function startChat(): Promise<void> {
             >
                 {{ busy ? "Opening…" : "Message" }}
             </button>
-            <!-- The way to the whole profile, which is a tab like everything else in this product. -->
+            <!-- The way to the whole profile, which is a tab like everything else in this product —
+                 and the same glyph mail puts on its own "open in a tab", because it is the same act.
+                 A person who has learned it once in a mailbox has learned it here. -->
             <button
                 type="button"
-                class="inline-flex h-7 cursor-pointer items-center justify-center rounded-md border border-border px-2 font-medium hover:bg-accent hover:text-accent-foreground"
-                :class="self && 'flex-1'"
+                class="ml-auto inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                aria-label="Open this person in a tab"
+                data-tip="Open in a tab"
                 data-testid="card-open"
                 @click="open"
             >
-                Open
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+                    <path
+                        d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                    />
+                </svg>
             </button>
         </div>
     </div>

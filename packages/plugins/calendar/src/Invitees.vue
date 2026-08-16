@@ -3,6 +3,7 @@ import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { inviteeOf, searchContacts, sentLabel, typedContact } from "./invitations";
+import { keepOnScreen } from "./interaction";
 import { inviteeKey, type Invitee } from "./model";
 import type { Contact, ContainerContext } from "@note/plugin-api";
 import { computed, nextTick, ref, watch } from "vue";
@@ -28,6 +29,14 @@ const props = defineProps<{
     editable: boolean;
     /** True while invitations are going out, so the whole field can go quiet. */
     sending?: boolean;
+    /**
+     * Whether to offer the send button at all.
+     *
+     * Off in the quick-create popup: the event does not exist yet, so there is nothing for an
+     * invitation to be *about* — no `UID` for the iCalendar, nothing for a reply to come back to.
+     * The list is written with the event, and sending is one button in one place, on the event.
+     */
+    canSend?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -41,8 +50,35 @@ const open = ref(false);
 const found = ref<Contact[]>([]);
 const searching = ref(false);
 const providers = ref(0);
+const failed = ref<string[]>([]);
 const highlighted = ref(0);
 const box = ref<HTMLElement>();
+
+/**
+ * The suggestions are `fixed` and placed from the field's own rectangle.
+ *
+ * They were `absolute`, which put them inside the event form — and the form scrolls, so the list was
+ * clipped at the bottom of the pane after two rows. Everybody past the cut was in the DOM and
+ * invisible, which is exactly how "I miss the chat people" looks from the outside. Same rule as the
+ * date picker and the quick-create popup: a popup positioned against a scroller is a popup that will
+ * be cut in half sooner or later.
+ */
+const suggestionsBox = ref<HTMLElement>();
+const at = ref<{ left: number; top: number; width: number }>({ left: 0, top: 0, width: 0 });
+
+async function place(): Promise<void> {
+    const field = box.value?.querySelector("input");
+    if (!field) {
+        return;
+    }
+    const rect = field.getBoundingClientRect();
+    at.value = { left: rect.left, top: rect.bottom + 4, width: rect.width };
+    await nextTick();
+    if (suggestionsBox.value) {
+        const kept = keepOnScreen(suggestionsBox.value, { x: rect.left, y: rect.bottom + 4 });
+        at.value = { ...kept, width: rect.width };
+    }
+}
 
 const locale = props.ctx.platform.locale;
 
@@ -88,42 +124,107 @@ const sendLabel = computed(() => {
 
 let sequence = 0;
 
+/**
+ * Asks everybody, and draws each plugin's people **as they arrive**.
+ *
+ * Waiting for all of them means the slowest decides when anything appears, and the slowest here is
+ * the chat plugin — it reads a container per person. Worse, a provider that fails would take its
+ * people away silently; now it is named under the list instead.
+ */
 async function look(): Promise<void> {
     const mine = ++sequence;
     searching.value = true;
+    found.value = [];
+    failed.value = [];
     try {
-        const answer = await searchContacts(props.ctx, query.value.trim());
-        // A slower earlier search must not overwrite a faster later one.
-        if (mine === sequence) {
-            found.value = answer.contacts;
-            providers.value = answer.providers;
-            highlighted.value = 0;
-        }
+        await searchContacts(props.ctx, query.value.trim(), {
+            onAnswer: (contacts) => {
+                // A slower earlier search must not overwrite a faster later one.
+                if (mine !== sequence) {
+                    return;
+                }
+                found.value = merge(found.value, contacts);
+                highlighted.value = Math.min(highlighted.value, Math.max(rows.value.length - 1, 0));
+                void place();
+            },
+            onFailure: (providerId) => {
+                if (mine === sequence) {
+                    failed.value = [...failed.value, providerId];
+                }
+            },
+            onProviders: (count) => {
+                if (mine === sequence) {
+                    providers.value = count;
+                }
+            }
+        });
     } finally {
         if (mine === sequence) {
             searching.value = false;
+            void place();
         }
     }
+}
+
+/**
+ * One provider's answers folded into what is already showing, **interleaved** rather than appended.
+ *
+ * Appending makes the order a load order: whichever plugin registered first fills the top of the list
+ * and the other one is below the fold. Alternating means a mailbox with forty correspondents cannot
+ * push every colleague on the chat server out of sight.
+ */
+function merge(current: Contact[], arriving: Contact[]): Contact[] {
+    const merged: Contact[] = [];
+    const seen = new Set<string>();
+    for (let index = 0; index < Math.max(current.length, arriving.length); index++) {
+        for (const contact of [current[index], arriving[index]]) {
+            const key = contact && `${contact.channel}:${contact.address.toLowerCase()}`;
+            if (contact && key && !seen.has(key)) {
+                seen.add(key);
+                merged.push(contact);
+            }
+        }
+    }
+    return merged;
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 watch(query, () => {
+    if (clearing) {
+        clearing = false;
+        return;
+    }
+    // Typing is asking again, so the list comes back on its own after an `add` closed it.
+    open.value = true;
     clearTimeout(timer);
     timer = setTimeout(() => void look(), 180);
 });
 
 async function focused(): Promise<void> {
     open.value = true;
+    await place();
     if (found.value.length === 0) {
         await look();
     }
 }
 
+/**
+ * Somebody chosen. The list closes rather than staying up over whatever is under the field — in the
+ * quick-create popup that is the Save button, and a suggestion card sitting on top of it is a form
+ * that cannot be finished. Focus stays in the box and typing opens it again, which is what looking
+ * for the *next* person does anyway.
+ */
+let clearing = false;
+
 function add(contact: Contact): void {
     emit("add", inviteeOf(contact));
+    // Emptying the box is an edit like any other as far as the watcher is concerned, and it would
+    // reopen the list this is closing. The flag is what tells the two apart.
+    clearing = true;
     query.value = "";
     found.value = [];
+    open.value = false;
     void nextTick(() => box.value?.querySelector("input")?.focus());
 }
 
@@ -137,6 +238,9 @@ function onKey(event: KeyboardEvent): void {
     }
     if (event.key === "Enter") {
         event.preventDefault();
+        // And no further: the quick-create popup saves on Enter, and choosing somebody from this list
+        // must not also file the appointment.
+        event.stopPropagation();
         const contact = rows.value[highlighted.value] ?? rows.value[0];
         if (contact) {
             add(contact);
@@ -230,8 +334,10 @@ function status(invitee: Invitee): string {
             />
 
             <div
-                v-if="open && (rows.length > 0 || query.length > 0)"
-                class="absolute z-50 mt-1 w-full rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/12%)]"
+                v-if="open && (rows.length > 0 || query.length > 0 || searching)"
+                ref="suggestionsBox"
+                class="fixed z-50 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/12%)]"
+                :style="{ left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px` }"
                 role="listbox"
                 aria-label="People"
                 data-slot="invitee-suggestions"
@@ -274,11 +380,16 @@ function status(invitee: Invitee): string {
                                   : "Nobody by that name. A full mail address or @handle can be added as it is."
                         }}
                     </p>
+                    <!-- A plugin that could not be asked is said out loud. Silently returning fewer
+                         people reads as "you do not know anybody there", which is a different fact. -->
+                    <p v-if="failed.length > 0" class="px-2 py-1 text-[0.6875rem] text-destructive">
+                        {{ failed.length }} of {{ providers }} could not be asked just now.
+                    </p>
                 </ScrollArea>
             </div>
         </div>
 
-        <div v-if="invitees.length > 0 && editable" class="flex items-center gap-2">
+        <div v-if="invitees.length > 0 && editable && canSend !== false" class="flex items-center gap-2">
             <Button
                 size="sm"
                 type="button"

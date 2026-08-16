@@ -4,8 +4,19 @@ import { Label } from "@note/ui/label";
 import { Button } from "@note/ui/button";
 import DateField from "./DateField.vue";
 import TimeField from "./TimeField.vue";
+import Invitees from "./Invitees.vue";
 import { beside, dismissible, drawnBox, keepOnScreen, untitled, type Anchor } from "./interaction";
-import { endsAt, formatDay, formatTime, formatWhen, fromDayAndTime, startsAt, type EventFields } from "./model";
+import {
+    endsAt,
+    formatDay,
+    formatTime,
+    formatWhen,
+    fromDayAndTime,
+    inviteeKey,
+    startsAt,
+    type EventFields,
+    type Invitee
+} from "./model";
 import type { ContainerContext } from "@note/plugin-api";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
@@ -102,6 +113,27 @@ function toggleAllDay(value: boolean): void {
 }
 
 const summary = computed(() => formatWhen(fields.value, props.locale));
+
+/**
+ * Who to ask, decided *here* rather than only after the event exists (§7.9).
+ *
+ * A meeting is made because of the people in it — deciding who is coming is not an afterthought to be
+ * done in a second screen once the appointment has been filed. The guest list is written with the
+ * event when it is saved, so nothing is sent from this popup and nothing has to be: sending stays one
+ * button, on the event, where the list can also say what happened to each row.
+ */
+function addInvitee(invitee: Invitee): void {
+    if (!fields.value.invitees.some((existing) => inviteeKey(existing) === inviteeKey(invitee))) {
+        fields.value = { ...fields.value, invitees: [...fields.value.invitees, invitee] };
+    }
+}
+
+function removeInvitee(invitee: Invitee): void {
+    fields.value = {
+        ...fields.value,
+        invitees: fields.value.invitees.filter((existing) => inviteeKey(existing) !== inviteeKey(invitee))
+    };
+}
 
 function draft(): { title: string; fields: EventFields } {
     return { title: title.value.trim() || untitled, fields: { ...fields.value } };
@@ -221,9 +253,21 @@ onBeforeUnmount(() => release?.());
             </div>
         </div>
 
+        <!-- The guest list, here rather than only in the editor: who is coming is part of deciding to
+             have the meeting at all. Nothing is sent from this popup — the invitations go out from the
+             event, with one button that says what it is about to do. -->
+        <Invitees
+            :ctx="ctx"
+            :invitees="fields.invitees"
+            :editable="true"
+            :can-send="false"
+            @add="addInvitee"
+            @remove="removeInvitee"
+        />
+
         <div class="flex items-center justify-end gap-1.5">
             <Button variant="outline" size="sm" type="button" @click="emit('cancel')">Cancel</Button>
-            <Button size="sm" type="button" @click="emit('save', draft())">Save</Button>
+            <Button size="sm" type="button" data-testid="quick-save" @click="emit('save', draft())">Save</Button>
         </div>
     </div>
 </template>

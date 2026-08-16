@@ -24,13 +24,31 @@ import { writeIcs } from "./ics.js";
 /** What the pickers show while nothing has been typed. Small: this is a suggestion, not a directory. */
 const restingLimit = 6;
 
+/**
+ * Asks every plugin that knows people, and reports each answer **as it lands**.
+ *
+ * Not `Promise.all`: the slowest provider would decide when the picker shows anything, and the chat
+ * plugin reads a container per person. A caller that draws on `onAnswer` shows the mailbox instantly
+ * and the colleagues a moment later, instead of an empty box until both are done.
+ *
+ * A provider that throws is named through `onFailure` rather than silently contributing nobody. One
+ * plugin failing is not the search failing — an unreachable mail account must not take the chat
+ * people down with it — but it must not look like "there is nobody" either.
+ */
 export async function searchContacts(
     ctx: ContainerContext,
     query: string,
+    hooks: {
+        onAnswer: (contacts: Contact[], providerId: string) => void;
+        onFailure?: (providerId: string) => void;
+        onProviders?: (count: number) => void;
+    },
     limit = 8
-): Promise<{ contacts: Contact[]; providers: number }> {
+): Promise<void> {
     const handles = await ctx.capabilities.all("contacts.search");
-    const answers = await Promise.all(
+    hooks.onProviders?.(handles.length);
+
+    await Promise.all(
         handles.map(async (handle) => {
             try {
                 const answer = (await handle.invoke({
@@ -40,29 +58,19 @@ export async function searchContacts(
                 })) as { contacts?: Contact[] } | undefined;
                 // The provider is not asked to name itself: the platform knows which handle answered,
                 // and a plugin that got this wrong would be inviting people through somebody else.
-                return (answer?.contacts ?? []).map((contact) => ({ ...contact, providerId: handle.providerId }));
+                const contacts = (answer?.contacts ?? [])
+                    .filter((contact) => contact.address)
+                    .map((contact) => ({ ...contact, providerId: handle.providerId }));
+                hooks.onAnswer(contacts, handle.providerId);
             } catch (error) {
-                // One plugin failing is not the search failing — a mail account that cannot be read
-                // must not take the chat people down with it.
                 ctx.log.warn("a contacts provider did not answer", {
                     provider: handle.providerId,
                     error: String(error)
                 });
-                return [];
+                hooks.onFailure?.(handle.providerId);
             }
         })
     );
-
-    const merged: Contact[] = [];
-    const seen = new Set<string>();
-    for (const contact of answers.flat()) {
-        const key = `${contact.channel}:${contact.address.toLowerCase()}`;
-        if (contact.address && !seen.has(key)) {
-            seen.add(key);
-            merged.push(contact);
-        }
-    }
-    return { contacts: merged.slice(0, limit * 2), providers: handles.length };
 }
 
 /** A contact, as it is written down on the event. */

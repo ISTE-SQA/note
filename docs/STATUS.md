@@ -4429,3 +4429,25 @@ carries `invite.ics`. 14/14, plus 14 unit tests over the writer and the guest li
 Known limits, all deliberate: no replies (an acceptance is `readInvitation`'s side of the world, and
 `PARTSTAT` is not written by anybody yet), no updates or cancellations when an invited event moves,
 and one mail account is chosen by where the contact came from rather than asked about.
+
+### The picker, fixed where it was wrong (2026-08-17)
+
+Three complaints, one of them the same bug as the date picker two commits earlier.
+
+- **The suggestions were clipped.** They were an `absolute` box inside the event form, and the form
+  scrolls — so the list was cut off two rows down, at the bottom of the pane. Everybody past the cut
+  was in the DOM and invisible, which is exactly what "I miss the RocketChat people" looks like from
+  the outside: they were there, below the fold. It is a `fixed` card placed from the field's rectangle
+  now, like every other popup in this plugin. **If you position a popup against a scroller, it will be
+  cut in half sooner or later** — that is twice in one day.
+- **Providers are drawn as they answer, and interleaved.** `searchContacts` used to `Promise.all` and
+  append, so the slowest plugin decided when anything appeared and the first-registered one filled the
+  top of the list. Now each answer lands as it arrives and the two are alternated, so a mailbox with
+  forty correspondents cannot push every colleague out of sight. A provider that fails is named under
+  the list instead of quietly contributing nobody.
+- **People can be chosen while the event is being made.** The quick-create popup has the same field —
+  a meeting is made _because of_ the people in it. No send button there: the event does not exist yet,
+  so there is no `UID` for an iCalendar and nothing for a reply to come back to. The list is saved with
+  the event and sending stays one button in one place. Enter in that box picks a person and stops
+  there, rather than also filing the appointment, and choosing somebody closes the card so it cannot
+  sit on top of Save.

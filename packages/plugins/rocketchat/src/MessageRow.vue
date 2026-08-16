@@ -125,7 +125,9 @@ async function react(emoji: string, on: boolean): Promise<void> {
         draggable="true"
         @dragstart="startChatDrag($event, container.id, container.title)"
     >
-        <div class="flex flex-none basis-9 justify-center pt-[0.3rem]">
+        <!-- `items-start`, or the face's box stretches to the height of the whole message and the dot
+             positioned against its bottom corner lands beside the last line of the text. -->
+        <div class="flex flex-none basis-9 items-start justify-center pt-[0.3rem]">
             <!-- The initials are the picture's own backdrop rather than a state before it: a face that
                  fades up out of a coloured square with the right letters in it never flashes, and an
                  account with no photograph simply keeps the square. -->

@@ -4326,29 +4326,29 @@ person was a username on a message and nowhere else, so there was nothing to ope
 and nothing for a calendar invitation to aim at.
 
 `rocketchat-people` (a folder) and `rocketchat-user` (a person) are containers now, mirrored under the
-server from everybody this account has *seen* — the speakers in every mirrored message, not
+server from everybody this account has _seen_ — the speakers in every mirrored message, not
 `users.list`, which is an admin listing of the whole server and a directory nobody asked to hold. Each
 person carries their handle, display name, status, status line, address and roles; the face is the blob
 `syncAvatars` already fetched, pointed at by `avatarBlobId` + `avatarIn` so the browser can reach it
 through the container that owns it.
 
 - **The dot.** `StatusDot.vue`, RocketChat's own four — online, away, busy, offline — riding the
-  corner of every face in a transcript and on a profile. Offline is a *ring* rather than a disc, so
+  corner of every face in a transcript and on a profile. Offline is a _ring_ rather than a disc, so
   the state that means "not here" survives being read without colour.
 - **A click on a name or a face** opens a **card beside it** (`PersonCard.vue`): face, handle, status,
-  address, and two buttons — *Message*, which opens the direct conversation, and *Open*, which puts
+  address, and two buttons — _Message_, which opens the direct conversation, and _Open_, which puts
   the person in a tab. Reading a conversation and wondering who somebody is are the same moment, and
   taking the conversation away to answer the second is answering the wrong question. It is `fixed` and
   drawn by the conversation, so the transcript's scroller cannot clip it and there is only ever one.
 - **The profile** (`UserView.vue`) is that tab: the face at 96px, clickable into the shell's viewer at
-  the size of the window, and *Start a chat*.
+  the size of the window, and _Start a chat_.
 - **Starting a chat** is `rocketchat.startDirectMessage`, a capability on a person: `im.create`
   upstream (idempotent, so pressing twice reaches the same room), a sync, and the mirrored room's
   container id back, so the browser opens the conversation rather than hunting for it in the tree.
 
 ### The test that was blind, and what fixed it
 
-The "does not rewrite an unchanged person" test passed with the guard *deliberately removed* — it
+The "does not rewrite an unchanged person" test passed with the guard _deliberately removed_ — it
 asserted on `updatedAt`, which the fake platform never changes. The fake now records every container
 it is asked to write, and the test asserts that list is empty; with the guard removed it fails, which
 is the only evidence that it tests anything. That write guard is not cosmetic: the service listens to

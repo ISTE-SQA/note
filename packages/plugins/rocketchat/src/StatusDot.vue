@@ -35,8 +35,10 @@ const paint = computed(
             online: "bg-[#2de0a5]",
             away: "bg-[#ffd21e]",
             busy: "bg-[#f5455c]",
-            // A ring, not a disc: see above.
-            offline: "border-[1.5px] border-muted-foreground bg-transparent"
+            // A ring, not a disc: see above. Filled with the ground colour rather than left
+            // transparent — this badge is usually sitting on a photograph, and a hollow one shows
+            // somebody's chin through the middle of it.
+            offline: "border-[1.5px] border-muted-foreground bg-background"
         })[known.value]
 );
 </script>

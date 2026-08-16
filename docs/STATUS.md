@@ -4110,3 +4110,46 @@ from an already-focused box). `npm run typecheck`, 1076 unit tests and 52 e2e (6
 
 **A text substitution over `class="x"` is not a refactor.** If a conversion like this happens again,
 enumerate the sites first — `class="[^"]*\bx\b[^"]*"` — rather than replacing the exact attribute.
+
+## The canvas flash was never fixed, and the probe was why (2026-08-16)
+
+Reported again: opening a drawing still flashes white. It does, and it always has — the cover added
+for it on 2026-08-16 has been in the DOM, `aria-hidden`, the right size and the right colour, and
+painting **underneath** the thing it exists to hide.
+
+`--zIndex-canvas: 1`. That is Excalidraw's own layer for its static canvas, and the cover was `z-1`.
+On a tie the later element in the document wins, and the canvas is always later: it is mounted into
+the host that follows the cover. So the white frame went on showing for exactly as long as it ever
+had. The cover is `z-10` now — above the canvas layers (1–3) and the editor's UI (4), below its
+modals (1000) — and the number is written down in `DrawingView.vue` as load-bearing.
+
+**The reason this survived a session that measured it is the more useful half.** The probe sampled,
+per frame, the canvas's own middle pixel and _whether a cover element existed_:
+
+```
+window.__samples.push({ at, colour, covered: Boolean(cover) });
+```
+
+`Boolean(cover)` is a query about the DOM. The question was about the **screen**. Every white frame
+was dutifully reported as `covered`, the timeline read exactly like a fix, and it was written up as
+one. What the probe asks now is what is actually on top at the middle of the pane —
+`elementFromPoint`, walked down through each shadow root by hand, because it stops at a host:
+
+```
+164ms  covered  canvas rgb(255,255,255)  top slot:drawing-cover      ← behind the cover
+217ms           canvas transparent       top canvas.excalidraw__canvas
+```
+
+Before the fix that middle line read `top canvas.excalidraw__canvas`, which is the defect stated in
+one word. Measured in both themes, on a cold open and on a warm one.
+
+The two states also gained `data-slot="drawing-cover"` and `data-slot="drawing-curtain"`. The old
+probe had found them by class name, and the Tailwind conversion had deleted those class names — so
+the first run after it reported `covered: false` everywhere and looked, briefly, like a regression in
+the conversion. A hook a probe depends on should be an attribute, not a class that exists for styling.
+
+### Notes for next time
+
+**"The element is there" is not "the element is visible".** Anything that covers, overlays or hides
+has to be verified by asking what is topmost at a point, never by asking whether it is in the tree —
+and inside a plugin that means walking `shadowRoot.elementFromPoint` down by hand.

@@ -425,21 +425,33 @@ async function place(containerId: string, event: DragEvent, requested: "embed" |
  * The two states that stand in front of the canvas — "opening" and "this could not be opened" — are
  * the same surface, so they are named once. The cover that hides the first painted frame is the same
  * surface again with nothing written on it; see `settling`.
+ *
+ * **`z-10`, and the number is load-bearing.** These used to be `z-1`, which is the same layer
+ * Excalidraw gives its static canvas (`--zIndex-canvas: 1`) — and on a tie the later element in the
+ * document wins, which is always the canvas, because it is mounted into the host below. So the cover
+ * was in the DOM, `aria-hidden`, the right size and the right colour, and painted *underneath* the
+ * thing it exists to hide: the white frame it was written to stop went on showing for as long as it
+ * ever had. Above the canvas layers (1–3) and the editor's own UI (4), below its modals (1000).
  */
 const curtain =
-    "absolute inset-0 z-1 flex flex-col items-center justify-center gap-[0.35rem] bg-background text-[0.9rem] text-muted-foreground";
+    "absolute inset-0 z-10 flex flex-col items-center justify-center gap-[0.35rem] bg-background text-[0.9rem] text-muted-foreground";
 </script>
 
 <template>
     <div class="relative size-full bg-background" @dragover.capture="onDragOver" @drop.capture="onDrop">
-        <div v-if="failure" :class="curtain">
+        <div v-if="failure" :class="curtain" data-slot="drawing-curtain">
             <p>This drawing could not be opened.</p>
             <p class="max-w-[32rem] text-center text-[0.8rem]">{{ failure }}</p>
         </div>
-        <div v-else-if="loading" :class="curtain">Opening the canvas…</div>
+        <div v-else-if="loading" :class="curtain" data-slot="drawing-curtain">Opening the canvas…</div>
         <!-- The frames between "mounted" and "painted", covered in the pane's own colour. Wordless:
              by here the wait is over, and a message appearing for two frames is its own flash. -->
-        <div v-else-if="settling" class="absolute inset-0 z-1 bg-background" aria-hidden="true"></div>
+        <div
+            v-else-if="settling"
+            class="absolute inset-0 z-10 bg-background"
+            data-slot="drawing-cover"
+            aria-hidden="true"
+        ></div>
         <div ref="host" class="size-full"></div>
         <!-- What a selected container is called, above it. Positioned by the canvas's own arithmetic;
              the badge itself is the shell's, mounted into this element. -->

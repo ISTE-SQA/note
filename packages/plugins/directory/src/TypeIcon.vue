@@ -11,7 +11,7 @@ defineProps<{ kind: "directory" | "other" }>();
 
 <template>
     <svg
-        class="type-icon"
+        class="size-4 shrink-0 text-muted-foreground"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"

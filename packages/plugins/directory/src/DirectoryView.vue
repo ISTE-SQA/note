@@ -81,44 +81,88 @@ void load();
 function open(child: Container): void {
     props.ctx.ui.open(child.id);
 }
+
+// --- the chrome ---------------------------------------------------------------------------------
+
+/**
+ * The two class strings that appear more than once, named rather than repeated — a list that is
+ * `gap-0.5` in one branch and `gap-1` in the other is the drift this plugin's stylesheet used to
+ * prevent by having one selector.
+ *
+ * The list is capped in a pane for the same reason a document's column is: a row of
+ * "Untitled · document" stretched across a 2000px screen is two words and a desert. It reads
+ * `data-mode` from its own element, which is why the attribute is bound on the lists and not only on
+ * the section around them.
+ */
+const list = "flex flex-col gap-0.5 data-[mode=full]:max-w-4xl";
+
+/** Rows and their loading placeholders are the same height, so nothing moves when the names arrive. */
+const row = "flex h-9 w-full items-center gap-2 rounded-md px-2 text-left";
 </script>
 
 <template>
-    <!-- `directory-view` is the handle the end-to-end suite uses to find this plugin's shadow root. -->
-    <section class="directory" :data-mode="ctx.mode" data-testid="directory-view">
-        <!--
-            The placeholders are the same height as the rows they stand in for, so the list does not
-            jump when the real children arrive — the point of a loading state is that nothing moves.
-        -->
-        <ul v-if="status === 'loading'" class="directory-list" aria-busy="true" aria-label="Loading contents">
-            <li v-for="placeholder in 3" :key="placeholder" class="directory-row directory-row--placeholder">
-                <span class="directory-skeleton directory-skeleton--icon" />
-                <span class="directory-skeleton directory-skeleton--title" />
+    <!--
+        `directory-view` is the handle the end-to-end suite uses to find this plugin's shadow root.
+
+        As a whole pane the section is given a height and has to use it — and scroll on its own,
+        because a folder with two hundred things in it is a listing, not a page that grows. An embed
+        sizes to its content inside somebody else's document and does neither.
+    -->
+    <section
+        class="flex flex-col gap-3 bg-background p-4 text-foreground data-[mode=full]:h-full data-[mode=full]:overflow-y-auto data-[mode=full]:px-6 data-[mode=full]:py-5"
+        :data-mode="ctx.mode"
+        data-testid="directory-view"
+    >
+        <ul
+            v-if="status === 'loading'"
+            :class="list"
+            :data-mode="ctx.mode"
+            aria-busy="true"
+            aria-label="Loading contents"
+        >
+            <li v-for="placeholder in 3" :key="placeholder" :class="row">
+                <!--
+                    Deliberately not animated: three pulsing bars for a list that usually loads in one
+                    frame is more distracting than the wait it covers.
+                -->
+                <span class="size-4 rounded-sm bg-muted" />
+                <span class="h-3 w-2/5 rounded-sm bg-muted" />
             </li>
         </ul>
 
-        <div v-else-if="status === 'failed'" class="directory-notice" data-testid="directory-error">
-            <p class="directory-notice-text">This directory's contents could not be loaded.</p>
+        <div
+            v-else-if="status === 'failed'"
+            class="flex flex-col items-start gap-2 rounded-lg border border-dashed border-border px-4 py-6"
+            data-testid="directory-error"
+        >
+            <p class="text-sm text-muted-foreground">This directory's contents could not be loaded.</p>
             <Button variant="outline" size="sm" type="button" @click="load">Try again</Button>
         </div>
 
-        <div v-else-if="children.length === 0" class="directory-notice" data-testid="directory-empty">
-            <p class="directory-notice-title">Nothing in here yet</p>
-            <p class="directory-notice-text">Directories hold other containers. Add one from the sidebar.</p>
+        <div
+            v-else-if="children.length === 0"
+            class="flex flex-col items-start gap-2 rounded-lg border border-dashed border-border px-4 py-6"
+            data-testid="directory-empty"
+        >
+            <p class="font-semibold">Nothing in here yet</p>
+            <p class="text-sm text-muted-foreground">Directories hold other containers. Add one from the sidebar.</p>
         </div>
 
-        <ul v-else class="directory-list" data-testid="directory-children">
+        <ul v-else :class="list" :data-mode="ctx.mode" data-testid="directory-children">
             <li v-for="child in children" :key="child.id">
                 <button
                     type="button"
-                    class="directory-row"
+                    :class="[
+                        row,
+                        'cursor-pointer hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
+                    ]"
                     :data-container-id="child.id"
                     :data-container-type="child.type"
                     @click="open(child)"
                 >
                     <TypeIcon :kind="child.type === 'directory' ? 'directory' : 'other'" />
-                    <span class="directory-row-title">{{ child.title.trim() || "Untitled" }}</span>
-                    <span class="directory-row-type">{{ child.type }}</span>
+                    <span class="flex-1 truncate">{{ child.title.trim() || "Untitled" }}</span>
+                    <span class="shrink-0 text-xs text-muted-foreground">{{ child.type }}</span>
                 </button>
             </li>
         </ul>

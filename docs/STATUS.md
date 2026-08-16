@@ -3914,3 +3914,67 @@ after.
 
 - `npm run check`'s `plugins.spec.ts › serves plugin assets` failure is still the documented one: its
   `build` re-hashes without syncing. `plugins:sync`, re-run the spec, and sync again afterwards.
+
+## A plugin can compile its own Tailwind (2026-08-16)
+
+The last consequence of ADR 0026 — "plugin builds gain `@tailwindcss/vite`, importing
+`tailwindcss/utilities` only" — was the one bullet never implemented. The controls migration went
+through three passes without it, because `@note/ui` components carry their own classes in the shared
+adopted sheet, so nothing forced the question. What it left behind is the original complaint in a
+smaller hat: **5,273 lines of hand-written CSS across eleven plugins**, re-deriving flexbox and
+spacing from the same tokens, eleven times.
+
+**It works, and directory is the proof.** Its `style.css` went from 117 lines of rules to a four-line
+Tailwind entry, and its chrome is utilities in `DirectoryView.vue` and `TypeIcon.vue`. Measured in a
+browser against what the deleted rules used to set: 16 of 16 assertions, including the row at exactly
+36px, the radius at `--radius - 2`, the muted colour resolved from the shell's `:root` through the
+shadow boundary, and the hover accent, which is now a variant rather than a selector.
+
+### The mechanism, and the trap in it
+
+```css
+@import "tailwindcss/theme.css" theme(reference);
+@import "@note/ui/theme.css" theme(reference);
+@import "tailwindcss/utilities.css" layer(utilities);
+@source "./";
+```
+
+`theme(reference)` tells the compiler what the tokens _are_ without emitting them, because the shared
+`@note/ui` sheet — adopted into the same root, before this one — already carries preflight, the
+`@property` block and the theme. So a plugin's own sheet is utilities and nothing else: **5.5 kB, 1.4
+kB gzipped**, of which 1.2 kB is the `@layer properties` polyfill every Tailwind output repeats.
+
+The trap is the obvious-looking `@reference "@note/ui/styles.css"`. It compiles, it renders correctly,
+and it silently inherits that file's `@source "./components/ui"` — so the plugin re-emits every utility
+the whole component library uses. **41.3 kB instead of 5.5 kB**, for a plugin with forty classes in it.
+Nothing looks wrong; only the byte count says so. `@source "./"` is explicit for the mirror-image
+reason: automatic detection walks up to the monorepo root and scans every package.
+
+Two things that turned out not to need handling. Preflight already resets `margin`, `padding` and
+`list-style` on the elements this plugin uses, so those declarations disappeared rather than becoming
+utilities — they arrive from the shared sheet. And mdeo-cloud's `important: ".editor-model"` scoping
+stays unnecessary here, for the reason ADR 0026 gives: the shadow root is already the scope.
+
+One deliberate difference from the CSS it replaces: the row title is `flex-1` (`1 1 0%`) where it was
+`flex: 1 1 auto`. With `truncate` that is the more robust of the two — a long title shortens instead
+of pushing the type label off the end.
+
+### What the other ten would cost
+
+Counting declarations by property, **2,015 of 2,184 (92%) are properties with a direct utility** —
+calendar 94%, mail 92%, rocketchat 94%. That is a ceiling, not an estimate: it says the property maps,
+not that the value lands on a scale step, and a `grid-template-columns` that becomes
+`grid-cols-[...]` has been moved, not improved.
+
+ADR 0026's judgement still stands and is the thing to hold onto: **bespoke layout should stay CSS.**
+Calendar's grid, RocketChat's message list and Mail's thread layout are not utility-shaped, and a
+40-class string is not more maintainable than the rule it replaces. The order worth doing, cheapest
+first: excalidraw (39 decls, 100%), probe, document, mediawiki, table, file, literature — then the
+three big ones **partially**, chrome and rows only, leaving their layout blocks alone.
+
+### How it was tested
+
+`npm run check` in full: typecheck, lint, format, 1076 unit tests, 51 e2e passed / 6 skipped, and the
+one failure is the documented `plugins.spec.ts › serves plugin assets` build-without-sync trap — green
+on its own after `plugins:sync`, which is the tell. Plus the browser probe above against the running
+instance, with a screenshot compared to the pane before the change.

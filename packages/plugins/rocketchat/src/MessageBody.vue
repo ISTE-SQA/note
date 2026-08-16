@@ -46,27 +46,43 @@ const ready = ref(false);
 const hasText = computed(() => props.body.trim().length > 0);
 
 /**
- * The pictures in this message, as the shell's viewer wants them.
+ * Opening a picture — and, beside it, every other picture **in the room**.
  *
  * Clicking one used to open the *file container* in a tab, which is a detour: what somebody clicking a
- * screenshot in a chat wants is the screenshot, bigger. The file is still one press away — the viewer
- * offers it, which is what `containerId` is for — and the arrow keys walk the pictures of a message
- * that carried several.
+ * screenshot in a chat wants is the screenshot, bigger. The file is still one press away; that is what
+ * `containerId` is for.
+ *
+ * The gallery is gathered from the DOM rather than from this component's own list, and that is the
+ * whole point of doing it here. A message knows only what *it* carried, so a room where every message
+ * has one screenshot in it — which is what a room looks like — gave the viewer a gallery of one and no
+ * arrows at all. What somebody means by "the next picture" in a chat is the next one in the
+ * conversation. Every message's pictures are rendered into the same shadow root, so the clicked
+ * element's root, read in document order, *is* the conversation.
  */
-const pictures = computed(() =>
-    files.value
-        .filter((file) => file.imageUrl)
-        .map((file) => ({
-            src: file.imageUrl,
-            alt: file.filename,
-            caption: file.filename,
-            containerId: file.container.id
-        }))
-);
-
-function preview(containerId: string): void {
-    const index = pictures.value.findIndex((picture) => picture.containerId === containerId);
-    props.ctx.ui.previewImage(pictures.value, { index: Math.max(index, 0) });
+function preview(event: MouseEvent, containerId: string): void {
+    const root = (event.currentTarget as Element).getRootNode() as Document | ShadowRoot;
+    const pictures = [...root.querySelectorAll<HTMLImageElement>("img[data-slot=chat-image]")].map((image) => ({
+        src: image.currentSrc || image.src,
+        alt: image.alt,
+        caption: image.alt,
+        containerId: image.dataset.containerId
+    }));
+    const index = pictures.findIndex((picture) => picture.containerId === containerId);
+    if (pictures.length === 0) {
+        // Nothing found in the DOM — a render this component cannot see into. The one that was
+        // clicked is still an answer, and a viewer with one picture in it beats no viewer.
+        const file = files.value.find((entry) => entry.container.id === containerId);
+        if (file) {
+            props.ctx.ui.previewImage({
+                src: file.imageUrl,
+                alt: file.filename,
+                caption: file.filename,
+                containerId
+            });
+        }
+        return;
+    }
+    props.ctx.ui.previewImage(pictures, { index: Math.max(index, 0) });
 }
 
 /**
@@ -134,9 +150,17 @@ onMounted(async () => {
                     type="button"
                     :style="shapeOf(file.container.id)"
                     :aria-label="`Show ${file.filename}`"
-                    @click="preview(file.container.id)"
+                    @click="preview($event, file.container.id)"
                 >
-                    <img :src="file.imageUrl" :alt="file.filename" @load="measure(file.container.id, $event)" />
+                    <!-- `data-slot` so the whole room's pictures can be collected by one query, and
+                         `data-container-id` so the one that was clicked can be found among them. -->
+                    <img
+                        :src="file.imageUrl"
+                        :alt="file.filename"
+                        data-slot="chat-image"
+                        :data-container-id="file.container.id"
+                        @load="measure(file.container.id, $event)"
+                    />
                 </button>
                 <button
                     v-else

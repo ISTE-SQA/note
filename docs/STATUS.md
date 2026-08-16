@@ -4302,3 +4302,19 @@ test can reach a module that imports an SFC), one e2e that clicks a picture insi
 root and finds the viewer outside it, and a browser sweep of all five surfaces: chat, wiki, HTML mail,
 a file thumbnail, and a file's own view staying alone. Wheel gestures measured in a real mail with
 three pictures: `1 / 3` → `2 / 3` on a scroll, `Fit` → `182%` on a Ctrl-scroll.
+
+## Previous and next, in a chat room (2026-08-16)
+
+The viewer's arrows never appeared in RocketChat, and the reason was the gallery: `MessageBody` built
+it from **its own message's** attachments. A room where every message carries one screenshot — which is
+what a room looks like — therefore handed the viewer a gallery of one.
+
+What "the next picture" means in a chat is the next one in the *conversation*, so the list is now
+gathered from the DOM: every message's pictures render into the same shadow root, so the clicked
+element's root, read in document order, is the conversation. `img[data-slot=chat-image]` with a
+`data-container-id` is what the query reads, and the component's own list is the fallback for a render
+it cannot see into.
+
+Known limit, for whoever meets it next: attachments on *mail* messages are file containers mounted as
+embeds, and each embed is its own shadow root — so those are still a gallery of one. Fixing that means
+the shell collecting across roots, which is a different mechanism from this one.

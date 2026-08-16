@@ -17,9 +17,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
  * a container has put "New event" in somebody's week and, worse, in everybody else's copy of it. So
  * the click draws this instead, nothing is written until Save, and Escape leaves no trace.
  *
- * It is deliberately not the editor. Location and notes are one field and one screen away — "More
- * options" opens the real thing with what has been typed so far already in it — because the whole
- * value of a quick create is that the common case is a title and a time.
+ * It is deliberately not the editor: the whole value of a quick create is that the common case is a
+ * title and a time. Location and notes are in the event's own view, which is where you go *after*
+ * there is an event — there was a "More options" button here, and it lied, because the only way it
+ * could hand the draft to an editor that edits containers was to write the container first. A button
+ * on an unsaved thing that saves it is worse than no button: Cancel beside it no longer means
+ * anything.
  */
 const props = defineProps<{
     ctx: ContainerContext;
@@ -35,7 +38,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
     save: [draft: { title: string; fields: EventFields }];
-    more: [draft: { title: string; fields: EventFields }];
     /** Every edit, so the grid behind this can keep drawing what is about to be created. */
     change: [draft: { title: string; fields: EventFields }];
     cancel: [];
@@ -168,7 +170,7 @@ onBeforeUnmount(() => release?.());
     >
         <input
             v-model="title"
-            class="border-0 border-b border-border bg-transparent px-0 py-0.5 text-[1rem] font-semibold text-foreground focus-visible:border-b-ring focus-visible:outline-none"
+            class="quick-title border-0 border-b border-border bg-transparent px-0 py-0.5 text-[1rem] font-semibold text-foreground focus-visible:border-b-ring focus-visible:outline-none"
             type="text"
             aria-label="Title"
             placeholder="Add a title"
@@ -219,9 +221,7 @@ onBeforeUnmount(() => release?.());
             </div>
         </div>
 
-        <div class="flex items-center gap-1.5">
-            <Button variant="outline" size="sm" type="button" @click="emit('more', draft())">More options</Button>
-            <span class="flex-1"></span>
+        <div class="flex items-center justify-end gap-1.5">
             <Button variant="outline" size="sm" type="button" @click="emit('cancel')">Cancel</Button>
             <Button size="sm" type="button" @click="emit('save', draft())">Save</Button>
         </div>

@@ -340,10 +340,6 @@ function draftFromBar(event: MouseEvent): void {
 }
 
 /**
- * Writes the draft. `andOpen` is "More options": the container is created with what has been typed
- * so far and the full editor is opened on it, rather than the popup growing a second half.
- */
-/**
  * Where an entry goes: `calendar / 2026 / August`, made on the way if this is the first thing that
  * month.
  *
@@ -360,20 +356,18 @@ async function fileInto(fields: EventFields): Promise<string> {
     }
 }
 
-async function create(input: { title: string; fields: EventFields }, andOpen: boolean): Promise<void> {
+/** Writes the draft: Save is the only thing in the popup that creates anything. */
+async function create(input: { title: string; fields: EventFields }): Promise<void> {
     draft.value = null;
     writing.value = { title: input.title, fields: input.fields };
     try {
-        const container = await props.ctx.containers.create({
+        await props.ctx.containers.create({
             type: "calendar-event",
             parentId: await fileInto(input.fields),
             title: input.title,
             config: eventConfig(input.fields)
         });
         await load();
-        if (andOpen) {
-            props.ctx.ui.open(container.id);
-        }
     } catch (error) {
         props.ctx.ui.toast("Could not create the event", { kind: "error", description: String(error) });
     } finally {
@@ -612,8 +606,7 @@ function agendaDay(entry: CalendarEntry): string {
             :locale="locale"
             :week-starts-on="weekStartsOn"
             :today="now"
-            @save="create($event, false)"
-            @more="create($event, true)"
+            @save="create"
             @change="reviseDraft"
             @cancel="draft = null"
         />

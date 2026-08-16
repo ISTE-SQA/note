@@ -2114,7 +2114,8 @@ Five things asked for by hand, plus the heading.
 - **How many lanes fit is measured**, not fixed at three: the rows share whatever height the pane has,
   and a maximised month was hiding two thirds of itself behind "+n more".
 - **Clicking a slot no longer creates anything.** It opens a quick-create popup — title, when, all-day
-  — and nothing is written until Save. "More options" hands what has been typed to the full editor.
+  — and nothing is written until Save. (It had a "More options" button that opened the full editor;
+  that was taken out on 2026-08-16 — see below — because opening the editor meant creating the event.)
 - **Dragging draws a span**: down a column for a time (quarter-hour snap, with a ghost block showing
   what it currently means), across days for an all-day run. The hour boxes became lines
   (`pointer-events: none`) so a drag can stop at half past.

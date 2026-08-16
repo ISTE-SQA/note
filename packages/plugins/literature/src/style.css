@@ -368,6 +368,15 @@
     white-space: nowrap;
 }
 
+/*
+ * The box is a control, not a column. Left elastic it grew to the full width of a wide pane — a
+ * thousand pixels of textarea for a DOI, above rows that actually use the room.
+ */
+.library-list > .import {
+    flex: none;
+    max-inline-size: 44rem;
+}
+
 .library-controls {
     display: flex;
     flex: none;

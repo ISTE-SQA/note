@@ -21,7 +21,7 @@
  *
  * They are written as **BibTeX** and parsed by the plugin's own reader on the way in, which means
  * this script also exercises the import path it is seeding examples for. Re-running is safe: sources
- * are matched by citation key inside the seeded directory.
+ * are matched by citation key inside the seeded library.
  */
 
 import { createHash } from "node:crypto";
@@ -30,8 +30,16 @@ const BASE = (process.env.SEED_NOTE_URL ?? "http://127.0.0.1:4242").replace(/\/+
 const EMAIL = process.env.SEED_NOTE_EMAIL ?? "admin@note.local";
 const PASSWORD = process.env.SEED_NOTE_PASSWORD ?? "admin";
 
-/** The directory everything below is created in, so one deletion undoes the whole run. */
+/**
+ * The library everything below goes into, so one deletion undoes the whole run.
+ *
+ * A `literature-library` rather than a directory: that is what a shelf of sources is now, and seeding
+ * a plain folder would have every example open as a list of titles rather than as the bibliography the
+ * plugin draws. The sources are unchanged — a source is creatable in either — so the only difference
+ * is the view you land in.
+ */
 const HOME = "Library";
+const HOME_TYPE = "literature-library";
 
 const entries = [
     `@book{knuth1984,
@@ -181,10 +189,41 @@ function parse(entry) {
     return { entryType: header[1].toLowerCase(), citationKey: header[2].trim(), fields };
 }
 
+/**
+ * The shelf this run writes into — and the old one emptied into it, if there is one.
+ *
+ * Every instance seeded before libraries existed has a **directory** called `Library` with the sources
+ * in it. Leaving it there would give the sidebar two entries with one name, and one of them would be
+ * the interesting one, so the sources are moved across and the folder is deleted. A move rather than a
+ * re-create, because everything already pointing at a source — an embed in a page, a link, a search
+ * hit — goes on pointing at it.
+ */
+async function shelf(rootId) {
+    const { container: home } = await ensure(HOME_TYPE, HOME, rootId);
+    const siblings = await api(`/api/containers/${rootId}/children?limit=200`);
+    const old = siblings.items.find((child) => child.title === HOME && child.type === "directory");
+    if (!old) {
+        return { home, moved: 0 };
+    }
+
+    const inside = await api(`/api/containers/${old.id}/children?limit=200`);
+    for (const child of inside.items) {
+        await api(`/api/containers/${child.id}/move`, {
+            method: "POST",
+            body: JSON.stringify({ parentId: home.id })
+        });
+    }
+    await api(`/api/containers/${old.id}`, { method: "DELETE" });
+    return { home, moved: inside.items.length };
+}
+
 async function main() {
     await signIn();
     const [root] = await api("/api/containers/roots");
-    const { container: home } = await ensure("directory", HOME, root.id);
+    const { home, moved } = await shelf(root.id);
+    if (moved > 0) {
+        console.log(`Moved ${moved} source(s) out of the old Library folder, and deleted it.`);
+    }
 
     let added = 0;
     let attached = 0;

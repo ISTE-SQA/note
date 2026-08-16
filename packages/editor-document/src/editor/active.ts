@@ -36,7 +36,9 @@ import type { SyntaxNode } from "@lezer/common";
  *   together when you leave.
  * - **A list does not reveal whole**, and this is the interesting exclusion. A list is a sequence of
  *   independent items, not one construct; revealing all of them because the cursor is in one would
- *   put every `-` and every `**` in a fifty-item list on screen at once. Items stay line-based.
+ *   put every `-` and every `**` in a fifty-item list on screen at once. **An item does**, though —
+ *   it is one sentence that happens to be wrapped, and its `-` is part of what is being edited even
+ *   though the parser hangs it beside the paragraph rather than inside it. See {@link activeUnit}.
  *
  * ## 3. Some things never reveal
  *
@@ -83,15 +85,49 @@ export function focusChanged(effects: readonly StateEffect<unknown>[]): boolean 
  * The range that reveals as one, for a position: the outermost enclosing block construct, or the
  * line when there is none.
  */
-function activeUnit(state: EditorState, pos: number): { from: number; to: number } {
+/**
+ * Where an item's own text stops and the list nested under it begins.
+ *
+ * Without the cut, editing the third level of an outline would reveal the markers of both items above
+ * it, since an item's range contains everything indented beneath it. The item is a unit; the outline
+ * it is the root of is not.
+ */
+function ownContentEnd(item: SyntaxNode): number {
+    for (let child = item.firstChild; child; child = child.nextSibling) {
+        if (child.name === "BulletList" || child.name === "OrderedList") {
+            return child.from;
+        }
+    }
+    return item.to;
+}
+
+export function activeUnit(state: EditorState, pos: number): { from: number; to: number } {
     let unit: SyntaxNode | null = null;
+    let item: SyntaxNode | null = null;
     for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(pos, 1); node; node = node.parent) {
         if (BLOCK_UNITS.has(node.name)) {
             unit = node;
+        } else if (node.name === "ListItem" && !item) {
+            item = node;
         }
     }
     if (unit) {
         return { from: unit.from, to: unit.to };
+    }
+    // A list item, for the two positions inside one that no block encloses.
+    //
+    // `ListItem(ListMark, Paragraph)` — the marker is the paragraph's *sibling*, so the walk from a
+    // `-` meets nothing in the set and used to fall through to the marker's own line. An item written
+    // across two lines therefore half-revealed: the caret on the second line showed that line's
+    // markup and the first line's too, both being one paragraph, while the `-` a centimetre away
+    // stayed a bullet, because the question asked about it was about its line alone. A task item is
+    // the same shape with the paragraph missing entirely — `ListItem(ListMark, Task(TaskMarker, …))` —
+    // so a wrapped task revealed nothing but the line under the caret.
+    //
+    // The *innermost* item, unlike the outermost block above: a list is not a unit and neither is an
+    // item's parent item, so editing a nested item leaves the one it is nested in rendered.
+    if (item) {
+        return { from: item.from, to: ownContentEnd(item) };
     }
     const line = state.doc.lineAt(pos);
     return { from: line.from, to: line.to };

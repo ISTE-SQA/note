@@ -613,9 +613,33 @@ embedSheet.replaceSync(`
         line-height: 1.4;
         text-align: start;
         cursor: pointer;
+        transition: padding-inline-end 140ms ease;
     }
     .note-embedded-head:hover { color: var(--foreground); }
     .note-embedded-head:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+
+    /*
+     * The strip gets out of the way of the host's own ⋯ button.
+     *
+     * The editor draws that button over the card's top right corner — outside this shadow root, so
+     * nothing in here can lay out around it — and it appeared *on top of* the caption, over the tail
+     * of the title in a narrow pane and over the location in a wide one. The width it needs is given
+     * back only while it is on screen, so a caption nobody is pointing at still gets the whole strip,
+     * and the text slides rather than jumping: the button fades in over 120ms and this is the same
+     * gesture from the other side.
+     *
+     * The two conditions are the two the button is drawn under (\`editor-document/src/style.css\`):
+     * the pointer over the card, and the card selected. Both are states of the *host* element, which
+     * is the one thing out there \`:host()\` can ask about.
+     */
+    :host(:hover) .note-embedded-head,
+    :host(.cm-note-embed-selected) .note-embedded-head {
+        padding-inline-end: 2.5rem;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .note-embedded-head { transition: none; }
+    }
 
     .note-embedded-icon { inline-size: 0.875rem; block-size: 0.875rem; flex: none; }
 

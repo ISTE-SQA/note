@@ -327,7 +327,15 @@ async function focusCell(target: { row: number; column: number }, step: Step, co
         }"
     >
         <div class="note-table-scroll">
-            <table>
+            <!--
+                The grid is as wide as its columns and no wider, so a table embedded in a document
+                leaves the right-hand side of the frame it was given empty. Marking it says how far
+                the table really reaches, and the host brings its own ⋯ button in to that edge rather
+                than leaving it out in the empty part (`EMBED_EXTENT_ATTRIBUTE`). The `<table>` and not
+                the scroller, because the scroller is the full width — and the row grips live in the
+                grid's last column, so this covers them too.
+            -->
+            <table data-note-embed-extent>
                 <thead v-if="editable">
                     <tr>
                         <th

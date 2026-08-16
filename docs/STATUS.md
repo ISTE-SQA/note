@@ -3619,3 +3619,64 @@ build has just deleted, and the failure lands on
 and mediawiki fetched off the wire instead of out of the cache. It reads exactly like a regression in
 whatever you just wrote, and it reproduces until you sync. The baseline is the tell: stash,
 `npm run build:plugins`, `plugins:sync`, run the one spec, and watch it pass. Sync after `check`, too.
+
+## 2026-08-16 — four things reported by eye in the editor
+
+**The selection was drawn 1.5rem left of the text it was selecting.** CodeMirror builds a
+multi-line selection's full-width band from `contentRect.left` plus **the `.cm-line`'s** padding
+(`rectanglesForRange`), and this editor resets `.cm-line` padding to zero — so horizontal padding on
+`.cm-content` is a place the selection layer cannot see. The document plugin had put 1.5rem there,
+deliberately, to keep the scrollbar at the pane's edge while insetting the prose. That inset already
+exists in `editor-document`'s own `max-width: min(--note-measure, 100% - 3rem)` with
+`margin-inline: auto` — same 1.5rem in a pane too narrow for the measure, centred in one that is not —
+so the padding is gone and nothing else changed. The text is now 56rem wide while editing rather than
+53rem, which is also what the rendered view has always been.
+
+**A wrapped bullet half-revealed.** `ListItem(ListMark, Paragraph)`: the marker is the paragraph's
+_sibling_, so the walk up from a `-` met nothing in `BLOCK_UNITS` and fell back to the marker's own
+line. With the caret on an item's second line the paragraph revealed — both lines of it, correctly —
+while the bullet a centimetre away stayed a bullet. A task item is the same shape with no paragraph at
+all (`ListItem(ListMark, Task(TaskMarker, …))`), so a wrapped task revealed only the line under the
+caret. `activeUnit` now falls back to the **innermost** enclosing `ListItem`, cut at the first list
+nested inside it so that editing the third level of an outline does not reveal the two markers above
+it. Nine tests in `test/active.test.ts`, written as the question the constructs actually ask: does the
+markup at _this_ offset show while the caret is at _that_ one.
+
+**The embed's caption slid out from under the ⋯.** The button is drawn by the editor over the card's
+top right corner, outside the shadow root the caption lives in, and it covered the tail of the title.
+The strip now gives back 2.5rem while the button is up and takes it back when it goes, with a 140ms
+transition. Both sides are keyed to the same two states — the pointer over the **card**, and the card
+selected — because the only thing a stylesheet inside a shadow root can ask about the outside is
+`:host()`. That is why the menu's hover rule moved from the wrapper to the card, and why
+`embed-select.ts` now marks the card as well as the wrapper.
+
+**A table's ⋯ was at the far corner of a frame three times its width.** The frame is the width of the
+page and has to be: `contain: inline-size` on the card is what stops an embedded table making the whole
+document as wide as itself. So the button, pinned to the frame, sat a hand's width right of a grid it
+belonged to. A container that knows it is narrower than its frame now says so by marking what it drew
+(`EMBED_EXTENT_ATTRIBUTE`, the table's `<table>` — which contains its row grips), and `widgets.ts`
+measures that through the shadow roots in the same pass that already aligns the drag grip to the first
+row, then places the button beside it. Measured: a grid ending at 1231 gets the button at 1237, one
+ending at 1123 gets it at 1129; both used to be at 1300. Anything that marks nothing, or that is wider
+than its frame and scrolling, keeps the corner.
+
+### Notes for next time
+
+**The ring around a selected table is still the width of the page**, for the same containment reason,
+though the comment above it in `style.css` claims it traces the shape the reader sees. Fixing that
+means either the extent marker deciding where the ring is drawn too, or giving up the containment.
+
+**A Vite dev server can serve a stale module for minutes.** Adding an export to
+`editor-document/src/editor/embed-nav.ts` left the client failing to boot with
+`does not provide an export named 'findMarked'` against a `?t=` URL from before the edit. Touching the
+file did not clear it; restarting `npm run dev:client` did. The tell is that the login page renders and
+the shell does not.
+
+### How it was tested
+
+`npm run check`, then all four against the running stack with Playwright, measuring rather than
+looking: the selection band's left edge against the text's (459 and 459, where it used to be 459
+against 483), the bullet widget's presence with the caret on each line of a wrapped item, the caption's
+`padding-inline-end` at rest and hovered (10px → 40px → 10px) with the button's opacity beside it, and
+the ⋯'s box against the table's. Screenshots for each, because a measurement says a rule applied and a
+picture says it looks right.

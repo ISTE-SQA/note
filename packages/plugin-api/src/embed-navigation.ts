@@ -25,6 +25,24 @@
  */
 export const EMBED_ENTRY_ATTRIBUTE = "data-note-embed-entry";
 
+/**
+ * Marks how far the container's drawing actually reaches, when that is narrower than the frame it was
+ * given: `data-note-embed-extent` on the element whose right-hand edge is the real edge of the thing.
+ *
+ * A host frames an embed at the width of the page, because the alternative — a frame that measures
+ * what is inside it — makes a document as wide as the widest table in it (see `contain: inline-size`
+ * in `editor-document`'s stylesheet). Most containers fill that frame and there is nothing to say. A
+ * table does not: three short columns are three short columns, and the space to the right of them is
+ * empty. The host's own chrome was pinned to the frame, so a table's ⋯ button sat a hand's width away
+ * from the grid it belonged to, pointing at nothing.
+ *
+ * Optional, and it should mark the **outermost** thing that is drawn — the grid *and* the controls
+ * beside it, not the grid alone — since what the host wants to know is where its own controls stop
+ * colliding. A container that marks nothing keeps the frame's corner, which is the old behaviour and
+ * the right one for anything that fills the width.
+ */
+export const EMBED_EXTENT_ATTRIBUTE = "data-note-embed-extent";
+
 export type EmbedEdge = "start" | "end";
 
 /**

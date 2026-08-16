@@ -809,7 +809,13 @@
 .cm-note-embed-menu {
     position: absolute;
     top: 0.9rem;
-    right: 0.4rem;
+    /*
+     * `--cm-note-embed-inset` is how much of the frame the container left empty on its right, measured
+     * from what it marked as its extent (`widgets.ts`). Zero — the default — for everything that fills
+     * the width, which is most things; a table's three short columns leave a great deal, and without
+     * this the button sat out there in it.
+     */
+    right: calc(0.4rem + var(--cm-note-embed-inset, 0px));
     z-index: 2;
     display: flex;
     align-items: center;
@@ -823,7 +829,11 @@
     border-radius: calc(var(--radius, 0.625rem) - 4px);
     opacity: 0;
     cursor: pointer;
-    transition: opacity 120ms ease;
+    /* `right` as well as `opacity`: the extent is re-measured as a table's columns are typed in, and
+       a button that jumped a centimetre on every keystroke would be worse than one in the corner. */
+    transition:
+        opacity 120ms ease,
+        right 140ms ease;
 }
 
 .cm-note-embed-menu svg {
@@ -831,8 +841,18 @@
     height: 0.875rem;
 }
 
-.cm-note-embed-block:hover > .cm-note-embed-menu,
+/*
+ * Shown while the pointer is over the **card**, rather than over the wrapper around it.
+ *
+ * The difference is the wrapper's half-rem of vertical padding, and it matters because the card is a
+ * shadow host: the caption inside it slides out from under this button (`state/plugins.ts`), and the
+ * only condition a stylesheet inside a shadow root can test about its host is `:host(:hover)`. Keying
+ * the two off different elements made the strip shift a moment after the button appeared, on the way
+ * in, and a moment before it left on the way out.
+ */
+.cm-note-embed-block:has(> .cm-note-embed:hover) > .cm-note-embed-menu,
 .cm-note-embed-block.cm-note-embed-selected > .cm-note-embed-menu,
+.cm-note-embed-menu:hover,
 .cm-note-embed-menu:focus-visible {
     opacity: 1;
 }

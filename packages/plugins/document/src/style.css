@@ -13,27 +13,27 @@
 }
 
 /*
- * While the editor is mounted the horizontal inset moves *inside* it, onto the content.
+ * While the editor is mounted the pane keeps no horizontal padding of its own.
  *
  * CodeMirror scrolls itself — `.cm-scroller` is the element it virtualises the viewport against — so
  * padding on the pane pushes the whole scroller inwards, and the scrollbar with it. The result reads
  * backwards: a 1.5rem strip of empty pane to the right of the bar, and the text and embeds inside it
  * ending flush against the bar's left edge, as though the bar belonged to the content rather than to
- * the pane. Moving the same distance onto `.cm-content` puts the bar at the pane's edge where a
- * scrollbar belongs and leaves the gap between the prose and the bar instead.
+ * the pane.
  *
- * Three classes deep because `editor-document`'s own `.cm-note-host .cm-content` sets the padding this
- * overrides, and both sheets are adopted into the same shadow root — an equally specific rule would be
- * decided by import order.
+ * The inset the prose still needs comes from `editor-document`'s own
+ * `max-width: min(--note-measure, 100% - 3rem)` with `margin-inline: auto`, which reserves exactly
+ * this much on each side in a pane too narrow for the measure and centres what is left in one that is
+ * not. It used to be re-added here as `padding` on `.cm-content` instead, and that is a place
+ * CodeMirror cannot see: `rectanglesForRange` builds the selection's full-width band from
+ * `contentRect.left` plus **the `.cm-line`'s** padding, which this editor resets to zero — so every
+ * selection that spanned more than one line was drawn starting 1.5rem to the left of the text it was
+ * selecting, and ending the same distance past its right edge. Horizontal room for prose belongs to
+ * the box's width in this editor, never to its padding.
  */
 .note-document-editing {
     padding-left: 0;
     padding-right: 0;
-}
-
-.note-document-editing .cm-note-host .cm-content {
-    padding-left: 1.5rem;
-    padding-right: 1.5rem;
 }
 
 /* Embedded and sidebar renderings are sized by their host and must not claim a viewport's height. */

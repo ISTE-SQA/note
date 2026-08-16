@@ -279,7 +279,12 @@ const showSelected = ViewPlugin.fromClass(
         mark(): void {
             const state = this.view.state;
             for (const element of this.view.dom.querySelectorAll<HTMLElement>(".cm-note-embed-block")) {
-                element.classList.toggle(SELECTED, covered(state, element, this.view));
+                const selected = covered(state, element, this.view);
+                element.classList.toggle(SELECTED, selected);
+                // And on the card, which is a shadow host: `:host(.cm-note-embed-selected)` is the
+                // only way a stylesheet inside it can know, and the caption in there has to move out
+                // from under the ⋯ button for as long as the button is up.
+                element.querySelector<HTMLElement>(".cm-note-embed")?.classList.toggle(SELECTED, selected);
             }
         }
     }

@@ -87,13 +87,25 @@ function embedHostAt(view: EditorView, text: string): HTMLElement | null {
  * container that has already declared it for one should not have to declare it twice.
  */
 export function findEntry(root: ParentNode, edge: EmbedEdge): HTMLElement | null {
-    const direct = root.querySelector<HTMLElement>(`[${EMBED_ENTRY_ATTRIBUTE}="${edge}"]`);
+    return findMarked(root, `[${EMBED_ENTRY_ATTRIBUTE}="${edge}"]`);
+}
+
+/**
+ * The first element in this tree matching the selector, **through shadow roots**.
+ *
+ * The descent is the whole point, and it is why this exists rather than a `querySelector` at the call
+ * site: everything a container marks for its host is two shadow roots down, one the shell opened and
+ * one the plugin did. Shared with the extent marker (`EMBED_EXTENT_ATTRIBUTE`), which the embed's ⋯
+ * button aims at.
+ */
+export function findMarked(root: ParentNode, selector: string): HTMLElement | null {
+    const direct = root.querySelector<HTMLElement>(selector);
     if (direct) {
         return direct;
     }
     for (const element of root.querySelectorAll("*")) {
         if (element.shadowRoot) {
-            const deeper = findEntry(element.shadowRoot, edge);
+            const deeper = findMarked(element.shadowRoot, selector);
             if (deeper) {
                 return deeper;
             }

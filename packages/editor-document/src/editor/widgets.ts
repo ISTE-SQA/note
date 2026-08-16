@@ -1,10 +1,11 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
 import type { Line } from "@codemirror/state";
-import { findEntry } from "./embed-nav.js";
+import { findEntry, findMarked } from "./embed-nav.js";
 import { removeEmbed, selectEmbed } from "./embed-select.js";
 import { showIcon } from "./icons.js";
 import { openMenu } from "./menu.js";
 import type { EmbedRef } from "@note/editor-model";
+import { EMBED_EXTENT_ATTRIBUTE } from "@note/plugin-api";
 
 /**
  * The rendered half of live preview: what stands in for source text when the cursor is elsewhere.
@@ -310,12 +311,13 @@ export class ImageWidget extends WidgetType {
 function alignGripToFirstRow(wrapper: HTMLElement, host: HTMLElement): () => void {
     let frame = 0;
     const measure = (): void => {
+        const box = wrapper.getBoundingClientRect();
+        alignMenuToExtent(wrapper, host, box);
         const entry = findEntry(host.shadowRoot ?? host, "start");
         if (!entry) {
             return;
         }
         const row = entry.getBoundingClientRect();
-        const box = wrapper.getBoundingClientRect();
         if (row.height === 0) {
             return;
         }
@@ -332,6 +334,47 @@ function alignGripToFirstRow(wrapper: HTMLElement, host: HTMLElement): () => voi
         cancelAnimationFrame(frame);
         observer.disconnect();
     };
+}
+
+/**
+ * Brings the ⋯ button in from the frame's corner to the edge of what the container actually drew.
+ *
+ * The frame is the width of the page and stays that way — a frame that measured its contents would
+ * make the document as wide as the widest table in it, which is what `contain: inline-size` on the
+ * card is there to prevent. So a table three short columns wide sits in a box far wider than itself,
+ * and the button pinned to that box's corner ended up a hand's width to the right of the grid, next to
+ * nothing, pointing at nothing.
+ *
+ * A container that knows it is narrower than its frame says so by marking the outermost thing it drew
+ * (`EMBED_EXTENT_ATTRIBUTE`), grips and all, and the button follows that edge instead. Anything that
+ * marks nothing — a document, a drawing, a PDF, all of which fill the width — keeps the corner it had.
+ *
+ * Clamped to the frame, because a table *wider* than the page is scrolled inside its own box: its
+ * right edge is then somewhere off the side of the pane, and a button that followed it there would be
+ * a button nobody can reach.
+ */
+/** `0.4rem`, the inset `.cm-note-embed-menu` keeps from the frame's corner on its own. */
+const CORNER_GAP = 6.4;
+/** The air between the container's own edge and the button, when there is room to stand beside it. */
+const GAP_BESIDE = 6;
+
+function alignMenuToExtent(wrapper: HTMLElement, host: HTMLElement, box: DOMRect): void {
+    const menu = wrapper.querySelector<HTMLElement>(".cm-note-embed-menu");
+    const extent = findMarked(host.shadowRoot ?? host, `[${EMBED_EXTENT_ATTRIBUTE}]`);
+    const drawn = extent?.getBoundingClientRect();
+    if (!menu || !drawn || drawn.width === 0) {
+        wrapper.style.removeProperty("--cm-note-embed-inset");
+        return;
+    }
+    // *Beside* what was drawn, not on top of it: the last column of a table has a header and a grip of
+    // its own in exactly the corner this would otherwise cover. `Math.max(0, …)` is what happens when
+    // the container fills its frame, or is wider than it and scrolling — the button goes back to the
+    // corner, which is the only place left for it.
+    // What this sets is the *extra* inset the stylesheet adds to its own corner gap, so that gap is
+    // part of the sum — without subtracting it the button lands flush against the grid beside it.
+    const button = menu.getBoundingClientRect();
+    const inset = Math.max(0, box.right - drawn.right - GAP_BESIDE - button.width - CORNER_GAP);
+    wrapper.style.setProperty("--cm-note-embed-inset", `${inset}px`);
 }
 
 /**

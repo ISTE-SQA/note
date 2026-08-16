@@ -27,8 +27,14 @@ import { EMBED_ENTRY_ATTRIBUTE, EMBED_EXIT_EVENT, type EmbedEdge, type EmbedExit
  * simply cannot be entered, and stays selected.
  */
 
-/** Which line an arrow key is about to reach, or null when the movement stays on this one. */
-function nextLine(view: EditorView, direction: -1 | 1): { from: number; text: string } | null {
+/**
+ * Which line an arrow key is about to reach, or null when the movement stays on this one.
+ *
+ * Exported because the divider asks the same question (`rule-nav.ts`): "is the thing ↓ is about to
+ * cross something the caret has to be told to stop on". The answer is fiddlier than it looks — see
+ * below — and one wrong copy of it is a construct that can be walked onto from one side only.
+ */
+export function nextLine(view: EditorView, direction: -1 | 1): { from: number; to: number; text: string } | null {
     const { state } = view;
     const range = state.selection.main;
     if (!range.empty) {
@@ -56,7 +62,7 @@ function nextLine(view: EditorView, direction: -1 | 1): { from: number; text: st
         return null;
     }
     const target = state.doc.line(number);
-    return { from: target.from, text: target.text };
+    return { from: target.from, to: target.to, text: target.text };
 }
 
 /** The mount point of the embed on that line, if the line is one embed and nothing else. */

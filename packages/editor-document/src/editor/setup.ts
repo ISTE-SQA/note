@@ -6,6 +6,7 @@ import { embedNavigation } from "./embed-nav.js";
 import { embedSelection } from "./embed-select.js";
 import { formatBar } from "./format-bar.js";
 import { livePreview } from "./live-preview.js";
+import { ruleNavigation } from "./rule-nav.js";
 import { defaultSlashCommands, slashCommands, type SlashCommand } from "./slash.js";
 import type { EmbedRenderer } from "./widgets.js";
 import { closeBrackets } from "@codemirror/autocomplete";
@@ -102,6 +103,7 @@ export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
         livePreview(options.embed ? { embed: options.embed } : {}),
         embedSelection(),
         embedNavigation(),
+        ruleNavigation(),
         clipboard(),
         contextMenu(),
         codeHover(),

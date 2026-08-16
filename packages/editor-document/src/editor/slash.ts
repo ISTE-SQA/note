@@ -2,10 +2,11 @@ import {
     type Completion,
     type CompletionContext,
     type CompletionResult,
+    acceptCompletion,
     autocompletion
 } from "@codemirror/autocomplete";
-import type { Extension } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { Prec, type Extension } from "@codemirror/state";
+import { EditorView, keymap } from "@codemirror/view";
 
 /**
  * Slash commands (§7.1), built on CodeMirror's completion machinery rather than a bespoke popup.
@@ -160,6 +161,18 @@ export function slashCommands(commands: SlashCommand[] = defaultSlashCommands): 
             activateOnTyping: true,
             icons: false
         }),
+        /**
+         * Tab takes the highlighted command, as Enter does.
+         *
+         * Completion's own keymap binds Enter and nothing else, and Tab is what half of everything
+         * else accepts a suggestion with — a shell, an IDE, the browser's own address bar. Pressing it
+         * here indented the line instead, which is a strange answer to a menu that is plainly open.
+         *
+         * `acceptCompletion` refuses when no menu is up, so Tab falls straight through to
+         * `indentWithTab` the rest of the time. It has to outrank that binding to get the chance,
+         * which `Prec.highest` does — the same precedence completion gives its own keys.
+         */
+        Prec.highest(keymap.of([{ key: "Tab", run: acceptCompletion }])),
         slashTheme
     ];
 }

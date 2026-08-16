@@ -3569,3 +3569,53 @@ times. It wants the same treatment and did not get it here.
 boxes rather than trusting the screenshots: popup against drawn block in week, month and day view, the
 agent button's computed `bottom` with and without the popup, and a trial click on Cancel. Nothing was
 saved; every draft was abandoned with Escape, so the development tree is as it was.
+
+## 2026-08-16 — the caret stops on a divider, and Tab takes a slash command
+
+**↑/↓ used to step clean over a divider.** The line was reachable by mouse and by nothing else, which
+made it look like a decision — clicking it reveals the `---` exactly as intended — when it was an
+accident of pixels. Vertical motion in CodeMirror is geometry, not counting: it takes the caret's
+coordinates, moves them a line's height and asks what is at the new point. A rule's block widget is
+about a fifth of that height, so the point lands in the line beyond it.
+
+That is also why the first attempt was wrong. The rule's replacement is in `EditorView.atomicRanges`,
+and taking it out of that set — which is what "the caret cannot be there" sounds like it means — changed
+nothing at all: atomic ranges decide where a caret may _stop within a line_, not which lines the motion
+flies over. Measured both ways, including what Backspace does after a divider, and the two are
+identical; the filter was reverted rather than kept as a decoration on a fix it was not part of.
+
+`rule-nav.ts` is the fix, and it is the pattern `embed-nav.ts` already established for the same gesture:
+a high-precedence ↑/↓ that asks whether the line the arrow is about to cross is a rule and, if it is,
+puts the caret on it — at its start coming down, at its end coming up. `nextLine` is now exported from
+`embed-nav.ts` rather than copied, because getting it right is fiddlier than it looks and one wrong copy
+is a construct that can be walked onto from one side only.
+
+**Whether a line is a divider is a question for the parser.** `---` directly under a paragraph is a
+setext heading's underline, and stopping on it would be stopping on the second half of a heading. A
+regular expression over the line cannot tell the two apart; the syntax tree already has. Five tests in
+`test/rule-nav.test.ts` pin that, and that the rule really is drawn as a widget while the underline is
+not — the geometry half needs a browser and was checked there.
+
+**Tab takes the highlighted slash command**, as Enter does. Completion's own keymap binds Enter and
+nothing else, so Tab fell through to `indentWithTab` and indented the line under an open menu.
+`acceptCompletion` refuses when no menu is up, so ordinary Tab still indents; it is bound at
+`Prec.highest`, the precedence completion gives its own keys, because it has to outrank the binding it
+is standing in front of.
+
+### How it was tested
+
+`npm run check` in full, then against the running stack with Playwright, in a scratch document created
+and deleted through the API: ↑ from the last line visits `4:"" 3:"---" 2:"" 1:"above"` and ↓ from the
+first visits `2:"" 3:"---" 4:"" 5:"below"` — every line, the divider included — with the widget count
+going to zero exactly while the caret is on it and back to one when it leaves. Then `/quote` + Tab
+leaves `> ` with the caret at column 2 and the menu closed, and Tab on ordinary text still indents.
+
+### One trap, for whoever meets it next
+
+`npm run check` begins with `npm run build`, which rebuilds every plugin bundle and does **not** run
+`plugins:sync`. Against a running development stack its own e2e leg then asks for asset hashes the
+build has just deleted, and the failure lands on
+`plugins.spec.ts › serves plugin assets from the service worker on a second load` — mail, rocketchat
+and mediawiki fetched off the wire instead of out of the cache. It reads exactly like a regression in
+whatever you just wrote, and it reproduces until you sync. The baseline is the tell: stash,
+`npm run build:plugins`, `plugins:sync`, run the one spec, and watch it pass. Sync after `check`, too.

@@ -6,7 +6,7 @@ import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
  * A library: the bibliography on the left, the source you are looking at on the right (§7.10).
@@ -16,10 +16,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
  * makes the search box filter as you type and the sort change with no round trip, and it is the
  * difference between this and a folder of mail, where a row costs a request.
  *
- * **The import box is the way in.** Pasting a DOI is how a bibliography gets made (JabRef's "new entry
- * from ID", which is what §7.10's comparison is about), so it is at the top of the shelf rather than
- * behind a New… menu that would make you create an empty source and then fill it. It is the same
- * component the source's own view uses, pointed at this library instead of at itself.
+ * **The import box is the way in, behind a button.** Pasting a DOI is how a bibliography gets made
+ * (JabRef's "new entry from ID", which is what §7.10's comparison is about), so Add is one click and
+ * opens a box already focused — rather than a New… menu that would make you create an empty source
+ * and then fill it. It is the same component the source's own view uses, pointed at this library
+ * instead of at itself. What it is *not* is permanent furniture: a shelf is read far more often than
+ * it is added to, and a two-line paste box above every listing is two lines of nothing most of the
+ * time. It stays open once opened, because bibliographies arrive in handfuls.
  *
  * **The reader is mounted by the shell**, in a shadow root of its own, exactly as the mail list mounts
  * a conversation: this view does not import the source's editor, and gets the real thing — its form,
@@ -38,6 +41,8 @@ const sort = props.ctx.view.ref<SortKey>("sort", "author");
 const onlyType = props.ctx.view.ref<string | undefined>("onlyType", undefined);
 const selected = props.ctx.view.ref<string | undefined>("selected", undefined);
 const listWidth = props.ctx.view.ref("listWidth", 460);
+/** Whether the import box is showing. In the view, so it survives a pane being split or restored. */
+const adding = props.ctx.view.ref("adding", false);
 
 const canEdit = computed(() => props.ctx.permission.value !== "view");
 
@@ -94,6 +99,18 @@ async function copyBibtex(): Promise<void> {
     } finally {
         copying.value = false;
     }
+}
+
+const importBox = useTemplateRef<InstanceType<typeof ImportBox>>("importBox");
+
+/** Opens the box with the caret in it, or shuts it again. Either way the shelf below does not move. */
+async function toggleAdding(force?: boolean): Promise<void> {
+    adding.value = force ?? !adding.value;
+    if (!adding.value) {
+        return;
+    }
+    await nextTick();
+    importBox.value?.focus();
 }
 
 function created(ids: string[]): void {
@@ -256,10 +273,39 @@ onMounted(() => {
                 >
                     BibTeX
                 </Button>
+                <Button
+                    v-if="canEdit"
+                    size="sm"
+                    type="button"
+                    class="library-add"
+                    :data-selected="adding || undefined"
+                    :aria-expanded="adding"
+                    data-tip="Paste a DOI, an arXiv id, an ISBN, a link or BibTeX"
+                    @click="toggleAdding()"
+                >
+                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                        <path
+                            d="M12 5v14M5 12h14"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                        />
+                    </svg>
+                    Add
+                </Button>
             </header>
 
             <!-- The way in. Pointed at this library, so what it looks up becomes a source here. -->
-            <ImportBox v-if="canEdit" :ctx="ctx" dense :create-in="ctx.containerId" @created="created" />
+            <ImportBox
+                v-if="canEdit && adding"
+                ref="importBox"
+                :ctx="ctx"
+                dense
+                :create-in="ctx.containerId"
+                @created="created"
+                @keydown.esc="toggleAdding(false)"
+            />
 
             <!--
                 Two rows of controls and no more. Sorting is four words rather than a select, because a
@@ -309,8 +355,11 @@ onMounted(() => {
             <p v-if="failure" class="library-note library-note-bad">{{ failure }}</p>
             <p v-else-if="loading" class="library-note">Loading…</p>
             <p v-else-if="rows.length === 0" class="library-note">
-                Nothing on this shelf yet. Paste a DOI, an arXiv id, an ISBN, a link or a BibTeX entry above and it
-                becomes a source here.
+                Nothing on this shelf yet.
+                <template v-if="canEdit">
+                    <button class="library-link" type="button" @click="toggleAdding(true)">Add a source</button>
+                    and a DOI, an arXiv id, an ISBN, a link or a BibTeX entry becomes one here.
+                </template>
             </p>
             <p v-else-if="shown.length === 0" class="library-note">Nothing here matches that.</p>
 

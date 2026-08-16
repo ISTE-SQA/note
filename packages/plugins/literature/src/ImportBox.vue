@@ -208,6 +208,20 @@ function onKeydown(event: KeyboardEvent): void {
 
 /** Sample text under the box, so nobody has to guess what it accepts. */
 const examples = "10.1145/3292500.3330701 · arXiv:1706.03762 · 978-0-201-13447-6 · a link · a BibTeX entry";
+
+const input = ref<HTMLTextAreaElement | { $el?: HTMLElement }>();
+
+/**
+ * For a host that *reveals* this box rather than always drawing it — a library's Add button. A box
+ * that appears with the caret somewhere else is a box you have to click before you can paste into.
+ */
+defineExpose({
+    focus(): void {
+        const element = input.value;
+        const node = element instanceof HTMLElement ? element : (element?.$el as HTMLElement | undefined);
+        (node instanceof HTMLTextAreaElement ? node : node?.querySelector("textarea"))?.focus();
+    }
+});
 </script>
 
 <template>
@@ -218,6 +232,7 @@ const examples = "10.1145/3292500.3330701 · arXiv:1706.03762 · 978-0-201-13447
         <div class="import-row">
             <Textarea
                 :id="`import-${ctx.containerId}`"
+                ref="input"
                 v-model="query"
                 class="import-input resize-none"
                 :rows="dense ? 1 : 2"

@@ -377,6 +377,24 @@
     max-inline-size: 44rem;
 }
 
+/* Pressed while the box is open, so the button says which state the shelf is in. */
+.library-add[data-selected] {
+    background: var(--brand, var(--primary));
+    filter: brightness(0.94);
+}
+
+/* The empty shelf's own way in — a sentence with the button in it, rather than a second Add. */
+.library-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--brand, var(--primary));
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+
 .library-controls {
     display: flex;
     flex: none;

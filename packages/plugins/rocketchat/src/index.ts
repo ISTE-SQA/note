@@ -2,6 +2,7 @@ import ChatView from "./ChatView.vue";
 import Conversation from "./Conversation.vue";
 import DraftView from "./DraftView.vue";
 import MessageView from "./MessageView.vue";
+import UserView from "./UserView.vue";
 import { readMessage, readRoom, speakerName } from "./config";
 import { manifest } from "../manifest.js";
 import { CONTENT } from "@note/editor-document";
@@ -129,9 +130,42 @@ const draft: ContainerTypeImpl = {
     }
 };
 
+/**
+ * The people on a server, and one of them.
+ *
+ * A person has a view because a person is somebody you look up: their face, their handle, what they
+ * are doing, and the way to start talking to them. `toText` is what the agent and the exporter read,
+ * so it says the same things in the same order.
+ */
+const people: ContainerTypeImpl = {
+    type: "rocketchat-people",
+    async toText(ctx): Promise<string> {
+        const page = await ctx.containers.children(ctx.containerId, { limit: 500 });
+        return [ctx.container.value.title, ...page.items.map((entry) => entry.title)].join("\n");
+    }
+};
+
+const person: ContainerTypeImpl = {
+    type: "rocketchat-user",
+    render(): Component {
+        return UserView;
+    },
+    async toText(ctx): Promise<string> {
+        const config = (ctx.container.value.config as Record<string, unknown> | null) ?? {};
+        const text = (key: string): string => (typeof config[key] === "string" ? (config[key] as string) : "");
+        return [
+            `${text("name") || text("username")} (@${text("username")})`,
+            `Status: ${text("status") || "offline"}${text("statusText") ? ` — ${text("statusText")}` : ""}`,
+            text("email") ? `Mail: ${text("email")}` : ""
+        ]
+            .filter(Boolean)
+            .join("\n");
+    }
+};
+
 const plugin: NotePlugin = {
     id: manifest.id,
-    containerTypes: [server, group, channel, message, draft]
+    containerTypes: [server, group, channel, message, draft, people, person]
 };
 
 export default plugin;

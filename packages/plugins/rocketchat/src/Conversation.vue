@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import Composer from "./Composer.vue";
 import MessageRow from "./MessageRow.vue";
+import PersonCard from "./PersonCard.vue";
 import RoomMark from "./RoomMark.vue";
 import { continues, dayLabel, readAvatars, readMessage, readRoom, sameDay, type MessageInfo } from "./config";
 import type { ContainerContext } from "@note/plugin-api";
@@ -86,6 +87,49 @@ const roomId = computed(() => props.roomId ?? props.ctx.containerId);
 
 const info = computed(() => (room.value ? readRoom(room.value) : undefined));
 const avatars = computed(() => readAvatars(server.value));
+
+/**
+ * Who these people *are*, by handle: the person containers the mirror keeps under the server (§7.7).
+ *
+ * Loaded once per room rather than per message, and used for two things a username alone cannot do —
+ * the status dot beside a face, and the profile a click on that face opens. A room whose server has
+ * no people folder yet simply has neither, which is what the mirror's first pass looks like.
+ */
+const people = shallowRef(new Map<string, { containerId: string; status: string }>());
+
+/** The person card, and where it is pinned. One at a time: a second click moves this one. */
+const card = ref<{ containerId: string; anchor: { x: number; y: number; width: number; height: number } }>();
+
+async function loadPeople(owner: Container | undefined): Promise<void> {
+    if (!owner) {
+        people.value = new Map();
+        return;
+    }
+    try {
+        const sections = await props.ctx.containers.children(owner.id, { limit: 20 });
+        const folder = sections.items.find((entry) => entry.type === "rocketchat-people");
+        if (!folder) {
+            people.value = new Map();
+            return;
+        }
+        const page = await props.ctx.containers.children(folder.id, { limit: 500 });
+        const found = new Map<string, { containerId: string; status: string }>();
+        for (const person of page.items) {
+            const config = (person.config as Record<string, unknown> | null) ?? {};
+            const username = typeof config.username === "string" ? config.username : "";
+            if (username) {
+                found.set(username, {
+                    containerId: person.id,
+                    status: typeof config.status === "string" ? config.status : "offline"
+                });
+            }
+        }
+        people.value = found;
+    } catch {
+        // A face without a dot is the same face. Nothing here is worth failing a conversation for.
+        people.value = new Map();
+    }
+}
 const self = computed(() => {
     const config = (server.value?.config as Record<string, unknown> | null) ?? {};
     return typeof config.username === "string" ? config.username : "";
@@ -213,6 +257,7 @@ async function load(options: { keepShown?: boolean } = {}): Promise<void> {
         room.value = container;
         server.value = owner;
         messages.value = rows;
+        void loadPeople(owner);
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
     } finally {
@@ -549,9 +594,11 @@ onMounted(() => {
                             :body="bodyOf(entry.container)"
                             :run="entry.run && !entry.day"
                             :avatars="avatars"
+                            :people="people"
                             :server-id="server?.id ?? ''"
                             :self="self"
                             :active="entry.container.id === threadOf"
+                            @person="card = $event"
                             @open-thread="openThread"
                             @shown="stickToBottom()"
                         />
@@ -597,8 +644,10 @@ onMounted(() => {
                         :body="bodyOf(threadParent.container)"
                         :run="false"
                         :avatars="avatars"
+                        :people="people"
                         :server-id="server?.id ?? ''"
                         :self="self"
+                        @person="card = $event"
                     />
                     <p class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground">
                         <span>Replies</span>
@@ -612,8 +661,10 @@ onMounted(() => {
                         :body="bodyOf(reply.container)"
                         :run="reply.run"
                         :avatars="avatars"
+                        :people="people"
                         :server-id="server?.id ?? ''"
                         :self="self"
+                        @person="card = $event"
                     />
                 </div>
                 <Composer
@@ -624,5 +675,14 @@ onMounted(() => {
                 />
             </aside>
         </div>
+
+        <!-- Who that is, beside where it was asked. One at a time, in front of everything. -->
+        <PersonCard
+            v-if="card"
+            :ctx="ctx"
+            :container-id="card.containerId"
+            :anchor="card.anchor"
+            @close="card = undefined"
+        />
     </div>
 </template>

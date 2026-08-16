@@ -174,6 +174,50 @@ const rpc = serveRpc({
         },
 
         /**
+         * "Start a chat with this person" — the direct room, opened upstream and mirrored back.
+         *
+         * Called on a **person** container. `im.create` is idempotent, so pressing the button twice
+         * reaches the same conversation rather than making a second one; the sync afterwards is what
+         * turns that room into a container the shell can open, and the answer is that container's id
+         * so the browser can go straight there instead of hunting for it in the tree.
+         */
+        startDirectMessage: async (envelope: PluginRpcEnvelope) => {
+            const person = await service.client.getContainer(envelope.containerId);
+            if (person.type !== "rocketchat-user") {
+                throw new Error("startDirectMessage must be called on a person");
+            }
+            const username = textAt(person, "username");
+            if (!username) {
+                throw new Error("That person has no handle");
+            }
+            const server = await serverOf(person.id);
+            const source = await connect(server);
+            let roomId: string;
+            try {
+                roomId = await source.openDirect(username);
+            } finally {
+                await source.close();
+            }
+            mirror ??= new ChatMirror({ client: service.client, logger });
+            await mirror.syncServer(server.id);
+
+            // The room the mirror has just made (or already had), found by the upstream id it keeps.
+            for await (const section of service.client.iterateChildren(server.id)) {
+                if (section.type !== "rocketchat-group") {
+                    continue;
+                }
+                for await (const room of service.client.iterateChildren(section.id)) {
+                    if (textAt(room, "channelId") === roomId) {
+                        return { roomId, containerId: room.id };
+                    }
+                }
+            }
+            // Upstream knows about it and this pass did not see it — a subscription that has not
+            // landed yet. The caller gets the truth rather than a container id that is not one.
+            return { roomId, containerId: undefined };
+        },
+
+        /**
          * Adds or removes this account's reaction, from the message it is called on.
          *
          * A reaction is a write to somebody else's system like any other, so it goes the same way a

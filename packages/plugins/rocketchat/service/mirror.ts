@@ -2,7 +2,15 @@ import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-s
 import type { Container } from "@note/protocol";
 import { RocketChatSource } from "./rocketchat.js";
 import { fromRocketChat } from "../src/outbound.js";
-import { groupOf, readSettings, type ChatMessage, type ChatRoom, type ChatSource, type RoomGroup } from "./source.js";
+import {
+    groupOf,
+    readSettings,
+    type ChatMessage,
+    type ChatRoom,
+    type ChatSource,
+    type ChatUser,
+    type RoomGroup
+} from "./source.js";
 
 /**
  * Mirroring a RocketChat server into the tree (§7.7): server → section → room → message.
@@ -231,7 +239,8 @@ export class ChatMirror {
                 await this.syncRoom(source, room, container, settings.recent, speakers);
             }
 
-            await this.syncAvatars(source, server, speakers);
+            const avatars = await this.syncAvatars(source, server, speakers);
+            await this.syncPeople(source, server, speakers, avatars);
         } finally {
             await source.close();
         }
@@ -328,6 +337,17 @@ export class ChatMirror {
         }
         const history = await source.fetchSince(room, recent, mark);
         const stored = await this.storedMessages(container.id);
+
+        // Everybody who has *ever* spoken in this room, not only in this pass. The people folder is
+        // the account's address book (§7.9), and an address book that only holds whoever happened to
+        // talk in the last thirty seconds is one that is empty almost all of the time. Read off the
+        // containers that are already here, so it costs no call to anybody's server.
+        for (const message of stored.values()) {
+            const username = textAt(message, "username");
+            if (username) {
+                speakers.add(username);
+            }
+        }
 
         for (const message of history.messages) {
             // Join and leave notices are the server talking about itself. They are not what anybody
@@ -511,7 +531,8 @@ export class ChatMirror {
             }
             await this.deps.client.updateContainer(container.id, { config: patch });
 
-            await this.syncAvatars(source, server, speakers);
+            const avatars = await this.syncAvatars(source, server, speakers);
+            await this.syncPeople(source, server, speakers, avatars);
             return { added, reachedStart, oldest };
         } finally {
             await source.close();
@@ -589,12 +610,16 @@ export class ChatMirror {
      * somebody deletes the map — which is the cheap end of a trade whose expensive end is one HTTP
      * request per participant per poll, forever, to learn that nothing has changed.
      */
-    private async syncAvatars(source: ChatSource, server: Container, speakers: Set<string>): Promise<void> {
+    private async syncAvatars(
+        source: ChatSource,
+        server: Container,
+        speakers: Set<string>
+    ): Promise<Record<string, string>> {
         const config = configOf(server);
         const known = (config.avatars as Record<string, string> | undefined) ?? {};
         const wanted = [...speakers].filter((username) => !known[username]);
         if (wanted.length === 0) {
-            return;
+            return known;
         }
 
         const avatars = { ...known };
@@ -622,6 +647,107 @@ export class ChatMirror {
             // pass that writes on every run is a mirror that triggers itself forever — the loop the
             // wiki mirror was caught in.
             await this.deps.client.updateContainer(server.id, { config: { ...config, avatars } });
+        }
+        return avatars;
+    }
+
+    /**
+     * The people, as containers (§7.7).
+     *
+     * A chat is made of rooms *and* of the people in them, and until now only the rooms were things:
+     * a person existed as a username on a message and nowhere else, so there was nothing to open,
+     * nothing to search, nothing to link a calendar invitation at. One container per person, under a
+     * `People` folder on the server, fixes all four at once — and gives the platform its contacts
+     * (§7.9), because a chat user carries an address as well as a handle.
+     *
+     * Only people this account has actually **seen**. `users.list` would be everybody on the server,
+     * which is an admin permission this account may not have and a directory nobody asked to mirror.
+     *
+     * The status is the one field here that changes by the minute, and it is why the write is guarded
+     * by `same()` rather than by "is it new": a pass that wrote every user on every poll would be a
+     * mirror triggering itself forever, which is the trap `syncAvatars` above is already shaped
+     * around.
+     */
+    private async syncPeople(
+        source: ChatSource,
+        server: Container,
+        speakers: Set<string>,
+        avatars: Record<string, string>
+    ): Promise<void> {
+        const self = textAt(server, "username");
+        const wanted = new Set(speakers);
+        if (self) {
+            wanted.add(self);
+        }
+        if (wanted.size === 0) {
+            return;
+        }
+
+        let folder: Container | undefined;
+        const existing = new Map<string, Container>();
+        for await (const child of this.deps.client.iterateChildren(server.id)) {
+            if (child.type !== "rocketchat-people") {
+                continue;
+            }
+            folder = child;
+            for await (const person of this.deps.client.iterateChildren(child.id)) {
+                const username = textAt(person, "username");
+                if (username) {
+                    existing.set(username, person);
+                }
+            }
+        }
+
+        let users: ChatUser[];
+        try {
+            users = await source.fetchUsers([...wanted]);
+        } catch (error) {
+            // A server that will not answer about its people is still a server whose rooms mirrored.
+            this.deps.logger.warn("could not read the people on this server", error);
+            return;
+        }
+        if (users.length === 0) {
+            return;
+        }
+
+        folder ??= await this.deps.client.createContainer({
+            type: "rocketchat-people",
+            parentId: server.id,
+            title: "People",
+            icon: "users",
+            config: {}
+        });
+
+        for (const user of users) {
+            const config = {
+                username: user.username,
+                userId: user.id,
+                name: user.name,
+                status: user.status,
+                statusText: user.statusText,
+                email: user.email,
+                roles: user.roles,
+                // The face is a blob on the *server* container, so the browser is told both halves:
+                // which blob, and which container to reach it through (D4).
+                ...(avatars[user.username] ? { avatarBlobId: avatars[user.username], avatarIn: server.id } : {}),
+                self: user.username === self
+            };
+            const title = user.name || user.username;
+            const person = existing.get(user.username);
+            if (!person) {
+                await this.deps.client.createContainer({
+                    type: "rocketchat-user",
+                    parentId: folder.id,
+                    title,
+                    icon: "user",
+                    config
+                });
+                continue;
+            }
+            if (same(configOf(person), config) && person.title === title) {
+                continue;
+            }
+            await this.deps.client.updateContainer(person.id, { title, config });
         }
     }
 }

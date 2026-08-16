@@ -89,6 +89,30 @@ export interface ChatMessage {
     editedAt: string | undefined;
 }
 
+/**
+ * Somebody on the chat server, as the platform stores them: a person, not a participant in one room.
+ *
+ * The status vocabulary is RocketChat's own — `online`, `away`, `busy`, `offline` — because that is
+ * what the dot beside a name means to anybody who has used the product this mirrors, and inventing a
+ * fourth word for "busy" would make two clients disagree about the same person.
+ *
+ * `email` is here because a person is one person: the same human is a handle in a chat and an address
+ * in a mail, and an invitation has to be able to reach them either way (§7.9).
+ */
+export interface ChatUser {
+    /** RocketChat's user id. Stable across renames, which usernames are not. */
+    id: string;
+    username: string;
+    /** The display name — "Ben Okafor". Empty when the account has never set one. */
+    name: string;
+    status: "online" | "away" | "busy" | "offline";
+    /** The line somebody writes beside their name: "on holiday until the 8th". */
+    statusText: string;
+    /** Their primary address, when the server lets this account see it. */
+    email: string;
+    roles: string[];
+}
+
 /** What one pass over a room's history found. */
 export interface ChatHistory {
     messages: ChatMessage[];
@@ -130,6 +154,26 @@ export interface ChatSource {
      * request it is able to make. Mirrored to a blob, it is same-origin like every other image.
      */
     fetchAvatar(username: string): Promise<ChatAttachment | undefined>;
+    /**
+     * The people behind a list of handles.
+     *
+     * One call per person, because RocketChat's `users.info` is per user and `users.list` is an
+     * admin-only listing of *everybody on the server* — which is both a permission this account may
+     * not have and a great deal more than the mirror wants. What it wants is the people this account
+     * has actually seen.
+     *
+     * A handle the server refuses to talk about is simply missing from the answer: a deactivated
+     * account, or one this account may not look up, is not an error worth failing a sync pass for.
+     */
+    fetchUsers(usernames: string[]): Promise<ChatUser[]>;
+    /**
+     * Opens the direct room with somebody, and answers with its id — creating it if this is the
+     * first word ever exchanged.
+     *
+     * RocketChat's `im.create` is idempotent, which is what makes "start a chat" a button rather
+     * than a question: pressing it twice reaches the same conversation.
+     */
+    openDirect(username: string): Promise<string>;
     /** Posts a message. `threadId` makes it a reply inside that thread rather than a new line. */
     send(roomId: string, markdown: string, options?: { threadId?: string }): Promise<void>;
     /** Uploads a file to a room, with an optional message alongside it. */

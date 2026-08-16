@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import MessageBody from "./MessageBody.vue";
+import StatusDot from "./StatusDot.vue";
 import ReactionMark from "./ReactionMark.vue";
 import { avatarColours, initialsOf } from "./avatar";
 import { startChatDrag } from "./drag";
@@ -31,13 +32,20 @@ const props = defineProps<{
     /** `username → blobId` for the mirrored faces, and the container they are reached through. */
     avatars: Record<string, string>;
     serverId: string;
+    /** `username → the person container and what they are doing`, for the dot and the profile. */
+    people?: Map<string, { containerId: string; status: string }>;
     /** This account's own handle on that server, so its own reactions can be shown as pressed. */
     self: string;
     /** Highlighted, because it is the message a thread panel is open on. */
     active?: boolean;
 }>();
 
-const emit = defineEmits<{ openThread: [Container]; shown: [] }>();
+const emit = defineEmits<{
+    openThread: [Container];
+    shown: [];
+    /** Somebody's name or face was clicked: the conversation draws the card, beside where it happened. */
+    person: [{ containerId: string; anchor: { x: number; y: number; width: number; height: number } }];
+}>();
 
 const busy = ref("");
 
@@ -47,6 +55,28 @@ const avatarUrl = computed(() => {
     return blobId && props.serverId ? props.ctx.blobs.contentUrl(blobId, props.serverId) : "";
 });
 const colours = computed(() => avatarColours(props.info.username, props.info.authorName));
+const person = computed(() => props.people?.get(props.info.username));
+
+/**
+ * The face and the name are ways in to the person (§7.7) — and what they open is a **card beside the
+ * click**, not a tab. Reading a conversation and wondering who somebody is are the same moment, and a
+ * client that answers the second by taking away the first has answered the wrong question. The card
+ * offers the tab, for when that is what was wanted.
+ *
+ * Only when there is somewhere to go: a handle the mirror has not made a container for yet stays a
+ * picture, rather than a button that looks pressable and is not.
+ */
+function openPerson(event: MouseEvent): void {
+    const containerId = person.value?.containerId;
+    if (!containerId) {
+        return;
+    }
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    emit("person", {
+        containerId,
+        anchor: { x: box.x, y: box.y, width: box.width, height: box.height }
+    });
+}
 const replyLabel = computed(() => `${props.info.replyCount} ${props.info.replyCount === 1 ? "reply" : "replies"}`);
 
 /**
@@ -99,13 +129,30 @@ async function react(emoji: string, on: boolean): Promise<void> {
             <!-- The initials are the picture's own backdrop rather than a state before it: a face that
                  fades up out of a coloured square with the right letters in it never flashes, and an
                  account with no photograph simply keeps the square. -->
-            <span
-                v-if="!run"
-                class="relative flex size-9 items-center justify-center overflow-hidden rounded-[calc(var(--radius)-1px)] bg-muted text-[0.8125rem] font-semibold object-cover"
-                :style="{ background: colours.background, color: colours.foreground }"
-            >
-                <span aria-hidden="true">{{ initialsOf(info.authorName, info.username) }}</span>
-                <img v-if="avatarUrl" class="absolute inset-0 size-full object-cover" :src="avatarUrl" :alt="name" />
+            <span v-if="!run" class="relative">
+                <component
+                    :is="person ? 'button' : 'span'"
+                    :type="person ? 'button' : undefined"
+                    class="relative flex size-9 items-center justify-center overflow-hidden rounded-[calc(var(--radius)-1px)] bg-muted p-0 text-[0.8125rem] font-semibold object-cover"
+                    :class="person && 'cursor-pointer hover:opacity-90'"
+                    :style="{ background: colours.background, color: colours.foreground }"
+                    :aria-label="person ? `Open ${name}` : undefined"
+                    :data-tip="person ? name : undefined"
+                    data-testid="message-avatar"
+                    @click="openPerson"
+                >
+                    <span aria-hidden="true">{{ initialsOf(info.authorName, info.username) }}</span>
+                    <img
+                        v-if="avatarUrl"
+                        class="absolute inset-0 size-full object-cover"
+                        :src="avatarUrl"
+                        :alt="name"
+                    />
+                </component>
+                <!-- The dot rides the corner of the face, exactly as it does in RocketChat's own
+                     client — it is the same fact about the same person, and a reader should not have
+                     to learn where this product keeps it. -->
+                <StatusDot v-if="person" :status="person.status" class="absolute -right-[0.15rem] -bottom-[0.15rem]" />
             </span>
             <!-- The run's own timestamp, in the space the avatar would take. Shown on hover, because
                  a column of times beside every line is noise until the moment somebody wants one. -->
@@ -119,7 +166,15 @@ async function react(emoji: string, on: boolean): Promise<void> {
 
         <div class="min-w-0 flex-1">
             <p v-if="!run" class="mt-1 flex items-baseline gap-[0.4rem]">
-                <span class="font-semibold">{{ name }}</span>
+                <component
+                    :is="person ? 'button' : 'span'"
+                    :type="person ? 'button' : undefined"
+                    class="bg-transparent p-0 font-semibold"
+                    :class="person && 'cursor-pointer hover:underline'"
+                    data-testid="message-author"
+                    @click="openPerson"
+                    >{{ name }}</component
+                >
                 <span v-if="info.username" class="text-[0.75rem] text-muted-foreground">&#64;{{ info.username }}</span>
                 <span class="text-[0.75rem] text-muted-foreground tabular-nums" :data-tip="fullLabel(info.at)">{{
                     timeLabel(info.at)

@@ -47,7 +47,7 @@ export const manifest = {
             name: "RocketChat server",
             icon: "message-circle",
             creatableIn: ["directory"],
-            contains: ["rocketchat-group"],
+            contains: ["rocketchat-group", "rocketchat-people"],
             // Not structural any more: a server *is* the client — the rail of rooms and the
             // conversation beside it — and a place the shell refuses to open is a place nobody can
             // use as one. Its sections are still in the tree, and still expand there.
@@ -140,6 +140,60 @@ export const manifest = {
                     icon: "refresh-cw",
                     description: "The server checks on its own every thirty seconds.",
                     permission: "view"
+                }
+            ]
+        },
+        {
+            /**
+             * The people on a server, as a folder of them (§7.7, §7.9).
+             *
+             * Beside the room sections rather than inside one: a person is not a room, and the same
+             * person is in several of them. Structural, because it is a folder and nothing else —
+             * opening it shows what is in it.
+             */
+            type: "rocketchat-people",
+            name: "People",
+            icon: "users",
+            creatableIn: ["rocketchat-server"],
+            contains: ["rocketchat-user"],
+            offered: false,
+            structural: true,
+            referencable: false,
+            copyable: false
+        },
+        {
+            /**
+             * One person on a chat server: their face, their handle, what they are doing, and the way
+             * to start talking to them.
+             *
+             * A container rather than a username on a message, because everything a person needs to be
+             * — openable, searchable, linkable from a document, invitable to an appointment — is
+             * something only a container is here. It is also where the platform's contacts come from
+             * for this plugin (§7.9): a chat user carries an address as well as a handle, so the same
+             * human can be reached either way.
+             */
+            type: "rocketchat-user",
+            name: "Person",
+            icon: "user",
+            creatableIn: ["rocketchat-people"],
+            contains: [],
+            offered: false,
+            structural: false,
+            referencable: true,
+            copyable: false,
+            capabilities: [
+                {
+                    name: "rocketchat.startDirectMessage",
+                    description:
+                        "Opens the direct conversation with this person, creating it upstream if it " +
+                        "does not exist yet, and answers with the room container.",
+                    argsSchema: {
+                        type: "object",
+                        properties: {
+                            containerId: { type: "string", description: "The person to talk to." }
+                        },
+                        required: ["containerId"]
+                    }
                 }
             ]
         },

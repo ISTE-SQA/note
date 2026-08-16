@@ -14,6 +14,8 @@ let nextId = 0;
 
 function fakePlatform() {
     const containers = new Map<string, Container>();
+    /** Every container this platform was asked to write, in order — see the "leaves a person alone" test. */
+    const written: string[] = [];
     const content = new Map<string, string>();
 
     const make = (input: Record<string, unknown>): Container => {
@@ -64,6 +66,7 @@ function fakePlatform() {
             return make(input);
         },
         async updateContainer(id: string, patch: { title?: string; config?: Record<string, unknown> }) {
+            written.push(id);
             const existing = containers.get(id)!;
             const updated = {
                 ...existing,
@@ -91,7 +94,7 @@ function fakePlatform() {
         }
     } as unknown as PluginServiceClient;
 
-    return { client, containers, content, make };
+    return { client, containers, content, make, written };
 }
 
 const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
@@ -164,6 +167,17 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
             avatars.push(username);
             return { filename: `${username}.png`, contentType: "image/png", content: new Uint8Array([9]) };
         },
+        fetchUsers: async (usernames) =>
+            usernames.map((username) => ({
+                id: `id-${username}`,
+                username,
+                name: username === "anna" ? "Anna Meier" : "",
+                status: username === "anna" ? ("online" as const) : ("offline" as const),
+                statusText: username === "anna" ? "writing" : "",
+                email: `${username}@chat.test`,
+                roles: ["user"]
+            })),
+        openDirect: async (username) => `direct-${username}`,
         send: async () => undefined,
         upload: async () => undefined,
         react: async () => undefined,
@@ -356,6 +370,62 @@ describe("mirroring a chat server", () => {
         expect(avatars.sort()).toEqual(["anna", "ben"]);
         const stored = platform.containers.get(server.id)!.config as { avatars: Record<string, string> };
         expect(Object.keys(stored.avatars).sort()).toEqual(["anna", "ben"]);
+    });
+
+    /**
+     * The people folder (§7.7, §7.9): everybody this account has *seen*, as containers, with what they
+     * are doing on them. It is what a status dot is drawn from, what a click on a name opens, and
+     * where the platform's contacts come from for this plugin.
+     */
+    it("makes a person for everybody who has spoken, and keeps their status current", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([
+            message("m1", "2026-08-01T10:00:00.000Z", "Morning", { username: "anna" }),
+            message("m2", "2026-08-01T10:01:00.000Z", "Coffee?", { username: "ben" })
+        ]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        const folders = ofType(platform, "rocketchat-people");
+        expect(folders).toHaveLength(1);
+        expect(folders[0]!.parentId).toBe(server.id);
+
+        const people = ofType(platform, "rocketchat-user");
+        expect(people.map((person) => person.title).sort()).toEqual(["Anna Meier", "ben"]);
+        const anna = people.find((person) => person.title === "Anna Meier")!;
+        expect(anna.parentId).toBe(folders[0]!.id);
+        expect(anna.config).toMatchObject({
+            username: "anna",
+            status: "online",
+            statusText: "writing",
+            email: "anna@chat.test",
+            // The account's own handle is `anna` (see `serverIn`), and a profile should say so.
+            self: true
+        });
+    });
+
+    /**
+     * A second pass must not rewrite a person who has not changed. The service listens to the
+     * containers it writes, so a mirror that wrote on every poll would trigger itself forever — the
+     * loop the wiki mirror was caught in.
+     */
+    it("leaves a person alone when nothing about them has changed", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning", { username: "anna" })]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+        const people = new Set(ofType(platform, "rocketchat-user").map((person) => person.id));
+        expect(people.size).toBeGreaterThan(0);
+
+        platform.written.length = 0;
+        await mirror.syncServer(server.id);
+        expect(platform.written.filter((id) => people.has(id))).toEqual([]);
     });
 
     it("titles a message with its own first line, so the tree can tell two apart", async () => {

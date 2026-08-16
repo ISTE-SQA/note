@@ -4309,12 +4309,53 @@ The viewer's arrows never appeared in RocketChat, and the reason was the gallery
 it from **its own message's** attachments. A room where every message carries one screenshot — which is
 what a room looks like — therefore handed the viewer a gallery of one.
 
-What "the next picture" means in a chat is the next one in the *conversation*, so the list is now
+What "the next picture" means in a chat is the next one in the _conversation_, so the list is now
 gathered from the DOM: every message's pictures render into the same shadow root, so the clicked
 element's root, read in document order, is the conversation. `img[data-slot=chat-image]` with a
 `data-container-id` is what the query reads, and the component's own list is the fallback for a render
 it cannot see into.
 
-Known limit, for whoever meets it next: attachments on *mail* messages are file containers mounted as
+Known limit, for whoever meets it next: attachments on _mail_ messages are file containers mounted as
 embeds, and each embed is its own shadow root — so those are still a gallery of one. Fixing that means
 the shell collecting across roots, which is a different mechanism from this one.
+
+## People, in the chat plugin (2026-08-16)
+
+A chat is made of rooms **and of the people in them**, and until now only the rooms were things: a
+person was a username on a message and nowhere else, so there was nothing to open, nothing to search,
+and nothing for a calendar invitation to aim at.
+
+`rocketchat-people` (a folder) and `rocketchat-user` (a person) are containers now, mirrored under the
+server from everybody this account has *seen* — the speakers in every mirrored message, not
+`users.list`, which is an admin listing of the whole server and a directory nobody asked to hold. Each
+person carries their handle, display name, status, status line, address and roles; the face is the blob
+`syncAvatars` already fetched, pointed at by `avatarBlobId` + `avatarIn` so the browser can reach it
+through the container that owns it.
+
+- **The dot.** `StatusDot.vue`, RocketChat's own four — online, away, busy, offline — riding the
+  corner of every face in a transcript and on a profile. Offline is a *ring* rather than a disc, so
+  the state that means "not here" survives being read without colour.
+- **A click on a name or a face** opens a **card beside it** (`PersonCard.vue`): face, handle, status,
+  address, and two buttons — *Message*, which opens the direct conversation, and *Open*, which puts
+  the person in a tab. Reading a conversation and wondering who somebody is are the same moment, and
+  taking the conversation away to answer the second is answering the wrong question. It is `fixed` and
+  drawn by the conversation, so the transcript's scroller cannot clip it and there is only ever one.
+- **The profile** (`UserView.vue`) is that tab: the face at 96px, clickable into the shell's viewer at
+  the size of the window, and *Start a chat*.
+- **Starting a chat** is `rocketchat.startDirectMessage`, a capability on a person: `im.create`
+  upstream (idempotent, so pressing twice reaches the same room), a sync, and the mirrored room's
+  container id back, so the browser opens the conversation rather than hunting for it in the tree.
+
+### The test that was blind, and what fixed it
+
+The "does not rewrite an unchanged person" test passed with the guard *deliberately removed* — it
+asserted on `updatedAt`, which the fake platform never changes. The fake now records every container
+it is asked to write, and the test asserts that list is empty; with the guard removed it fails, which
+is the only evidence that it tests anything. That write guard is not cosmetic: the service listens to
+the containers it writes, and status changes by the minute.
+
+### Still to come, for the concept this is half of
+
+The platform-level **contacts** (§7.9) these people are the first provider of: a `contacts.search`
+capability that mail and chat both answer, a picker in the shell, and calendar invitations delivered
+per channel — an iMIP mail through the mail service, a message through this one.

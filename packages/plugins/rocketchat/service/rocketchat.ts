@@ -5,6 +5,7 @@ import type {
     ChatReaction,
     ChatRoom,
     ChatSource,
+    ChatUser,
     ChatAccountSettings
 } from "./source.js";
 
@@ -57,6 +58,21 @@ interface RawMessage {
     tcount?: number;
     editedAt?: string;
     reactions?: Record<string, { usernames?: string[] }>;
+}
+
+interface RawUser {
+    _id: string;
+    username?: string;
+    name?: string;
+    status?: string;
+    statusText?: string;
+    roles?: string[];
+    emails?: { address?: string; verified?: boolean }[];
+}
+
+/** RocketChat's four, and anything else read as offline rather than shown as a word nobody knows. */
+function readStatus(status: string | undefined): ChatUser["status"] {
+    return status === "online" || status === "away" || status === "busy" ? status : "offline";
 }
 
 export class RocketChatSource implements ChatSource {
@@ -281,6 +297,54 @@ export class RocketChatSource implements ChatSource {
             contentType,
             content: new Uint8Array(await response.arrayBuffer())
         };
+    }
+
+    /**
+     * The people behind a list of handles, one `users.info` each.
+     *
+     * Sequential rather than in parallel: this runs on every mirror pass, the list is everybody the
+     * account has seen speak, and a chat server is somebody else's machine — twenty concurrent
+     * lookups on every poll is a client that gets itself rate-limited. A handle the server refuses
+     * to answer for is skipped; a deactivated account is not a reason to fail a sync.
+     */
+    async fetchUsers(usernames: string[]): Promise<ChatUser[]> {
+        const users: ChatUser[] = [];
+        for (const username of usernames) {
+            try {
+                const answer = await this.call<{ user?: RawUser }>(
+                    `users.info?username=${encodeURIComponent(username)}`
+                );
+                const user = answer.user;
+                if (user?.username) {
+                    users.push({
+                        id: user._id,
+                        username: user.username,
+                        name: user.name ?? "",
+                        status: readStatus(user.status),
+                        statusText: user.statusText ?? "",
+                        email: user.emails?.find((entry) => entry.address)?.address ?? "",
+                        roles: user.roles ?? []
+                    });
+                }
+            } catch {
+                // Not visible to this account, or gone. Both are "no such person, as far as we are
+                // concerned", which is what an absent entry means to the mirror.
+            }
+        }
+        return users;
+    }
+
+    /** The direct room with somebody, created on the first call and found on every one after it. */
+    async openDirect(username: string): Promise<string> {
+        const answer = await this.call<{ room?: { _id?: string; rid?: string } }>("im.create", {
+            method: "POST",
+            body: JSON.stringify({ username })
+        });
+        const roomId = answer.room?.rid ?? answer.room?._id;
+        if (!roomId) {
+            throw new Error("RocketChat did not say which room the conversation is in");
+        }
+        return roomId;
     }
 
     /**

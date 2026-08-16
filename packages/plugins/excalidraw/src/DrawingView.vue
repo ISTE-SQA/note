@@ -31,6 +31,20 @@ const failure = ref<string>();
 const loading = ref(true);
 
 /**
+ * **The white frame between mounting and painting.**
+ *
+ * Excalidraw does not take `initialData` into its state until after its first render, so for two or
+ * three frames the canvas is cleared with the library's default `viewBackgroundColor`, which is
+ * white — measured at 58ms on a first open, and at its worst in the dark theme, where the pane goes
+ * from dark to a full white rectangle and back. It is not a load: the scene is already in hand.
+ *
+ * So the surface stays covered — by a plain rectangle of the pane's own colour, not by the "opening"
+ * message, which has done its job by then — until the editor confirms it is drawing the background
+ * this drawing actually has. See {@link uncover}.
+ */
+const settling = ref(true);
+
+/**
  * Where the view was looking. Kept in the *view's* state rather than in a ref of this component
  * (ADR 0013), so that splitting a pane or coming back to a tab returns to the part of the canvas
  * somebody was working on — and in the *view's* rather than the document's, because where I am looking
@@ -100,7 +114,10 @@ async function open(): Promise<void> {
             theme: ctx.platform.theme.value,
             viewMode: !editable.value,
             name: ctx.container.value.title,
-            onApi: (ready) => start(ready, handle),
+            onApi: (ready) => {
+                start(ready, handle);
+                uncover(ready, background ?? TRANSPARENT);
+            },
             onPointerUpdate: (payload) => presence?.pointer(payload.pointer, payload.button),
             onLinkOpen: (link) => {
                 const target = containerFromLink(link);
@@ -114,9 +131,42 @@ async function open(): Promise<void> {
         });
     } catch (error) {
         loading.value = false;
+        settling.value = false;
         failure.value = error instanceof Error ? error.message : String(error);
         props.ctx.log.error("the drawing could not be opened", { error: String(error) });
     }
+}
+
+/**
+ * Takes the cover off, once the editor's own state says it is drawing this drawing's background.
+ *
+ * Asked frame by frame rather than assumed: the API arrives from `componentDidMount`, which is before
+ * `initialData` has been folded into the app state, so "the editor is up" and "the editor is showing
+ * the right thing" are two different moments and only the second one is safe. One extra frame after
+ * that, because the state changes before the canvas is repainted from it.
+ *
+ * Bounded, and never a way to lose the drawing: after a second it gives up and shows whatever is
+ * there. A canvas nobody can see is a worse bug than a flash.
+ */
+function uncover(ready: ExcalidrawImperativeAPI, expected: string): void {
+    const deadline = 60;
+    let frames = 0;
+    const look = (): void => {
+        frames += 1;
+        if (!settling.value) {
+            return;
+        }
+        if (ready.getAppState().viewBackgroundColor === expected) {
+            requestAnimationFrame(() => (settling.value = false));
+            return;
+        }
+        if (frames >= deadline) {
+            settling.value = false;
+            return;
+        }
+        requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
 }
 
 /**
@@ -379,6 +429,9 @@ async function place(containerId: string, event: DragEvent, requested: "embed" |
             <p class="note-drawing-detail">{{ failure }}</p>
         </div>
         <div v-else-if="loading" class="note-drawing-loading">Opening the canvas…</div>
+        <!-- The frames between "mounted" and "painted", covered in the pane's own colour. Wordless:
+             by here the wait is over, and a message appearing for two frames is its own flash. -->
+        <div v-else-if="settling" class="note-drawing-cover" aria-hidden="true"></div>
         <div ref="host" class="note-drawing-canvas"></div>
         <!-- What a selected container is called, above it. Positioned by the canvas's own arithmetic;
              the badge itself is the shell's, mounted into this element. -->

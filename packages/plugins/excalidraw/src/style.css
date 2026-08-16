@@ -30,6 +30,17 @@
     max-inline-size: 22rem;
 }
 
+/*
+ * The same surface as the loading state and none of its furniture — see `settling` in DrawingView.
+ * It is only ever up for a few frames, so anything drawn on it would be the flash it exists to hide.
+ */
+.note-drawing-cover {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: var(--background);
+}
+
 .note-drawing-loading,
 .note-drawing-failure {
     position: absolute;

@@ -320,3 +320,321 @@
     background: var(--muted);
     border-radius: calc(var(--radius) - 2px);
 }
+
+/* --- the library: a bibliography, and the source being read beside it ----------------------------- */
+
+/*
+ * Two columns when there is room for two and one when there is not. The decision is made in the
+ * component from the *pane's* measured width, because it also governs whether a click selects or opens
+ * a tab — one rule in one place, rather than a CSS breakpoint and a JavaScript threshold that have to
+ * be kept in step.
+ */
+.library {
+    display: flex;
+    height: 100%;
+    min-height: 0;
+    color: var(--foreground);
+    background: var(--background);
+    font-size: 0.875rem;
+}
+
+.library-list {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.625rem;
+    min-width: 0;
+    padding: 1rem 1.25rem 2rem;
+    overflow-y: auto;
+}
+
+.library-head {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex: none;
+}
+
+.library-search {
+    flex: 1;
+    min-width: 0;
+    height: 2rem;
+}
+
+.library-count {
+    flex: none;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.library-controls {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 0.375rem;
+}
+
+.library-sorts,
+.library-facets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    align-items: center;
+}
+
+.library-controls-label {
+    margin-right: 0.125rem;
+    color: var(--muted-foreground);
+}
+
+/*
+ * One control for both rows. Sorting and filtering are different questions, but they are asked the
+ * same way — a word you press — and giving them two appearances would say they are not.
+ */
+.library-chip {
+    display: inline-flex;
+    gap: 0.3rem;
+    align-items: center;
+    padding: 0.15rem 0.5rem;
+    border: 1px solid transparent;
+    border-radius: 9999px;
+    background: none;
+    color: var(--muted-foreground);
+    font: inherit;
+    font-size: 0.8125rem;
+    cursor: pointer;
+}
+
+.library-chip:hover {
+    background: var(--accent);
+    color: var(--foreground);
+}
+
+.library-chip[data-selected] {
+    border-color: var(--border);
+    background: var(--accent);
+    color: var(--foreground);
+    font-weight: 600;
+}
+
+.library-chip:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -1px;
+}
+
+.library-chip-count {
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+    font-weight: 400;
+}
+
+.library-rows {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.library-rows > li + li {
+    border-top: 1px solid var(--border);
+}
+
+/*
+ * A row is a citation, in the order a citation is read: who and when, then what, then where. Three
+ * lines rather than columns, because a title is the one field with no useful maximum width and a
+ * table makes every other row pay for the longest one.
+ */
+.library-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    width: 100%;
+    padding: 0.5rem 0.6rem;
+    border: 0;
+    border-radius: calc(var(--radius) - 2px);
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.library-row:hover,
+.library-row[data-selected] {
+    background: var(--accent);
+}
+
+.library-row:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+
+.library-row-line {
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+}
+
+.library-row-authors {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-weight: 600;
+}
+
+.library-row-year {
+    flex: none;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+}
+
+.library-row-title {
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+}
+
+.library-row-meta {
+    display: flex;
+    gap: 0.4rem;
+    align-items: baseline;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+    min-width: 0;
+}
+
+.library-row-venue {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.library-row-type::before,
+.library-row-key::before {
+    content: "·";
+    margin-right: 0.4rem;
+}
+
+.library-row-meta > :first-child::before {
+    content: none;
+    margin: 0;
+}
+
+.library-row-key {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    white-space: nowrap;
+}
+
+.library-note {
+    margin: 0.5rem 0.6rem;
+    color: var(--muted-foreground);
+}
+
+.library-note-bad {
+    color: var(--destructive, currentColor);
+}
+
+/*
+ * The separator, and the handle that moves it. **The shell's `.note-resizer`, restated** — a
+ * stylesheet is adopted per shadow root, so the rule that dresses the sidebar's edge does not reach in
+ * here, and a third appearance for the same gesture on the same screen is what a reader notices. Same
+ * hairline, same hit strip either side, same highlight under the pointer. See the mail plugin, which
+ * carries the same copy of it.
+ */
+.library-splitter {
+    position: relative;
+    flex: none;
+    align-self: stretch;
+    width: 1px;
+    background: var(--border);
+    cursor: col-resize;
+    touch-action: none;
+}
+
+.library-splitter::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -3px;
+}
+
+.library-splitter::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -1px;
+    background: transparent;
+    transition: background-color 120ms ease;
+}
+
+.library-splitter:hover::after {
+    background: color-mix(in oklab, var(--ring) 45%, transparent);
+}
+
+.library-splitter:focus-visible::after,
+.library-splitter[data-dragging]::after {
+    background: var(--ring);
+}
+
+.library-splitter:focus-visible {
+    outline: none;
+}
+
+.library-reader {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.library-reader-head {
+    display: flex;
+    flex: none;
+    gap: 0.5rem;
+    align-items: center;
+    padding: 0.375rem 0.5rem 0.375rem 0.9rem;
+    border-bottom: 1px solid var(--border);
+}
+
+/* The strip holds nothing but its two buttons; this pushes them to the end of it. */
+.library-reader-spacer {
+    flex: 1;
+    min-width: 0;
+}
+
+.library-reader-body {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.library-list::-webkit-scrollbar,
+.library-list ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+.library-list::-webkit-scrollbar-track,
+.library-list ::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.library-list::-webkit-scrollbar-thumb,
+.library-list ::-webkit-scrollbar-thumb {
+    background-color: var(--border, currentColor);
+    background-clip: content-box;
+    border: 1px solid transparent;
+    border-radius: 9999px;
+}
+
+.library-list::-webkit-scrollbar-thumb:hover,
+.library-list ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted-foreground, currentColor);
+}

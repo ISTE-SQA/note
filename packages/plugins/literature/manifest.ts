@@ -4,9 +4,13 @@ import type { PluginManifestInput } from "@note/protocol";
  * Literature sources (`Note.md` §7.10): "optional file, link, DOI, BibTeX entry — roughly JabRef's
  * model", with `embed` rendering a compact citation.
  *
- * One container type. There is no "library" type above it because a library is a **directory** —
- * this platform already has a place to put things, and a second one that only literature may live in
- * would mean a source cannot sit next to the paper that cites it.
+ * **Two types: a source, and a library to keep sources in.** This file used to argue against the
+ * second one — a library is a directory, the platform already has a place to put things, and a
+ * container only literature may live in would stop a source sitting next to the paper that cites it.
+ * The first two are still true and the third turned out to be a false trade: `literature` is creatable
+ * in a directory *and* in a library, so a source still goes anywhere. What a library adds is the thing
+ * a directory cannot have — a view that knows every row is a citation, and can therefore search by
+ * author, sort by year, count the entry types and hand the whole shelf back as one `.bib` file.
  *
  * A source **contains files**: the PDF is a `file` container under it, which is what makes it
  * searchable (the platform extracts PDF text since M4), previewable and safe/unsafe-flagged without
@@ -42,16 +46,55 @@ export const manifest = {
     triggers: [],
     containerTypes: [
         {
+            /**
+             * A shelf: a container that holds nothing but sources, and knows it.
+             *
+             * That last clause is the whole of why it exists. A directory full of papers is a list of
+             * titles, because a directory cannot assume anything about what is in it; a library can
+             * assume every child is a citation, so it draws them as one — author and year, the venue,
+             * the key — and can search by author, sort by year, count the entry types and export the
+             * lot as BibTeX. None of that is available to a type that might be holding a spreadsheet.
+             *
+             * `contains: ["literature"]` is the promise the view is built on, and it is enforced by
+             * the platform rather than by this plugin: a drop, a paste, a move or an agent that tries
+             * to put something else here is refused by the same guard that refuses every other
+             * misplacement (§2.3).
+             */
+            type: "literature-library",
+            name: "Library",
+            icon: "library",
+            creatableIn: ["directory"],
+            contains: ["literature"],
+            // It has a view of its own — the bibliography *is* the view — so the shell opens it
+            // rather than merely expanding it, and the sources are still in the tree underneath.
+            structural: false,
+            // "See the reading list" is a link somebody wants to write.
+            referencable: true,
+            // Copying is shallow (`ContainerService.copy`), and an empty library named after a full
+            // one helps nobody — the same reason a directory is not copyable.
+            copyable: false,
+            requiresConfiguration: false,
+            // No `actions` here: the one this type has ("copy the whole thing as BibTeX") is the
+            // browser's own — it reads the children and writes the clipboard — and manifest actions
+            // are the ones the platform forwards to a *service* (ADR 0023). It is declared in
+            // `index.ts` beside the source's own, which is where a client-side action lives.
+            agentSchema: {
+                create: {
+                    type: "object",
+                    required: ["title"],
+                    properties: { title: { type: "string", description: "What this collection is about." } }
+                }
+            }
+        },
+        {
             type: "literature",
             name: "Literature source",
             icon: "book-marked",
-            // A directory, and only a directory. This used to say `["directory", "literature"]`,
-            // which contradicted the line below: a source declared it goes inside a source, and
-            // sources declared they hold nothing but files. Both halves have to agree, so the
-            // placement was refused anyway — but the two ends of one rule disagreeing in writing is
-            // how a reader (and a client with no registry loaded) concludes that a paper inside a
-            // paper is a thing this plugin meant.
-            creatableIn: ["directory"],
+            // A directory, and now a library as well — which is not the contradiction the note above
+            // this type used to warn about. That one was `["directory", "literature"]`: a source
+            // declaring it goes inside a source, while sources declared they hold nothing but files.
+            // Both halves of a placement have to agree, and these two do.
+            creatableIn: ["directory", "literature-library"],
             // The PDF, the supplementary material, the scan of a page — and one `document`, which is
             // the comment (ADR 0024): what *we* think about this source, as a page that can hold an
             // embed, as opposed to BibTeX's `note` field, which goes out in the `.bib` file.

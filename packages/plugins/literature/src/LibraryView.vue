@@ -1,0 +1,409 @@
+<script setup lang="ts">
+import ImportBox from "./ImportBox.vue";
+import { describeRow, matches, sortRows, typeFacets, type LibraryRow, type SortKey } from "./library";
+import { toBibtex } from "./model";
+import { Button } from "@note/ui/button";
+import { Input } from "@note/ui/input";
+import type { ContainerContext } from "@note/plugin-api";
+import type { Container } from "@note/protocol";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+
+/**
+ * A library: the bibliography on the left, the source you are looking at on the right (§7.10).
+ *
+ * **Every row is free.** A source keeps its whole record in `container.config`, so one listing of this
+ * container's children is the entire dataset — authors, year, venue, key, entry type. That is what
+ * makes the search box filter as you type and the sort change with no round trip, and it is the
+ * difference between this and a folder of mail, where a row costs a request.
+ *
+ * **The import box is the way in.** Pasting a DOI is how a bibliography gets made (JabRef's "new entry
+ * from ID", which is what §7.10's comparison is about), so it is at the top of the shelf rather than
+ * behind a New… menu that would make you create an empty source and then fill it. It is the same
+ * component the source's own view uses, pointed at this library instead of at itself.
+ *
+ * **The reader is mounted by the shell**, in a shadow root of its own, exactly as the mail list mounts
+ * a conversation: this view does not import the source's editor, and gets the real thing — its form,
+ * its file drops, its comment — rather than a second, poorer rendering of a record.
+ */
+const props = defineProps<{ ctx: ContainerContext }>();
+
+const sources = shallowRef<Container[]>([]);
+const loading = ref(true);
+const failure = ref("");
+const copying = ref(false);
+
+/** What this view is *doing*, kept in the view so splitting a pane does not reset it (ADR 0013). */
+const query = props.ctx.view.ref("query", "");
+const sort = props.ctx.view.ref<SortKey>("sort", "author");
+const onlyType = props.ctx.view.ref<string | undefined>("onlyType", undefined);
+const selected = props.ctx.view.ref<string | undefined>("selected", undefined);
+const listWidth = props.ctx.view.ref("listWidth", 460);
+
+const canEdit = computed(() => props.ctx.permission.value !== "view");
+
+const rows = computed<LibraryRow[]>(() => sources.value.map(describeRow));
+const facets = computed(() => typeFacets(rows.value));
+const shown = computed(() => {
+    const filtered = rows.value.filter(
+        (row) => (!onlyType.value || (row.source.entryType || "misc") === onlyType.value) && matches(row, query.value)
+    );
+    return sortRows(filtered, sort.value);
+});
+
+const sorts: { key: SortKey; label: string }[] = [
+    { key: "author", label: "Author" },
+    { key: "year", label: "Year" },
+    { key: "title", label: "Title" },
+    { key: "added", label: "Added" }
+];
+
+async function load(): Promise<void> {
+    failure.value = "";
+    try {
+        const page = await props.ctx.containers.children(props.ctx.containerId, { limit: 500 });
+        sources.value = page.items.filter((item) => item.type === "literature");
+        if (selected.value && !sources.value.some((item) => item.id === selected.value)) {
+            selected.value = undefined;
+        }
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : String(error);
+    } finally {
+        loading.value = false;
+    }
+}
+
+/**
+ * The whole shelf as one `.bib` file.
+ *
+ * In the order the list is currently showing, because that is the order the person looking at it
+ * asked for — a bibliography exported alphabetically when the screen says "by year" is a surprise.
+ */
+async function copyBibtex(): Promise<void> {
+    if (copying.value || shown.value.length === 0) {
+        return;
+    }
+    copying.value = true;
+    try {
+        const text = shown.value.map((row) => toBibtex(row.source, row.title)).join("\n\n");
+        await navigator.clipboard.writeText(text);
+        props.ctx.ui.toast(`${shown.value.length} ${shown.value.length === 1 ? "entry" : "entries"} copied`, {
+            kind: "success"
+        });
+    } catch {
+        props.ctx.ui.toast("The clipboard is not available", { kind: "warning" });
+    } finally {
+        copying.value = false;
+    }
+}
+
+function created(ids: string[]): void {
+    void load();
+    // Straight to what was just imported: the citation arrived from a lookup and is the one thing
+    // worth checking before moving on.
+    if (ids[0] && canSplit.value) {
+        selected.value = ids[0];
+    }
+}
+
+// --- the reading pane -------------------------------------------------------------------------------
+
+/** Below this the pane holds the list alone, and a source opens in a tab instead. */
+const SPLIT_AT = 860;
+const MIN_LIST = 320;
+const MIN_READER = 380;
+const STEP = 24;
+
+const paneEl = ref<HTMLElement>();
+const paneWidth = ref(0);
+const readerEl = ref<HTMLElement>();
+
+const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
+const reading = computed(() => (canSplit.value ? selected.value : undefined));
+
+function open(row: LibraryRow): void {
+    if (canSplit.value) {
+        selected.value = row.container.id;
+        return;
+    }
+    props.ctx.ui.open(row.container.id);
+}
+
+/**
+ * Mounting and unmounting the source beside the list.
+ *
+ * `mode: "full"` rather than `embed`: a literature container drawn as an embed is a one-line citation
+ * (`CitationEmbed`), which is right in a sentence and useless as a reading pane. What is wanted here
+ * is the record itself — the form, the file drops, the comment — which is what the type draws when it
+ * is the page.
+ *
+ * Guarded by a generation counter because `ui.embed` is async and somebody clicking down a list is
+ * faster than it resolves: without it two quick clicks can settle in the order they finished rather
+ * than the order they were made.
+ */
+let disposeReader: (() => void) | undefined;
+let readerGeneration = 0;
+
+async function mountReader(containerId: string | undefined): Promise<void> {
+    const mine = ++readerGeneration;
+    disposeReader?.();
+    disposeReader = undefined;
+    if (!containerId) {
+        return;
+    }
+    await nextTick();
+    const element = readerEl.value;
+    if (!element || mine !== readerGeneration) {
+        return;
+    }
+    // `chrome: "none"`: this pane draws its own header, with the citation in the same strip as the
+    // controls. The shell's caption underneath it would be the title a second time.
+    const dispose = await props.ctx.ui.embed(containerId, element, { mode: "full", chrome: "none" });
+    if (mine === readerGeneration) {
+        disposeReader = dispose;
+    } else {
+        dispose();
+    }
+}
+
+watch(reading, (containerId) => void mountReader(containerId));
+
+onBeforeUnmount(() => {
+    readerGeneration += 1;
+    disposeReader?.();
+    disposeReader = undefined;
+});
+
+// --- the separator ----------------------------------------------------------------------------------
+
+const dragging = ref(false);
+
+function clampWidth(px: number): number {
+    const room = paneWidth.value || px + MIN_READER;
+    return Math.max(MIN_LIST, Math.min(px, room - MIN_READER));
+}
+
+function startResize(event: PointerEvent): void {
+    const handle = event.currentTarget as HTMLElement;
+    const startX = event.clientX;
+    const startWidth = listWidth.value;
+    handle.setPointerCapture(event.pointerId);
+    dragging.value = true;
+
+    const move = (moved: PointerEvent): void => {
+        listWidth.value = clampWidth(startWidth + (moved.clientX - startX));
+    };
+    const stop = (): void => {
+        dragging.value = false;
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", stop);
+        handle.removeEventListener("pointercancel", stop);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", stop);
+    handle.addEventListener("pointercancel", stop);
+    event.preventDefault();
+}
+
+/** The keyboard half of the same control: a separator nobody can reach with a key is not a control. */
+function nudge(by: number): void {
+    listWidth.value = clampWidth(listWidth.value + by);
+}
+
+onMounted(() => {
+    void load();
+
+    const stop = props.ctx.containers.onChanged((event) => {
+        // A source added, removed or re-titled here. Changes *inside* a source — a PDF attached, the
+        // comment written — are the reader's business and must not redraw the shelf.
+        if (event.parentId === props.ctx.containerId || sources.value.some((item) => item.id === event.containerId)) {
+            void load();
+        }
+    });
+    props.ctx.onDispose(stop);
+
+    const observer = new ResizeObserver((entries) => {
+        paneWidth.value = entries[0]?.contentRect.width ?? 0;
+    });
+    if (paneEl.value) {
+        paneWidth.value = paneEl.value.getBoundingClientRect().width;
+        observer.observe(paneEl.value);
+    }
+    props.ctx.onDispose(() => observer.disconnect());
+});
+</script>
+
+<template>
+    <div ref="paneEl" class="library" :data-split="reading ? '' : undefined" data-slot="literature-library">
+        <div class="library-list" :style="reading ? { flex: `0 0 ${listWidth}px` } : undefined">
+            <header class="library-head">
+                <Input
+                    v-model="query"
+                    class="library-search"
+                    type="search"
+                    placeholder="Search this library"
+                    aria-label="Search this library"
+                />
+                <span class="library-count">
+                    {{ shown.length }}<template v-if="shown.length !== rows.length"> of {{ rows.length }}</template>
+                </span>
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    type="button"
+                    :disabled="copying || shown.length === 0"
+                    data-tip="Copy every entry shown as one .bib file"
+                    @click="copyBibtex"
+                >
+                    BibTeX
+                </Button>
+            </header>
+
+            <!-- The way in. Pointed at this library, so what it looks up becomes a source here. -->
+            <ImportBox v-if="canEdit" :ctx="ctx" dense :create-in="ctx.containerId" @created="created" />
+
+            <!--
+                Two rows of controls and no more. Sorting is four words rather than a select, because a
+                select hides three of the four answers behind a click and there is room for all of them;
+                the type facets are the one useful cut of a bibliography and carry their own counts, so
+                the shelf says what is on it before anything is filtered.
+            -->
+            <div class="library-controls">
+                <div class="library-sorts" role="group" aria-label="Sort by">
+                    <span class="library-controls-label">Sort</span>
+                    <button
+                        v-for="option in sorts"
+                        :key="option.key"
+                        class="library-chip"
+                        type="button"
+                        :data-selected="sort === option.key || undefined"
+                        :aria-pressed="sort === option.key"
+                        @click="sort = option.key"
+                    >
+                        {{ option.label }}
+                    </button>
+                </div>
+                <div v-if="facets.length > 1" class="library-facets" role="group" aria-label="Filter by entry type">
+                    <button
+                        class="library-chip"
+                        type="button"
+                        :data-selected="!onlyType || undefined"
+                        :aria-pressed="!onlyType"
+                        @click="onlyType = undefined"
+                    >
+                        All
+                    </button>
+                    <button
+                        v-for="facet in facets"
+                        :key="facet.type"
+                        class="library-chip"
+                        type="button"
+                        :data-selected="onlyType === facet.type || undefined"
+                        :aria-pressed="onlyType === facet.type"
+                        @click="onlyType = onlyType === facet.type ? undefined : facet.type"
+                    >
+                        {{ facet.type }} <span class="library-chip-count">{{ facet.count }}</span>
+                    </button>
+                </div>
+            </div>
+
+            <p v-if="failure" class="library-note library-note-bad">{{ failure }}</p>
+            <p v-else-if="loading" class="library-note">Loading…</p>
+            <p v-else-if="rows.length === 0" class="library-note">
+                Nothing on this shelf yet. Paste a DOI, an arXiv id, an ISBN, a link or a BibTeX entry above and it
+                becomes a source here.
+            </p>
+            <p v-else-if="shown.length === 0" class="library-note">Nothing here matches that.</p>
+
+            <ul v-else class="library-rows">
+                <li v-for="row in shown" :key="row.container.id">
+                    <button
+                        class="library-row"
+                        type="button"
+                        :data-selected="row.container.id === reading || undefined"
+                        :aria-current="row.container.id === reading ? 'true' : undefined"
+                        @click="open(row)"
+                    >
+                        <span class="library-row-line">
+                            <span class="library-row-authors">{{ row.authors || "Unattributed" }}</span>
+                            <span v-if="row.year" class="library-row-year">{{ row.year }}</span>
+                        </span>
+                        <span class="library-row-title">{{ row.title || "Untitled source" }}</span>
+                        <span class="library-row-meta">
+                            <span v-if="row.venue" class="library-row-venue">{{ row.venue }}</span>
+                            <span class="library-row-type">{{ row.source.entryType || "misc" }}</span>
+                            <span v-if="row.source.citationKey" class="library-row-key">{{
+                                row.source.citationKey
+                            }}</span>
+                        </span>
+                    </button>
+                </li>
+            </ul>
+        </div>
+
+        <div
+            v-if="reading"
+            class="library-splitter"
+            :data-dragging="dragging || undefined"
+            role="separator"
+            aria-orientation="vertical"
+            :aria-valuenow="Math.round(listWidth)"
+            aria-label="Resize the bibliography"
+            tabindex="0"
+            @pointerdown="startResize"
+            @keydown.left.prevent="nudge(-STEP)"
+            @keydown.right.prevent="nudge(STEP)"
+        ></div>
+
+        <section v-if="reading" class="library-reader" aria-label="Selected source">
+            <!--
+                No title in this strip. A source's own view opens with its title as an editable field
+                — that is how a record is renamed — so a caption above it would be the same words
+                twice, once as a heading and once as a box. The list says which row is selected; this
+                strip is only the two things you can do to what is in it.
+            -->
+            <header class="library-reader-head">
+                <span class="library-reader-spacer"></span>
+                <Button
+                    variant="ghost"
+                    size="icon"
+                    class="size-8 text-muted-foreground"
+                    type="button"
+                    aria-label="Open this source in a tab"
+                    data-tip="Open in a tab"
+                    @click="ctx.ui.open(reading!)"
+                >
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <path
+                            d="M14 3h7v7M21 3l-9 9M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
+                    </svg>
+                </Button>
+                <Button
+                    variant="ghost"
+                    size="icon"
+                    class="size-8 text-muted-foreground"
+                    type="button"
+                    aria-label="Close this source"
+                    data-tip="Close"
+                    @click="selected = undefined"
+                >
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <path
+                            d="M18 6 6 18M6 6l12 12"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                        />
+                    </svg>
+                </Button>
+            </header>
+            <div ref="readerEl" class="library-reader-body"></div>
+        </section>
+    </div>
+</template>

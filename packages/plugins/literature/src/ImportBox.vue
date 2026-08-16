@@ -21,9 +21,23 @@ import { computed, ref } from "vue";
  *
  * A paste with **several** entries in it — a `.bib` file — fills this one and creates the rest beside
  * it through `literature.fromBibtex`, which is the same capability the agent will use.
+ *
+ * **Two hosts, one box.** A source shows it to fill *itself*; a library shows it to add a source it
+ * does not have yet, and says so by naming where they go (`createIn`). Everything above that — what a
+ * DOI is, how a paste with six entries in it behaves, when the PDF is fetched — is the same question
+ * with the same answer, and a second box for the second host would be a second set of answers to keep
+ * in step.
  */
-const props = defineProps<{ ctx: ContainerContext; dense?: boolean }>();
-const emit = defineEmits<{ applied: [source: SourceFields, title: string] }>();
+const props = defineProps<{
+    ctx: ContainerContext;
+    dense?: boolean;
+    /**
+     * Where a looked-up entry becomes a container, for a host that is a **place** rather than a
+     * record. Absent means this box fills the container it is drawn in, which is what a source does.
+     */
+    createIn?: string;
+}>();
+const emit = defineEmits<{ applied: [source: SourceFields, title: string]; created: [ids: string[]] }>();
 
 const query = ref("");
 const state = ref<"idle" | "looking" | "failed">("idle");
@@ -69,14 +83,14 @@ async function bibtexFor(input: string): Promise<LookupAnswer & { bibtex: string
  *
  * The service does the fetching, because `arxiv.org` is a foreign origin (D4).
  */
-async function fetchPdf(answer: LookupAnswer): Promise<void> {
+async function fetchPdf(answer: LookupAnswer, into: string): Promise<void> {
     if (!answer.pdfUrl) {
         return;
     }
     attaching.value = true;
     try {
         const result = (await props.ctx.rpc({
-            containerId: props.ctx.containerId,
+            containerId: into,
             action: "attachPdf",
             payload: { url: answer.pdfUrl, filename: answer.pdfName ?? "paper.pdf" },
             permission: "edit"
@@ -115,23 +129,53 @@ async function run(): Promise<void> {
             throw new Error("Nothing in that could be read as an entry.");
         }
 
-        const first = fromBibtex(entries[0]);
-        emit("applied", first.source, first.title);
+        // Where the PDF goes at the end: the source this box just filled, or the first of the ones it
+        // just made. Either way it must be a `literature` container — the service refuses to attach a
+        // paper to anything else, which is the check saying which end was wrong.
+        let pdfInto = props.ctx.containerId;
 
-        if (entries.length > 1) {
+        if (props.createIn) {
+            // A library: every entry becomes a source here, including the first, because there is no
+            // record in front of the user for it to fill.
             const capability = await props.ctx.capabilities.get("literature.fromBibtex");
             const created = (await capability?.invoke({
                 containerId: props.ctx.containerId,
                 bibtex,
-                parentId: props.ctx.container.value.parentId,
-                skipFirst: true
+                parentId: props.createIn
             })) as { ids?: string[] } | undefined;
-            const count = created?.ids?.length ?? 0;
-            if (count > 0) {
-                props.ctx.ui.toast(`Added ${count} more ${count === 1 ? "source" : "sources"}`, { kind: "success" });
+            const ids = created?.ids ?? [];
+            if (ids.length === 0) {
+                throw new Error("That could not be stored as a source.");
             }
-        } else if (from && from !== "bibtex") {
-            props.ctx.ui.toast(`Filled in from the ${label(from)}`, { kind: "success" });
+            pdfInto = ids[0];
+            emit("created", ids);
+            props.ctx.ui.toast(
+                ids.length === 1
+                    ? `Added “${fromBibtex(entries[0]).title || "a source"}”`
+                    : `Added ${ids.length} sources`,
+                { kind: "success" }
+            );
+        } else {
+            const first = fromBibtex(entries[0]);
+            emit("applied", first.source, first.title);
+
+            if (entries.length > 1) {
+                const capability = await props.ctx.capabilities.get("literature.fromBibtex");
+                const created = (await capability?.invoke({
+                    containerId: props.ctx.containerId,
+                    bibtex,
+                    parentId: props.ctx.container.value.parentId,
+                    skipFirst: true
+                })) as { ids?: string[] } | undefined;
+                const count = created?.ids?.length ?? 0;
+                if (count > 0) {
+                    props.ctx.ui.toast(`Added ${count} more ${count === 1 ? "source" : "sources"}`, {
+                        kind: "success"
+                    });
+                }
+            } else if (from && from !== "bibtex") {
+                props.ctx.ui.toast(`Filled in from the ${label(from)}`, { kind: "success" });
+            }
         }
 
         query.value = "";
@@ -140,7 +184,7 @@ async function run(): Promise<void> {
         // Last, and awaited rather than left running: while this box is still on screen it says what
         // is happening and refuses a second Add, and when it is not — the view swaps it out once the
         // source has fields — the toasts are what report the outcome.
-        await fetchPdf(answer);
+        await fetchPdf(answer, pdfInto);
     } catch (error) {
         state.value = "failed";
         message.value = error instanceof Error ? error.message : String(error);

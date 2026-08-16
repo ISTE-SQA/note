@@ -1,20 +1,30 @@
 import CitationEmbed from "./CitationEmbed.vue";
+import LibraryView from "./LibraryView.vue";
 import LiteratureExport from "./LiteratureExport.vue";
 import LiteratureView from "./LiteratureView.vue";
-import { parseSources, readSource, sourceConfig, sourceToText, toBibtex } from "./model.js";
+import { describeRow, sortRows } from "./library.js";
+import { formatCitation, parseSources, readSource, sourceConfig, sourceToText, toBibtex } from "./model.js";
 import "./style.css";
 import { bibtexArgs, manifest } from "../manifest.js";
-import { proseText, type ContainerTypeImpl, type NotePlugin } from "@note/plugin-api";
-import type { RenderMode } from "@note/protocol";
+import { proseText, type ContainerContext, type ContainerTypeImpl, type NotePlugin } from "@note/plugin-api";
+import type { Container, RenderMode } from "@note/protocol";
 import type { Component } from "vue";
 
 /**
- * Literature sources (`Note.md` §7.10).
+ * Literature sources and the shelves they stand on (`Note.md` §7.10).
  *
- * One type, two faces: a form when it is the page, a citation when it is quoted. The BibTeX
- * conversion underneath both is in `bibtex.ts`, and is also what the capability below runs, so a
- * `.bib` file imported by the agent and one pasted into the editor produce the same containers.
+ * A source has two faces: a form when it is the page, a citation when it is quoted. A library has one
+ * — the bibliography — and everything it draws comes out of the sources' own `config`, so it needs no
+ * face of its own to be cheap. The BibTeX conversion underneath all of it is in `bibtex.ts`, and is
+ * also what the capability below runs, so a `.bib` file imported by the agent, one pasted into the
+ * editor and one pasted into a library produce the same containers.
  */
+
+/** Every source on a shelf, in the order the list draws them. Used by `toText` and by the copy action. */
+async function shelf(ctx: ContainerContext): Promise<Container[]> {
+    const page = await ctx.containers.children(ctx.containerId, { limit: 500 });
+    return page.items.filter((child) => child.type === "literature");
+}
 
 const literature: ContainerTypeImpl = {
     type: "literature",
@@ -105,9 +115,63 @@ const literature: ContainerTypeImpl = {
     ]
 };
 
+/**
+ * A library.
+ *
+ * No `embed` face of its own: a shelf quoted inside a page is a claim about a hundred containers, and
+ * the honest small rendering of one is the shell's own caption card with its title on it. What it does
+ * have is a `toText` that is the bibliography — which is what the agent reads, and the reason "what
+ * have I got on transformers?" is a question this type can answer at all.
+ */
+const library: ContainerTypeImpl = {
+    type: "literature-library",
+
+    render(): Component {
+        return LibraryView;
+    },
+
+    /**
+     * The shelf as a list of citations, alphabetically, one per line.
+     *
+     * Citations rather than titles, and no abstracts: this is a *catalogue*, and the agent asking what
+     * is in a library of two hundred papers wants to be able to read all of it. Each source's own
+     * `toText` is where the abstract and the comment are, one container down.
+     */
+    async toText(ctx): Promise<string> {
+        const rows = sortRows((await shelf(ctx)).map(describeRow), "author");
+        const lines = rows.map((row) => formatCitation(row.source, row.title));
+        return [ctx.container.value.title, ...lines].filter(Boolean).join("\n");
+    },
+
+    actions: [
+        {
+            id: "literature.copyLibraryBibtex",
+            label: "Copy the library as BibTeX",
+            icon: "clipboard-copy",
+            requires: "view",
+            async run(ctx) {
+                const rows = sortRows((await shelf(ctx)).map(describeRow), "author");
+                if (rows.length === 0) {
+                    ctx.ui.toast("There is nothing on this shelf yet", { kind: "warning" });
+                    return;
+                }
+                const text = rows.map((row) => toBibtex(row.source, row.title)).join("\n\n");
+                try {
+                    await navigator.clipboard.writeText(text);
+                    ctx.ui.toast(`${rows.length} ${rows.length === 1 ? "entry" : "entries"} copied`, {
+                        kind: "success"
+                    });
+                } catch {
+                    ctx.ui.toast("The clipboard is not available", { kind: "warning" });
+                }
+            }
+        }
+    ]
+};
+
 const plugin: NotePlugin = {
     id: manifest.id,
-    containerTypes: [literature]
+    containerTypes: [library, literature]
 };
 
 export default plugin;

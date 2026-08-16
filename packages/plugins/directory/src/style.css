@@ -19,6 +19,22 @@
     background: var(--background);
 }
 
+/*
+ * As a whole pane. The embed sizes to its content inside somebody else's document; a pane is given a
+ * height and has to use it — and scroll on its own, because a folder with two hundred things in it
+ * is a listing, not a page that grows. The column is capped for the same reason a document's is: a
+ * row of "Untitled · document" stretched across a 2000px screen is two words and a desert.
+ */
+.directory[data-mode="full"] {
+    height: 100%;
+    padding: 1.25rem 1.5rem;
+    overflow-y: auto;
+}
+
+.directory[data-mode="full"] .directory-list {
+    max-width: 56rem;
+}
+
 .directory-list {
     display: flex;
     flex-direction: column;

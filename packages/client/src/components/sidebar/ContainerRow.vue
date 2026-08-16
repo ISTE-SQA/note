@@ -53,6 +53,7 @@ import {
     toggleExpanded
 } from "@/state/containers";
 import { openContainer } from "@/components/search/navigate";
+import { hasView } from "@/state/plugins";
 import { wouldCreateCycle } from "@note/container-model";
 import { permissionAtLeast, type Container, type ContainerAction } from "@note/protocol";
 import {
@@ -204,9 +205,15 @@ function open(): void {
  * reason renaming is not on this gesture. A tree where double-clicking renames is a tree where the
  * ordinary way to open something puts you in an edit box you did not ask for; rename lives on the
  * context menu, where a destructive-ish action belongs.
+ *
+ * **A place opens too, if there is anything to open.** Single-clicking a directory expands it and
+ * always will — that is what the row is mainly for — but a folder is also a thing you can *look at*,
+ * and the directory plugin draws a listing for exactly that. So the second click is the way in, the
+ * same gesture that makes any other row permanent. A structural type whose plugin draws nothing (a
+ * calendar's month) is left alone: there would be nothing behind the door.
  */
 function openPermanently(): void {
-    if (renaming.value || structural.value) {
+    if (renaming.value || (structural.value && !hasView(subject.value.type))) {
         return;
     }
     void openContainer(treeId.value);

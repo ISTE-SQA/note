@@ -67,3 +67,4 @@ What this makes easy, what it makes hard, and what would have to change to rever
 | [0025](0025-an-unsent-message-is-a-container.md)                           | An unsent message is a container, filed where it will be sent from                  | accepted |
 | [0026](0026-a-shared-ui-library-crosses-into-plugins.md)                   | A shared UI library crosses into plugins                                            | accepted |
 | [0027](0027-a-conversation-belongs-to-the-account.md)                      | A conversation belongs to the account, and a folder can point at it                 | accepted |
+| [0028](0028-structural-is-about-the-gesture.md)                            | `structural` is a claim about the gesture, not about whether there is a view        | accepted |

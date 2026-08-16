@@ -7,14 +7,21 @@ import TypeIcon from "./TypeIcon.vue";
 import { loadChildren } from "./children";
 
 /**
- * A directory's contents, as an **embed** (Note.md §7.3). The single `ctx` prop is the whole platform
- * surface — there is no import of the shell and no ambient global.
+ * A directory's contents (Note.md §7.3). The single `ctx` prop is the whole platform surface — there
+ * is no import of the shell and no ambient global.
  *
- * There is no full-screen version any more, and the manifest says so: `structural: true` means the
- * shell expands a directory row rather than opening it, and never asks for a `full` render. What is
- * left is this — the listing somebody drops into a document to show what is inside a place — so the
- * component carries no chrome of its own: no heading, no "new directory" button. The container that
- * embeds it owns the heading (§5), and creating things is the tree's job, where the tree is.
+ * **One listing, two places.** It is the thing somebody drops into a document to show what is inside
+ * a place, and it is the pane a directory opens as when it is double-clicked in the tree. Those are
+ * the same question — what is in here — so they are the same component, and the mode changes the
+ * padding and nothing else.
+ *
+ * Opening a directory at all is new: `structural: true` means the *row* expands rather than opens,
+ * which is right for a single click and was taken to mean a place could never be looked at. It can;
+ * a folder is a thing you point at, and this is what is behind it.
+ *
+ * No chrome of its own either way: no heading, no "new directory" button. In an embed the container
+ * that quotes it owns the heading (§5); in a pane the tab is the heading. Creating things is the
+ * tree's job, where the tree is.
  */
 const props = defineProps<{ ctx: ContainerContext }>();
 
@@ -78,7 +85,7 @@ function open(child: Container): void {
 
 <template>
     <!-- `directory-view` is the handle the end-to-end suite uses to find this plugin's shadow root. -->
-    <section class="directory" data-testid="directory-view">
+    <section class="directory" :data-mode="ctx.mode" data-testid="directory-view">
         <!--
             The placeholders are the same height as the rows they stand in for, so the list does not
             jump when the real children arrive — the point of a loading state is that nothing moves.

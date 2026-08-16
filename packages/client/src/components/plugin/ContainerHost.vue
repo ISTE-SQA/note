@@ -121,13 +121,23 @@ const containerId = computed(() => containersById.get(props.containerId)?.linkTo
 const container = computed(() => containersById.get(containerId.value));
 
 /**
- * A structural container asked for as a whole pane: a directory in a tab, from a layout saved before
- * such types stopped opening at all. Nothing is mounted for it — the shell has no full view of a
- * place, and the plugin's `render` is documented as never being asked for one — so the pane says what
- * it is holding instead of mounting a listing that pretends to be a document.
+ * **The plugin decides whether there is anything to draw**, including for a structural type.
+ *
+ * This used to be settled here: `structural` meant no view, so a directory in a tab was a sentence
+ * saying so and the plugin was never asked. That was true while the directory plugin drew only an
+ * embed, and stopped being true the moment it drew a pane — a place you can open is a listing, and
+ * refusing to mount one because of a flag about the *tree* would have been the shell overruling the
+ * plugin about the plugin's own type.
+ *
+ * So `render(mode)` is asked, and a type that answers with nothing — a calendar period, a wiki's
+ * files — lands on {@link noView} instead. The flag still decides the wording, because "holds other
+ * containers" is the honest thing to say about a place and not about a record.
  */
-const structural = computed(() => props.mode === "full" && isStructural(container.value?.type));
+const structural = computed(() => isStructural(container.value?.type));
 const typeLabel = computed(() => describeType(container.value?.type)?.label.toLowerCase() ?? "container");
+
+/** Set when the plugin was asked for a view in this mode and had none. See {@link prepare}. */
+const noView = ref(false);
 
 /**
  * A type the platform renders itself — the agent's chat, and so far nothing else (see `core-views`).
@@ -138,14 +148,11 @@ const typeLabel = computed(() => describeType(container.value?.type)?.label.toLo
  */
 const coreView = computed(() => coreViewFor(container.value?.type, props.mode));
 
-const registration = computed(() =>
-    structural.value || coreView.value ? undefined : containerTypeFor(container.value?.type)
-);
+const registration = computed(() => (coreView.value ? undefined : containerTypeFor(container.value?.type)));
 const epoch = computed(() => pluginEpoch(registration.value?.pluginId));
 const pending = computed(
     () =>
         !registration.value &&
-        !structural.value &&
         !coreView.value &&
         (pluginRegistryStatus.value === "idle" || pluginRegistryStatus.value === "loading")
 );
@@ -190,6 +197,7 @@ const problem = computed(() => {
 function mountInstance(): void {
     teardown();
     failure.value = undefined;
+    noView.value = false;
 
     const host = hostRef.value;
     const active = registration.value;
@@ -298,11 +306,12 @@ function prepare(
         disposeContext = context.dispose;
         const view = active.impl.render?.(props.mode);
         if (!view) {
-            // A structural type with nothing to show in this mode (§2.3) — a mail account, a chat
-            // server. Not an error: the shell expands those in the tree, and anything that asked for
-            // one here gets the same empty state as a type that is not installed.
+            // A type with nothing to show in this mode (§2.3) — a calendar period, a wiki's files.
+            // Not an error: those are places the tree expands, and anything that asked for one here
+            // gets a sentence saying so rather than an empty pane.
             context.dispose();
             disposeContext = undefined;
+            noView.value = true;
             return undefined;
         }
         return { ctx: context.ctx, view };
@@ -389,7 +398,7 @@ watch(theme, () => {
             by the shell, on top of everything, ending up underneath the plugin it was drawn over.
             One line here answers it for every plugin rather than one z-index at a time.
         -->
-        <div v-show="!failure && registration" ref="host" class="isolate h-full" />
+        <div v-show="!failure && registration && !noView" ref="host" class="isolate h-full" />
 
         <div v-if="problem" class="flex h-full items-start justify-center overflow-hidden p-6">
             <div class="w-full max-w-lg rounded-lg border border-destructive/40 bg-card p-4 text-card-foreground">
@@ -421,11 +430,15 @@ watch(theme, () => {
             :view-key="viewKey"
         />
 
-        <div v-else-if="structural" class="flex h-full items-center justify-center p-10">
+        <div v-else-if="noView" class="flex h-full items-center justify-center p-10">
             <p class="flex max-w-prose flex-col items-center gap-2 text-center text-sm text-muted-foreground">
                 <FolderTree class="size-5" />
                 <span class="text-base font-medium text-foreground">{{ container?.title }}</span>
-                A {{ typeLabel }} holds other containers and has no view of its own. Its contents are in the sidebar.
+                <template v-if="structural">
+                    A {{ typeLabel }} holds other containers and has no view of its own. Its contents are in the
+                    sidebar.
+                </template>
+                <template v-else>This {{ typeLabel }} has nothing to show here.</template>
             </p>
         </div>
 

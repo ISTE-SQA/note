@@ -3,6 +3,7 @@ import { router } from "@/router";
 import { isStructural } from "@/state/container-types";
 import { ensureContainer, reveal, select } from "@/state/containers";
 import { ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
+import { hasView } from "@/state/plugins";
 import { forgetOpened, rememberOpened } from "@/state/recents";
 import { toast } from "vue-sonner";
 
@@ -70,12 +71,19 @@ export async function openContainer(
     }
 
     /**
-     * A structural container — a directory and anything else whose plugin declares it — has no view
-     * to put in a tab, so opening it means showing it where it lives: expanded, in the tree. Decided
-     * here rather than in the sidebar because every other door leads here too, and a search hit on a
-     * directory must not open an empty pane just because it arrived by a different route.
+     * A structural container is a **place**, and what opening one means depends on whether its plugin
+     * has anything to draw for it.
+     *
+     * A directory does: a listing of what is in it, which is a perfectly good pane and the thing a
+     * person means by "open that folder". A calendar's month or a wiki's file drawer does not — those
+     * *are* their children — so opening one still means showing it where it lives, expanded in the
+     * tree. Decided here rather than in the sidebar because every other door leads here too, and a
+     * search hit on a folder must not behave differently from a double-click on the same row.
+     *
+     * The sidebar's *single* click never reaches this: a place is toggled by clicking it, which is
+     * `ContainerRow.open`. This is the deliberate gesture — double-click, a search hit, `ui.open`.
      */
-    if (isStructural(container.type)) {
+    if (isStructural(container.type) && !hasView(container.type)) {
         reveal(containerId, { expand: true });
         return;
     }

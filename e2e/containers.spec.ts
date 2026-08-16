@@ -180,8 +180,8 @@ test.describe("the container tree", () => {
         await signIn(page);
         await expand(page, testsRoot, place);
 
-        // A directory is `structural` in its plugin's manifest: it holds containers and has no view,
-        // so the whole row is a chevron. Clicking it shows what is inside and opens nothing.
+        // A directory is `structural` in its plugin's manifest, which is a claim about the *gesture*
+        // (ADR 0028): the whole row is a chevron. Clicking it shows what is inside and opens nothing.
         await row(page, place).click();
         await expect(row(page, thing)).toBeVisible();
         // Nothing was opened: the group is still the start page it came up on, with no tabs at all.
@@ -197,6 +197,34 @@ test.describe("the container tree", () => {
         await row(page, place).click();
         await row(page, thing).click();
         await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+    });
+
+    /**
+     * The other half of ADR 0028: **a place is also a thing you can look at.**
+     *
+     * `structural` decides what a single click does and nothing else, so the second click opens the
+     * folder as a pane — the directory plugin's listing, the same one an embed draws. The two
+     * assertions that matter are that the pane exists and that it holds the folder's contents; if the
+     * flag were still being read as "no view", the pane would be a sentence saying so.
+     */
+    test("opens a directory as a pane on a double click", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const place = `Shelf ${stamp}`;
+        const inside = `Inside ${stamp}`;
+        const placeId = await createContainer(admin, await testsRootId(admin), "directory", place);
+        await createContainer(admin, placeId, "document", inside);
+        await admin.api.dispose();
+
+        await signIn(page);
+        await expand(page, testsRoot, place);
+
+        await row(page, place).dblclick();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+        const listing = page.getByTestId("directory-view").first();
+        await expect(listing).toBeVisible({ timeout: 15_000 });
+        await expect(listing).toContainText(inside);
     });
 
     /**

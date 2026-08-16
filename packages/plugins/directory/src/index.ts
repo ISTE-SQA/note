@@ -15,9 +15,9 @@ const directory: ContainerTypeImpl = {
     type: "directory",
 
     /**
-     * Only ever asked for an **embed**: the type is `structural`, so the shell expands a directory
-     * row instead of opening it and never asks for a `full` view. What is left to render is a
-     * directory quoted inside another container, which is one component and no modes.
+     * The same listing in both modes: a directory quoted inside another container, and a directory
+     * opened as a pane of its own. `structural` is about the *row* — a single click expands it — and
+     * not about whether there is anything to look at, which there is: what is in here.
      */
     render(): Component {
         return DirectoryView;

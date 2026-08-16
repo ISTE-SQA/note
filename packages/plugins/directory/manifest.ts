@@ -31,8 +31,9 @@ export const manifest = {
             copyable: false,
             requiresConfiguration: false,
             // The tree's structural type, and the reason the flag exists: a directory *is* its
-            // contents, so opening one in a tab could only ever show the sidebar again, one level
-            // deep and in a worse place. Clicking one expands it instead.
+            // contents, so a single click on the row expands it rather than opening a tab nobody
+            // asked for. It is a claim about the gesture, not about whether there is anything to
+            // see — double-clicking one opens the listing, which is what `render` draws.
             structural: true,
             capabilities: [],
             // A directory has no state beyond its row, so there is no `crdt` section: the children

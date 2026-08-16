@@ -127,6 +127,21 @@ export function containerTypeFor(type: string | undefined): RegisteredContainerT
 }
 
 /**
+ * Whether the plugin that owns this type draws it at all.
+ *
+ * A property check, never a call: `render` is plugin code and this is asked while deciding what a
+ * click means. It answers the one question the shell cannot settle from the manifest — a `structural`
+ * type is a place in the tree, and *some* places (a directory) have a listing worth opening while
+ * others (a calendar's month, a wiki's file drawer) have nothing but their children.
+ *
+ * `false` until the plugin's bundle is loaded, which is the safe way round: opening falls back to
+ * revealing the container in the tree, which is where it was before any of this.
+ */
+export function hasView(type: string | undefined): boolean {
+    return containerTypeFor(type)?.impl.render !== undefined;
+}
+
+/**
  * Whether a container of this type takes a container dropped into its body as an **embed** — a
  * document does. Answered from the loaded plugin, so it is `false` until the plugin is there, which
  * is the safe way round: the pane then behaves as it does for everything else.

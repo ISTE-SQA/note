@@ -408,6 +408,56 @@ export class RocketChatSource implements ChatSource {
     }
 
     /**
+     * Rewrites a message that has already been sent.
+     *
+     * `text`, and the room as well as the message — `chat.update` wants both, and it is the endpoint
+     * RocketChat's own client uses, so the same rules apply to us as to anybody else: the server
+     * refuses if this account did not write it, if editing is off, or if the window has closed. That
+     * refusal is deliberately not pre-empted here beyond what {@link editing} reports, because the
+     * clock that matters is the server's.
+     */
+    async edit(roomId: string, messageId: string, markdown: string): Promise<void> {
+        await this.call("chat.update", {
+            method: "POST",
+            body: JSON.stringify({ roomId, msgId: messageId, text: markdown })
+        });
+    }
+
+    /**
+     * Whether this server lets a message be edited, and for how long.
+     *
+     * From `settings.public`, which is what it says on the tin: no admin rights are needed to read the
+     * settings a client has to know in order to behave correctly, and these two are exactly that pair.
+     * `Message_AllowEditing_BlockEditInMinutes` is **zero for "no limit"**, which is RocketChat's own
+     * convention and not a missing value.
+     *
+     * A server that will not answer is treated as allowing it with no limit — the permissive answer,
+     * because the alternative is hiding a gesture that would have worked, and the server refuses for
+     * itself either way.
+     */
+    async editing(): Promise<{ allowed: boolean; minutes: number }> {
+        // `_id=a,b`, **not** the mongo-shaped `query=` this endpoint also documents. The query form is
+        // accepted and ignored — measured against a 7.x server, which answered it with the first fifty
+        // settings in alphabetical order, none of them these two. Read as "editing is unrestricted",
+        // which is exactly the wrong way for a silent failure to fall.
+        const wanted = ["Message_AllowEditing", "Message_AllowEditing_BlockEditInMinutes"];
+        try {
+            const answer = await this.call<{ settings?: { _id?: string; value?: unknown }[] }>(
+                `settings.public?_id=${wanted.map(encodeURIComponent).join(",")}`
+            );
+            const read = (id: string): unknown => answer.settings?.find((setting) => setting._id === id)?.value;
+            const allowed = read("Message_AllowEditing");
+            const minutes = read("Message_AllowEditing_BlockEditInMinutes");
+            return {
+                allowed: allowed !== false,
+                minutes: typeof minutes === "number" && minutes > 0 ? minutes : 0
+            };
+        } catch {
+            return { allowed: true, minutes: 0 };
+        }
+    }
+
+    /**
      * Marks a room read, through the endpoint RocketChat's own sidebar uses when you click a room.
      *
      * `rid` rather than `roomId`, which the newer servers prefer: both are accepted today and only

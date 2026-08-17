@@ -4782,7 +4782,7 @@ there was no editor to measure — so the first pixel of movement jumped an empt
 Probe `scratchpad/composer.mjs`, 5/5, checked against the old build (`41.5 → 258 → 58`).
 
 **Then a scrollbar appeared at the floor.** Reported immediately after, and it was the floor being a
-*pixel* wrong rather than fifteen: 2.4rem is `.cm-content`'s **declared** `min-block-size` plus its
+_pixel_ wrong rather than fifteen: 2.4rem is `.cm-content`'s **declared** `min-block-size` plus its
 padding, and what is actually drawn is the line-height, which is a shade taller — 39.48px against a
 38.4px clamp. An empty box at the floor was therefore a scroller overflowing by one pixel, which draws
 a scrollbar beside a single empty line. Only with an editor in it: the placeholder has no `max` on it
@@ -4793,3 +4793,49 @@ it is written (`calc(0.95rem * 1.65 + 0.9rem)`) and `.cm-scroller`'s `max-block-
 `max(var(--note-composer-max, 12rem), var(--note-composer-line))` — it refuses to clamp below one line
 whatever was dragged. `composer.mjs` now checks for anything scrolling inside the composer, empty and
 with an editor in it, and is 8/8.
+
+### ↑ in an empty chat box corrects the last thing you said (2026-08-17)
+
+Asked for, and the convention every chat client shares. It is the **only** way to reach an edit here:
+there is no pencil on the message, because the box you type in is where you type, and a second editor
+opening inside the transcript is a second place for the same sentence to live.
+
+- **The server decides whether it is on offer, and it is asked in advance.** `Message_AllowEditing` and
+  `Message_AllowEditing_BlockEditInMinutes` are read from `settings.public` and mirrored onto the
+  server container, because the browser cannot ask a host it is not allowed to talk to (D4). `editable()`
+  is a pure function of the message, the policy, this account's handle and `now` — and `now` is read at
+  the keystroke, which is why the offer is handed to the composer as a _function_ rather than a value.
+  A value would have been computed while the window was open and gone on saying yes after it closed.
+- **The service is the writer.** `edit` is called on the _message_, so the platform's permission check
+  is about that container, exactly as `react` is. RocketChat checks again — its clock is the one that
+  counts — and a refusal is shown with the correction still in the box, because the usual reason for
+  one is the window closing while it was being typed.
+- **The draft is reused**, so `/table`, embeds, drops, undo and the resize all keep working. What
+  changes is where Enter sends it.
+
+Four things this turned up, all of which cost a probe run before they were understood:
+
+1. **`settings.public?query={…}` is accepted and ignored** by a 7.x server — it answered with the first
+   fifty settings alphabetically, none of them the two asked for, which reads as "editing is
+   unrestricted". `_id=a,b` is the filter it honours.
+2. **`completionStatus` has three answers and only one of them is "a menu is open".** `sendOnEnter`
+   treated `"pending"` — a source still computing, nothing drawn — the same as `"active"`, and every
+   completion source runs on every keystroke. So **a message typed at speed and sent with no pause
+   simply did not go**: measured, nothing sent when Return followed the last letter immediately, sent
+   when it came 100ms later. Pre-existing, unreported, and it looks exactly like a flaky server.
+3. **The composer's text now travels with the keystroke.** It read the CRDT, which the editor writes to
+   a beat later — a second way for the same race to bite. `view.state` is the authority at the moment
+   Enter is pressed.
+4. **A splice into the draft does not reach the editor.** The binding treats a change made by this peer
+   as one it made itself and does not apply it back, so the document held the recalled message and the
+   box on screen stayed empty — and Enter then rewrote the message to whatever had been typed after the
+   blank. Measured: draft document `"recall me please"`, box `""`. The editor is rebuilt from the
+   document (`:key`) on the three deliberate whole-text replacements, and the caret is restored _after_
+   that render — focusing the outgoing editor left focus on nothing, and the Escape that leaves a
+   correction then went to the document instead of the box.
+
+Probe `scratchpad/correct.mjs`, 13/13, against the real dev RocketChat: it posts, recalls, cancels,
+corrects, and checks upstream that the same message id now carries the new text with `editedAt` set and
+that no second message was posted. It also flips `Message_AllowEditing` off to prove the policy is
+honoured, and puts both settings back in a `finally`. The **clock** is `test/editing.test.ts` — a
+window takes minutes to close, which is not a thing to wait for in a browser.

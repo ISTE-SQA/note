@@ -13,26 +13,71 @@ import { keymap } from "@codemirror/view";
  *
  * Two details it would be wrong to leave out:
  *
- * - **A slash menu wins.** With the completion list open, Return picks the highlighted command —
- *   `completionStatus` is asked first and the key handed back, so typing `/embed` and pressing Return
- *   does not post the word "/embed" to the room.
+ * - **A slash menu wins — but only an open one.** With the completion list showing, Return picks the
+ *   highlighted command, so typing `/embed` and pressing Return does not post the word "/embed" to the
+ *   room. `completionStatus` has **three** answers and only one of them is that: `"active"` is a list
+ *   on screen, `"pending"` is a source still thinking with nothing drawn yet, and the first version of
+ *   this treated them alike. Every source runs on every keystroke, so `"pending"` is what the status is
+ *   for a moment after each letter — and a message typed at speed and sent with no pause simply did not
+ *   go. Measured, with the same text and the same room: nothing at all sent when Return followed the
+ *   last letter immediately, sent when it came 100ms later. It looks exactly like a flaky server, and
+ *   the only reason it was ever found is that a probe types faster than a person.
  * - **`Prec.high`.** CodeMirror's default keymap binds Return to a newline, and the default keymap is
  *   part of the editor's own setup rather than of the composer's list of extensions.
+ *
+ * **The text goes with the keystroke.** A composer is bound to a CRDT and the editor's changes reach
+ * that document *asynchronously* — so a message typed quickly and sent immediately was, at the moment
+ * Enter arrived, an empty document as far as anybody asking the CRDT was concerned. The composer asked
+ * the CRDT, decided there was nothing to send, and did nothing at all: no message, no error, the text
+ * still sitting in the box. Measured, on a room and a keyboard with no pause between the last letter
+ * and Return: nothing sent at 0ms, sent at 100ms. It is exactly the sort of failure that looks like a
+ * flaky server. `view.state` is the authority at the instant the key is pressed, so that is what is
+ * handed over.
  */
-export function sendOnEnter(send: () => void): Extension {
+export function sendOnEnter(send: (text: string) => void): Extension {
     return Prec.high(
         keymap.of([
             {
                 key: "Enter",
                 run: (view) => {
-                    if (completionStatus(view.state) !== null) {
+                    if (completionStatus(view.state) === "active") {
                         return false;
                     }
-                    send();
+                    send(view.state.doc.toString());
                     return true;
                 }
             },
             { key: "Shift-Enter", run: insertNewlineAndIndent }
+        ])
+    );
+}
+
+/**
+ * ↑ in an **empty** box means "what I just said" — the other convention every chat client shares.
+ *
+ * Only when there is nothing in the box, which is what makes it safe to take a key that otherwise
+ * moves the caret: in a box with anything at all in it, ↑ is the line above and this hands the key
+ * straight back. So the gesture cannot interrupt somebody writing, and needs no modifier to say so.
+ *
+ * `recall` answers whether it found anything to recall. It returning `false` — nothing of mine is
+ * within the server's editing window, or there is no last message — leaves the key unhandled, which
+ * in an empty document does nothing visible. That is the right nothing: a box that flashed or beeped
+ * would be a box telling you off for trying.
+ */
+export function editOnUp(recall: () => boolean): Extension {
+    return Prec.high(
+        keymap.of([
+            {
+                key: "ArrowUp",
+                run: (view) => {
+                    // `"active"` only, for the reason `sendOnEnter` gives at length: `"pending"` is
+                    // the status for a moment after every keystroke, and this key has to work then.
+                    if (completionStatus(view.state) === "active" || view.state.doc.length > 0) {
+                        return false;
+                    }
+                    return recall();
+                }
+            }
         ])
     );
 }

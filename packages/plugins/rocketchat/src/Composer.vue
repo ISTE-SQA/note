@@ -8,6 +8,7 @@ import {
     blockSource,
     containerCommands,
     containerDrop,
+    editOnUp,
     exportEmbeds,
     sendOnEnter,
     tableCommand,
@@ -15,7 +16,7 @@ import {
 } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
  * Writing a message (§7.7).
@@ -51,9 +52,19 @@ const props = defineProps<{
     /** RocketChat's id for the message being replied to, when this composer is inside a thread. */
     threadId?: string;
     placeholder?: string;
+    /**
+     * The last thing this account said that the server would still accept a correction to, asked at
+     * the moment ↑ is pressed.
+     *
+     * A **function**, because the answer expires: the server's editing window is a clock, and a value
+     * computed when the transcript last changed would go on saying "yes" long after the server had
+     * started saying no. Decided by the conversation, which is what holds the transcript, this
+     * account's handle and the server's policy; the composer's part is the gesture.
+     */
+    correctable?: () => { containerId: string } | undefined;
 }>();
 
-const emit = defineEmits<{ sent: [] }>();
+const emit = defineEmits<{ sent: []; edited: [containerId: string] }>();
 
 const draft = shallowRef<Container>();
 const handle = shallowRef<DocumentHandle>();
@@ -113,11 +124,136 @@ const extensions = computed(() => [
     // The grips, so a table can be moved around a message being written. `sections: false`: a chat
     // message has no headings worth dragging out of it.
     blockSource(props.ctx, { ...here.value, sections: false }),
-    sendOnEnter(() => void send())
+    sendOnEnter((typed) => void send(typed)),
+    editOnUp(() => correct())
 ]);
 
-function text(): string {
+/**
+ * What is in the box.
+ *
+ * `typed` is the editor's own answer, handed over by the keystroke that asked for the send — and it
+ * wins where it is given, because the editor's changes reach this CRDT a beat later and "a beat" is
+ * longer than the gap between somebody's last letter and their Return. See `sendOnEnter`.
+ */
+function text(typed?: string): string {
+    if (typed !== undefined) {
+        return typed;
+    }
     return handle.value ? handle.value.doc.getText(CONTENT).toString() : "";
+}
+
+/**
+ * Bumped whenever the whole text is replaced, to rebuild the editor from the document.
+ *
+ * A splice into the CRDT is not enough on its own: the editor's binding treats a change made *by this
+ * peer* as one it made itself and does not apply it back, so the document held the recalled message
+ * and the box on screen stayed empty — and Enter then rewrote somebody's sentence to whatever had
+ * been typed after the blank. Measured: draft document "recall me please", box "".
+ *
+ * Remounting is honest here and cheap: the document is the source of truth either way, this happens
+ * only on the three deliberate whole-text replacements (recall, cancel, after a correction is saved),
+ * and the caret is put back by `focusWhenReady` as it is for every other way the editor appears.
+ */
+const editorKey = ref(0);
+
+/** Replaces everything in the box. One splice, so it undoes as one and syncs as one. */
+function setText(value: string): void {
+    const opened = handle.value;
+    if (!opened) {
+        return;
+    }
+    const content = opened.doc.getText(CONTENT);
+    const length = content.length;
+    if (length > 0) {
+        content.delete(0, length);
+    }
+    if (value) {
+        content.insert(0, value);
+    }
+    opened.doc.commit();
+    revision.value += 1;
+    editorKey.value += 1;
+}
+
+/* --- correcting what was just said ------------------------------------------------------------ */
+
+/**
+ * The message this box is rewriting, while it is rewriting one.
+ *
+ * ↑ in an empty box is the chat convention for "let me fix that", and it is the only way to reach an
+ * edit here: there is no pencil on the message, because the box you type in is where you type, and a
+ * second editor opening inside the transcript is a second place for the same sentence to live.
+ *
+ * The draft is reused rather than a new document made — it is the same box, doing the same thing with
+ * a different destination — so `/table`, an embed, a drop, undo and the resize all keep working
+ * without knowing about any of this. What changes is where Enter sends it, and that is one branch.
+ */
+const correcting = shallowRef<{ containerId: string }>();
+
+/**
+ * Takes the offer, if there is one. Answers whether it did — `editOnUp` hands the key back when not,
+ * so ↑ in a box with nothing to correct is ↑ in an empty document, which does nothing.
+ */
+function correct(): boolean {
+    const offer = props.correctable?.();
+    if (!offer || correcting.value || !handle.value || props.ctx.permission.value === "view") {
+        return false;
+    }
+    correcting.value = offer;
+    // The key is taken now and the text arrives in a moment: `editOnUp` needs a synchronous yes or no,
+    // and the *answer* — is there a message of mine the server would still take — is synchronous. Only
+    // its text is a fetch, and it is fetched rather than taken from the transcript because a message
+    // sent seconds ago is one the transcript may not have read yet.
+    void fill(offer.containerId);
+    return true;
+}
+
+async function fill(containerId: string): Promise<void> {
+    const markdown = await props.ctx.containers
+        .contents([containerId])
+        .then((texts) => texts.get(containerId) ?? "")
+        // A message whose text cannot be read is a correction that would rewrite it to nothing, so
+        // the box stays empty and Enter — which needs something in it — does nothing.
+        .catch(() => "");
+    // Still the same correction: ↑, then Escape, then a fetch landing late must not refill the box.
+    if (correcting.value?.containerId !== containerId) {
+        return;
+    }
+    setText(markdown);
+    await nextTick();
+    focusWhenReady();
+}
+
+/**
+ * Escape puts it back — the box empty, the message as it was.
+ *
+ * The text is cleared rather than restored to whatever was in the box before ↑, because ↑ is only
+ * offered when the box is empty: there is nothing to restore.
+ */
+function cancelCorrection(): void {
+    if (!correcting.value) {
+        return;
+    }
+    correcting.value = undefined;
+    setText("");
+    void nextTick(() => focusWhenReady());
+}
+
+/**
+ * ↑ on the box before it has become an editor.
+ *
+ * A room that has only been read has no draft and therefore no editor to bind a keymap to — the
+ * placeholder is a `<button>`, and this is its half of the same gesture. Engaging first is exactly
+ * what clicking does, so the draft that gets made is the one that would have been made anyway.
+ */
+async function correctFromRest(): Promise<void> {
+    if (!props.correctable?.()) {
+        return;
+    }
+    if (!handle.value) {
+        await begin();
+    }
+    correct();
 }
 
 /**
@@ -194,7 +330,14 @@ async function begin(): Promise<void> {
     }
 }
 
-/** The editor is mounted a tick or two after the draft exists; the caret follows when it does. */
+/**
+ * The editor is mounted a tick or two after the draft exists; the caret follows when it does.
+ *
+ * **After the render**, which is what `nextTick` is doing at the two call sites that replace the whole
+ * text: those rebuild the editor, and focusing the *outgoing* one puts the caret on an element that is
+ * about to be destroyed — after which focus is on nothing, and the Escape that leaves a correction
+ * goes to the document instead of to this box.
+ */
 function focusWhenReady(attempts = 40): void {
     const target = host.value?.querySelector<HTMLElement>('[contenteditable="true"]');
     if (target) {
@@ -222,6 +365,9 @@ watch(
 async function releaseDraft(): Promise<void> {
     const current = draft.value;
     const body = text();
+    // A correction belongs to the room it was opened in. Carrying it to the next room would aim the
+    // next Enter at a message in the one just left.
+    correcting.value = undefined;
     unwatch?.();
     unwatch = undefined;
     handle.value = undefined;
@@ -240,15 +386,20 @@ onBeforeUnmount(() => {
  * What to call each container the draft points at, and where it lives — resolved by the editor's own
  * outbound helper, which also renders the embeds and stores the pictures against this room.
  */
-async function send(): Promise<void> {
-    if (!canSend.value) {
+async function send(typed?: string): Promise<void> {
+    const body = text(typed);
+    if (!body.trim() || sending.value) {
+        return;
+    }
+    if (correcting.value) {
+        await sendCorrection(body);
         return;
     }
     sending.value = true;
     failure.value = "";
     const current = draft.value;
     try {
-        const outbound = await exportEmbeds(props.ctx, text(), {
+        const outbound = await exportEmbeds(props.ctx, body, {
             // Against the room rather than the draft: the draft is about to be deleted, and the
             // picture is the record of what was sent, which belongs where the message is going. The
             // platform deduplicates by digest, so it exists once however many times it is sent.
@@ -295,6 +446,41 @@ async function send(): Promise<void> {
         progress.value = "";
     }
 }
+
+/**
+ * The same box, aimed at a message that already exists.
+ *
+ * Called on the **message** container rather than the room, which is what makes the platform's
+ * permission check the right one — and there are deliberately no attachments in this path: an edit
+ * rewrites the text of something already said, and a file added on second thoughts is a new message.
+ * The syntax conversion is the same one the send path uses, because it is going to the same server.
+ *
+ * A refusal is shown and the box is *left as it is*, with the correction still in it. The usual
+ * reason for one is the server's editing window having closed while it was being typed, and throwing
+ * the rewrite away at that moment would be the worst possible response to it.
+ */
+async function sendCorrection(body: string): Promise<void> {
+    const target = correcting.value;
+    if (!target) {
+        return;
+    }
+    sending.value = true;
+    failure.value = "";
+    try {
+        await props.ctx.rpc({
+            containerId: target.containerId,
+            action: "edit",
+            payload: { markdown: convert(body).trim() }
+        });
+        correcting.value = undefined;
+        setText("");
+        emit("edited", target.containerId);
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : String(error);
+    } finally {
+        sending.value = false;
+    }
+}
 </script>
 
 <template>
@@ -302,7 +488,15 @@ async function send(): Promise<void> {
          the agent's button wants, and used to be underneath it. The reservation is the *row* and not
          the bar around it (ADR 0017): the bar's padding is not a control, and clearing it as though it
          were put this composer's button ten pixels further from its content than every other one. -->
-    <section class="relative px-4 pt-[0.6rem] pb-3" data-slot="chat-composer" :style="resize.style.value">
+    <!-- Escape is caught on the way *down*, so it reaches this before the editor inside decides what
+         Escape means to it. Only while a correction is open; otherwise the key is nobody's business
+         here. -->
+    <section
+        class="relative px-4 pt-[0.6rem] pb-3"
+        data-slot="chat-composer"
+        :style="resize.style.value"
+        @keydown.escape.capture="cancelCorrection"
+    >
         <!-- The divider itself, made grabbable: it *is* the border between the transcript and this
              box (`note-composer-grip`, the shell's resizer restated), so what is dragged is the line
              the eye already reads as the edge between the two. -->
@@ -318,6 +512,28 @@ async function send(): Promise<void> {
             @dblclick="resize.reset"
         ></div>
         <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
+
+        <!-- What the box is doing, when it is doing something other than the obvious. The box looks
+             the same as ever while it holds a correction, so without this line the only clue that
+             Enter will rewrite rather than post is that you remember pressing ↑. -->
+        <p
+            v-if="correcting"
+            class="mb-[0.35rem] flex items-center gap-2 text-[0.75rem] text-muted-foreground"
+            data-slot="composer-correcting"
+        >
+            <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+                <path
+                    d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                />
+            </svg>
+            <span>Correcting your last message — Escape to leave it as it was</span>
+        </p>
+
         <div ref="box" class="chat-composer-row flex items-end gap-2">
             <div
                 ref="host"
@@ -327,6 +543,7 @@ async function send(): Promise<void> {
                      undoes the 40vh of scroll room a document reserves under its last line. -->
                 <NoteEditor
                     v-if="handle"
+                    :key="editorKey"
                     :doc="handle.doc"
                     :presence="handle.presence"
                     :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
@@ -356,16 +573,20 @@ async function send(): Promise<void> {
                     :disabled="starting || ctx.permission.value === 'view'"
                     @click="begin"
                     @focus="begin"
+                    @keydown.up.prevent="correctFromRest"
                 >
                     {{ placeholder ?? "Write a message…" }}
                 </button>
             </div>
+            <!-- `send()` rather than `send`: the handler takes the text the *keystroke* carried, and
+                 a click would hand it a MouseEvent instead. Reading the document is right here — the
+                 button is pressed long after the typing. -->
             <button
                 class="flex flex-none cursor-pointer items-center justify-center rounded-lg border border-transparent bg-primary text-primary-foreground disabled:cursor-default disabled:opacity-45 [block-size:var(--chat-line)] [inline-size:var(--chat-line)]"
                 type="button"
                 :disabled="!canSend"
-                :aria-label="threadId ? 'Send the reply' : 'Send the message'"
-                @click="send"
+                :aria-label="correcting ? 'Save the correction' : threadId ? 'Send the reply' : 'Send the message'"
+                @click="send()"
             >
                 <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                     <path

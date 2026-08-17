@@ -277,6 +277,50 @@ const rpc = serveRpc({
         },
 
         /**
+         * Rewrites a message that has already been sent — what ↑ in an empty box starts.
+         *
+         * Called on the **message**, so the platform checks that this person may edit that container
+         * before a byte leaves for RocketChat, exactly as `react` does. Whether the *server* will have
+         * it is a separate question with a separate answer — its own setting, its own clock — and it
+         * is left to the server: what comes back from a refusal is what the person is told, because a
+         * rule about somebody else's system is not one this end should be paraphrasing.
+         */
+        edit: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as { markdown?: string };
+            const message = await service.client.getContainer(envelope.containerId);
+            if (message.type !== "rocketchat-message") {
+                throw new Error("edit must be called on a message");
+            }
+            const messageId = textAt(message, "messageId");
+            const markdown = payload.markdown ?? "";
+            if (!messageId) {
+                throw new Error("That message has no upstream id");
+            }
+            if (!markdown.trim()) {
+                // Deliberately not a delete. Emptying the box and pressing Enter is a slip, and the
+                // gesture that removes a message should be the one that says so.
+                throw new Error("An edited message cannot be empty");
+            }
+            const room = message.parentId ? await service.client.getContainer(message.parentId) : undefined;
+            const channelId = room ? textAt(room, "channelId") : "";
+            if (!channelId) {
+                throw new Error("That message is not in a mirrored room");
+            }
+            const server = await serverOf(message.id);
+            const source = await connect(server);
+            try {
+                await source.edit(channelId, messageId, markdown);
+            } finally {
+                await source.close();
+            }
+            // Back at once, so the transcript shows the new text where the old one was rather than at
+            // the next poll — the same reason `send` syncs.
+            mirror ??= new ChatMirror({ client: service.client, logger });
+            await mirror.syncServer(server.id);
+            return { edited: true };
+        },
+
+        /**
          * One more page of a room's past, or its first one.
          *
          * Called by the conversation when it is opened on a room nothing has been mirrored for, and

@@ -191,6 +191,20 @@ export interface ChatSource {
     /** Adds or removes this account's reaction. RocketChat's emoji, colons included. */
     react(messageId: string, emoji: string, on: boolean): Promise<void>;
     /**
+     * Rewrites a message already sent. The server is the authority on whether that is allowed — see
+     * {@link ChatSource.editing} for what it will say about it in advance.
+     */
+    edit(roomId: string, messageId: string, markdown: string): Promise<void>;
+    /**
+     * Whether this server allows editing, and the number of minutes after which it stops — `0` being
+     * "no limit", which is the server's own convention.
+     *
+     * Asked so that a client can *offer* the gesture honestly rather than offering it always and
+     * failing half the time. It is not a permission check: the server checks, on every edit, and its
+     * clock is the one that counts.
+     */
+    editing(): Promise<{ allowed: boolean; minutes: number }>;
+    /**
      * Tells the server this account has read everything in a room — what opening it does in every
      * other client.
      *

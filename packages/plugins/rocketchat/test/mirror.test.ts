@@ -181,6 +181,8 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
         send: async () => undefined,
         upload: async () => undefined,
         react: async () => undefined,
+        edit: async () => undefined,
+        editing: async () => ({ allowed: true, minutes: 5 }),
         markRead: async (roomId) => {
             read.push(roomId);
             for (const room of rooms) {

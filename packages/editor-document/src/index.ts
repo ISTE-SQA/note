@@ -43,7 +43,7 @@ export {
     type Outbound,
     type OutboundAttachment
 } from "./editor/outbound.js";
-export { sendOnEnter } from "./editor/submit.js";
+export { editOnUp, sendOnEnter } from "./editor/submit.js";
 export { embedResize } from "./editor/embed-resize.js";
 export { useComposerResize, type ComposerResize } from "./editor/composer-resize.js";
 export { blockDrag, draggableBlocks, type BlockDragOptions, type DraggableBlock } from "./editor/block-drag.js";

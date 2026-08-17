@@ -241,9 +241,38 @@ export class ChatMirror {
 
             const avatars = await this.syncAvatars(source, server, speakers);
             await this.syncPeople(source, server, speakers, avatars);
+            await this.syncEditing(source, serverId);
         } finally {
             await source.close();
         }
+    }
+
+    /**
+     * The server's editing policy, kept on the server container so the browser can read it.
+     *
+     * The composer offers "↑ to correct what you just said" only where that will work, and whether it
+     * will is a *setting of somebody else's server* — allowed at all, and for how many minutes. The
+     * browser cannot ask: plugin code is same-origin and this server is not (D4). So it is mirrored,
+     * like everything else the browser needs to know about upstream.
+     *
+     * Written only when it has changed, for the reason `read` gives: an update writes a revision and
+     * wakes every browser watching this tree, and this runs on every pass.
+     */
+    private async syncEditing(source: ChatSource, serverId: string): Promise<void> {
+        let policy: { allowed: boolean; minutes: number };
+        try {
+            policy = await source.editing();
+        } catch {
+            // A pass that mirrored a hundred messages must not fail over a settings lookup.
+            return;
+        }
+        const server = await this.deps.client.getContainer(serverId);
+        const config = configOf(server);
+        const current = (config.editing ?? {}) as { allowed?: unknown; minutes?: unknown };
+        if (current.allowed === policy.allowed && current.minutes === policy.minutes) {
+            return;
+        }
+        await this.deps.client.updateContainer(serverId, { config: { ...config, editing: policy } });
     }
 
     /**

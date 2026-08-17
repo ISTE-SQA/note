@@ -155,3 +155,55 @@ export function continues(previous: MessageInfo | undefined, current: MessageInf
     const gap = Date.parse(current.at) - Date.parse(previous.at);
     return Number.isFinite(gap) && gap >= 0 && gap < 5 * 60_000;
 }
+
+/**
+ * What this server says about editing what has already been sent: whether at all, and for how long.
+ *
+ * Mirrored onto the server container because the browser cannot ask — the setting lives on somebody
+ * else's host and plugin code is held to `connect-src 'self'` (D4). Absent, it is "allowed, no limit":
+ * the permissive answer, because the alternative is hiding a gesture that would have worked, and the
+ * server refuses for itself either way.
+ */
+export interface EditPolicy {
+    allowed: boolean;
+    /** Minutes after which the server stops accepting an edit. Zero is no limit — RocketChat's own convention. */
+    minutes: number;
+}
+
+export function readEditPolicy(server: Container | undefined): EditPolicy {
+    const raw = server ? config(server).editing : undefined;
+    if (!raw || typeof raw !== "object") {
+        return { allowed: true, minutes: 0 };
+    }
+    const value = raw as { allowed?: unknown; minutes?: unknown };
+    return {
+        allowed: value.allowed !== false,
+        minutes: typeof value.minutes === "number" && value.minutes > 0 ? value.minutes : 0
+    };
+}
+
+/**
+ * Whether *this* message can still be corrected: mine, and inside the window.
+ *
+ * `now` is passed in rather than read here so that the answer is a pure function of what is on screen
+ * — the composer asks at the moment ↑ is pressed, which is the only moment the answer matters.
+ *
+ * A message whose window has closed is not offered, and that is the whole point of the policy: ↑ on a
+ * conversation from this morning should do nothing rather than open a box whose Enter is a failure
+ * message. The server checks again regardless; this only decides what to offer.
+ */
+export function editable(info: MessageInfo, policy: EditPolicy, self: string, now: number): boolean {
+    if (!policy.allowed || !self || info.username !== self) {
+        return false;
+    }
+    // A message with a file on it is the file, and its text is the caption RocketChat stores beside
+    // it; rewriting that through `chat.update` is not what the gesture means.
+    if (info.hasFile) {
+        return false;
+    }
+    if (policy.minutes === 0) {
+        return true;
+    }
+    const at = Date.parse(info.at);
+    return Number.isFinite(at) && now - at < policy.minutes * 60_000;
+}

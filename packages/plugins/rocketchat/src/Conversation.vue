@@ -3,7 +3,17 @@ import Composer from "./Composer.vue";
 import MessageRow from "./MessageRow.vue";
 import PersonCard from "./PersonCard.vue";
 import RoomMark from "./RoomMark.vue";
-import { continues, dayLabel, readAvatars, readMessage, readRoom, sameDay, type MessageInfo } from "./config";
+import {
+    continues,
+    dayLabel,
+    editable,
+    readAvatars,
+    readEditPolicy,
+    readMessage,
+    readRoom,
+    sameDay,
+    type MessageInfo
+} from "./config";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -171,6 +181,50 @@ const threadReplies = computed<Entry[]>(() => {
 function bodyOf(container: Container): string {
     return bodies.value.get(container.id) ?? "";
 }
+
+/**
+ * The last thing this account said that the server would still take a correction to — what ↑ in an
+ * empty box picks up.
+ *
+ * Decided here because this is what holds the three facts it takes: the transcript, this account's
+ * handle, and the server's own editing policy, which is mirrored onto the server container because
+ * the browser cannot ask a host it is not allowed to talk to (`config.ts`).
+ *
+ * **`Date.now()` is read when the composer asks, not here.** A computed that read the clock would be
+ * a computed that never re-ran as the clock moved, so a message would stay "correctable" for as long
+ * as the tab was open — the one thing a *time* limit must not do. The offer is therefore a function
+ * of the transcript, evaluated freshly on every keystroke of ↑ by way of `correctable()` below.
+ */
+const policy = computed(() => readEditPolicy(server.value));
+
+function lastCorrectable(): { containerId: string } | undefined {
+    const now = Date.now();
+    for (let index = channel.value.length - 1; index >= 0; index -= 1) {
+        const entry = channel.value[index]!;
+        if (!editable(entry.info, policy.value, self.value, now)) {
+            // Only the newest of mine is offered — ↑↑ walking back through a conversation is a
+            // different gesture, and one whose ↓ half has to exist too. The scan continues past
+            // somebody else's messages and stops at the first of mine that is out of the window.
+            if (entry.info.username === self.value) {
+                return undefined;
+            }
+            continue;
+        }
+        // The id only. The *text* is fetched by the composer when it takes the offer, because the
+        // transcript's copy is a cache filled when the message came into view — and a message sent a
+        // second ago may not have been readable when that ran, which is exactly the message ↑ is for.
+        // A correction built on a cached blank rewrites somebody's sentence to nothing.
+        return { containerId: entry.container.id };
+    }
+    return undefined;
+}
+
+/**
+ * Handed to the composer as a **function** rather than as a value, which is the whole point of the
+ * paragraph above: a value would be computed at some earlier moment and the window would have been
+ * open then. Asked at the keystroke, it answers about now.
+ */
+const correctable = (): { containerId: string } | undefined => lastCorrectable();
 
 /**
  * Every mirrored message in the room, in the order it was said.
@@ -752,7 +806,14 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                     </div>
                 </div>
 
-                <Composer ref="composer" :ctx="ctx" :room-id="roomId" @sent="stickToBottom(true)" />
+                <Composer
+                    ref="composer"
+                    :ctx="ctx"
+                    :room-id="roomId"
+                    :correctable="correctable"
+                    @sent="stickToBottom(true)"
+                    @edited="stickToBottom()"
+                />
 
                 <!-- Only while something is being dragged over, and never in the way of the drop
                      itself: the frame is `pointer-events-none` so the element underneath is still

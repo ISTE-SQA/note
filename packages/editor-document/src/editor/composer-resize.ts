@@ -41,9 +41,16 @@ export interface ComposerResize {
  * which is what made it visible — with an editor in it the box was usually taller than 56 anyway.
  *
  * Derived rather than guessed, and from the one place that decides it: a composer's text is
- * `min-block-size: 1.5rem` inside `0.45rem` of padding (`style.css`), so one line is 2.4rem. In rem
- * rather than pixels because that is what the stylesheet says, and the two must not drift apart when
- * somebody scales their type.
+ * `min-block-size: 1.5rem` inside `0.45rem` of padding (`style.css`), so 2.4rem. In rem rather than
+ * pixels because that is what the stylesheet says, and the two must not drift apart when somebody
+ * scales their type.
+ *
+ * It is the *declared* minimum, which is a pixel under the **rendered** one — a line is as tall as the
+ * line-height, and this editor's is a shade over `1.5rem`. That last pixel is deliberately not
+ * predicted here: `.cm-scroller`'s `max-block-size` refuses to clamp below `--note-composer-line`,
+ * which is the rendered height and is known where it is written. Guessing it in script instead left
+ * the scroller overflowing by a pixel at the floor, and an overflowing scroller draws a scrollbar
+ * beside a single empty line.
  */
 const FLOOR_REM = 2.4;
 

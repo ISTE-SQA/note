@@ -1519,6 +1519,14 @@
 .cm-note-host.note-composer {
     flex: 0 1 auto;
     display: block;
+    /*
+     * One line of this editor, and the air around it: `0.95rem × 1.65` from `.cm-editor` above, plus
+     * the `0.45rem` top and bottom that `.cm-content` gets below. It is the smallest a composer can
+     * usefully be, and it is declared rather than left implicit because the drag needs a floor and
+     * this is that number — see `composer-resize.ts`, which knows a conservative version of it, and
+     * the clamp on `.cm-scroller` that makes this one the real one.
+     */
+    --note-composer-line: calc(0.95rem * 1.65 + 0.9rem);
 }
 
 .cm-note-host.note-composer .cm-editor {
@@ -1595,7 +1603,17 @@
      * enough text to fill it. Untouched, the floor is nothing and the box grows with what is typed.
      */
     min-block-size: var(--note-composer-min, auto);
-    max-block-size: var(--note-composer-max, 12rem);
+    /*
+     * **Never below one line, whatever was dragged.** The floor the drag stops at is a number in
+     * script and this is the rendered height of a line, and the two are a pixel apart: the floor is
+     * `.cm-content`'s *declared* `min-block-size` plus its padding, while what is actually drawn is the
+     * line-height, which is a shade taller. A `max-block-size` a pixel under the single line inside it
+     * leaves the scroller overflowing by that pixel — and an overflowing scroller draws a scrollbar,
+     * so dragging an empty composer down to the floor put a scrollbar beside one empty line. Reported
+     * the same day the floor became reachable. The clamp absorbs the difference here, where the
+     * rendered line's height is known, instead of asking script to predict it.
+     */
+    max-block-size: max(var(--note-composer-max, 12rem), var(--note-composer-line, 2.4675rem));
 }
 
 /*

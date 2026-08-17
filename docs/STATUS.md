@@ -4780,3 +4780,16 @@ there was no editor to measure — so the first pixel of movement jumped an empt
 (`[data-slot=composer-placeholder]`), and the same drag is `41.5 → 241.5 → 41.5`.
 
 Probe `scratchpad/composer.mjs`, 5/5, checked against the old build (`41.5 → 258 → 58`).
+
+**Then a scrollbar appeared at the floor.** Reported immediately after, and it was the floor being a
+*pixel* wrong rather than fifteen: 2.4rem is `.cm-content`'s **declared** `min-block-size` plus its
+padding, and what is actually drawn is the line-height, which is a shade taller — 39.48px against a
+38.4px clamp. An empty box at the floor was therefore a scroller overflowing by one pixel, which draws
+a scrollbar beside a single empty line. Only with an editor in it: the placeholder has no `max` on it
+and its content simply wins.
+
+The last pixel is no longer predicted in script. `--note-composer-line` holds the rendered height where
+it is written (`calc(0.95rem * 1.65 + 0.9rem)`) and `.cm-scroller`'s `max-block-size` is
+`max(var(--note-composer-max, 12rem), var(--note-composer-line))` — it refuses to clamp below one line
+whatever was dragged. `composer.mjs` now checks for anything scrolling inside the composer, empty and
+with an editor in it, and is 8/8.

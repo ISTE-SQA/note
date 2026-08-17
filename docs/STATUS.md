@@ -4844,14 +4844,14 @@ window takes minutes to close, which is not a thing to wait for in a browser.
 
 The line above the box is now **"Correcting · Esc to cancel"**, right-aligned, and the message it is
 aimed at is highlighted in the transcript (`data-correcting` on `MessageRow`, a `--primary` tint with an
-inset bar). Those two go together: the highlight is what says *which* message, so the words do not have
+inset bar). Those two go together: the highlight is what says _which_ message, so the words do not have
 to, and in a busy room the last thing you said is several lines up — a rewrite aimed at the wrong line
 is the failure this feature has. The composer emits `correcting` from one `watch` on its own state, so
 every way in and out of a correction — ↑, Escape, the save, leaving the room — puts the light out.
 
 **The line is inside the reservation** (ADR 0016/0017), which is why `ref="box"` moved up a level to a
 wrapper around both rows. The shell's agent button clears what a pane reserves and sits just above it,
-so a line drawn *outside* the reservation is a line the button lands on top of — and this one is
+so a line drawn _outside_ the reservation is a line the button lands on top of — and this one is
 right-aligned, in the corner the button wants. Measured with the reservation left on the row alone:
 button 883–927 against a line at 924–942, straight through it. With the wrapper it climbs the 23px the
 box grew, and the `ResizeObserver` already watching the reservation catches the line appearing and
@@ -4860,3 +4860,48 @@ going away for free.
 Probe `scratchpad/banner.mjs`, 12/12, and it counter-tests: with `ref="box"` put back on the row the
 three button assertions fail and the other nine still pass, which is the only way to know the probe is
 measuring the reservation rather than the weather.
+
+## A picture loading gave up the end of the room (`cfd3897`)
+
+Reported twice, and the second report is what got it. Opening a chat with a screenshot in it landed
+hundreds of pixels above the newest message and stayed there.
+
+`MessageBody` emits `shown` when an image's `load` fires; the conversation answered it with
+`stickToBottom()`, whose first line was `pinned.value = force || atBottom()`. A picture that has just
+loaded is a picture that has just made the transcript taller — so `atBottom()` at that instant is
+**false**, and the event that fired _because_ the transcript grew was the event that decided we were no
+longer at the end. Nothing could put it back afterwards: the reel's `ResizeObserver` only re-pins
+something still pinned.
+
+`stickToBottom` may now raise the pin and never lower it. Giving it up belongs to the reader alone, in
+`onScroll`, which is what the comment above it always claimed.
+
+Why five earlier probes missed it: every room in the fixture that has embeds has **container** embeds,
+which mount through `ctx.ui.embed` and never emit `shown`. `scratchpad/picture.mjs` uploads a 1400×900
+PNG to the DM through RocketChat's own API, waits for the mirror, opens the room and samples for 24
+seconds — 733px short and unmoving before the change, 0px from the first sample after it — then deletes
+the message it posted. `scratchpad/scrollwatch.mjs` and `scratchpad/railpin.mjs` are the diagnostics
+that ruled out the paths it is _not_ (a cold open, and clicking through all eleven rooms in the rail).
+
+## A right-click menu on a message (`cc47cb8`)
+
+Edit, Reply in a thread, Copy the text. It is **the editor's own menu** (`openMenu`, now exported from
+`editor-document`), not a new one: the box at the bottom of the room is that editor, its stylesheet is
+already in this shadow root, and it is the only menu that has already solved the `composedPath`
+dismissal problem every menu inside a shadow root has.
+
+- `Composer.startCorrection(containerId)` is the mechanism now, and ↑ is one of its two callers. It
+  makes the draft if there is none and **stashes** whatever was in the box, handing it back on Escape
+  or after the correction saves. ↑ never needed that — it is only offered on an empty box — but the
+  menu can interrupt a half-written message.
+- Edit appears only on your own messages and is greyed once the server's window has closed, with the
+  clock read at the click.
+- The conversation now reloads when the **server** container changes as well as the room. It holds the
+  editing policy, and an open conversation went on offering Edit indefinitely after an administrator
+  turned editing off. Found by the probe, not by reading.
+
+`scratchpad/menu.mjs`, 14/14: posts two messages and corrects the **first**, then checks upstream that
+the older one carries the edit and the newer one is untouched; that somebody else's message is offered
+no Edit at all (asked in `#general`, where somebody else has actually spoken); that turning
+`Message_AllowEditing` off greys the item without a reload; and that a correction started mid-sentence
+gives the sentence back on Escape.

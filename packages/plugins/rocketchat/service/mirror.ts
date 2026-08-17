@@ -2,6 +2,7 @@ import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-s
 import type { Container } from "@note/protocol";
 import { RocketChatSource } from "./rocketchat.js";
 import { fromRocketChat } from "../src/outbound.js";
+import { embedQuotes } from "../src/quote.js";
 import {
     groupOf,
     readSettings,
@@ -241,27 +242,28 @@ export class ChatMirror {
 
             const avatars = await this.syncAvatars(source, server, speakers);
             await this.syncPeople(source, server, speakers, avatars);
-            await this.syncEditing(source, serverId);
+            await this.syncSettings(source, serverId);
         } finally {
             await source.close();
         }
     }
 
     /**
-     * The server's editing policy, kept on the server container so the browser can read it.
+     * What the server says about itself, kept on the server container so the browser can read it.
      *
-     * The composer offers "↑ to correct what you just said" only where that will work, and whether it
-     * will is a *setting of somebody else's server* — allowed at all, and for how many minutes. The
-     * browser cannot ask: plugin code is same-origin and this server is not (D4). So it is mirrored,
-     * like everything else the browser needs to know about upstream.
+     * Two settings, one request. The composer offers "↑ to correct what you just said" only where that
+     * will work, and whether it will is a *setting of somebody else's server*; a quote is a link that
+     * only becomes a quote when it is built on that server's own address. The browser can ask for
+     * neither: plugin code is same-origin and this server is not (D4). So both are mirrored, like
+     * everything else the browser needs to know about upstream.
      *
-     * Written only when it has changed, for the reason `read` gives: an update writes a revision and
-     * wakes every browser watching this tree, and this runs on every pass.
+     * Written only when something has changed, for the reason `read` gives: an update writes a
+     * revision and wakes every browser watching this tree, and this runs on every pass.
      */
-    private async syncEditing(source: ChatSource, serverId: string): Promise<void> {
-        let policy: { allowed: boolean; minutes: number };
+    private async syncSettings(source: ChatSource, serverId: string): Promise<void> {
+        let settings: { editing: { allowed: boolean; minutes: number }; siteUrl: string };
         try {
-            policy = await source.editing();
+            settings = await source.serverSettings();
         } catch {
             // A pass that mirrored a hundred messages must not fail over a settings lookup.
             return;
@@ -269,10 +271,16 @@ export class ChatMirror {
         const server = await this.deps.client.getContainer(serverId);
         const config = configOf(server);
         const current = (config.editing ?? {}) as { allowed?: unknown; minutes?: unknown };
-        if (current.allowed === policy.allowed && current.minutes === policy.minutes) {
+        const unchanged =
+            current.allowed === settings.editing.allowed &&
+            current.minutes === settings.editing.minutes &&
+            config.siteUrl === settings.siteUrl;
+        if (unchanged) {
             return;
         }
-        await this.deps.client.updateContainer(serverId, { config: { ...config, editing: policy } });
+        await this.deps.client.updateContainer(serverId, {
+            config: { ...config, editing: settings.editing, siteUrl: settings.siteUrl }
+        });
     }
 
     /**
@@ -390,9 +398,9 @@ export class ChatMirror {
                 }
                 const existing = stored.get(message.id);
                 if (existing) {
-                    await this.updateMessage(existing, message);
+                    await this.updateMessage(existing, message, stored);
                 } else {
-                    await this.storeMessage(source, container, message);
+                    await this.storeMessage(source, container, message, stored);
                 }
             } catch (error) {
                 // Stop at the first failure rather than skipping past it: the mark must not advance
@@ -533,7 +541,7 @@ export class ChatMirror {
                 // Created now, so a page of old messages lands after the newer ones in the tree's own
                 // order. The conversation sorts by when things were said and is unaffected; putting
                 // them back in place would be one move call per message for a row order nobody reads.
-                await this.storeMessage(source, container, message);
+                await this.storeMessage(source, container, message, stored);
                 added += 1;
             }
 
@@ -574,7 +582,11 @@ export class ChatMirror {
      * One-way and last-write-wins, silently, which is the rule for every mirror in this product
      * (D3): what RocketChat says is what this shows, and there is no version of this that asks.
      */
-    private async updateMessage(container: Container, message: ChatMessage): Promise<void> {
+    private async updateMessage(
+        container: Container,
+        message: ChatMessage,
+        stored: Map<string, Container>
+    ): Promise<void> {
         const config = messageConfig(message);
         if (!same(configOf(container), config) || container.title !== titleOf(message)) {
             await this.deps.client.updateContainer(container.id, {
@@ -585,18 +597,43 @@ export class ChatMirror {
         if (message.editedAt) {
             // Only for an edit: rewriting the body of every message whose reactions moved would burn
             // a CRDT update per reaction, and produce a document history of edits nobody made.
-            await this.deps.client.writeContent(container.id, fromRocketChat(message.markdown), "replace");
+            await this.deps.client.writeContent(container.id, this.bodyOf(message, stored), "replace");
         }
     }
 
-    private async storeMessage(source: ChatSource, room: Container, message: ChatMessage): Promise<void> {
+    /**
+     * What a message says, as this platform's markdown.
+     *
+     * Two translations, and the second is the interesting one: RocketChat's dialect becomes ours
+     * (`fromRocketChat`), and a **quote** — which in RocketChat is a link to a message — becomes an
+     * embed of the container that message was mirrored into (`../src/quote.ts`). What was a picture of
+     * a quotation in one client is a real container here: it opens, it has a backlink, it can be
+     * dragged into a page.
+     *
+     * Only what this room already holds can be resolved, which is what `stored` is. A quote of a
+     * message in another room, or of one older than the history that has been fetched, stays the link
+     * it arrived as — honest, and still clickable.
+     */
+    private bodyOf(message: ChatMessage, stored: Map<string, Container>): string {
+        return embedQuotes(fromRocketChat(message.markdown), (id) => stored.get(id)?.id);
+    }
+
+    private async storeMessage(
+        source: ChatSource,
+        room: Container,
+        message: ChatMessage,
+        stored: Map<string, Container>
+    ): Promise<void> {
         const container = await this.deps.client.createContainer({
             type: "rocketchat-message",
             parentId: room.id,
             title: titleOf(message),
             config: messageConfig(message) as unknown as Record<string, unknown>
         });
-        await this.deps.client.writeContent(container.id, fromRocketChat(message.markdown), "replace");
+        // Known before its own body is written, so that the next message in this same page can quote
+        // it: a question and the answer quoting it arrive together far more often than not.
+        stored.set(message.id, container);
+        await this.deps.client.writeContent(container.id, this.bodyOf(message, stored), "replace");
 
         if (!message.file) {
             return;

@@ -182,7 +182,7 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
         upload: async () => undefined,
         react: async () => undefined,
         edit: async () => undefined,
-        editing: async () => ({ allowed: true, minutes: 5 }),
+        serverSettings: async () => ({ editing: { allowed: true, minutes: 5 }, siteUrl: "http://chat.example" }),
         markRead: async (roomId) => {
             read.push(roomId);
             for (const room of rooms) {
@@ -248,6 +248,50 @@ describe("mirroring a chat server", () => {
         expect(rooms[0]!.parentId).toBe(sections[0]!.id);
         expect(rooms[0]!.icon).toBe("hash");
         expect([...platform.content.values()]).toEqual(["Morning", "Coffee?"]);
+    });
+
+    it("turns a quote into an embed of the message it quotes", async () => {
+        // What RocketChat calls a quote is a link to a message with a blank label. Here it is the
+        // container that message was mirrored into, which is the same fact with a backlink on it.
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([
+            message("m1", "2026-08-01T10:00:00.000Z", "Shall we ship it?"),
+            message("m2", "2026-08-01T10:01:00.000Z", "[ ](http://chat.example/channel/general?msg=m1) yes")
+        ]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        const quoted = ofType(platform, "rocketchat-message").find((m) => m.config?.messageId === "m1");
+        expect(quoted).toBeDefined();
+        expect([...platform.content.values()]).toEqual(["Shall we ship it?", `!embed[${quoted!.id}]{mode=embed} yes`]);
+    });
+
+    it("leaves a quote of a message it has never seen as the link it arrived as", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([
+            message("m2", "2026-08-01T10:01:00.000Z", "[ ](http://chat.example/channel/general?msg=gone) yes")
+        ]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        expect([...platform.content.values()]).toEqual(["[ ](http://chat.example/channel/general?msg=gone) yes"]);
+    });
+
+    it("keeps the server's own address, which is what makes a quote a quote", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Hi")]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+
+        expect(platform.containers.get(server.id)!.config).toMatchObject({ siteUrl: "http://chat.example" });
     });
 
     it("files a direct message and a discussion in their own sections", async () => {

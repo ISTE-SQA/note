@@ -183,6 +183,20 @@ export function readEditPolicy(server: Container | undefined): EditPolicy {
 }
 
 /**
+ * The address this server calls itself by, as the mirror read it from `Site_Url`.
+ *
+ * Quoting needs it and nothing else does: a quote is a link to a message, and RocketChat only turns
+ * one into a quote when the link is written against exactly this host (`quote.ts`). Empty when the
+ * mirror has not read it yet or the server would not say — which turns quoting off for that message
+ * rather than sending a link built on a guess, and an embedded message is then a picture like every
+ * other embed, which is the honest fallback rather than a broken quote.
+ */
+export function readSiteUrl(server: Container | undefined): string {
+    const raw = server ? config(server).siteUrl : undefined;
+    return typeof raw === "string" ? raw : "";
+}
+
+/**
  * Whether *this* message can still be corrected: mine, and inside the window.
  *
  * `now` is passed in rather than read here so that the answer is a pure function of what is on screen

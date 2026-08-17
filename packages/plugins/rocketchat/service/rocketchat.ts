@@ -424,23 +424,29 @@ export class RocketChatSource implements ChatSource {
     }
 
     /**
-     * Whether this server lets a message be edited, and for how long.
+     * The settings a client has to know in order to behave correctly: whether a message may be
+     * edited and for how long, and the address this server calls itself by.
      *
-     * From `settings.public`, which is what it says on the tin: no admin rights are needed to read the
-     * settings a client has to know in order to behave correctly, and these two are exactly that pair.
-     * `Message_AllowEditing_BlockEditInMinutes` is **zero for "no limit"**, which is RocketChat's own
-     * convention and not a missing value.
+     * From `settings.public`, which is what it says on the tin — no admin rights are needed for the
+     * handful of settings a client must read. `Message_AllowEditing_BlockEditInMinutes` is **zero for
+     * "no limit"**, which is RocketChat's own convention and not a missing value.
      *
-     * A server that will not answer is treated as allowing it with no limit — the permissive answer,
-     * because the alternative is hiding a gesture that would have worked, and the server refuses for
-     * itself either way.
+     * **`Site_Url` is load-bearing for quoting.** A quote in RocketChat is a link to a message, and
+     * the server only turns one into a quote when the link begins with exactly this address — measured:
+     * the same link written against `127.0.0.1` instead of `localhost` posted as a bare link and no
+     * quote at all, while the path after the host turned out not to matter in the slightest.
+     *
+     * A server that will not answer is treated as allowing editing with no limit — the permissive
+     * answer, because the alternative is hiding a gesture that would have worked, and the server
+     * refuses for itself either way. It leaves no site address, which turns quoting off rather than
+     * sending a link built on a guess.
      */
-    async editing(): Promise<{ allowed: boolean; minutes: number }> {
+    async serverSettings(): Promise<{ editing: { allowed: boolean; minutes: number }; siteUrl: string }> {
         // `_id=a,b`, **not** the mongo-shaped `query=` this endpoint also documents. The query form is
         // accepted and ignored — measured against a 7.x server, which answered it with the first fifty
-        // settings in alphabetical order, none of them these two. Read as "editing is unrestricted",
-        // which is exactly the wrong way for a silent failure to fall.
-        const wanted = ["Message_AllowEditing", "Message_AllowEditing_BlockEditInMinutes"];
+        // settings in alphabetical order, none of them the ones asked for. That reads as "editing is
+        // unrestricted", which is exactly the wrong way for a silent failure to fall.
+        const wanted = ["Message_AllowEditing", "Message_AllowEditing_BlockEditInMinutes", "Site_Url"];
         try {
             const answer = await this.call<{ settings?: { _id?: string; value?: unknown }[] }>(
                 `settings.public?_id=${wanted.map(encodeURIComponent).join(",")}`
@@ -448,12 +454,16 @@ export class RocketChatSource implements ChatSource {
             const read = (id: string): unknown => answer.settings?.find((setting) => setting._id === id)?.value;
             const allowed = read("Message_AllowEditing");
             const minutes = read("Message_AllowEditing_BlockEditInMinutes");
+            const site = read("Site_Url");
             return {
-                allowed: allowed !== false,
-                minutes: typeof minutes === "number" && minutes > 0 ? minutes : 0
+                editing: {
+                    allowed: allowed !== false,
+                    minutes: typeof minutes === "number" && minutes > 0 ? minutes : 0
+                },
+                siteUrl: typeof site === "string" ? site.replace(/\/+$/, "") : ""
             };
         } catch {
-            return { allowed: true, minutes: 0 };
+            return { editing: { allowed: true, minutes: 0 }, siteUrl: "" };
         }
     }
 

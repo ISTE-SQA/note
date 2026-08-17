@@ -924,6 +924,15 @@
     font-size: 0.9em;
 }
 
+/*
+ * A link that named a container which is no longer there. It goes back to being a link — the words
+ * somebody wrote, with their address under them — rather than a card announcing an absence.
+ */
+.note-embed-missing {
+    color: var(--primary, currentColor);
+    text-decoration: underline;
+}
+
 /* --- remote cursors (loro-codemirror) ---------------------------------------------------------
  *
  * `loro-codemirror` draws two layers — `.loro-cursor-layer` and `.loro-selection-layer` — and puts
@@ -1336,9 +1345,77 @@
     height: auto;
 }
 
+/*
+ * The divider above a composer, which is also the handle that resizes it.
+ *
+ * **The shell's `.note-resizer`, restated.** A stylesheet is adopted per shadow root, so the rule that
+ * dresses the edge between two panes (`client/src/index.css`) does not reach in here — the chat and
+ * mail plugins already restate it for their own splitters, and a third look for the same gesture on
+ * the same screen is exactly what a reader notices. Same hairline, same hit strip either side of it,
+ * same brand highlight under the pointer, solid while it is being dragged. If that rule changes, this
+ * one changes with it.
+ *
+ * It *is* the border it sits on, rather than a strip laid over one: the composer above it gives up
+ * its own `border-top`, or the line would be drawn twice and thicken by a pixel under the pointer.
+ */
+.note-composer-grip {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 0;
+    block-size: 1px;
+    background: var(--border);
+    cursor: row-resize;
+}
+
+/* The hit area. Above what is either side of it, so a drag that strays a few pixels is still a drag. */
+.note-composer-grip::before {
+    content: "";
+    position: absolute;
+    inset-block: -4px;
+    inset-inline: 0;
+    z-index: 20;
+}
+
+.note-composer-grip::after {
+    content: "";
+    position: absolute;
+    inset-block: -1px;
+    inset-inline: 0;
+    background: var(--brand, currentColor);
+    opacity: 0;
+    transition: opacity 150ms;
+    pointer-events: none;
+}
+
+.note-composer-grip:hover::after {
+    opacity: 0.7;
+}
+
+.note-composer-grip:focus-visible::after,
+.note-composer-grip[data-dragging]::after {
+    opacity: 1;
+}
+
+.note-composer-grip:focus-visible {
+    outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .note-composer-grip::after {
+        transition: none;
+    }
+}
+
 .cm-note-host.note-composer .cm-scroller {
-    /* Past this it scrolls, so a long prompt cannot push the conversation off the screen. */
-    max-block-size: 12rem;
+    /*
+     * Past this it scrolls, so a long prompt cannot push the conversation off the screen — and the
+     * cap is a variable because twelve rems is a good default and a bad rule. The divider above a
+     * composer is a grip (`composer-resize.ts`); dragging it writes both of these, a floor and a
+     * ceiling at the same height, so the box *is* the size it was dragged to whether or not there is
+     * enough text to fill it. Untouched, the floor is nothing and the box grows with what is typed.
+     */
+    min-block-size: var(--note-composer-min, auto);
+    max-block-size: var(--note-composer-max, 12rem);
 }
 
 /*

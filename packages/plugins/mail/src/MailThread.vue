@@ -2,6 +2,7 @@
 import MailActions from "./MailActions.vue";
 import { inReadingPane } from "./host";
 import MailDraft from "./MailDraft.vue";
+import { appendEmbed, containerFromDrag, isContainerDrag } from "@note/editor-document";
 import MailEntry from "./MailEntry.vue";
 import { readMessage, type MessageInfo } from "./config";
 import { markRead } from "./read";
@@ -168,10 +169,69 @@ onMounted(() => {
         stop();
     });
 });
+
+/**
+ * Dropping a container **on the conversation** while a reply is open.
+ *
+ * The mail being written is a box at the bottom of a scroller full of mail nobody is editing, so the
+ * likeliest place for a drag to end is over a message — where it means "put this in what I am
+ * writing" and used to mean nothing at all. Only while there *is* a reply: a thread with no draft in
+ * it has nothing for a container to go into, and a frame promising otherwise would be a lie the drop
+ * then fails to keep. `MailActions` is how a reply is started, and that has not changed.
+ */
+const dropping = ref(false);
+
+function overDrop(event: DragEvent): void {
+    if (!isContainerDrag(event) || drafts.value.length === 0) {
+        return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+    }
+    dropping.value = true;
+}
+
+function leaveDrop(event: DragEvent): void {
+    const to = event.relatedTarget as Node | null;
+    if (!to || !(event.currentTarget as HTMLElement).contains(to)) {
+        dropping.value = false;
+    }
+}
+
+async function onDrop(event: DragEvent): Promise<void> {
+    dropping.value = false;
+    const dropped = containerFromDrag(event);
+    if (!dropped || drafts.value.length === 0) {
+        return;
+    }
+    event.preventDefault();
+    // Written into the draft's own document rather than handed down to the box drawing it: a reply is
+    // a container and its text is a CRDT, so the editor mounted on it shows the embed arrive. The
+    // first draft, which is the one the thread shows the reader as *the* reply being written.
+    const draft = drafts.value[0]!;
+    const handle = await props.ctx.document(draft.id);
+    await handle.ready;
+    await appendEmbed(props.ctx, handle, draft.id, dropped.containerId, dropped.mode);
+}
 </script>
 
 <template>
-    <div class="mail-thread" :data-mode="ctx.mode" data-slot="mail-thread">
+    <div
+        class="mail-thread relative"
+        :data-mode="ctx.mode"
+        data-slot="mail-thread"
+        @dragover="overDrop"
+        @dragleave="leaveDrop"
+        @drop="onDrop"
+    >
+        <div
+            v-if="dropping"
+            class="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-[color-mix(in_oklab,var(--primary)_12%,transparent)] text-[0.875rem] font-medium text-primary"
+            data-slot="mail-drop"
+        >
+            Add to your reply — hold shift for a reference
+        </div>
         <!--
             Only when this thread *is* the page. Embedded — in the folder's reading pane, or in
             somebody's document — the header around it already names the conversation, and a heading

@@ -4,12 +4,14 @@ import { createDraft, dropEmptyDraft, findDraft } from "./draft";
 import {
     CONTENT,
     NoteEditor,
+    appendEmbed,
     blockSource,
     containerCommands,
     containerDrop,
     exportEmbeds,
     sendOnEnter,
-    tableCommand
+    tableCommand,
+    useComposerResize
 } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
@@ -34,8 +36,8 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, 
  *
  * - the syntax is converted (`outbound.ts`), so `**bold**` arrives as bold and not as asterisks;
  * - a **reference** — which is what shift-dropping a container produces (ADR 0012) — is a link;
- * - an **embed** is rendered to a picture by the platform (D13) and attached to the message, with the
- *   same link beside it. The picture is the record of what was sent; the link is where the work is.
+ * - an **embed** is rendered to a picture by the platform (D13) and attached to the message. That
+ *   picture is what the recipient gets; the copy in here still shows the container it came from.
  *
  * **Sending is a platform action.** The button calls this plugin's service through the platform,
  * which checks that this user may write here first. There is no path to it from the agent: §8's limit
@@ -72,6 +74,20 @@ onMounted(() => {
     }
 });
 
+/**
+ * The strip along the top of the composer is a grip: a room where somebody is writing something with
+ * structure in it should not be typed into a two-line slot, and a room being read should not give up
+ * a third of the window to an empty box. Which of those it is changes several times an hour, so it is
+ * a drag rather than a setting, and it is remembered per view (`composer-resize.ts`).
+ */
+// Two composers can be on screen in one view — the room's and the thread panel's — and they are two
+// boxes, so they are two heights. One key each, or dragging either one moved both.
+const resize = useComposerResize(
+    props.ctx,
+    () => host.value?.querySelector<HTMLElement>(".cm-scroller"),
+    props.threadId ? "composerHeight:thread" : "composerHeight"
+);
+
 const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
     props.ctx.ui.embed(containerId, element, options);
 // Enter posts the message and Shift-Enter starts a line — the chat convention, and the one place
@@ -97,6 +113,35 @@ const extensions = computed(() => [
 function text(): string {
     return handle.value ? handle.value.doc.getText(CONTENT).toString() : "";
 }
+
+/**
+ * A container dropped **anywhere on the room**, put at the end of the message being written.
+ *
+ * The transcript is nearly the whole window and the composer is a box at the bottom of it, so the
+ * obvious gesture — drag a diagram onto the conversation — used to hit the one surface that could not
+ * take it. Worse, the box only accepts a drop *after* it has become an editor, so a room nobody had
+ * typed in yet refused the drop twice over.
+ *
+ * The draft is made here if there is none, which is the same thing clicking the box does: a drop is
+ * somebody starting a message.
+ */
+async function accept(containerId: string, mode: "embed" | "link"): Promise<void> {
+    if (props.ctx.permission.value === "view") {
+        return;
+    }
+    if (!handle.value) {
+        await begin();
+    }
+    const opened = handle.value;
+    if (!opened || !draft.value) {
+        return;
+    }
+    await appendEmbed(props.ctx, opened, draft.value.id, containerId, mode);
+    revision.value += 1;
+    focusWhenReady();
+}
+
+defineExpose({ accept });
 
 const canSend = computed(() => {
     // Read so that the computed re-runs on every edit: the text lives in a CRDT, which Vue cannot see.
@@ -251,7 +296,21 @@ async function send(): Promise<void> {
          the agent's button wants, and used to be underneath it. The reservation is the *row* and not
          the bar around it (ADR 0017): the bar's padding is not a control, and clearing it as though it
          were put this composer's button ten pixels further from its content than every other one. -->
-    <section class="border-t border-border px-4 pt-[0.6rem] pb-3" data-slot="chat-composer">
+    <section class="relative px-4 pt-[0.6rem] pb-3" data-slot="chat-composer" :style="resize.style.value">
+        <!-- The divider itself, made grabbable: it *is* the border between the transcript and this
+             box (`note-composer-grip`, the shell's resizer restated), so what is dragged is the line
+             the eye already reads as the edge between the two. -->
+        <div
+            class="note-composer-grip"
+            :data-dragging="resize.dragging.value || undefined"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize the message box"
+            data-testid="composer-grip"
+            data-tip="Drag to resize · double-click to reset"
+            @pointerdown="resize.grab"
+            @dblclick="resize.reset"
+        ></div>
         <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
         <div ref="box" class="chat-composer-row flex items-end gap-2">
             <div

@@ -75,13 +75,30 @@ export function containerIdOfLink(href: string): string | undefined {
 }
 
 /** A paragraph whose whole content is one link to a container: the block form. */
-function loneContainerLink(block: Block): string | undefined {
+function loneContainerLink(block: Block): { containerId: string; href: string; label: string } | undefined {
     if (block.kind !== "paragraph") {
         return undefined;
     }
     const meaningful = block.children.filter((child) => child.kind !== "text" || child.value.trim().length > 0);
     const [only] = meaningful;
-    return meaningful.length === 1 && only?.kind === "link" ? containerIdOfLink(only.href) : undefined;
+    if (meaningful.length !== 1 || only?.kind !== "link") {
+        return undefined;
+    }
+    const containerId = containerIdOfLink(only.href);
+    return containerId ? { containerId, href: only.href, label: linkText(only.children) || only.href } : undefined;
+}
+
+/** A link's own words, for the day the container it names is no longer there. */
+function linkText(children: Inline[]): string {
+    return children
+        .map((child) => {
+            if (child.kind === "text" || child.kind === "code") {
+                return child.value;
+            }
+            return "children" in child ? linkText(child.children) : "";
+        })
+        .join("")
+        .trim();
 }
 
 export function renderBlocks(blocks: Block[], options: RenderOptions = {}): VNode[] {
@@ -92,7 +109,16 @@ export function renderBlocks(blocks: Block[], options: RenderOptions = {}): VNod
 function renderBlock(block: Block, options: RenderContext, key: number): VNode {
     const linked = loneContainerLink(block);
     if (linked) {
-        return h(EmbedHost, { key, containerId: linked, mode: "embed", render: options.embed });
+        return h(EmbedHost, {
+            key,
+            containerId: linked.containerId,
+            mode: "embed",
+            render: options.embed,
+            // What this was before it was an embed. A link to something that has since been deleted
+            // goes back to being a link, rather than a card announcing that the reader may not look.
+            fallbackHref: linked.href,
+            label: linked.label
+        });
     }
     switch (block.kind) {
         case "paragraph":
@@ -160,7 +186,14 @@ function renderInline(inline: Inline, options: RenderContext, key: number): VNod
             // which is what the reader wants and what the same link renders as everywhere else.
             const referenced = containerIdOfLink(inline.href);
             if (referenced) {
-                return h(EmbedHost, { key, containerId: referenced, mode: "link", render: options.embed });
+                return h(EmbedHost, {
+                    key,
+                    containerId: referenced,
+                    mode: "link",
+                    render: options.embed,
+                    fallbackHref: inline.href,
+                    label: linkText(inline.children) || inline.href
+                });
             }
             // `rel` is not optional: a document can contain anyone's link, including one pasted from
             // a mail we mirrored, and `noopener` is what stops the target reaching back into the tab.

@@ -91,6 +91,13 @@ async function drawEvent(containerId: string | undefined): Promise<void> {
     }
     try {
         disposeEvent = await props.ctx.ui.embed(containerId, eventHolder.value, { mode: "embed", readonly: true });
+        // The event may be gone — an invitation outlives the appointment it was about. The offer bar
+        // underneath is the better answer then, so this drops the shell's placeholder rather than
+        // leaving an empty card above it. See `UiApi.embed`.
+        if (eventHolder.value.dataset.noteEmbedState === "unavailable") {
+            disposeEvent();
+            disposeEvent = undefined;
+        }
     } catch (error) {
         // The offer bar is still there underneath; an embed that will not mount is not a reason to
         // tell somebody nothing about a date in their mail.

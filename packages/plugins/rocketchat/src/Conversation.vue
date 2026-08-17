@@ -4,9 +4,10 @@ import MessageRow from "./MessageRow.vue";
 import PersonCard from "./PersonCard.vue";
 import RoomMark from "./RoomMark.vue";
 import { continues, dayLabel, readAvatars, readMessage, readRoom, sameDay, type MessageInfo } from "./config";
+import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, nextTick, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
  * One room: its transcript, its threads and the box you write in (§7.7).
@@ -510,6 +511,56 @@ onMounted(() => {
         stop();
     });
 });
+
+/**
+ * Dropping a container **on the room**, rather than into the box at the bottom of it.
+ *
+ * The transcript is nearly all of what a chat window is, and it was the one part that refused a
+ * drag: only the composer accepted one, and only after somebody had clicked into it and turned it
+ * into an editor. So "put this diagram in my message" — a drag from the sidebar onto the conversation
+ * — did nothing, twice over, and there was no way to find out why.
+ *
+ * Anywhere over the room now means the message being written; anywhere over the thread panel means
+ * the reply. Two targets rather than one because they are two messages, and which one somebody meant
+ * is exactly what the pointer says.
+ */
+const composer = useTemplateRef<{ accept(containerId: string, mode: "embed" | "link"): Promise<void> }>("composer");
+const threadComposer = useTemplateRef<{ accept(containerId: string, mode: "embed" | "link"): Promise<void> }>(
+    "threadComposer"
+);
+const dropping = ref<"room" | "thread">();
+
+function overDrop(event: DragEvent, where: "room" | "thread"): void {
+    if (!isContainerDrag(event)) {
+        return;
+    }
+    // Both halves matter: `preventDefault` is what makes this a drop target at all, and the effect is
+    // what draws the badge saying which of the two things shift is about to do.
+    event.preventDefault();
+    if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+    }
+    dropping.value = where;
+}
+
+/** Leaving for a child element is not leaving. Without this the frame flickers across every row. */
+function leaveDrop(event: DragEvent): void {
+    const to = event.relatedTarget as Node | null;
+    if (!to || !(event.currentTarget as HTMLElement).contains(to)) {
+        dropping.value = undefined;
+    }
+}
+
+async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void> {
+    dropping.value = undefined;
+    const dropped = containerFromDrag(event);
+    if (!dropped) {
+        return;
+    }
+    event.preventDefault();
+    const target = where === "thread" ? threadComposer.value : composer.value;
+    await target?.accept(dropped.containerId, dropped.mode);
+}
 </script>
 
 <template>
@@ -559,7 +610,12 @@ onMounted(() => {
         </header>
 
         <div class="flex min-h-0 flex-1">
-            <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div
+                class="relative flex min-h-0 min-w-0 flex-1 flex-col"
+                @dragover="overDrop($event, 'room')"
+                @dragleave="leaveDrop"
+                @drop="onDrop($event, 'room')"
+            >
                 <div ref="log" class="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-4" @scroll.passive="onScroll">
                     <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
                     <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground">Loading…</p>
@@ -605,15 +661,29 @@ onMounted(() => {
                     </template>
                 </div>
 
-                <Composer :ctx="ctx" :room-id="roomId" @sent="stickToBottom(true)" />
+                <Composer ref="composer" :ctx="ctx" :room-id="roomId" @sent="stickToBottom(true)" />
+
+                <!-- Only while something is being dragged over, and never in the way of the drop
+                     itself: the frame is `pointer-events-none` so the element underneath is still
+                     what receives it. -->
+                <div
+                    v-if="dropping === 'room'"
+                    class="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-[color-mix(in_oklab,var(--primary)_12%,transparent)] text-[0.875rem] font-medium text-primary"
+                    data-slot="chat-drop"
+                >
+                    Add to your message — hold shift for a reference
+                </div>
             </div>
 
             <!-- The thread panel: the message that started it, its replies, and a box that answers
                  into the thread rather than into the room. -->
             <aside
                 v-if="threadParent"
-                class="flex min-h-0 flex-none basis-[22rem] flex-col border-l border-border"
+                class="relative flex min-h-0 flex-none basis-[22rem] flex-col border-l border-border"
                 aria-label="Thread"
+                @dragover="overDrop($event, 'thread')"
+                @dragleave="leaveDrop"
+                @drop="onDrop($event, 'thread')"
             >
                 <header
                     class="flex flex-none items-center justify-between border-b border-border pr-2 pl-[0.85rem] font-semibold [block-size:var(--chat-head)]"
@@ -668,11 +738,19 @@ onMounted(() => {
                     />
                 </div>
                 <Composer
+                    ref="threadComposer"
                     :ctx="ctx"
                     :room-id="roomId"
                     :thread-id="threadParent.info.messageId"
                     placeholder="Reply in this thread…"
                 />
+                <div
+                    v-if="dropping === 'thread'"
+                    class="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-[color-mix(in_oklab,var(--primary)_12%,transparent)] text-center text-[0.875rem] font-medium text-primary"
+                    data-slot="chat-drop"
+                >
+                    Add to your reply
+                </div>
             </aside>
         </div>
 

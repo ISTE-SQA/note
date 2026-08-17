@@ -16,7 +16,22 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
  * when it knows one (see `RenderOptions.embedLabel`); when it does not, "Embedded container" says the
  * true and useful part.
  */
-const props = defineProps<{ containerId: string; mode?: EmbedMode; render?: EmbedRenderer; label?: string }>();
+const props = defineProps<{
+    containerId: string;
+    mode?: EmbedMode;
+    render?: EmbedRenderer;
+    label?: string;
+    /**
+     * What to draw when the container turns out not to be there — deleted, or somebody else's.
+     *
+     * Only the *link* rule passes one (`nodes.ts`): a `/c/<id>` in a message is drawn as the container
+     * it names, and when that container is gone the honest fallback is the link that was written,
+     * rather than a bordered box saying nobody may look at it. A real `!embed[…]` keeps the
+     * placeholder: it was put there deliberately, and a page that quietly drops it is a page that lies
+     * about what it holds.
+     */
+    fallbackHref?: string;
+}>();
 
 /**
  * `{mode=link}` is a **reference**: a badge naming the container, in the sentence that names it —
@@ -33,6 +48,8 @@ const reference = computed(() => props.mode === "link");
 
 const host = ref<HTMLDivElement>();
 const failed = ref(false);
+/** Set when the shell says there is nothing behind this id — see `UiApi.embed`'s `data-note-embed-state`. */
+const missing = ref(false);
 /**
  * What the host asked to be drawn around this embed, from `ContainerTypeImpl.embedChrome`.
  *
@@ -57,6 +74,13 @@ onMounted(async () => {
             readonly: true
         });
         chrome.value = host.value.dataset.noteEmbedChrome;
+        if (props.fallbackHref && host.value.dataset.noteEmbedState === "unavailable") {
+            // Unmount it again rather than leave the shell's placeholder inside our card: what the
+            // reader should see here is the sentence somebody wrote, with its link still in it.
+            dispose?.();
+            dispose = undefined;
+            missing.value = true;
+        }
     } catch {
         failed.value = true;
     }
@@ -70,9 +94,10 @@ onBeforeUnmount(() => dispose?.());
         class="note-embed"
         :data-note-embed="containerId"
         :data-note-mode="reference ? 'link' : 'embed'"
-        :data-note-embed-chrome="chrome"
+        :data-note-embed-chrome="missing ? 'none' : chrome"
     >
-        <div v-if="render && !failed" ref="host" class="note-embed-host"></div>
+        <a v-if="missing" class="note-embed-missing" :href="fallbackHref">{{ label ?? fallbackHref }}</a>
+        <div v-else-if="render && !failed" ref="host" class="note-embed-host"></div>
         <span v-else-if="failed" class="note-embed-failed">This container could not be loaded.</span>
         <span v-else class="note-embed-unmounted">{{ label ?? (reference ? "Reference" : "Embedded container") }}</span>
     </div>

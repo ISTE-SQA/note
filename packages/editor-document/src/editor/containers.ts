@@ -1,9 +1,10 @@
 import { encodeEmbed, type EmbedMode } from "@note/editor-model";
-import type { ContainerContext } from "@note/plugin-api";
+import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, type ContainerDrag } from "@note/protocol";
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { SlashCommand, SlashResult } from "./slash.js";
+import { CONTENT } from "./collab.js";
 
 /**
  * The two ways another container gets into text: the slash menu, and dragging one in (§7.1).
@@ -259,4 +260,54 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
             return true;
         }
     });
+}
+
+/**
+ * A container dragged from anywhere in the product, read off a plain DOM drop — no editor involved.
+ *
+ * The same payload {@link containerDrop} reads, decoded for the surfaces where the editor is not the
+ * thing under the pointer. A chat transcript is most of what is on screen in a chat, and a message
+ * being written is a box at the bottom of it: dropping a diagram "on the chat" is the obvious gesture
+ * and used to do nothing at all, because the only target that accepted one was that box — and only
+ * once somebody had clicked into it, since before that there is no editor to drop onto.
+ *
+ * Shift means the same thing here as everywhere: the smaller version, a reference rather than an
+ * embed.
+ */
+export function containerFromDrag(event: DragEvent): { containerId: string; mode: EmbedMode } | undefined {
+    const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
+    const drag = data ? decodeContainerDrag(data) : undefined;
+    if (!drag?.containerId) {
+        return undefined;
+    }
+    return { containerId: drag.containerId, mode: event.shiftKey ? "link" : "embed" };
+}
+
+/** Whether a drag carries a container, for a `dragover` that has to decide whether to accept it. */
+export function isContainerDrag(event: DragEvent): boolean {
+    return event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE) === true;
+}
+
+/**
+ * Puts an embed at the end of a document nobody has an editor open on.
+ *
+ * The counterpart of {@link containerDrop} for a drop that landed outside the text: there is no
+ * insertion point to speak of, so the end of the message is the honest one — it is where the next
+ * thing typed would go. The same recursion check runs, and the same quiet downgrade to a reference.
+ */
+export async function appendEmbed(
+    ctx: ContainerContext,
+    handle: DocumentHandle,
+    into: string,
+    containerId: string,
+    requested: EmbedMode
+): Promise<void> {
+    const mode = await resolveMode(ctx, into, containerId, requested);
+    const content = handle.doc.getText(CONTENT);
+    const current = content.toString();
+    // An embed is a block and needs a line of its own; a reference is a word and can follow a
+    // sentence with a space. Neither should open with a blank line in an empty message.
+    const prefix = current.length === 0 ? "" : current.endsWith("\n") ? "" : mode === "embed" ? "\n" : " ";
+    content.insert(current.length, `${prefix}${encodeEmbed({ containerId, mode })}\n`);
+    handle.doc.commit();
 }

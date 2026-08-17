@@ -918,6 +918,25 @@ const ui: UiApi = {
         const chrome =
             options?.mode === "reference" ? "none" : (options?.chrome ?? (await embedChromeFor(containerId)));
         element.dataset.noteEmbedChrome = chrome;
+
+        /*
+         * Whether there is anything to draw, said on the element the caller owns.
+         *
+         * A host that *decides* whether to embed at all needs this, and it cannot be an exception: a
+         * document with a deleted container in it should keep saying so where the container was, so
+         * the placeholder below is right for that case and the caller must not be interrupted. But an
+         * invitation drawn as its event, or a message showing what an attachment was exported from,
+         * are offers — and an offer that resolves to "you do not have access to this container" is an
+         * empty grey box where the reader expected either a thing or nothing at all. Both of those
+         * read this and fall back to the file they already have.
+         *
+         * The same attribute convention as `data-note-embed-chrome` right above, and read the same
+         * way: after the mount resolves, off the element that was passed in.
+         */
+        const available = await ensureContainer(containerId)
+            .then(() => true)
+            .catch(() => false);
+        element.dataset.noteEmbedState = available ? "ready" : "unavailable";
         const readonly = options?.readonly === true;
 
         // The last-resort guard against a loop of embeds. `ContainerApi.canEmbed` is what stops one

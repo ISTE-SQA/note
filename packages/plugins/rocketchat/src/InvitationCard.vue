@@ -46,6 +46,17 @@ onMounted(async () => {
             return;
         }
         dispose = await props.ctx.ui.embed(containerId, holder.value, { mode: "embed", readonly: true });
+        // Whether there was anything behind that id. The shell draws a placeholder for a container
+        // that has been deleted or was never ours, which is right inside a document and wrong here:
+        // this is an *offer* to show the event instead of the file, and an offer that comes back as a
+        // grey box saying "no access" is worse than the `invite.ics` it replaced. So it goes, and the
+        // file — the last honest copy of the invitation — comes back in its place.
+        if (holder.value.dataset.noteEmbedState === "unavailable") {
+            dispose();
+            dispose = undefined;
+            emit("resolved", false);
+            return;
+        }
         drawn.value = true;
         emit("resolved", true);
     } catch (error) {

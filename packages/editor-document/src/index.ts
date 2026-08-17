@@ -24,8 +24,11 @@ export { editorSetup, type EditorSetupOptions } from "./editor/setup.js";
 export { livePreview, type LivePreviewOptions } from "./editor/live-preview.js";
 export { clipboard } from "./editor/clipboard.js";
 export {
+    appendEmbed,
     containerCommands,
     containerDrop,
+    containerFromDrag,
+    isContainerDrag,
     tableCommand,
     type ContainerCommandOptions,
     type ContainerDropOptions
@@ -41,6 +44,7 @@ export {
     type OutboundAttachment
 } from "./editor/outbound.js";
 export { sendOnEnter } from "./editor/submit.js";
+export { useComposerResize, type ComposerResize } from "./editor/composer-resize.js";
 export { blockDrag, draggableBlocks, type BlockDragOptions, type DraggableBlock } from "./editor/block-drag.js";
 export { blockSource, type BlockSourceOptions } from "./editor/block-source.js";
 export {

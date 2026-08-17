@@ -8,11 +8,15 @@ import type { Container } from "@note/protocol";
 import {
     CONTENT,
     NoteEditor,
+    appendEmbed,
     blockSource,
     containerCommands,
     containerDrop,
+    containerFromDrag,
     exportEmbeds,
-    tableCommand
+    isContainerDrag,
+    tableCommand,
+    useComposerResize
 } from "@note/editor-document";
 import type { DocumentHandle } from "@note/plugin-api";
 import type { RenderMode } from "@note/protocol";
@@ -112,6 +116,18 @@ const extensions = [containerDrop(props.ctx, here), blockSource(props.ctx, { ...
  */
 const box = useTemplateRef<HTMLElement>("box");
 const editor = useTemplateRef<{ focus: () => void }>("editor");
+
+/**
+ * The top edge of a reply box is a grip (`composer-resize.ts`): twelve rems is right for two
+ * sentences and wrong for a mail with a table in it. Keyed by the draft, because a thread can hold
+ * more than one and they are not the same box — and not applied when this composer *is* the pane
+ * (`fill`), where the height is the window's and there is nothing above it to drag against.
+ */
+const resize = useComposerResize(
+    props.ctx,
+    () => box.value?.querySelector<HTMLElement>(".cm-scroller"),
+    `composerHeight:${props.draft.id}`
+);
 let release: (() => void) | undefined;
 onMounted(() => {
     if (box.value) {
@@ -185,6 +201,56 @@ props.ctx.onDispose(() => {
 function body(): string {
     return handle.value ? handle.value.doc.getText(CONTENT).toString() : "";
 }
+
+/**
+ * A container dropped **anywhere on the mail being written**, not only inside the text.
+ *
+ * The editor takes its own drops at the point they land, which is the better gesture when the pointer
+ * is over the text. Everywhere else on the composer — the header fields, the margin, the strip with
+ * Send in it — is still plainly part of "this mail", and a drag that ends there used to be refused
+ * with no explanation. It goes to the end, which is where the next thing typed would go.
+ */
+const dropping = ref(false);
+
+function overDrop(event: DragEvent): void {
+    if (!isContainerDrag(event) || !canEdit.value) {
+        return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+    }
+    dropping.value = true;
+}
+
+function leaveDrop(event: DragEvent): void {
+    const to = event.relatedTarget as Node | null;
+    if (!to || !(event.currentTarget as HTMLElement).contains(to)) {
+        dropping.value = false;
+    }
+}
+
+async function onDrop(event: DragEvent): Promise<void> {
+    dropping.value = false;
+    const dropped = containerFromDrag(event);
+    if (!dropped || !canEdit.value) {
+        return;
+    }
+    event.preventDefault();
+    await accept(dropped.containerId, dropped.mode);
+}
+
+/** The same insertion, reachable from the thread around this composer. */
+async function accept(containerId: string, mode: "embed" | "link"): Promise<void> {
+    const opened = handle.value;
+    if (!opened || !canEdit.value) {
+        return;
+    }
+    await appendEmbed(props.ctx, opened, props.draft.id, containerId, mode);
+    editor.value?.focus();
+}
+
+defineExpose({ accept });
 
 async function send(): Promise<void> {
     if (sending.value || !canEdit.value) {
@@ -284,12 +350,40 @@ async function discard(): Promise<void> {
          the agent's button further from this composer than from the one next to it. -->
     <section
         :class="[
-            'mail-compose bg-background px-5 pb-3',
-            fill ? 'flex min-h-0 flex-1 flex-col pt-2' : 'flex-none border-t border-border pt-[0.6rem]'
+            'mail-compose relative bg-background px-5 pb-3',
+            fill ? 'flex min-h-0 flex-1 flex-col pt-2' : 'flex-none pt-[0.6rem]'
         ]"
         data-slot="mail-draft"
         :data-fill="fill || undefined"
+        :style="fill ? undefined : resize.style.value"
+        @dragover="overDrop"
+        @dragleave="leaveDrop"
+        @drop="onDrop"
     >
+        <!-- The divider between the conversation and the reply, made grabbable. Not in `fill`, where
+             this composer is the whole pane and there is nothing above it to take room from. -->
+        <div
+            v-if="!fill"
+            class="note-composer-grip"
+            :data-dragging="resize.dragging.value || undefined"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize the mail box"
+            data-testid="composer-grip"
+            data-tip="Drag to resize · double-click to reset"
+            @pointerdown="resize.grab"
+            @dblclick="resize.reset"
+        ></div>
+
+        <!-- Said out loud while something is over the box, because the alternative is a drag that
+             either works or does not with nothing on screen to tell you which. -->
+        <p
+            v-if="dropping"
+            class="mb-2 rounded-md border-2 border-dashed border-primary bg-[color-mix(in_oklab,var(--primary)_12%,transparent)] px-3 py-1 text-[0.8125rem] font-medium text-primary"
+            data-slot="mail-drop"
+        >
+            Add to this mail — hold shift for a reference
+        </p>
         <div ref="box" :class="['flex flex-col items-start gap-2', fill && 'min-h-0 w-full flex-1']">
             <!--
                 No "Draft — not sent yet" banner here. A box with a To field, a Subject field and a

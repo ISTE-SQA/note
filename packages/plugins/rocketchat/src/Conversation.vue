@@ -419,6 +419,7 @@ async function showOlder(): Promise<boolean> {
         if (element) {
             element.scrollTop = element.scrollHeight - fromBottom;
             seenTop = element.scrollTop;
+            seenHeight = element.scrollHeight;
         }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
@@ -464,13 +465,16 @@ function onScroll(): void {
         return;
     }
     // Reading upwards gives up the pin, and coming back to the end takes it again. This is the only
-    // place the reader decides it; everywhere else it is decided by what arrived. See `seenTop`.
-    if (element.scrollTop < seenTop - 1) {
+    // place the reader decides it; everywhere else it is decided by what arrived. See `seenTop` and
+    // `seenHeight` — a scroller whose content shrank moved itself, and that is not a reader.
+    const shrank = element.scrollHeight < seenHeight;
+    if (element.scrollTop < seenTop - 1 && !shrank) {
         pinned.value = false;
     } else if (atBottom()) {
         pinned.value = true;
     }
     seenTop = element.scrollTop;
+    seenHeight = element.scrollHeight;
     if (element.scrollTop < NEAR_TOP) {
         void showOlder();
     }
@@ -586,6 +590,24 @@ const pinned = ref(true);
  */
 let seenTop = 0;
 
+/**
+ * How tall the transcript was when we last looked — and the second half of telling a reader's scroll
+ * from ours.
+ *
+ * **Content that goes away moves the scroller by itself.** A scroller whose content shrinks below its
+ * own `scrollTop` has that value clamped by the browser, and the clamp arrives as an ordinary scroll
+ * event with a smaller `scrollTop` — indistinguishable, on its own, from somebody dragging upwards.
+ * Clicking from one room to another does exactly that twice over: the transcript is emptied before the
+ * next one is read, and the embeds of the room being left are torn down a beat later, each one taking
+ * its height with it. So the pin was given up by the act of *arriving* in a room, and the room then
+ * opened wherever the scrollbar happened to land. Measured, clicking between four rooms with a second
+ * in each: the room with embeds in it opened 958px and 601px short of its newest message, while the
+ * three without embeds were fine every time.
+ *
+ * A shrink therefore explains the smaller `scrollTop` and is not the reader.
+ */
+let seenHeight = 0;
+
 function toBottom(): void {
     const element = log.value;
     if (!element) {
@@ -593,6 +615,7 @@ function toBottom(): void {
     }
     element.scrollTop = element.scrollHeight;
     seenTop = element.scrollTop;
+    seenHeight = element.scrollHeight;
 }
 
 /**
@@ -681,6 +704,9 @@ watch(roomId, () => {
     loading.value = true;
     messages.value = [];
     bodies.value = new Map();
+    // Nothing seen in the room being left says anything about the one being opened.
+    seenTop = 0;
+    seenHeight = 0;
     // A refusal belongs to the room it was refused for: the rail shows one room after another
     // through this same component, and a shared account among them is the normal case.
     markRefused = false;

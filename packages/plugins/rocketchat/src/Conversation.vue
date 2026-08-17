@@ -227,6 +227,15 @@ function lastCorrectable(): { containerId: string } | undefined {
 const correctable = (): { containerId: string } | undefined => lastCorrectable();
 
 /**
+ * The message the box below is rewriting, while it is rewriting one — told to us by the composer.
+ *
+ * It is lit up in the transcript, because "which message" is a question the words above the box
+ * cannot answer without repeating them, and because a rewrite aimed at the wrong line is the failure
+ * this feature has: ↑ picks the last thing *you* said, which in a busy room is several lines up.
+ */
+const correctingId = ref<string>();
+
+/**
  * Every mirrored message in the room, in the order it was said.
  *
  * Paged through to the end, because the newest are at the end: children come back oldest first, and
@@ -798,6 +807,7 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                                 :server-id="server?.id ?? ''"
                                 :self="self"
                                 :active="entry.container.id === threadOf"
+                                :correcting="entry.container.id === correctingId"
                                 @person="card = $event"
                                 @open-thread="openThread"
                                 @shown="stickToBottom()"
@@ -813,6 +823,7 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                     :correctable="correctable"
                     @sent="stickToBottom(true)"
                     @edited="stickToBottom()"
+                    @correcting="correctingId = $event"
                 />
 
                 <!-- Only while something is being dragged over, and never in the way of the drop

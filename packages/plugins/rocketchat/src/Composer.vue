@@ -64,7 +64,16 @@ const props = defineProps<{
     correctable?: () => { containerId: string } | undefined;
 }>();
 
-const emit = defineEmits<{ sent: []; edited: [containerId: string] }>();
+const emit = defineEmits<{
+    sent: [];
+    edited: [containerId: string];
+    /**
+     * Which message this box is currently rewriting, or nothing. The transcript lights it up, and
+     * that is the half of "you are correcting" that says *which one* — so the line above the box can
+     * be three words rather than a sentence.
+     */
+    correcting: [containerId: string | undefined];
+}>();
 
 const draft = shallowRef<Container>();
 const handle = shallowRef<DocumentHandle>();
@@ -189,6 +198,11 @@ function setText(value: string): void {
  * without knowing about any of this. What changes is where Enter sends it, and that is one branch.
  */
 const correcting = shallowRef<{ containerId: string }>();
+
+// One place, so that every way in and out of a correction announces itself: ↑, Escape, the save, and
+// leaving the room. Four call sites emitting for themselves is four chances for the transcript to
+// keep a message lit that nothing is aimed at any more.
+watch(correcting, (value) => emit("correcting", value?.containerId));
 
 /**
  * Takes the offer, if there is one. Answers whether it did — `editOnUp` hands the key back when not,
@@ -513,47 +527,56 @@ async function sendCorrection(body: string): Promise<void> {
         ></div>
         <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
 
-        <!-- What the box is doing, when it is doing something other than the obvious. The box looks
-             the same as ever while it holds a correction, so without this line the only clue that
-             Enter will rewrite rather than post is that you remember pressing ↑. -->
-        <p
-            v-if="correcting"
-            class="mb-[0.35rem] flex items-center gap-2 text-[0.75rem] text-muted-foreground"
-            data-slot="composer-correcting"
-        >
-            <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
-                <path
-                    d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                />
-            </svg>
-            <span>Correcting your last message — Escape to leave it as it was</span>
-        </p>
-
-        <div ref="box" class="chat-composer-row flex items-end gap-2">
-            <div
-                ref="host"
-                class="note-focus-ring min-w-0 flex-1 rounded-lg border border-border bg-background [min-block-size:var(--chat-line)]"
+        <!-- **Inside the reservation**, which is why this wrapper exists at all.
+             The shell's floating button clears the box this points at and sits just above it (ADR
+             0016/0017), so a line drawn *outside* it is a line the button lands on top of — and this
+             one is right-aligned, in the corner the button wants. The reserved thing is therefore the
+             island the composer draws, both rows of it, which is what ADR 0017 asks for anyway. The
+             `ResizeObserver` on it catches the line appearing and disappearing for free. -->
+        <div ref="box" class="chat-composer-row">
+            <!-- What the box is doing, when it is doing something other than the obvious. The box
+                 looks the same as ever while it holds a correction, so without this the only clue
+                 that Enter will rewrite rather than post is that you remember pressing ↑. The
+                 message it will rewrite is lit up in the transcript at the same time, which is the
+                 half of this that says *which* one — so the words here can be few. -->
+            <p
+                v-if="correcting"
+                class="mb-[0.3rem] flex items-center justify-end gap-[0.35rem] text-[0.75rem] text-muted-foreground"
+                data-slot="composer-correcting"
             >
-                <!-- `note-composer` is the editor's own class for "this is a box, not a page": it
+                <svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true">
+                    <path
+                        d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                    />
+                </svg>
+                <span>Correcting · Esc to cancel</span>
+            </p>
+
+            <div class="flex items-end gap-2">
+                <div
+                    ref="host"
+                    class="note-focus-ring min-w-0 flex-1 rounded-lg border border-border bg-background [min-block-size:var(--chat-line)]"
+                >
+                    <!-- `note-composer` is the editor's own class for "this is a box, not a page": it
                      undoes the 40vh of scroll room a document reserves under its last line. -->
-                <NoteEditor
-                    v-if="handle"
-                    :key="editorKey"
-                    :doc="handle.doc"
-                    :presence="handle.presence"
-                    :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
-                    :embed="embed"
-                    :commands="commands"
-                    :extensions="extensions"
-                    class="note-composer"
-                    :placeholder="placeholder ?? 'Write a message…'"
-                />
-                <!-- Before anybody has engaged: the same box, with nothing behind it. Clicking or
+                    <NoteEditor
+                        v-if="handle"
+                        :key="editorKey"
+                        :doc="handle.doc"
+                        :presence="handle.presence"
+                        :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
+                        :embed="embed"
+                        :commands="commands"
+                        :extensions="extensions"
+                        class="note-composer"
+                        :placeholder="placeholder ?? 'Write a message…'"
+                    />
+                    <!-- Before anybody has engaged: the same box, with nothing behind it. Clicking or
                      tabbing to it is what makes the draft, so a room that was only read stays a room
                      that was only read.
 
@@ -565,39 +588,40 @@ async function sendCorrection(body: string): Promise<void> {
                      the fallback, so at rest this is the one-line box it always was; `items-start`
                      rather than centred because a taller box is a box the text starts at the top of,
                      which is where the caret will be. -->
-                <button
-                    v-else
-                    class="flex w-full cursor-text items-start rounded-lg border-0 bg-transparent px-[0.65rem] py-[0.45rem] text-start text-muted-foreground disabled:cursor-default [min-block-size:var(--note-composer-min,calc(var(--chat-line)-2px))]"
-                    type="button"
-                    data-slot="composer-placeholder"
-                    :disabled="starting || ctx.permission.value === 'view'"
-                    @click="begin"
-                    @focus="begin"
-                    @keydown.up.prevent="correctFromRest"
-                >
-                    {{ placeholder ?? "Write a message…" }}
-                </button>
-            </div>
-            <!-- `send()` rather than `send`: the handler takes the text the *keystroke* carried, and
+                    <button
+                        v-else
+                        class="flex w-full cursor-text items-start rounded-lg border-0 bg-transparent px-[0.65rem] py-[0.45rem] text-start text-muted-foreground disabled:cursor-default [min-block-size:var(--note-composer-min,calc(var(--chat-line)-2px))]"
+                        type="button"
+                        data-slot="composer-placeholder"
+                        :disabled="starting || ctx.permission.value === 'view'"
+                        @click="begin"
+                        @focus="begin"
+                        @keydown.up.prevent="correctFromRest"
+                    >
+                        {{ placeholder ?? "Write a message…" }}
+                    </button>
+                </div>
+                <!-- `send()` rather than `send`: the handler takes the text the *keystroke* carried, and
                  a click would hand it a MouseEvent instead. Reading the document is right here — the
                  button is pressed long after the typing. -->
-            <button
-                class="flex flex-none cursor-pointer items-center justify-center rounded-lg border border-transparent bg-primary text-primary-foreground disabled:cursor-default disabled:opacity-45 [block-size:var(--chat-line)] [inline-size:var(--chat-line)]"
-                type="button"
-                :disabled="!canSend"
-                :aria-label="correcting ? 'Save the correction' : threadId ? 'Send the reply' : 'Send the message'"
-                @click="send()"
-            >
-                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                    <path
-                        d="m3 3 18 9-18 9 4-9z"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linejoin="round"
-                    />
-                </svg>
-            </button>
+                <button
+                    class="flex flex-none cursor-pointer items-center justify-center rounded-lg border border-transparent bg-primary text-primary-foreground disabled:cursor-default disabled:opacity-45 [block-size:var(--chat-line)] [inline-size:var(--chat-line)]"
+                    type="button"
+                    :disabled="!canSend"
+                    :aria-label="correcting ? 'Save the correction' : threadId ? 'Send the reply' : 'Send the message'"
+                    @click="send()"
+                >
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                        <path
+                            d="m3 3 18 9-18 9 4-9z"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linejoin="round"
+                        />
+                    </svg>
+                </button>
+            </div>
         </div>
         <p v-if="progress" class="mt-[0.4rem] px-4 text-muted-foreground">{{ progress }}</p>
     </section>

@@ -38,6 +38,14 @@ const props = defineProps<{
     self: string;
     /** Highlighted, because it is the message a thread panel is open on. */
     active?: boolean;
+    /**
+     * Lit up, because it is the message the box at the bottom is currently rewriting.
+     *
+     * Louder than `active` on purpose: a thread panel is visible beside the message it belongs to,
+     * so that highlight only has to say "this one" — but a correction is a keystroke away from
+     * replacing what this says, and the only other sign of it is three words above the box.
+     */
+    correcting?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -118,10 +126,11 @@ async function react(emoji: string, on: boolean): Promise<void> {
 
 <template>
     <article
-        class="group/message flex gap-[0.65rem] rounded-md px-[0.35rem] py-[0.12rem] hover:bg-[color-mix(in_oklab,var(--accent)_45%,transparent)] data-[active]:bg-secondary"
+        class="group/message flex gap-[0.65rem] rounded-md px-[0.35rem] py-[0.12rem] hover:bg-[color-mix(in_oklab,var(--accent)_45%,transparent)] data-[active]:bg-secondary data-[correcting]:bg-[color-mix(in_oklab,var(--primary)_18%,var(--background))] data-[correcting]:shadow-[inset_2px_0_0_var(--primary)]"
         data-slot="chat-message"
         :data-run="run || undefined"
         :data-active="active || undefined"
+        :data-correcting="correcting || undefined"
         draggable="true"
         @dragstart="startChatDrag($event, container.id, container.title)"
     >

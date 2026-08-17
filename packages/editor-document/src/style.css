@@ -738,6 +738,14 @@
     --cm-note-embed-drawn-bottom: 0.5rem;
     --cm-note-embed-drawn-left: 0px;
     --cm-note-embed-inset: 0px;
+    /*
+     * Whether the ⋯ button is on screen over this card — 0 or 1, and the only statement of it. The
+     * button reads it as its own opacity and the card's shadow root reads it as the room to leave for
+     * it (`state/plugins.ts`); see the rule that sets it. Declared here for the reason the four above
+     * are: a nested embed inherits through the shadow boundary otherwise, and would leave a gap for a
+     * button belonging to the card around it.
+     */
+    --cm-note-embed-menu-shown: 0;
 }
 
 .cm-note-embed-block > .cm-note-embed,
@@ -921,7 +929,7 @@
     background: var(--background, white);
     border: 1px solid var(--border, currentColor);
     border-radius: calc(var(--radius, 0.625rem) - 4px);
-    opacity: 0;
+    opacity: var(--cm-note-embed-menu-shown, 0);
     cursor: pointer;
     /* `right` as well as `opacity`: the extent is re-measured as a table's columns are typed in, and
        a button that jumped a centimetre on every keystroke would be worse than one in the corner. */
@@ -936,19 +944,32 @@
 }
 
 /*
- * Shown while the pointer is over the **card**, rather than over the wrapper around it.
+ * When the button is on screen — declared **once, on the wrapper**, and inherited by everything that
+ * has to agree about it.
  *
- * The difference is the wrapper's half-rem of vertical padding, and it matters because the card is a
- * shadow host: the caption inside it slides out from under this button (`state/plugins.ts`), and the
- * only condition a stylesheet inside a shadow root can test about its host is `:host(:hover)`. Keying
- * the two off different elements made the strip shift a moment after the button appeared, on the way
- * in, and a moment before it left on the way out.
+ * The card is a shadow host, and the caption inside it slides out from under this button
+ * (`state/plugins.ts`). The only condition a stylesheet inside a shadow root can test about its host
+ * is `:host(:hover)`, so that is what the caption used, and this rule listed the pointer being over
+ * the button separately — because the button is a *sibling* of the card, not a child of it. Those two
+ * conditions are not the same condition, and the difference is exactly the button's own square:
+ * reaching for the ⋯ took the pointer off the card, the caption slid back to its full width underneath
+ * a button that was still there, and the title ended up behind it. The one place in this gesture where
+ * the room is definitely needed was the one place it was given back.
+ *
+ * So the state is a property rather than a selector each side reproduces. This rule is the whole
+ * definition of "the button is up"; the button reads it as its opacity and the shadow root reads it as
+ * how much of the strip to yield, and neither can be true while the other is false. Being a custom
+ * property is what carries it across the boundary — the same mechanism the measured extents use.
+ *
+ * The pointer over the resize handle counts for the same reason: it is a hairline on the card's own
+ * edge and a hand aiming for it crosses off the card, so without it the chrome flickered on approach.
  */
-.cm-note-embed-block:has(> .cm-note-embed:hover) > .cm-note-embed-menu,
-.cm-note-embed-block.cm-note-embed-selected > .cm-note-embed-menu,
-.cm-note-embed-menu:hover,
-.cm-note-embed-menu:focus-visible {
-    opacity: 1;
+.cm-note-embed-block:has(> .cm-note-embed:hover),
+.cm-note-embed-block:has(> .cm-note-embed-menu:hover),
+.cm-note-embed-block:has(> .cm-note-embed-menu:focus-visible),
+.cm-note-embed-block:has(> .cm-note-size-grip:hover),
+.cm-note-embed-block.cm-note-embed-selected {
+    --cm-note-embed-menu-shown: 1;
 }
 
 .cm-note-embed-menu:hover {

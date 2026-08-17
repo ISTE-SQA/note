@@ -700,18 +700,25 @@ embedSheet.replaceSync(`
      * and the text slides rather than jumping: the button fades in over 120ms and this is the same
      * gesture from the other side.
      *
-     * The two conditions are the two the button is drawn under (\`editor-document/src/style.css\`):
-     * the pointer over the card, and the card selected. Both are states of the *host* element, which
-     * is the one thing out there \`:host()\` can ask about.
+     * **Whether it is on screen is the editor's answer, read rather than reconstructed.** This asked
+     * \`:host(:hover)\` once, which is the nearest thing a shadow root can say about the world outside
+     * it and is not the same question: the button is a sibling of this host, so pointing *at* the ⋯
+     * takes the pointer off the card and the strip took its room back underneath a button that was
+     * still there. \`--cm-note-embed-menu-shown\` is 1 exactly while the button is up, set on the
+     * wrapper by \`editor-document/src/style.css\` and inherited through the boundary the way the
+     * measured extents are — so the room and the button cannot disagree about anything, including the
+     * states neither file has thought of yet.
+     *
+     * Multiplied rather than switched on, because a custom property cannot carry a selector: 0 leaves
+     * the padding the base rule sets, 1 adds the button's square and the air around it.
      *
      * And only where there **is** a button: \`data-note-embed-menu\` is set by the widget that appends
      * one, so an embed in rendered markdown — a chat message, a mail, an export — keeps the whole
      * strip. Without that condition every one of those slid its caption aside on hover to make room
      * for a control that does not exist there, which is an animation announcing nothing.
      */
-    :host([data-note-embed-menu]:hover) .note-embedded-head,
-    :host([data-note-embed-menu].cm-note-embed-selected) .note-embedded-head {
-        padding-inline-end: 2.5rem;
+    :host([data-note-embed-menu]) .note-embedded-head {
+        padding-inline-end: calc(0.625rem + var(--cm-note-embed-menu-shown, 0) * 1.875rem);
     }
 
     @media (prefers-reduced-motion: reduce) {

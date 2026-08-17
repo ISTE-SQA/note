@@ -85,6 +85,15 @@ statement about the layout, and survives all five.
   and the mail reader's — read `data-note-embed-size` off their own mount point and shrink to fit. A
   host that draws its own border around an embed has to, or the border is the only thing left that is
   the width of the page.
+- **Whether the card's chrome is up is one custom property, not a selector each side reproduces.** The
+  handle and the ⋯ button are siblings of the card rather than children of it — they have to be, since
+  the card is a shadow host — so reaching for either takes the pointer _off_ the card, and anything
+  keyed on the card's own `:hover` puts itself away exactly as it is being aimed at. The caption inside
+  the shadow root did that, sliding back under the button it had made room for.
+  `--cm-note-embed-menu-shown` is set by one rule listing every way the chrome is up and read by
+  everything that has to agree; a custom property is what crosses the boundary, and `:host(:hover)` is
+  the only alternative a stylesheet in there has. It needs a declared default on every wrapper for the
+  reason the measured extents do: the property inherits _into_ nested embeds otherwise.
 - The floor is 10% and the ceiling is 100%. Under the floor a handle cannot be grabbed to undo what it
   did, and there is no such thing as wider than the page.
 - **What a container marked is clipped to the card before anything is placed against it.** A container

@@ -4665,3 +4665,28 @@ A note for the next session, because it cost twenty minutes twice: **the sample 
 shares once a probe has dragged one**, and every measurement of "the natural column widths" is wrong
 until they are cleared. `scratchpad/clearcols.mjs <documentId>` does it. 114/312/327 and 114/113/417
 are the two tables in "The container model" at rest.
+
+**And the ⋯ button and the caption stopped agreeing.** Reported the same day: hovering the ⋯ made the
+caption slide back to its full width, "pretending the three dots menu is no longer there" — and the
+title then ran under the button. The button is a **sibling of the card**, not a child of it, so
+pointing at the ⋯ takes the pointer off the card; the button stayed up through its own `:hover`, and
+the caption's room did not, because the caption is inside a shadow root and `:host(:hover)` is the
+only question a stylesheet in there can ask about the world outside it. The one place in the gesture
+where the room is definitely needed was the one place it was given back.
+
+The state is now a custom property rather than a selector each side reproduces.
+`--cm-note-embed-menu-shown` is declared on `.cm-note-embed-block`, set to 1 by one rule listing every
+way the chrome is up — the card hovered, the ⋯ hovered or focused, the resize handle hovered, the card
+selected — and read by the button as its opacity and by the shadow root as how much of the strip to
+yield. Custom properties inherit through a shadow boundary, which is what carries it across; the
+declared default on the wrapper is what stops a hovered card making the cards _inside_ it leave room
+for a button belonging to something else. Probe `scratchpad/dots.mjs`, 9/9, and it fails 3 of those
+with the old rule put back — measured, the title's right edge at 1344 against a button starting at 1324.
+
+**Pre-existing at `861e810`, not from this work:** `e2e/plugins.spec.ts › serves plugin assets from
+the service worker on a second load` fails, and it fails identically with the change stashed. It is
+not the stale-manifest trap this time — it still fails against a freshly built and freshly synced
+instance. The reloaded page asks for the plugin entries with Vite's `?import` suffix
+(`…/assets/index-CbVocTIR.js?import`), which is a different cache key from the one the first load
+stored, so `cache.match(request)` misses and the bundle comes off the wire. Everything else in the
+gate is green: build, `lint:check`, `format:check` and the unit suite, and the other 59 e2e specs.

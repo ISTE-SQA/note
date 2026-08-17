@@ -4839,3 +4839,24 @@ corrects, and checks upstream that the same message id now carries the new text 
 that no second message was posted. It also flips `Message_AllowEditing` off to prove the policy is
 honoured, and puts both settings back in a `finally`. The **clock** is `test/editing.test.ts` — a
 window takes minutes to close, which is not a thing to wait for in a browser.
+
+## The correction, dressed (`043f55f`)
+
+The line above the box is now **"Correcting · Esc to cancel"**, right-aligned, and the message it is
+aimed at is highlighted in the transcript (`data-correcting` on `MessageRow`, a `--primary` tint with an
+inset bar). Those two go together: the highlight is what says *which* message, so the words do not have
+to, and in a busy room the last thing you said is several lines up — a rewrite aimed at the wrong line
+is the failure this feature has. The composer emits `correcting` from one `watch` on its own state, so
+every way in and out of a correction — ↑, Escape, the save, leaving the room — puts the light out.
+
+**The line is inside the reservation** (ADR 0016/0017), which is why `ref="box"` moved up a level to a
+wrapper around both rows. The shell's agent button clears what a pane reserves and sits just above it,
+so a line drawn *outside* the reservation is a line the button lands on top of — and this one is
+right-aligned, in the corner the button wants. Measured with the reservation left on the row alone:
+button 883–927 against a line at 924–942, straight through it. With the wrapper it climbs the 23px the
+box grew, and the `ResizeObserver` already watching the reservation catches the line appearing and
+going away for free.
+
+Probe `scratchpad/banner.mjs`, 12/12, and it counter-tests: with `ref="box"` put back on the row the
+three button assertions fail and the other nine still pass, which is the only way to know the probe is
+measuring the reservation rather than the weather.

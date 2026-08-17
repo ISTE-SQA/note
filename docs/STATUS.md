@@ -4652,3 +4652,16 @@ go below it, so at a 215px card it is still 819 wide and scrolls inside its own 
 chrome was measuring the cells' real rectangles, all of them behind the clip. `traceExtent` now clips
 what a container marked to the card before placing anything against it. Probe: table 819 in a card of
 674, handle at 674.
+
+**And the cells stopped wrapping.** Reported the same day: narrowing a table left its text cut off
+rather than reflowed. The wrapping was happening; the _height_ was not following it. A cell's
+`<textarea>` is measured and given an explicit height, and that ran on mount and on input and at no
+other moment — so a column dragged narrower kept the height it needed when it was wide and
+`overflow: hidden` ate the lines that appeared underneath. A `ResizeObserver` on the field's **width**
+(never its height, which is the change it makes itself) re-measures. `field-sizing: content` is on the
+element and would do this alone, in Chromium; the measurement stays for everywhere else.
+
+A note for the next session, because it cost twenty minutes twice: **the sample tables carry column
+shares once a probe has dragged one**, and every measurement of "the natural column widths" is wrong
+until they are cleared. `scratchpad/clearcols.mjs <documentId>` does it. 114/312/327 and 114/113/417
+are the two tables in "The container model" at rest.

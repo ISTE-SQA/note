@@ -6,7 +6,7 @@ export type Step = "up" | "down" | "left" | "right" | "next" | "previous";
 <script setup lang="ts">
 import { setCellText, type CellAlign, type CellBlock } from "./model";
 import type { LoroDoc } from "loro-crdt";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 /**
  * One cell.
@@ -49,6 +49,21 @@ watch(text, (value) => {
     }
 });
 
+/**
+ * How tall the field is: as tall as its text.
+ *
+ * `field-sizing: content` is on the element and does exactly this, in the browsers that have it —
+ * which is Chromium and, at the time of writing, nowhere else. So the height is also measured here,
+ * and the measurement wins where both are present. It is the same answer either way.
+ *
+ * **What it has to do, and did not, is re-measure when the column changes width.** It ran on mount and
+ * on input and at no other moment, so narrowing a column left every cell at the height it needed when
+ * the column was wide, with the lines that had appeared underneath clipped by `overflow: hidden`. From
+ * outside that reads as text that refuses to wrap — which is how it was reported, the day columns
+ * became draggable.
+ *
+ * Only the width is watched. Reacting to the height would be reacting to the change this makes itself.
+ */
 function resize(): void {
     const element = field.value;
     if (element) {
@@ -57,7 +72,24 @@ function resize(): void {
     }
 }
 
-onMounted(resize);
+onMounted(() => {
+    resize();
+    const element = field.value;
+    if (!element) {
+        return;
+    }
+    let seen = element.getBoundingClientRect().width;
+    const observer = new ResizeObserver((entries) => {
+        const width = entries[0]?.contentRect.width ?? seen;
+        if (width === seen) {
+            return;
+        }
+        seen = width;
+        resize();
+    });
+    observer.observe(element);
+    onBeforeUnmount(() => observer.disconnect());
+});
 
 function commit(): void {
     if (props.editable) {

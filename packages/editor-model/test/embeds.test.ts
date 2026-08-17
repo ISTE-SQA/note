@@ -15,6 +15,36 @@ describe("encoding", () => {
             expect(decodeEmbed(encodeEmbed({ containerId: ID, mode }))).toEqual({ containerId: ID, mode });
         }
     });
+
+    it("writes a width only when one was chosen", () => {
+        expect(encodeEmbed({ containerId: ID, mode: "embed", width: 45 })).toBe(`!embed[${ID}]{mode=embed,width=45}`);
+        // Not `width=100`: a document that recorded the default everywhere is a document in which the
+        // default can never be improved again.
+        expect(encodeEmbed({ containerId: ID, mode: "embed" })).not.toContain("width");
+        expect(encodeEmbed({ containerId: ID, mode: "embed", width: undefined })).not.toContain("width");
+    });
+});
+
+describe("widths", () => {
+    it("round-trips a chosen width", () => {
+        expect(decodeEmbed(encodeEmbed({ containerId: ID, mode: "embed", width: 45 }))).toEqual({
+            containerId: ID,
+            mode: "embed",
+            width: 45
+        });
+    });
+
+    it("takes a percent sign, and rounds to whole percents", () => {
+        expect(decodeEmbed(`!embed[${ID}]{mode=embed,width=45%}`)?.width).toBe(45);
+        expect(decodeEmbed(`!embed[${ID}]{mode=embed,width=45.4}`)?.width).toBe(45);
+    });
+
+    it("clamps rather than believing, and ignores what is not a width at all", () => {
+        expect(decodeEmbed(`!embed[${ID}]{mode=embed,width=400}`)?.width).toBe(100);
+        expect(decodeEmbed(`!embed[${ID}]{mode=embed,width=-20}`)?.width).toBe(10);
+        expect(decodeEmbed(`!embed[${ID}]{mode=embed,width=wide}`)?.width).toBeUndefined();
+        expect(decodeEmbed(`!embed[${ID}]{mode=embed}`)?.width).toBeUndefined();
+    });
 });
 
 describe("decoding", () => {

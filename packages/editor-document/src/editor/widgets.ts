@@ -1,11 +1,12 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
 import type { Line } from "@codemirror/state";
 import { findAllMarked, findEntry } from "./embed-nav.js";
+import { createSizeGrip, setEmbedWidth, setImageWidth, showWidth } from "./embed-resize.js";
 import { removeEmbed, selectEmbed } from "./embed-select.js";
 import { showIcon } from "./icons.js";
-import { openMenu } from "./menu.js";
+import { openMenu, type MenuItem } from "./menu.js";
 import { askForImagePreview } from "../preview.js";
-import type { EmbedRef } from "@note/editor-model";
+import { decodeEmbed, type EmbedRef } from "@note/editor-model";
 import { EMBED_EXTENT_ATTRIBUTE } from "@note/plugin-api";
 
 /**
@@ -264,20 +265,22 @@ export class RuleWidget extends WidgetType {
 export class ImageWidget extends WidgetType {
     constructor(
         private readonly src: string,
-        private readonly alt: string
+        private readonly alt: string,
+        private readonly width: number | undefined
     ) {
         super();
     }
 
     override eq(other: ImageWidget): boolean {
-        return other.src === this.src && other.alt === this.alt;
+        return other.src === this.src && other.alt === this.alt && other.width === this.width;
     }
 
-    override toDOM(): HTMLElement {
+    override toDOM(view: EditorView): HTMLElement {
         const image = document.createElement("img");
         image.className = "cm-note-image";
         image.src = this.src;
         image.alt = this.alt;
+        showWidth(image, this.width);
         /*
          * A picture in a document opens the same viewer as a picture anywhere else (`preview.ts`).
          *
@@ -292,7 +295,23 @@ export class ImageWidget extends WidgetType {
             event.preventDefault();
             askForImagePreview(image, [{ src: this.src, alt: this.alt }]);
         });
-        return image;
+        if (view.state.readOnly) {
+            return image;
+        }
+        // Wrapped only where it can be resized. The box shrinks to the picture — `inline-block` with
+        // no width of its own — so the handle on its trailing edge is the picture's edge, whatever
+        // width the picture has been given.
+        const box = document.createElement("span");
+        box.className = "cm-note-image-box";
+        box.appendChild(image);
+        box.appendChild(
+            createSizeGrip({
+                measure: () => image,
+                preview: (width) => showWidth(image, width),
+                commit: (width) => setImageWidth(view, box, width)
+            })
+        );
+        return box;
     }
 
     override ignoreEvent(): boolean {
@@ -387,14 +406,6 @@ const GAP_BESIDE = 6;
 const CONTENT_EXTENT = `[${EMBED_EXTENT_ATTRIBUTE}="content"]`;
 const OUTER_EXTENT = `[${EMBED_EXTENT_ATTRIBUTE}]:not(${CONTENT_EXTENT})`;
 
-const DRAWN_PROPERTIES = [
-    "--cm-note-embed-inset",
-    "--cm-note-embed-drawn-top",
-    "--cm-note-embed-drawn-right",
-    "--cm-note-embed-drawn-bottom",
-    "--cm-note-embed-drawn-left"
-];
-
 interface Box {
     top: number;
     right: number;
@@ -424,34 +435,47 @@ function markedBox(root: ParentNode, selector: string): Box | null {
 
 function traceExtent(wrapper: HTMLElement, host: HTMLElement, box: DOMRect): void {
     const root = host.shadowRoot ?? host;
+    const inset = (value: number): string => `${Math.max(0, value)}px`;
+    /*
+     * The card's own edge, which since embeds stopped being full width by default is not the frame's.
+     *
+     * It is the baseline every measurement below falls back to and the one the resize handle stands
+     * on. A card capped at the embed measure inside a wider document leaves real estate on its right,
+     * and everything the editor draws against the *frame* was out in it: the handle a hand's width
+     * from the edge it resizes, the ring around a rectangle of nothing.
+     */
+    const card = host.getBoundingClientRect();
+    wrapper.style.setProperty("--cm-note-embed-edge", inset(box.right - card.right));
+
     const outer = markedBox(root, OUTER_EXTENT);
     // A container that marks only one of the two means the same thing by both.
-    const drawn = markedBox(root, CONTENT_EXTENT) ?? outer;
-    const chrome = outer ?? drawn;
-    if (!drawn || !chrome) {
-        for (const property of DRAWN_PROPERTIES) {
-            wrapper.style.removeProperty(property);
-        }
-        return;
-    }
-    const inset = (value: number): string => `${Math.max(0, value)}px`;
+    const marked = markedBox(root, CONTENT_EXTENT) ?? outer;
+    const drawn = marked ?? card;
     wrapper.style.setProperty("--cm-note-embed-drawn-top", inset(drawn.top - box.top));
     wrapper.style.setProperty("--cm-note-embed-drawn-right", inset(box.right - drawn.right));
     wrapper.style.setProperty("--cm-note-embed-drawn-bottom", inset(box.bottom - drawn.bottom));
     wrapper.style.setProperty("--cm-note-embed-drawn-left", inset(drawn.left - box.left));
+
     const menu = wrapper.querySelector<HTMLElement>(".cm-note-embed-menu");
     if (!menu) {
         return;
     }
-    // The button goes *beside* what was drawn, not on top of it: the last column of a table has a
-    // header and a grip of its own in exactly the corner this would otherwise cover. So it is placed
-    // against the outer mark rather than the ring's, and what is set is the extra inset the
-    // stylesheet adds to its own corner gap — that gap is part of the sum, since without subtracting
-    // it the button lands flush against the grid beside it.
+    // Where the ⋯ button stands, as an inset from the frame the stylesheet positions it against.
+    //
+    // Marked, it goes *beside* what was drawn rather than on top of it: the last column of a table has
+    // a header and a grip of its own in exactly the corner this would otherwise cover. The corner gap
+    // is part of the sum, since without subtracting it the button lands flush against the grid.
+    //
+    // Unmarked, it goes in the card's own top-right corner, which is where every other card in the
+    // product keeps its menu — and the card's corner, not the frame's, since the two parted company
+    // when embeds stopped being full width.
+    const chrome = outer ?? marked;
     const button = menu.getBoundingClientRect();
     wrapper.style.setProperty(
         "--cm-note-embed-inset",
-        inset(box.right - chrome.right - GAP_BESIDE - button.width - CORNER_GAP)
+        chrome
+            ? inset(box.right - chrome.right - GAP_BESIDE - button.width - CORNER_GAP)
+            : inset(box.right - card.right)
     );
 }
 
@@ -501,22 +525,36 @@ function createEmbedMenu(view: EditorView, wrapper: HTMLElement): HTMLElement {
         }
         selectEmbed(view, line);
         const box = button.getBoundingClientRect();
-        openMenu(view.dom, box.left, box.bottom + 4, [
-            {
-                label: "Remove",
-                icon: "trash",
+        // A width is set by dragging the edge, and a drag is not a gesture that can be undone by
+        // dragging: getting back to "however wide this normally is" by hand is impossible, because
+        // the default is not a number the person can see. So the menu says it in words.
+        const items: MenuItem[] = [];
+        if (decodeEmbed(line.text)?.width !== undefined) {
+            items.push({
+                label: "Reset width",
+                icon: "move-horizontal",
                 disabled: view.state.readOnly,
                 run: () => {
-                    // Read again rather than closed over: the menu was open while the document could
-                    // have changed under it, from this editor or from a collaborator.
-                    const at = lineOf(view, wrapper);
-                    if (at) {
-                        view.dispatch(removeEmbed(view.state, at));
-                        view.focus();
-                    }
+                    setEmbedWidth(view, wrapper, undefined);
+                    view.focus();
+                }
+            });
+        }
+        items.push({
+            label: "Remove",
+            icon: "trash",
+            disabled: view.state.readOnly,
+            run: () => {
+                // Read again rather than closed over: the menu was open while the document could
+                // have changed under it, from this editor or from a collaborator.
+                const at = lineOf(view, wrapper);
+                if (at) {
+                    view.dispatch(removeEmbed(view.state, at));
+                    view.focus();
                 }
             }
-        ]);
+        });
+        openMenu(view.dom, box.left, box.bottom + 4, items);
     });
     return button;
 }
@@ -561,6 +599,14 @@ export class EmbedWidget extends WidgetType {
         super();
     }
 
+    /**
+     * The width is deliberately **not** compared.
+     *
+     * Two widgets that differ only in how wide they are must count as the same widget, or every frame
+     * of a resize drag would tear the card down and mount the container again. The width is applied to
+     * the DOM by a view plugin instead — see `embed-resize.ts`, which is the same bargain
+     * `embed-select.ts` makes for the selection ring.
+     */
     override eq(other: EmbedWidget): boolean {
         return (
             other.ref.containerId === this.ref.containerId &&
@@ -573,6 +619,10 @@ export class EmbedWidget extends WidgetType {
         const host = document.createElement(this.block ? "div" : "span");
         host.className = "cm-note-embed";
         host.setAttribute("data-note-embed", this.ref.containerId);
+        // The width this embed was given, applied as the card is built so that a document opens at
+        // the layout it was left in rather than at the default for a frame. Keeping it there
+        // afterwards is `embedResize`'s job, for the reason `eq` gives above.
+        showWidth(host, this.ref.width);
 
         // A block embed is wrapped: the wrapper owns the vertical space as padding, the card owns the
         // border. A margin on the card would be space CodeMirror's height map cannot see, and every
@@ -593,11 +643,26 @@ export class EmbedWidget extends WidgetType {
                 // rendered markdown — a chat message, a mail — has no editor around it, and the strip
                 // was sliding aside on hover to make room for nothing at all.
                 host.dataset.noteEmbedMenu = "";
+                const wrapper = root;
+                root.appendChild(
+                    createSizeGrip({
+                        measure: () => host,
+                        preview: (width) => showWidth(host, width),
+                        commit: (width) => setEmbedWidth(view, wrapper, width)
+                    })
+                );
             }
             root.appendChild(host);
             selectOnClick(view, root, host);
         }
 
+        if (this.block) {
+            // Started before the mount rather than after it, because two of the three things it
+            // measures are true of an empty card: where its trailing edge is, which is where the
+            // resize handle stands, and where the ⋯ button goes. The observer catches the rest when
+            // the container arrives and every time it changes size afterwards.
+            this.unalign = alignGripToFirstRow(root, host);
+        }
         if (!this.render) {
             // Standalone use — mail compose before a draft exists, a unit test, the render service
             // rendering a fragment with no shell around it. A placeholder is more honest than showing
@@ -618,12 +683,6 @@ export class EmbedWidget extends WidgetType {
             mode: this.ref.mode === "link" ? "reference" : "embed",
             readonly: view.state.readOnly
         });
-        if (this.block) {
-            const wrapper = root;
-            void this.dispose.then(() => {
-                this.unalign = alignGripToFirstRow(wrapper, host);
-            });
-        }
         this.dispose.catch(() => {
             host.textContent = "This container could not be loaded.";
             host.classList.add("cm-note-embed-failed");

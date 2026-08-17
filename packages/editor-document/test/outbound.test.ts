@@ -118,6 +118,14 @@ describe("what leaves with a message", () => {
         expect(outbound.text).not.toContain("/c/");
     });
 
+    it("nor a width, which is this dialect's and means nothing to the recipient", async () => {
+        const { ctx } = fakeCtx();
+        const outbound = await exportEmbeds(ctx, "look: ![a chart](https://x.dev/a.png){width=40}", {
+            storeIn: "room"
+        });
+        expect(outbound.text).toBe("look: ![a chart](https://x.dev/a.png)");
+    });
+
     it("makes a file container per picture when the sender hands its service ids", async () => {
         // Mail's shape: `send` is given attachment *containers* and reads their bytes server-side,
         // rather than making this browser upload a forwarded attachment a second time.

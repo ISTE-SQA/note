@@ -4579,3 +4579,33 @@ Note is still the container, by a better route.
 make room for the editor's ⋯ button in rendered markdown, where there is no editor and no button (the
 widget that draws one now says so on the card); clicking an embedded event did nothing and the click
 carried on into the message underneath (the card is a button and opens the event).
+
+### How wide an embed is (2026-08-17, ADR 0031)
+
+Everything embedded was the width of the page. Now there are three answers, in order of who knows best.
+
+- **A type that knows its own size says so.** `ContainerTypeImpl.embedSize: "natural"` — the card is
+  `fit-content` around what the container drew. `calendar-event` and `table` declare it. It costs the
+  card its `contain: inline-size` (containment means there is no intrinsic size to fit to), so
+  declaring it is a promise that the type's minimum width is modest.
+- **Everything else is capped** at `--note-embed-measure`, 32rem: the same idea as prose's 56rem
+  measure, applied to the things in a document that are not prose. A cap, not a size.
+- **A width dragged onto one embed beats both**, and is written into the document —
+  `{mode=embed,width=45}`, and `![alt](src){width=45}` for a picture. Percent-only and deliberately
+  so; see the ADR. The handle is `.cm-note-size-grip`, the shell's `.note-resizer` restated for the
+  third time in this package. Double-click resets, and the card's ⋯ menu says "Reset width" in words,
+  because a default is not a number anybody can see.
+
+Two things fell out of it. `traceExtent` now measures from the **card** rather than the frame, so a
+type that marks no extent gets its ⋯ button in its own corner and its ring around its own edges for
+free — the extent-marking machinery is now a refinement rather than the only thing standing between an
+embed and chrome drawn a hand's width away from it. And the two hosts that mount an event themselves
+(the chat invitation card, the mail reader) read `data-note-embed-size` off their own mount point, or
+their border would be the last thing left that is the width of the page.
+
+Verified in a browser, 15/15: embedded tables at 772 and 664 of an 896px column; dragging a handle
+took one to 511px and wrote `width=57` into the document, and a double-click took it out again leaving
+the source byte-identical to what it was; a typed picture went 600 → 294px and grew `{width=49}`; the
+chat DM draws its appointments at 415 and 396 of a 1197px message body. At an 820px window the
+document's scroller reports no horizontal overflow at all, which is the regression `contain` was added
+for.

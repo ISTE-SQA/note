@@ -33,6 +33,9 @@ const CORPUS: Record<string, string> = {
     quoteList: "> - a\n> - b",
     quoteNested: "> outer\n>\n> > inner",
     image: '![alt text](https://x.dev/a.png "the title")',
+    // A width is a property of the thing, and copying a thing copies its properties.
+    sizedImage: "![alt text](https://x.dev/a.png){width=40}",
+    sizedEmbed: `Before.\n\n!embed[${OTHER_ID}]{mode=embed,width=45}\n\nAfter.`,
     hardBreak: "line one\\\nline two",
     softWrap: "a paragraph that was\nsoft wrapped by the editor",
     punctuation: "snake_case_word, 5 * 3 = 15, a < b & c > d",

@@ -72,7 +72,7 @@ onBeforeUnmount(() => dispose?.());
     <div
         v-show="drawn"
         ref="holder"
-        class="mt-[0.35rem] overflow-hidden rounded-lg border border-border"
+        class="mt-[0.35rem] max-w-full overflow-hidden rounded-lg border border-border data-[note-embed-size=natural]:w-fit"
         data-slot="chat-invitation"
     ></div>
 </template>

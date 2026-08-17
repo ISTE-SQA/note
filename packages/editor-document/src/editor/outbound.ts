@@ -1,4 +1,4 @@
-import { findEmbeds } from "@note/editor-model";
+import { findEmbeds, stripWidths } from "@note/editor-model";
 import type { ContainerContext } from "@note/plugin-api";
 import type { ExportFormat } from "@note/protocol";
 
@@ -174,6 +174,10 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
     // A line that held nothing but an embed is now an empty line; two of them in a row are a gap in
     // the message that nobody typed.
     text = text.replace(/\n{3,}/g, "\n\n").trim();
+    // And a picture leaves at whatever width the recipient's client draws it. `{width=40}` is this
+    // dialect's, not markdown's (`options.ts`), so anywhere else it is four visible words of
+    // punctuation under a photograph — the same reason nothing else about this instance travels.
+    text = stripWidths(text);
 
     const attachments: OutboundAttachment[] = [];
     for (const embed of embeds) {

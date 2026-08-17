@@ -70,3 +70,4 @@ What this makes easy, what it makes hard, and what would have to change to rever
 | [0028](0028-structural-is-about-the-gesture.md)                            | `structural` is a claim about the gesture, not about whether there is a view        | accepted |
 | [0029](0029-contacts-are-a-question-every-plugin-answers.md)               | Contacts are a question every plugin answers; the channel delivers                  | accepted |
 | [0030](0030-an-export-remembers-what-it-was.md)                            | An export remembers what it was, so no link travels with the message                | accepted |
+| [0031](0031-how-wide-is-a-percentage-in-the-text.md)                       | How wide something is belongs in the text, as a percentage                          | accepted |

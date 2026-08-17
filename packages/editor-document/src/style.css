@@ -68,6 +68,21 @@
 .cm-note-host,
 .note-markdown {
     --note-measure: 56rem;
+    /*
+     * The same idea for the things *in* a document that are not text.
+     *
+     * Prose has a measure because a line that runs the width of a maximised window cannot be read.
+     * An embed has one for the same kind of reason: there is no width at which a drawing, a page of a
+     * PDF or an embedded document is *finished*, so given the whole width they take the whole width,
+     * and a chat message with an appointment in it became a card the width of the room with two lines
+     * of text at the left of it.
+     *
+     * It is a cap and not a size — an embed narrower than this stays narrower — and it applies only to
+     * types that scale arbitrarily. A type that knows how wide it is says so
+     * (`ContainerTypeImpl.embedSize`) and is sized to what it drew instead. Either way a width dragged
+     * onto one embed overrides both (`embed-resize.ts`).
+     */
+    --note-embed-measure: 32rem;
 }
 
 /*
@@ -737,6 +752,28 @@
      * page they were dropped into is.
      */
     contain: inline-size;
+    /* Not the whole page, unless the page is small. See `--note-embed-measure`. */
+    max-inline-size: var(--note-embed-measure, 32rem);
+}
+
+/*
+ * A type that knows how wide it is: as wide as what it drew, and no wider.
+ *
+ * `fit-content` is the whole of that, and it costs the containment above — an element whose inline
+ * size is contained has no intrinsic size to fit to, so the two cannot both be true. That is a fair
+ * trade *for a type that asked for this*, because asking is a promise that the thing has a modest
+ * minimum width; a table that cannot be narrowed scrolls inside its own box either way, and the
+ * `max-inline-size` here is what stops the card following it off the side of the pane.
+ *
+ * The cap is the page rather than the embed measure, deliberately. A container that has said it knows
+ * its own size has earned the right to be believed: a table of nine columns wants the room and will
+ * stop of its own accord, which is the difference between this and a drawing that would fill a wall.
+ */
+.cm-note-embed-block > .cm-note-embed[data-note-embed-size="natural"],
+.note-embed[data-note-embed-size="natural"] {
+    contain: none;
+    inline-size: fit-content;
+    max-inline-size: 100%;
 }
 
 /*
@@ -893,6 +930,102 @@
 .cm-note-embed-menu:hover {
     color: var(--foreground, inherit);
     border-color: var(--muted-foreground, currentColor);
+}
+
+/*
+ * The handle on the trailing edge of a card or a picture, which is how a width is chosen
+ * (`embed-resize.ts`).
+ *
+ * **The shell's `.note-resizer`, restated**, exactly as `.note-composer-grip` below is: a stylesheet
+ * is adopted per shadow root, so the rule that dresses the edge between two panes does not reach in
+ * here, and a third look for the same gesture on the same screen is what a reader notices. Same
+ * hairline, same four-pixel hit strip either side of it, same brand highlight under the pointer,
+ * solid while it is being dragged.
+ *
+ * It stands at `--cm-note-embed-edge` — how much of the frame the card left empty on its right,
+ * measured in `widgets.ts` — because since embeds stopped filling the width, the card's edge and the
+ * frame's are different places, and the one being dragged is the card's.
+ */
+.cm-note-size-grip {
+    position: absolute;
+    /* The card's own height: the wrapper reserves half a rem above and below it. */
+    inset-block: 0.5rem;
+    inset-inline-end: var(--cm-note-embed-edge, 0px);
+    z-index: 3;
+    inline-size: 1px;
+    background: var(--border, currentColor);
+    cursor: col-resize;
+    /*
+     * Hidden *and* inert until the card is under the pointer or selected. Opacity alone would leave
+     * an eight-pixel strip of invisible handle down the edge of every embed in the document,
+     * swallowing clicks meant for the last column of a table.
+     */
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease;
+}
+
+/* The hit area. Above the card either side of it, so a drag that strays a few pixels is still a drag. */
+.cm-note-size-grip::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -4px;
+    z-index: 20;
+}
+
+.cm-note-size-grip::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -1px;
+    background: var(--brand, currentColor);
+    opacity: 0;
+    transition: opacity 150ms;
+    pointer-events: none;
+}
+
+.cm-note-size-grip:hover::after {
+    opacity: 0.7;
+}
+
+.cm-note-size-grip[data-dragging]::after {
+    opacity: 1;
+}
+
+.cm-note-embed-block:has(> .cm-note-embed:hover) > .cm-note-size-grip,
+.cm-note-embed-block.cm-note-embed-selected > .cm-note-size-grip,
+.cm-note-image-box:hover > .cm-note-size-grip,
+.cm-note-size-grip:hover,
+.cm-note-size-grip[data-dragging] {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cm-note-size-grip,
+    .cm-note-size-grip::after {
+        transition: none;
+    }
+}
+
+/*
+ * The box around a picture that can be resized: the picture and its handle, and nothing else.
+ *
+ * It shrinks to the picture — `inline-block` with no width of its own — so the handle on its trailing
+ * edge is the picture's edge at whatever width the picture has been given, without anything having to
+ * measure it. `line-height: 0` because an image is an inline box and the strut under it would put a
+ * few pixels of empty text below every picture in the document.
+ */
+.cm-note-image-box {
+    position: relative;
+    display: inline-block;
+    max-inline-size: 100%;
+    line-height: 0;
+}
+
+.cm-note-image-box > .cm-note-size-grip {
+    inset-block: 0;
 }
 
 /*

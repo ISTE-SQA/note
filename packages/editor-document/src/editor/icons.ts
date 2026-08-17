@@ -36,6 +36,7 @@ export const iconPaths = {
     // Lucide's three dots are filled circles rather than strokes; at `stroke-width: 2` a zero-length
     // stroked path with a round cap draws the same dot, which keeps every icon here one shape family.
     ellipsis: ["M12 12h.01", "M19 12h.01", "M5 12h.01"],
+    "move-horizontal": ["m18 8 4 4-4 4", "M2 12h20", "m6 8-4 4 4 4"],
     trash: ["M3 6h18", "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"]
 } as const;
 

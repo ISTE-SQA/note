@@ -3,6 +3,7 @@ import { clipboard } from "./clipboard.js";
 import { contextMenu } from "./context-menu.js";
 import { codeHover } from "./code-hover.js";
 import { embedNavigation } from "./embed-nav.js";
+import { embedResize } from "./embed-resize.js";
 import { embedSelection } from "./embed-select.js";
 import { formatBar } from "./format-bar.js";
 import { livePreview } from "./live-preview.js";
@@ -102,6 +103,7 @@ export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
         syntaxHighlighting(markdownHighlight),
         livePreview(options.embed ? { embed: options.embed } : {}),
         embedSelection(),
+        embedResize(),
         embedNavigation(),
         ruleNavigation(),
         clipboard(),

@@ -1,5 +1,6 @@
 import type { SyntaxNode } from "@lezer/common";
 import { matchEmbed, parseMarkdown } from "./dialect.js";
+import { readOptions, readWidth } from "./options.js";
 
 /**
  * An embed in the source is the whole truth about a reference (ADR 0001): it moves with the text
@@ -13,36 +14,45 @@ export type EmbedMode = "embed" | "link";
 export interface EmbedRef {
     containerId: string;
     mode: EmbedMode;
+    /**
+     * How wide *this one* embed should be, as a percentage of the space it is offered (§7.1).
+     *
+     * Absent means "however wide this type of thing is normally", which is a question for the
+     * container type and its host — a calendar event is the size of an appointment, a drawing takes
+     * the width it is given up to a sensible maximum. Present means somebody dragged the handle on
+     * this card in this document and meant it, and no default may override that.
+     *
+     * It belongs in the source rather than beside it for the reason every other property of an embed
+     * does (ADR 0001): it moves with the text under a CRDT splice, undoes in one operation, copies by
+     * being copied, and needs no second store to be kept in step with the document.
+     */
+    width?: number;
 }
 
 /** `embed` (render the target) is the default; `link` (a reference badge) is the opt-in. */
 const DEFAULT_MODE: EmbedMode = "embed";
 
 export function encodeEmbed(ref: EmbedRef): string {
-    return `!embed[${ref.containerId}]{mode=${ref.mode}}`;
-}
-
-/** Options are `key=value` pairs; unknown keys are ignored so older clients survive new ones. */
-function readOptions(options: string): Map<string, string> {
-    const values = new Map<string, string>();
-    for (const part of options.split(",")) {
-        const eq = part.indexOf("=");
-        if (eq >= 0) {
-            values.set(part.slice(0, eq).trim(), part.slice(eq + 1).trim());
-        }
+    const options = [`mode=${ref.mode}`];
+    // Written only when it was chosen. A document full of `width=100` would be a document in which
+    // nothing can ever be given a better default again.
+    if (ref.width !== undefined) {
+        options.push(`width=${ref.width}`);
     }
-    return values;
+    return `!embed[${ref.containerId}]{${options.join(",")}}`;
 }
 
 function refFromOptions(containerId: string, options: string): EmbedRef {
     const values = readOptions(options);
     const mode = values.get("mode");
+    const width = readWidth(values);
     // Unknown options are dropped rather than kept: `edit=on` was written by a build that let an
     // embed be read-only, which is not a thing an embedded container is any more — what is embedded
     // in a page is part of the page, and part of a page you can edit is editable.
     return {
         containerId,
-        mode: mode === "embed" || mode === "link" ? mode : DEFAULT_MODE
+        mode: mode === "embed" || mode === "link" ? mode : DEFAULT_MODE,
+        ...(width === undefined ? {} : { width })
     };
 }
 

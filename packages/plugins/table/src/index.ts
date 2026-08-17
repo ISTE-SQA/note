@@ -33,6 +33,16 @@ const table: ContainerTypeImpl = {
     embedChrome: "none",
 
     /**
+     * And no empty frame around it either: a table is as wide as its columns.
+     *
+     * The grid already sized itself — `width: max-content; max-width: 100%` — but the card it was
+     * mounted in was the width of the page regardless, which is what everything the editor draws
+     * against a card had to be taught to measure around (`traceExtent`). Saying it here makes the box
+     * and the grid the same shape, and three short columns stop sitting at the left of half a page.
+     */
+    embedSize: "natural",
+
+    /**
      * The text projection (§5), tab-separated by row.
      *
      * Tabs rather than pipes: this is what search indexes and what the agent reads, and a pipe would

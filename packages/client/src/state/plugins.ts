@@ -864,15 +864,17 @@ function placeholder(message: string): HTMLElement {
  * been fetched, and `embedChrome` is unknown until the plugin that declares the type has loaded; both
  * fall back to `card`, which is the documented default and the safer thing to draw.
  */
-async function embedChromeFor(containerId: string): Promise<"card" | "none"> {
+async function embedShapeFor(containerId: string): Promise<{ chrome: "card" | "none"; size: "natural" | "fill" }> {
     try {
         const container = containersById.get(containerId) ?? (await ensureContainer(containerId));
         await ensurePluginsLoaded();
-        return containerTypeFor(container.type)?.impl.embedChrome ?? "card";
+        const impl = containerTypeFor(container.type)?.impl;
+        return { chrome: impl?.embedChrome ?? "card", size: impl?.embedSize ?? "fill" };
     } catch {
         // Forbidden, deleted, or a registry that will not load. `EmbeddedContainer` renders the
-        // placeholder for the first two, and a placeholder wants the card.
-        return "card";
+        // placeholder for the first two, and a placeholder wants the card — at the width of a card,
+        // since a sentence about not being allowed to look is prose and prose fills what it is given.
+        return { chrome: "card", size: "fill" };
     }
 }
 
@@ -915,9 +917,13 @@ const ui: UiApi = {
         // A reference is a badge and is never in a card; otherwise the host's opinion wins if it has
         // one, because a host that draws its own caption knows something the type cannot: that the
         // shell's would be the second one on screen.
-        const chrome =
-            options?.mode === "reference" ? "none" : (options?.chrome ?? (await embedChromeFor(containerId)));
+        const shape = await embedShapeFor(containerId);
+        const chrome = options?.mode === "reference" ? "none" : (options?.chrome ?? shape.chrome);
         element.dataset.noteEmbedChrome = chrome;
+        // How wide the type wants to be, said the same way and read by the same stylesheet
+        // (`ContainerTypeImpl.embedSize`). A reference is a word in a sentence and has no width of its
+        // own to declare; everything else is a card, sized either to what it drew or to the host's cap.
+        element.dataset.noteEmbedSize = options?.mode === "reference" ? "fill" : shape.size;
 
         /*
          * Whether there is anything to draw, said on the element the caller owns.

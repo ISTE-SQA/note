@@ -13,7 +13,7 @@ import type { EmbedRenderer } from "./widgets.js";
 import { syntaxTree } from "@codemirror/language";
 import { type EditorState, type Extension, type Range, RangeSet, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
-import { decodeEmbed, safeUrl } from "@note/editor-model";
+import { decodeEmbed, safeUrl, widthTail } from "@note/editor-model";
 import type { SyntaxNodeRef } from "@lezer/common";
 
 /**
@@ -354,7 +354,16 @@ function decorate(node: SyntaxNodeRef, state: EditorState, out: Sink, options: L
             const match = /^!\[([^\]]*)\]\(([^)\s]+)/.exec(source);
             const src = match ? safeUrl(match[2]) : null;
             if (match && src) {
-                out.solid(Decoration.replace({ widget: new ImageWidget(src, match[1]) }).range(node.from, node.to));
+                // The `{width=…}` after a picture is part of the picture, and the replacement covers
+                // it: markdown has no node for the tail, so leaving it out of the range would draw
+                // the image with the option list printed as prose beside it.
+                const tail = widthTail(state.doc.sliceString(node.to, Math.min(state.doc.length, node.to + 300)), 0);
+                out.solid(
+                    Decoration.replace({ widget: new ImageWidget(src, match[1], tail?.width) }).range(
+                        node.from,
+                        node.to + (tail?.to ?? 0)
+                    )
+                );
                 return false;
             }
         }

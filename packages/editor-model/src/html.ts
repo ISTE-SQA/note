@@ -2,6 +2,7 @@ import type { Block, DocumentAst, Inline, ListItem } from "./ast.js";
 import type { EmbedMode, EmbedRef } from "./embeds.js";
 import { decodeEmbed, encodeEmbed } from "./embeds.js";
 import { decodeEntities, escapeHtmlAttribute, escapeHtmlText } from "./entities.js";
+import { encodeWidth, readWidth } from "./options.js";
 
 /**
  * The `text/html` clipboard flavour, and the way back in from a paste that did not come from us.
@@ -19,8 +20,24 @@ export function astToHtml(ast: DocumentAst): string {
     return ast.blocks.map(blockToHtml).join("\n");
 }
 
+/**
+ * A width chosen for one embed or one picture, as an attribute of ours.
+ *
+ * Ours rather than the html one, and that is not fussiness: `<img width>` is a pixel count, and the
+ * number here is a percentage of whatever the thing is inside (`options.ts`). Writing it into an
+ * attribute that means something else would give every other application a wrong answer, and give us
+ * a wrong one back on the way home.
+ */
+function widthAttribute(width: number | undefined): string {
+    return width === undefined ? "" : ` data-note-width="${width}"`;
+}
+
+function widthOf(node: HtmlElement): number | undefined {
+    return readWidth(new Map([["width", attributeOf(node, "data-note-width") ?? ""]]));
+}
+
 function embedToHtml(ref: EmbedRef): string {
-    return `<span data-note-embed="${escapeHtmlAttribute(ref.containerId)}" data-note-mode="${ref.mode}"></span>`;
+    return `<span data-note-embed="${escapeHtmlAttribute(ref.containerId)}" data-note-mode="${ref.mode}"${widthAttribute(ref.width)}></span>`;
 }
 
 function blockToHtml(block: Block): string {
@@ -93,7 +110,7 @@ function inlineToHtml(inline: Inline): string {
         }
         case "image": {
             const title = inline.title === undefined ? "" : ` title="${escapeHtmlAttribute(inline.title)}"`;
-            return `<img src="${escapeHtmlAttribute(inline.src)}" alt="${escapeHtmlAttribute(inline.alt)}"${title}>`;
+            return `<img src="${escapeHtmlAttribute(inline.src)}" alt="${escapeHtmlAttribute(inline.alt)}"${title}${widthAttribute(inline.width)}>`;
         }
         case "embed":
             return embedToHtml(inline.ref);
@@ -350,9 +367,10 @@ function embedFromElement(node: HtmlElement): string | null {
         return null;
     }
     const mode: EmbedMode = attributeOf(node, "data-note-mode") === "link" ? "link" : "embed";
+    const width = widthOf(node);
     // Pasted html never brings the edit flag with it: what arrives from another application is a
     // reference to a container, and "and you may type into it here" is a decision for this document.
-    const candidate = encodeEmbed({ containerId, mode });
+    const candidate = encodeEmbed({ containerId, mode, ...(width === undefined ? {} : { width }) });
     // Attributes from foreign html are untrusted: only a real container id becomes a reference, and
     // an element that merely claims to be one is treated as the ordinary element it also is.
     return decodeEmbed(candidate) === null ? null : candidate;
@@ -420,7 +438,9 @@ function renderInline(nodes: readonly HtmlNode[]): string {
                 const src = attributeOf(node, "src") ?? "";
                 const alt = attributeOf(node, "alt") ?? "";
                 markdown +=
-                    src === "" ? alt : `![${alt}](${linkDestination(src)}${titleSuffix(attributeOf(node, "title"))})`;
+                    src === ""
+                        ? alt
+                        : `![${alt}](${linkDestination(src)}${titleSuffix(attributeOf(node, "title"))})${encodeWidth(widthOf(node))}`;
                 break;
             }
             case "br":

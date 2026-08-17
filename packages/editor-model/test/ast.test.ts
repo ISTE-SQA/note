@@ -165,6 +165,21 @@ describe("inline content", () => {
         });
     });
 
+    it("reads a width written after an image, and claims the whole construct", () => {
+        const inlines = inlinesOf(only("![alt](a.png){width=40}"));
+        expect(inlines).toHaveLength(1);
+        expect(inlines[0]).toMatchObject({ kind: "image", src: "a.png", width: 40, from: 0, to: 23 });
+    });
+
+    it("leaves braces that are not a width exactly where they are", () => {
+        // The tail is an addition to the dialect however it is spelled, so it is claimed only when it
+        // says something this understands. Anything else is the prose somebody wrote.
+        const inlines = inlinesOf(only("![alt](a.png){citation needed}"));
+        expect(inlines.map((inline) => inline.kind)).toEqual(["image", "text"]);
+        expect(inlines[0]).not.toHaveProperty("width");
+        expect(inlines[1]).toMatchObject({ value: "{citation needed}" });
+    });
+
     it("reads hard breaks", () => {
         expect(inlinesOf(only("a\\\nb")).map((inline) => inline.kind)).toEqual(["text", "break", "text"]);
         expect(inlinesOf(only("a  \nb")).map((inline) => inline.kind)).toEqual(["text", "break", "text"]);

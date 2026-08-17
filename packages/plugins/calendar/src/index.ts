@@ -321,6 +321,15 @@ const event: ContainerTypeImpl = {
     },
 
     /**
+     * An appointment is the size of an appointment.
+     *
+     * `EventEmbed` is a date block and two lines beside it, and there is no width at which it becomes
+     * more informative — given the whole of a chat room it drew a card the width of the room with a
+     * date in the far left corner of it. Sized to what it drew, it reads as the object it is.
+     */
+    embedSize: "natural",
+
+    /**
      * The event, and the page under it if somebody has written one (ADR 0024).
      *
      * The notes are the half of an event the agent is usually being asked about — "what did we agree

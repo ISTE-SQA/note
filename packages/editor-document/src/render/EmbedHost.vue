@@ -31,6 +31,15 @@ const props = defineProps<{
      * about what it holds.
      */
     fallbackHref?: string;
+    /**
+     * A width somebody chose for this one embed, as a percentage (`EmbedRef.width`).
+     *
+     * Applied here as well as in the editor because it is a property of the document, not of the
+     * editing session: a diagram narrowed to half the page in a document is half the page when that
+     * document is read, mailed, embedded in something else or exported. Absent, the width is the
+     * type's own business — see `ContainerTypeImpl.embedSize` and the measure in `style.css`.
+     */
+    width?: number;
 }>();
 
 /**
@@ -59,6 +68,12 @@ const missing = ref(false);
  * editor's widget does not have this problem: there, the mount point and the card are one element.
  */
 const chrome = ref<string>();
+/** Carried up from the mount point for the same reason `chrome` is: the card is drawn on the wrapper. */
+const size = ref<string>();
+/** Both, so the chosen width beats the stylesheet's cap as well as its default. See `showWidth`. */
+const style = computed(() =>
+    props.width === undefined ? undefined : { inlineSize: `${props.width}%`, maxInlineSize: `${props.width}%` }
+);
 let dispose: (() => void) | undefined;
 
 onMounted(async () => {
@@ -74,6 +89,7 @@ onMounted(async () => {
             readonly: true
         });
         chrome.value = host.value.dataset.noteEmbedChrome;
+        size.value = host.value.dataset.noteEmbedSize;
         if (props.fallbackHref && host.value.dataset.noteEmbedState === "unavailable") {
             // Unmount it again rather than leave the shell's placeholder inside our card: what the
             // reader should see here is the sentence somebody wrote, with its link still in it.
@@ -95,6 +111,8 @@ onBeforeUnmount(() => dispose?.());
         :data-note-embed="containerId"
         :data-note-mode="reference ? 'link' : 'embed'"
         :data-note-embed-chrome="missing ? 'none' : chrome"
+        :data-note-embed-size="missing ? undefined : size"
+        :style="missing ? undefined : style"
     >
         <a v-if="missing" class="note-embed-missing" :href="fallbackHref">{{ label ?? fallbackHref }}</a>
         <div v-else-if="render && !failed" ref="host" class="note-embed-host"></div>

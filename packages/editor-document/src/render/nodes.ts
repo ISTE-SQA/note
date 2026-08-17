@@ -158,6 +158,7 @@ function renderBlock(block: Block, options: RenderContext, key: number): VNode {
                 containerId: block.ref.containerId,
                 mode: block.ref.mode,
                 render: options.embed,
+                width: block.ref.width,
                 label: options.embedLabel?.(block.ref.containerId)
             });
         case "thematicBreak":
@@ -226,6 +227,8 @@ function renderInline(inline: Inline, options: RenderContext, key: number): VNod
                 alt: inline.alt,
                 "data-tip": inline.title,
                 class: "note-image",
+                // A width chosen for this one picture, in the document that holds it (`options.ts`).
+                style: inline.width === undefined ? undefined : { inlineSize: `${inline.width}%` },
                 onClick: (event: MouseEvent) => {
                     const target = event.currentTarget;
                     if (target) {
@@ -240,6 +243,7 @@ function renderInline(inline: Inline, options: RenderContext, key: number): VNod
                 containerId: inline.ref.containerId,
                 mode: inline.ref.mode,
                 render: options.embed,
+                width: inline.ref.width,
                 label: options.embedLabel?.(inline.ref.containerId)
             });
         case "break":

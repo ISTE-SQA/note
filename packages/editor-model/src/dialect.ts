@@ -1,6 +1,7 @@
 import type { SyntaxNode, Tree } from "@lezer/common";
 import type { MarkdownConfig, MarkdownExtension, MarkdownParser } from "@lezer/markdown";
 import { Autolink, parser, Strikethrough, TaskList } from "@lezer/markdown";
+import { matchOptions } from "./options.js";
 import { idSchema } from "@note/protocol";
 
 /**
@@ -54,15 +55,14 @@ export function matchEmbed(text: string, pos: number): EmbedMatch | null {
     let to = targetTo + 1;
     let optionsFrom = to;
     let optionsTo = to;
-    if (text[to] === "{") {
-        const close = text.indexOf("}", to + 1);
-        // An unterminated brace leaves a bare embed followed by literal text rather than swallowing
-        // the rest of the paragraph — the half-typed state is the common one in a live editor.
-        if (close >= 0 && !text.slice(to + 1, close).includes("\n")) {
-            optionsFrom = to + 1;
-            optionsTo = close;
-            to = close + 1;
-        }
+    // The same matcher a picture's `{width=…}` uses, so an option list means one thing in this
+    // dialect. An unterminated brace is not one, which is what leaves a half-typed embed as a bare
+    // embed followed by literal text instead of swallowing the rest of the paragraph.
+    const tail = matchOptions(text, to);
+    if (tail) {
+        optionsFrom = tail.innerFrom;
+        optionsTo = tail.innerTo;
+        to = tail.to;
     }
     return { to, targetFrom, targetTo, optionsFrom, optionsTo };
 }

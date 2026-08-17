@@ -260,7 +260,7 @@ watch(
         <div
             v-show="detected?.containerId"
             ref="eventHolder"
-            class="mt-3 overflow-hidden rounded-md border border-border"
+            class="mt-3 max-w-full overflow-hidden rounded-md border border-border data-[note-embed-size=natural]:w-fit"
         ></div>
 
         <!-- The offer, for a date this product does not already have: an invitation from somebody

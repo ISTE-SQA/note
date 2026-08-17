@@ -3,6 +3,7 @@ import { isBlockLevelEmbed, parseMarkdown } from "./dialect.js";
 import type { EmbedRef } from "./embeds.js";
 import { embedRefFromNode } from "./embeds.js";
 import { decodeEntities } from "./entities.js";
+import { widthTail } from "./options.js";
 import { safeUrl } from "./urls.js";
 
 /**
@@ -28,7 +29,8 @@ export type Inline = Span &
         | { kind: "strong" | "emphasis" | "strike"; children: Inline[] }
         | { kind: "code"; value: string }
         | { kind: "link"; href: string; title?: string; children: Inline[] }
-        | { kind: "image"; src: string; alt: string; title?: string }
+        /** `width` is a percentage of the space the picture is offered — see `options.ts`. */
+        | { kind: "image"; src: string; alt: string; title?: string; width?: number }
         | { kind: "embed"; ref: EmbedRef }
         | { kind: "break" }
     );
@@ -74,6 +76,37 @@ const MARKS: ReadonlySet<string> = new Set([
 
 export function toAst(source: string): DocumentAst {
     return { blocks: blocksIn(parseMarkdown(source).topNode, source) };
+}
+
+/**
+ * The same markdown with every picture's `{width=…}` taken off, for text that is **leaving**.
+ *
+ * The tail is this dialect's and nobody else's (`options.ts`). Rendered by a chat server or a mail
+ * client it is four characters of punctuation and a number printed under a photograph — the same kind
+ * of noise a link into this instance was, and removed for the same reason (ADR 0030). What the
+ * recipient gets is a picture at whatever width their client draws pictures.
+ *
+ * Parsed rather than scanned, so that `![a](b){width=1}` written *inside a code fence* is left alone:
+ * it is text about the syntax, not an instance of it.
+ */
+export function stripWidths(source: string): string {
+    const cuts: Span[] = [];
+    const cursor = parseMarkdown(source).cursor();
+    do {
+        if (cursor.name === "Image") {
+            const tail = widthTail(source, cursor.to);
+            if (tail) {
+                cuts.push({ from: cursor.to, to: tail.to });
+            }
+        }
+    } while (cursor.next());
+
+    let text = source;
+    // From the end, so each cut leaves every earlier offset valid.
+    for (const cut of cuts.reverse()) {
+        text = text.slice(0, cut.from) + text.slice(cut.to);
+    }
+    return text;
 }
 
 function childNamed(node: SyntaxNode, name: string): SyntaxNode | null {
@@ -151,9 +184,23 @@ function collectInlines(parent: SyntaxNode, source: string, from: number, to: nu
             continue;
         }
         const inline = inlineFromNode(child, source);
-        if (inline) {
-            out.push(inline);
+        if (!inline) {
+            continue;
         }
+        // A picture's width is written after it — `![alt](src){width=60}` — and markdown has no node
+        // for that, so the tail is claimed here, where the text after the node is still in reach.
+        // Claiming it means two things: the option list is not printed as prose, and the picture's
+        // span covers it, so anything mapping this node back to the source (the editor's decorations,
+        // an edit that rewrites the width) is given the whole construct rather than half of it.
+        if (inline.kind === "image" && pos < to) {
+            const tail = widthTail(source, pos);
+            if (tail && tail.to <= to) {
+                out.push({ ...inline, to: tail.to, width: tail.width });
+                pos = tail.to;
+                continue;
+            }
+        }
+        out.push(inline);
     }
     pushText(out, source, pos, to);
     return mergeText(out);

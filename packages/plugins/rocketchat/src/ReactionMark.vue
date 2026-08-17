@@ -1,18 +1,21 @@
 <script setup lang="ts">
+import { canDrawEmoji, emojiFor } from "./emoji";
 import { computed } from "vue";
 
 /**
- * What somebody reacted with, drawn rather than typed.
+ * What somebody reacted with.
  *
- * The same problem the padlock in `RoomMark` has, and the same answer. RocketChat sends a shortcode —
- * `:thumbsup:` — and the obvious thing to do with it is print the character it stands for, which works
- * on a machine with a colour emoji font and produces a row of hollow boxes on one without. A reaction
- * bar of hollow boxes is worse than useless: it says three people felt *something* about this message.
+ * **The character, when we know it.** RocketChat sends a shortcode — `:thumbsup:` — and this turns it
+ * back into the emoji everyone else on that server is looking at (`emoji.ts`). An earlier version of
+ * this file drew a dozen of them as Lucide line icons instead, on the grounds that a machine without a
+ * colour emoji font shows hollow boxes; the trouble with that answer is that it can only ever express
+ * the dozen, and a chat where the other end has thousands is a chat where most reactions arrive as a
+ * word. Every desktop and phone this product runs on has an emoji font.
  *
- * So the dozen or so that people actually press are line drawings in the same style as every other
- * icon here — Lucide's, which is the shell's icon set, so a reaction looks like it belongs to this
- * product rather than to a font — and everything else falls back to its own name — `sob`, `ok hand` —
- * which is a word somebody can read rather than a box.
+ * The drawings are kept as the *second* answer, so the common few still look like the rest of the
+ * product's iconography where they were already recognised, and a name nobody has a picture or a
+ * character for — a custom emoji an administrator uploaded — still falls back to its own words:
+ * `sob`, `ok hand`, which is something a person can read rather than a box.
  */
 const props = defineProps<{ emoji: string }>();
 
@@ -42,6 +45,14 @@ const MARKS: Record<string, string> = {
     ":bug:": "bug"
 };
 
+// The character when this machine has a font that can draw one, and the line drawing when it
+// cannot — see `canDrawEmoji`. Neither is a guess about the reader's system.
+const glyph = computed(() => {
+    const char = emojiFor(props.emoji)?.char;
+    // The character when this machine has a glyph for *this* emoji, and the line drawing when it does
+    // not — see `canDrawEmoji`. Neither is a guess about the reader's system.
+    return char && canDrawEmoji(char) ? char : "";
+});
 const mark = computed(() => MARKS[props.emoji] ?? "");
 /** `:ok_hand:` → `ok hand`: the name, which is what the person pressing it saw. */
 const name = computed(() => props.emoji.replace(/^:|:$/g, "").replace(/_/g, " "));
@@ -52,7 +63,8 @@ const name = computed(() => props.emoji.replace(/^:|:$/g, "").replace(/_/g, " ")
         class="inline-flex items-center text-muted-foreground group-data-[mine]/reaction:text-primary"
         :data-tip="name"
     >
-        <svg v-if="mark" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none">
+        <span v-if="glyph" class="chat-reaction-glyph" aria-hidden="true">{{ glyph }}</span>
+        <svg v-else-if="mark" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none">
             <g stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <template v-if="mark === 'up' || mark === 'down'">
                     <g :transform="mark === 'down' ? 'rotate(180 12 12)' : undefined">

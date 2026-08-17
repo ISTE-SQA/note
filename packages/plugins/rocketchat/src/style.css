@@ -177,3 +177,62 @@
     background: var(--accent);
     color: var(--accent-foreground);
 }
+
+/*
+ * One emoji in the reaction picker.
+ *
+ * A character rather than an icon, and sized in `em` against a line height that gives it a square to
+ * sit in: an emoji font draws well above and below the baseline, and a button sized in `rem` with
+ * `line-height: normal` clips the tops of some and not others — which reads as a grid that wobbles.
+ */
+.chat-emoji {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: calc(var(--radius) - 4px);
+    background: transparent;
+    font-size: 1.1rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.chat-emoji:hover {
+    background: var(--accent);
+}
+
+.chat-emoji[data-mine] {
+    border-color: var(--primary);
+    background: color-mix(in oklab, var(--primary) 15%, transparent);
+}
+
+/* The picker's own scroller, dressed like every other one in this shadow root. */
+.chat-emoji-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+}
+
+/*
+ * A reaction's emoji where it is *shown* — on the pill under a message, and on the button in the
+ * picker's own grid. Sized like the icons it sits beside rather than like the text around it, and with
+ * a line height that stops the taller characters pushing the pill out of shape.
+ */
+.chat-reaction-glyph {
+    font-size: 0.95rem;
+    line-height: 1;
+}
+
+/*
+ * The picker on a machine with no emoji font, where the names stand in for the faces (`canDrawEmoji`).
+ * A word needs a word's worth of room, so these are pills across the grid rather than squares in it.
+ */
+.chat-emoji-named {
+    width: auto;
+    min-width: 2rem;
+    padding: 0 0.4rem;
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+}

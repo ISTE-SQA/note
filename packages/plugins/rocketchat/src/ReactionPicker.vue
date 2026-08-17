@@ -1,68 +1,76 @@
 <script setup lang="ts">
-import ReactionMark from "./ReactionMark.vue";
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { canDrawEmoji, searchEmoji } from "./emoji";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 
 /**
- * The little palette that opens from a message's ✚ — how a reaction gets *added* rather than joined.
+ * Choosing a reaction: search at the top, sections under it, the emoji themselves in a grid.
  *
- * Until now a reaction could only be toggled where somebody else had already put one, which makes the
- * first reaction to anything impossible: the whole gesture was half there.
+ * The first version of this offered thirteen line drawings — the ones `ReactionMark` had a picture for
+ * — which is a picker that can express thirteen things in a product where the other end can express
+ * thousands. RocketChat takes any emoji it knows, so this offers a real list of them (`emoji.ts`,
+ * every name in it posted to a real server and accepted) and draws the characters themselves.
  *
- * **It offers what this client can draw, and nothing else.** `ReactionMark` renders about a dozen
- * shortcodes as line icons in the shell's own style and falls back to the *name* for the rest, because
- * a machine without a colour emoji font shows a row of hollow boxes and a reaction bar of hollow boxes
- * says three people felt something about this message. A picker with a thousand emoji in it would
- * therefore be a picker whose choices mostly arrive as the word "sob". These are the ones that arrive
- * as a picture — and each one is drawn here by the very component that will draw it in the transcript,
- * so what you press is what you get. Reactions from other clients still show, whatever they are.
- *
- * Fixed to the viewport, like the editor's format bar and for the same reason: the transcript is a
- * scroller, and a palette positioned inside it is clipped by it.
+ * **Anchored by its own bottom edge, not by a measured height.** The first version put itself at
+ * `pointer.y - height - gap`, which meant measuring itself on mount — and a flex-wrapped grid measures
+ * one height before its final layout and another after, so it settled sixty-six pixels above where it
+ * meant to be, reading as a panel floating in the middle of nothing. `bottom` needs no measurement at
+ * all: the panel's foot is a fixed distance above the button whatever it turns out to contain.
  */
 const props = defineProps<{
-    /** Where the button that opened this is, in viewport coordinates. */
-    at: { x: number; y: number };
+    /** The button that opened this, in viewport coordinates. */
+    at: { left: number; right: number; top: number; bottom: number };
     /** What this account has already reacted with, so those read as pressed. */
     mine: string[];
 }>();
 
 const emit = defineEmits<{ pick: [emoji: string]; close: [] }>();
 
-/** The shortcodes `ReactionMark` has a drawing for, in the order people reach for them. */
-const OFFERED = [
-    ":+1:",
-    ":-1:",
-    ":heart:",
-    ":fire:",
-    ":tada:",
-    ":rocket:",
-    ":eyes:",
-    ":white_check_mark:",
-    ":x:",
-    ":warning:",
-    ":smile:",
-    ":thinking:",
-    ":bug:"
-];
+const HEIGHT = 320;
+const WIDTH = 296;
+const GAP = 8;
 
-const palette = ref<HTMLElement>();
-const place = ref({ left: props.at.x, top: props.at.y });
+const palette = useTemplateRef<HTMLElement>("palette");
+const field = useTemplateRef<HTMLInputElement>("field");
+const query = ref("");
+/**
+ * What to put on a button: the emoji, or its name where this machine has no glyph for it.
+ *
+ * Per emoji rather than per machine, because font coverage is per emoji — the box this was written on
+ * draws `😀` and has nothing for `👍` (`canDrawEmoji`). A name is uglier than a face and is still
+ * something a person can read, search for and press; an empty box is none of those.
+ */
+function label(char: string, shortcode: string): string {
+    return canDrawEmoji(char) ? char : shortcode.replace(/^:|:$/g, "").replace(/_/g, " ");
+}
 
-onMounted(() => {
-    const element = palette.value;
-    if (element) {
-        const box = element.getBoundingClientRect();
-        // Above the button and nudged back inside the window — the same rule the format bar follows,
-        // and the same reason: the thing that opened it is often the last row on the screen.
-        place.value = {
-            left: Math.max(8, Math.min(props.at.x - box.width / 2, window.innerWidth - box.width - 8)),
-            top: props.at.y - box.height - 8 < 8 ? props.at.y + 24 : props.at.y - box.height - 8
-        };
-        element.querySelector("button")?.focus();
-    }
+function named(char: string): boolean {
+    return !canDrawEmoji(char);
+}
+const sections = computed(() => searchEmoji(query.value));
+const found = computed(() => sections.value.reduce((count, section) => count + section.emoji.length, 0));
+
+/**
+ * Above the button when there is room, below it when there is not — decided from the window, not from
+ * the transcript, because the panel is `fixed` and the last message in a room is at the bottom of the
+ * screen. Both edges are anchored so nothing here depends on how tall the contents turn out to be.
+ */
+const place = computed(() => {
+    const room = props.at.top - GAP;
+    const above = room >= HEIGHT + GAP;
+    const right = Math.max(GAP, Math.min(window.innerWidth - props.at.right, window.innerWidth - WIDTH - GAP));
+    return above
+        ? { right: `${right}px`, bottom: `${window.innerHeight - props.at.top + GAP}px` }
+        : { right: `${right}px`, top: `${props.at.bottom + GAP}px` };
+});
+
+onMounted(async () => {
+    await nextTick();
+    // Straight into the search box: the fast way to a reaction is to type two letters of its name,
+    // and a picker that opens with the caret nowhere makes you reach for the mouse to start.
+    field.value?.focus();
     // `composedPath`, not `target`: this lives in a shadow root, so a listener on the document is
-    // handed the *host* element and a `contains` check from there closes the palette on the way down
-    // to its own buttons. The editor's menu learnt this the hard way (`editor/menu.ts`).
+    // handed the *host* element and a `contains` check from there closes the panel on the way down to
+    // its own buttons. The editor's menu learnt this the hard way (`editor/menu.ts`).
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", escape, true);
 });
@@ -73,14 +81,24 @@ onBeforeUnmount(() => {
 });
 
 function outside(event: Event): void {
-    if (!event.composedPath().includes(palette.value as EventTarget)) {
+    const element = palette.value;
+    if (element && !event.composedPath().includes(element)) {
         emit("close");
     }
 }
 
 function escape(event: KeyboardEvent): void {
     if (event.key === "Escape") {
+        event.stopPropagation();
         emit("close");
+    }
+}
+
+/** Return in the search box takes the first thing found, which is what a search box should do. */
+function takeFirst(): void {
+    const first = sections.value[0]?.emoji[0];
+    if (first) {
+        emit("pick", first.shortcode);
     }
 }
 </script>
@@ -88,23 +106,54 @@ function escape(event: KeyboardEvent): void {
 <template>
     <div
         ref="palette"
-        class="fixed z-40 flex max-w-[15rem] flex-wrap gap-[0.15rem] rounded-lg border border-border bg-popover p-[0.3rem] text-popover-foreground shadow-[0_10px_24px_-8px_rgb(0_0_0/25%)]"
-        :style="{ left: `${place.left}px`, top: `${place.top}px` }"
-        role="menu"
+        class="fixed z-40 flex w-[18.5rem] flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-[0_10px_24px_-8px_rgb(0_0_0/35%)]"
+        :style="{ ...place, blockSize: `${HEIGHT}px` }"
+        role="dialog"
         aria-label="React with"
         data-slot="reaction-picker"
     >
-        <button
-            v-for="emoji in OFFERED"
-            :key="emoji"
-            class="group/reaction flex size-7 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent hover:bg-accent data-[mine]:border-primary"
-            type="button"
-            role="menuitem"
-            :data-mine="mine.includes(emoji) || undefined"
-            :data-emoji="emoji"
-            @click="emit('pick', emoji)"
-        >
-            <ReactionMark :emoji="emoji" />
-        </button>
+        <div class="flex-none border-b border-border p-[0.4rem]">
+            <input
+                ref="field"
+                v-model="query"
+                class="note-focus-ring w-full rounded-md border border-border bg-background px-2 py-1 text-[0.8125rem] text-foreground outline-none"
+                type="search"
+                placeholder="Search reactions…"
+                aria-label="Search reactions"
+                data-slot="reaction-search"
+                @keydown.enter.prevent="takeFirst"
+            />
+        </div>
+
+        <!-- The one scroller in here, and it is a plain one: this is a shadow root of its own and the
+             shell's ScrollArea is a Vue component in the shell's bundle, not something a plugin can
+             reach. The scrollbar rules this plugin restates (`style.css`) dress it. -->
+        <div class="chat-emoji-scroll min-h-0 flex-1 overflow-y-auto p-[0.4rem]">
+            <p v-if="found === 0" class="px-1 py-3 text-[0.8125rem] text-muted-foreground">
+                Nothing matches “{{ query }}”.
+            </p>
+            <template v-for="section in sections" :key="section.title">
+                <p
+                    class="px-1 pt-1 pb-[0.15rem] text-[0.6875rem] font-semibold tracking-wide text-muted-foreground uppercase"
+                >
+                    {{ section.title }}
+                </p>
+                <div class="flex flex-wrap gap-[0.1rem]">
+                    <button
+                        v-for="emoji in section.emoji"
+                        :key="emoji.shortcode"
+                        :class="named(emoji.char) ? 'chat-emoji chat-emoji-named' : 'chat-emoji'"
+                        type="button"
+                        :data-mine="mine.includes(emoji.shortcode) || undefined"
+                        :data-emoji="emoji.shortcode"
+                        :data-tip="emoji.shortcode.replace(/^:|:$/g, '').replace(/_/g, ' ')"
+                        :aria-label="emoji.shortcode.replace(/^:|:$/g, '').replace(/_/g, ' ')"
+                        @click="emit('pick', emoji.shortcode)"
+                    >
+                        {{ label(emoji.char, emoji.shortcode) }}
+                    </button>
+                </div>
+            </template>
+        </div>
     </div>
 </template>

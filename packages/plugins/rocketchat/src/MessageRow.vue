@@ -74,7 +74,7 @@ const emit = defineEmits<{
 
 const busy = ref("");
 /** Where the reaction palette is anchored, while it is open. One message at a time, by construction. */
-const picking = ref<{ x: number; y: number }>();
+const picking = ref<{ left: number; right: number; top: number; bottom: number }>();
 
 /** What this account has already reacted with, so the palette can show those as pressed. */
 const reacted = computed(() =>
@@ -83,7 +83,9 @@ const reacted = computed(() =>
 
 function openPicker(event: MouseEvent): void {
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    picking.value = { x: box.left + box.width / 2, y: box.top };
+    // The whole rect: the panel anchors its own edges to the button's (`ReactionPicker`), which is
+    // what keeps it beside the thing that opened it however tall it turns out to be.
+    picking.value = { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
 }
 
 /** The ⋯ opens the same menu the right-click does, under the button rather than at the pointer. */

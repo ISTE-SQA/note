@@ -40,10 +40,16 @@ export const iconPaths = {
     pencil: ["M12 20h9", "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"],
     /** Lucide `message-square`: a reply, a thread, a conversation. */
     message: ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"],
-    /** Lucide `quote`: two pairs of marks, which is what quoting looks like everywhere. */
+    /**
+     * A quotation mark, drawn as two solid marks rather than as lucide's open hooks.
+     *
+     * The hooks are what lucide's `quote` is, and at sixteen pixels inside a row of other icons they
+     * read as two slashes — which is what they were reported as. Filled marks are what a quotation
+     * looks like in print, and they survive being small, which is the only size this is ever drawn at.
+     */
     quote: [
-        "M10 11H6.5A2.5 2.5 0 0 1 4 8.5v-.5A3 3 0 0 1 7 5M10 11v2a5 5 0 0 1-5 5",
-        "M20 11h-3.5A2.5 2.5 0 0 1 14 8.5v-.5a3 3 0 0 1 3-3M20 11v2a5 5 0 0 1-5 5"
+        "M6.5 6C4.6 6 3 7.6 3 9.5S4.6 13 6.5 13H7c0 2.2-1.3 3.6-3 4.2l.7 1.7C7.4 18 10 15.4 10 11V9.5C10 7.6 8.4 6 6.5 6Z",
+        "M17.5 6C15.6 6 14 7.6 14 9.5S15.6 13 17.5 13h.5c0 2.2-1.3 3.6-3 4.2l.7 1.7c2.7-.9 5.3-3.5 5.3-7.9V9.5C21 7.6 19.4 6 17.5 6Z"
     ],
     "move-horizontal": ["m18 8 4 4-4 4", "M2 12h20", "m6 8-4 4 4 4"],
     trash: ["M3 6h18", "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"]
@@ -51,13 +57,24 @@ export const iconPaths = {
 
 export type IconName = keyof typeof iconPaths;
 
+/**
+ * The icons drawn as solid shapes rather than as strokes.
+ *
+ * Every other icon in this set is a line drawing, which is what makes them one family — but a
+ * quotation mark is a *mark*, and the stroked version of one (lucide's `quote`, two open hooks) reads
+ * as a pair of slashes at the size a toolbar draws it. Reported as exactly that. So this one is
+ * filled, and the exception is named here rather than hidden in the path data.
+ */
+const FILLED = new Set<IconName>(["quote"]);
+
 /** Builds one icon as an `<svg>`, at whatever size the button's `em` resolves to. */
 export function iconSvg(icon: IconName): SVGSVGElement {
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("fill", "none");
-    svg.setAttribute("stroke", "currentColor");
+    const filled = FILLED.has(icon);
+    svg.setAttribute("fill", filled ? "currentColor" : "none");
+    svg.setAttribute("stroke", filled ? "none" : "currentColor");
     svg.setAttribute("stroke-width", "2");
     svg.setAttribute("stroke-linecap", "round");
     svg.setAttribute("stroke-linejoin", "round");

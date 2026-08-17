@@ -4991,3 +4991,34 @@ on the blob at upload (which would fix chat pictures at the source, and with the
 scroll-pin problem) and any plugin that could reserve from what it already knows. A PDF's first page
 and a quoted message's height are _not_ knowable in advance, and guessing them would trade a flash for
 a wrong box.
+
+## Reactions are emoji now, and the picker is a picker
+
+Three reports, one commit.
+
+**Any emoji, searchable, in sections.** The first picker offered thirteen line drawings — the ones
+`ReactionMark` had a picture for — which is thirteen things to say in a product where the other end can
+say thousands. `src/emoji.ts` is a table of 162 across eight sections with keywords beside each, and
+**every name in it has been posted to a real RocketChat and accepted**: `scratchpad/emojicheck.mjs`
+reacts with each in turn and reports refusals. Four were wrong on the first run — `:melting_face:`,
+`:crossed_fingers:`, `:moon:`, `:car:` — which is exactly the sort of thing that would otherwise have
+shipped as "reactions sometimes silently do nothing".
+
+**Whether to draw a character is asked per emoji, not per machine.** A system with no emoji font shows
+empty boxes, which is what the original line drawings were avoiding, and the first attempt at detecting
+that asked once with one probe glyph — and got it wrong on this very box, which draws `😀` and has
+nothing for `👍`. Each glyph is now painted on a canvas and compared against a permanently unassigned
+codepoint; identical means it is the box. Where a glyph is missing the picker spells the name instead,
+and the transcript falls back to the drawing and then the name, as it always did. **This machine has
+twenty-two fonts and no emoji font**, so probe screenshots show a mix; a normal desktop shows emoji.
+
+**The palette is anchored by its own edge.** It used to place itself at `pointer − height − gap`, which
+means measuring itself on mount — and a flex-wrapped grid measures one height before its final layout
+and another after, so it settled 66px adrift, reading as a panel floating in the middle of nothing. It
+now anchors `bottom` (or `top`, flipping when there is no room) and `right`: no measurement, nothing to
+be stale. Measured 8px from the button that opened it.
+
+**The quote icon** was lucide's `quote` — two open hooks, which at 15px read as "55", exactly as
+reported. Rendered side by side at 64/24/15px (`scratchpad/icon.mjs`) and replaced with a filled pair
+of speech marks; `icons.ts` grew a `FILLED` set, since one filled icon among line drawings is worth
+naming rather than hiding in the path data.

@@ -249,7 +249,11 @@ async function sendInvitations(): Promise<void> {
                 const answer = await sendInvitation(props.ctx, invitee, invitation);
                 // Which plugin took it is worth writing down even when it was already known: for a
                 // typed address it is the only moment this is ever learned.
-                patchInvitee(invitee, { sentAt: answer.sentAt, providerId: answer.providerId });
+                patchInvitee(invitee, {
+                    sentAt: answer.sentAt,
+                    providerId: answer.providerId,
+                    ...(answer.containerId ? { messageId: answer.containerId } : {})
+                });
                 sent++;
             } catch (error) {
                 patchInvitee(invitee, { error: error instanceof Error ? error.message : String(error) });
@@ -275,7 +279,10 @@ async function sendInvitations(): Promise<void> {
  * spread does not delete a key and a failure left behind under a row that now says "invited" is a
  * row that contradicts itself.
  */
-function patchInvitee(invitee: Invitee, patch: { sentAt?: string; error?: string; providerId?: string }): void {
+function patchInvitee(
+    invitee: Invitee,
+    patch: { sentAt?: string; error?: string; providerId?: string; messageId?: string }
+): void {
     fields.value.invitees = fields.value.invitees.map((existing) => {
         if (inviteeKey(existing) !== inviteeKey(invitee)) {
             return existing;
@@ -286,6 +293,9 @@ function patchInvitee(invitee: Invitee, patch: { sentAt?: string; error?: string
         }
         if (patch.providerId) {
             next.providerId = patch.providerId;
+        }
+        if (patch.messageId) {
+            next.messageId = patch.messageId;
         }
         if (patch.error) {
             next.error = patch.error;

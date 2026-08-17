@@ -98,4 +98,13 @@ export interface SendInvitationResult {
     sentAt: string;
     /** What it did, in words, for the line the person reads: "Mailed to anna@example.org". */
     detail?: string;
+    /**
+     * **The message that went** — the container of the mail in `Sent`, of the chat message posted.
+     *
+     * So that a guest list is not a set of claims: a row saying somebody was invited at 09:12 opens
+     * the invitation they were sent. Optional because it is a fact about the *mirror* rather than
+     * about the send — a provider whose copy has not been filed yet answers without it, and the
+     * invitation went all the same.
+     */
+    containerId?: string;
 }

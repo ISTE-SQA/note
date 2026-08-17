@@ -1,4 +1,10 @@
-import type { Blob as BlobRecord, BlobSafety, CreateUploadRequest, UploadTicket } from "@note/protocol";
+import type {
+    Blob as BlobRecord,
+    BlobSafety,
+    BlobSource,
+    CreateUploadRequest,
+    UploadTicket
+} from "@note/protocol";
 
 /**
  * The client half of the upload protocol (ADR 0005, ADR 0007, Note.md §3.4).
@@ -85,6 +91,22 @@ export async function listContainerBlobs(transport: BlobTransport, containerId: 
 export async function getBlob(transport: BlobTransport, blobId: string, containerId: string): Promise<BlobRecord> {
     const query = new URLSearchParams({ containerId });
     return transport.request<BlobRecord>(`/api/blobs/${encodeURIComponent(blobId)}?${query.toString()}`);
+}
+
+/**
+ * The container these bytes are an export of, or `null` — see `BlobService.exportedFrom`. What lets a
+ * picture that came back through a mirror be drawn as the container it was rendered from.
+ */
+export async function blobSource(
+    transport: BlobTransport,
+    blobId: string,
+    containerId: string
+): Promise<string | null> {
+    const query = new URLSearchParams({ containerId });
+    const answer = await transport.request<BlobSource>(
+        `/api/blobs/${encodeURIComponent(blobId)}/source?${query.toString()}`
+    );
+    return answer.containerId;
 }
 
 export async function setBlobSafety(

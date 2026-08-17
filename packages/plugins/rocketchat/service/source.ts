@@ -174,10 +174,20 @@ export interface ChatSource {
      * than a question: pressing it twice reaches the same conversation.
      */
     openDirect(username: string): Promise<string>;
-    /** Posts a message. `threadId` makes it a reply inside that thread rather than a new line. */
-    send(roomId: string, markdown: string, options?: { threadId?: string }): Promise<void>;
-    /** Uploads a file to a room, with an optional message alongside it. */
-    upload(roomId: string, file: ChatAttachment, options?: { markdown?: string; threadId?: string }): Promise<void>;
+    /**
+     * Posts a message. `threadId` makes it a reply inside that thread rather than a new line.
+     *
+     * Answers with the **upstream id of what was posted**, when the server says: that is what lets a
+     * caller point at the message afterwards, once the mirror has made a container for it. Optional
+     * because a server that does not report one has still delivered the message.
+     */
+    send(roomId: string, markdown: string, options?: { threadId?: string }): Promise<string | undefined>;
+    /** Uploads a file to a room, with an optional message alongside it. Answers as {@link send} does. */
+    upload(
+        roomId: string,
+        file: ChatAttachment,
+        options?: { markdown?: string; threadId?: string }
+    ): Promise<string | undefined>;
     /** Adds or removes this account's reaction. RocketChat's emoji, colons included. */
     react(messageId: string, emoji: string, on: boolean): Promise<void>;
     /**

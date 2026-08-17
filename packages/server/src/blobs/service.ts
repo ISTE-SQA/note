@@ -203,6 +203,45 @@ export class BlobService {
         return toDto(await this.reachable(actor, blobId, containerId, "view"));
     }
 
+    /**
+     * The container these bytes are an **export of**, when they are one and the caller may see it.
+     *
+     * This exists because of the round trip (§7.7, ADR 0025). A diagram put into a chat message leaves
+     * as a picture, and the copy that comes back through the mirror is a file: the same bytes, so —
+     * blobs being content-addressed — *the same blob*, now referenced a second time by the attachment.
+     * The `export` reference written when the render finished is therefore still on it, and it is the
+     * one durable statement of where that picture came from. A reader that asks can draw the diagram
+     * itself rather than a flat copy of it, with nothing embedded in the message text to say so and no
+     * link to this instance travelling to a recipient who has never heard of it.
+     *
+     * Two permission checks, not one. The first is the ordinary "may you read this blob through the
+     * container you are holding"; the second is about the *source*, and it is the whole point — a
+     * picture of somebody's private diagram may be readable by everyone in the room, and that says
+     * nothing about who may read the diagram. Somebody who may not gets `null` and sees the picture,
+     * which is exactly what was sent.
+     */
+    async exportedFrom(actor: Actor, blobId: string, containerId: string): Promise<{ containerId: string } | null> {
+        await this.reachable(actor, blobId, containerId, "view");
+        const rows = await this.db
+            .select({ containerId: blobReferences.containerId })
+            .from(blobReferences)
+            .where(and(eq(blobReferences.blobId, blobId), eq(blobReferences.role, "export")));
+
+        for (const row of rows) {
+            // The same guard as everywhere else (CLAUDE.md §4.2), with its refusal read as an answer
+            // rather than an error: a blob the caller cannot trace is not a failure, it is an ordinary
+            // picture. The loop is for the improbable case of one file being the export of two
+            // containers — identical bytes — where the answer is whichever one they may look at.
+            try {
+                await this.acl.requireActor(actor, row.containerId, "view");
+                return { containerId: row.containerId };
+            } catch {
+                continue;
+            }
+        }
+        return null;
+    }
+
     /** Everything a container references, for a viewer that was given the container and not the blob. */
     async listForContainer(actor: Actor, containerId: string): Promise<Blob[]> {
         await this.acl.requireActor(actor, containerId, "view");

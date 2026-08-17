@@ -309,7 +309,22 @@ function status(invitee: Invitee): string {
                         {{ written(invitee) }}
                     </span>
                 </span>
+                <!-- Once it has gone, the status **is** the message: pressing it opens the mail or
+                     the chat message that was sent, so a row is a thing that happened rather than a
+                     claim that it did. A plain span while there is nothing to open — a button that
+                     goes nowhere is worse than a sentence. -->
+                <button
+                    v-if="invitee.messageId && !invitee.error"
+                    type="button"
+                    class="ml-auto shrink-0 cursor-pointer rounded-sm border-0 bg-transparent px-1 text-[0.6875rem] text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground"
+                    :data-tip="invitee.channel === 'chat' ? 'Open the message' : 'Open the mail'"
+                    data-testid="invitee-sent"
+                    @click="ctx.ui.open(invitee.messageId!)"
+                >
+                    {{ status(invitee) }}
+                </button>
                 <span
+                    v-else
                     class="ml-auto shrink-0 text-[0.6875rem]"
                     :class="invitee.error ? 'text-destructive' : 'text-muted-foreground'"
                     >{{ status(invitee) }}</span

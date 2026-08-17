@@ -10,6 +10,12 @@ import "./style.css";
 
 export { default as NoteEditor } from "./editor/NoteEditor.vue";
 export { default as MarkdownView } from "./render/MarkdownView.vue";
+/**
+ * One container drawn inside something else, outside any markdown — what a mirrored message uses to
+ * show the diagram an attachment was exported from. Same component the renderer mounts embeds with,
+ * so an embed looks the same wherever it is drawn.
+ */
+export { default as EmbedHost } from "./render/EmbedHost.vue";
 export { renderBlocks, type RenderOptions } from "./render/nodes.js";
 export { askForImagePreview, previewEventName, type PreviewEventDetail, type PreviewImage } from "./preview.js";
 export { highlightsSettled } from "./render/CodeBlock.vue";
@@ -27,6 +33,7 @@ export {
 export {
     containerUrl,
     exportEmbeds,
+    exportSources,
     labelEmbeds,
     type ContainerLabel,
     type ExportOptions,

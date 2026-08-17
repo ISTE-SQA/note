@@ -588,6 +588,11 @@ export class EmbedWidget extends WidgetType {
             // a mail body — and a button that opens one disabled item is worse than no button.
             if (!view.state.readOnly) {
                 root.appendChild(createEmbedMenu(view, root));
+                // Said on the card, because the card is a shadow host and the caption inside it has to
+                // move out from under this button (`state/plugins.ts`). Only where the button exists:
+                // rendered markdown — a chat message, a mail — has no editor around it, and the strip
+                // was sliding aside on hover to make room for nothing at all.
+                host.dataset.noteEmbedMenu = "";
             }
             root.appendChild(host);
             selectOnClick(view, root, host);

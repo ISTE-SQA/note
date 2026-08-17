@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
-import { MarkdownView } from "@note/editor-document";
+import { EmbedHost, MarkdownView, exportSources } from "@note/editor-document";
 import InvitationCard from "./InvitationCard.vue";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 
@@ -54,6 +54,20 @@ const ready = ref(false);
  */
 const invitations = shallowRef<{ container: Container; ics: string }[]>([]);
 const drawnAsEvent = ref<Record<string, boolean>>({});
+
+/**
+ * An attachment that is the **export of something in here**, drawn as that thing (§7.7).
+ *
+ * A diagram put into a message leaves as a picture, because a chat server has nowhere to put a
+ * container. Inside Note the message should still hold the diagram — live, so it is the current one —
+ * and the picture is what the *recipient* got. Nothing in the text says so: the file that came back
+ * through the mirror is byte-for-byte what was sent, so it is the same blob, and the blob knows what
+ * it was rendered from (`exportSources`). That survives every mirror pass and every client that
+ * rewrites message text, which a marker in the words would not.
+ *
+ * `fileId → containerId`, so the pill for that file can be left out: the thing itself is above it.
+ */
+const sources = ref<Map<string, string>>(new Map());
 
 /**
  * Whether the message text points at a container **that is still there**.
@@ -202,6 +216,13 @@ onMounted(async () => {
     files.value = children.items.filter((child) => child.type === "file").map(describe);
     ready.value = true;
 
+    // Before the invitation bytes, because it decides what is drawn rather than what is offered, and
+    // it is one request per file against the platform's own index.
+    sources.value = await exportSources(
+        props.ctx,
+        files.value.map((file) => ({ id: file.container.id, blobId: file.blobId }))
+    );
+
     const found: { container: Container; ics: string }[] = [];
     for (const file of files.value.filter(isInvitation)) {
         if (!file.blobId) {
@@ -224,6 +245,17 @@ onMounted(async () => {
              invitation carries a link to its event beside the exported `.ics` (ADR 0025), and a
              message that drew the URL instead would have forgotten what it sent. -->
         <MarkdownView v-if="hasText" :source="body" :embed="embed" />
+        <!-- Everything sent from here that had to leave as a file: drawn as what it was made from.
+             The picture is still under the message for anybody it was sent to; in here it would be a
+             flat copy of a thing this instance holds. -->
+        <EmbedHost
+            v-for="[fileId, sourceId] in sources"
+            :key="fileId"
+            class="mt-[0.35rem]"
+            :container-id="sourceId"
+            mode="embed"
+            :render="embed"
+        />
         <InvitationCard
             v-for="invitation in linksChecked && !linksAContainer ? invitations : []"
             :key="invitation.container.id"
@@ -237,9 +269,13 @@ onMounted(async () => {
                  after the file format it left the building in. -->
             <li
                 v-for="file in files"
-                v-show="!drawnAsEvent[file.container.id] && !(linksAContainer && isInvitation(file))"
-                :data-testid="isInvitation(file) ? 'chat-invitation-file' : undefined"
+                v-show="
+                    !drawnAsEvent[file.container.id] &&
+                    !sources.has(file.container.id) &&
+                    !(linksAContainer && isInvitation(file))
+                "
                 :key="file.container.id"
+                :data-testid="isInvitation(file) ? 'chat-invitation-file' : undefined"
             >
                 <button
                     v-if="file.imageUrl"

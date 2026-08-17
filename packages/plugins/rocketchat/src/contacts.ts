@@ -155,15 +155,18 @@ export const sendInvitation: Capability = {
             ctx.log.warn("could not attach the invitation to the message", { error: String(error) });
         }
 
-        await ctx.rpc({
+        const posted = (await ctx.rpc({
             containerId: opened.containerId,
             action: "send",
             payload: { markdown: input.invitation.text, attachments }
-        });
+        })) as { containerId?: string };
 
         return {
             sentAt: new Date().toISOString(),
-            detail: attachments.length > 0 ? `Invited @${to.address}` : `Messaged @${to.address}`
+            detail: attachments.length > 0 ? `Invited @${to.address}` : `Messaged @${to.address}`,
+            // The message itself, so the guest list can open what was actually sent rather than
+            // asserting that something was. Absent when the mirror has not filed it yet.
+            ...(posted.containerId ? { containerId: posted.containerId } : {})
         };
     }
 };

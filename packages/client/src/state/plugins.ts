@@ -4,7 +4,15 @@ import {
     unregisterCapabilitiesOf,
     type ContainerContextFactory
 } from "@/lib/capabilities";
-import { blobContentUrl, fetchBlobBytes, getBlob, listContainerBlobs, setBlobSafety, uploadBlob } from "@/lib/blobs";
+import {
+    blobContentUrl,
+    blobSource,
+    fetchBlobBytes,
+    getBlob,
+    listContainerBlobs,
+    setBlobSafety,
+    uploadBlob
+} from "@/lib/blobs";
 import { connection } from "@/lib/connection";
 import { documents } from "@/lib/document";
 import { logger } from "@/lib/logger";
@@ -518,6 +526,7 @@ const blobApi: BlobApi = {
     get: (blobId, containerId) => getBlob(api, blobId, containerId),
     contentUrl: (blobId, containerId, options) => blobContentUrl(blobId, containerId, options),
     bytes: (blobId, containerId, options) => fetchBlobBytes(api, blobId, containerId, options),
+    exportedFrom: (blobId, containerId) => blobSource(api, blobId, containerId),
     setSafety: (blobId, containerId, safety) => setBlobSafety(api, blobId, containerId, safety)
 };
 
@@ -694,9 +703,14 @@ embedSheet.replaceSync(`
      * The two conditions are the two the button is drawn under (\`editor-document/src/style.css\`):
      * the pointer over the card, and the card selected. Both are states of the *host* element, which
      * is the one thing out there \`:host()\` can ask about.
+     *
+     * And only where there **is** a button: \`data-note-embed-menu\` is set by the widget that appends
+     * one, so an embed in rendered markdown — a chat message, a mail, an export — keeps the whole
+     * strip. Without that condition every one of those slid its caption aside on hover to make room
+     * for a control that does not exist there, which is an animation announcing nothing.
      */
-    :host(:hover) .note-embedded-head,
-    :host(.cm-note-embed-selected) .note-embedded-head {
+    :host([data-note-embed-menu]:hover) .note-embedded-head,
+    :host([data-note-embed-menu].cm-note-embed-selected) .note-embedded-head {
         padding-inline-end: 2.5rem;
     }
 

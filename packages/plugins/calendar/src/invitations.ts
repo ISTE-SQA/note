@@ -105,27 +105,22 @@ export function typedContact(text: string): Contact | undefined {
 }
 
 /**
- * The appointment in words, and — on a line of its own — **a link to the event**.
+ * The appointment in words — and **nothing about this product**.
  *
- * That link is the other half of ADR 0025's rule. A container put into a message travels as an export
- * plus a link: the export here is the iCalendar, which is what an event *is* to every other system,
- * and the link is what makes the copy that comes back through the mirror still be the event rather
- * than a description of one. A link alone in a paragraph renders as the embed it came from
- * (`nodes.ts`), so inside Note the reader sees their own appointment; outside, it is a URL under an
- * invitation, which is what a URL is.
+ * An invitation goes to somebody outside: a colleague on a chat server, an address in a mailbox. They
+ * have no account here, and a link into an instance they cannot open is at best noise in a message and
+ * at worst an invitation that looks like it is asking them to sign up for something. So what travels
+ * is the appointment: the sentence for a human, and the `.ics` beside it for their client. That is
+ * ADR 0025's rule with the export doing the whole job — an event exports to iCalendar, which is what
+ * an event *is* to every other system, and the copy that comes back through the mirror is drawn as the
+ * event from that same file (`InvitationCard`, `MailBody`), with no URL needed to identify it.
  */
-function wordsFor(title: string, fields: EventFields, locale: string, organizer: string, url: string): string {
+function wordsFor(title: string, fields: EventFields, locale: string, organizer: string): string {
     const lines = [`**${title}**`, formatWhen(fields, locale)];
     if (fields.location) {
         lines.push(fields.location);
     }
     lines.push("", organizer ? `Invited by ${organizer}.` : "You are invited.");
-    if (url) {
-        // A markdown link rather than a bare URL: this dialect does not autolink, so a bare one
-        // arrives back through the mirror as a run of text and renders as a run of text. Written this
-        // way it is a link in RocketChat, a link in a mail client, and the event in here.
-        lines.push("", `[${title}](${url})`);
-    }
     return lines.join("\n");
 }
 
@@ -162,13 +157,7 @@ export function invitationFor(input: {
                 .map((invitee) => ({ name: invitee.name, address: invitee.address })),
             now: input.now
         }),
-        text: wordsFor(
-            title,
-            fields,
-            ctx.platform.locale,
-            organizer.name,
-            `${window.location.origin}/c/${ctx.containerId}`
-        )
+        text: wordsFor(title, fields, ctx.platform.locale, organizer.name)
     };
 }
 
@@ -217,6 +206,8 @@ export async function sendInvitation(
             return {
                 sentAt: answer?.sentAt ?? new Date().toISOString(),
                 ...(answer?.detail ? { detail: answer.detail } : {}),
+                // The message that went, when the channel could name it: what the row opens.
+                ...(answer?.containerId ? { containerId: answer.containerId } : {}),
                 providerId: handle.providerId
             };
         } catch (error) {

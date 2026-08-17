@@ -111,7 +111,7 @@ export const sendInvitation: Capability = {
             throw new Error("There is no mail account here to send from.");
         }
 
-        await ctx.rpc({
+        const filed = (await ctx.rpc({
             containerId: accountId,
             action: "sendInvitation",
             payload: {
@@ -120,12 +120,15 @@ export const sendInvitation: Capability = {
                 markdown: input.invitation.text,
                 ics: input.invitation.ics
             }
-        });
+        })) as { containerId?: string };
 
         const account = known.find((candidate) => candidate.id === accountId);
         return {
             sentAt: new Date().toISOString(),
-            detail: `Mailed to ${to.address}${account ? ` from ${account.title}` : ""}`
+            detail: `Mailed to ${to.address}${account ? ` from ${account.title}` : ""}`,
+            // The copy in `Sent`, so the row can open the mail that went. Absent if the mirror has
+            // not filed it yet, which is a missing link and not a failed invitation.
+            ...(filed.containerId ? { containerId: filed.containerId } : {})
         };
     }
 };

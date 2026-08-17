@@ -7,12 +7,20 @@ import type { ExportFormat } from "@note/protocol";
  *
  * A message is markdown, and an embed is not text at all: `!embed[<uuid>]` means "render this
  * container here", which nothing outside Note can do. Both integrations answer it the same way and
- * D13 is the reason — the container is **rendered to a picture** and attached, with a link beside it
- * back to the thing itself. The picture is the record of what was sent; the link is where the work
- * continues, and by tomorrow the two will differ, which is exactly what a sent message means.
+ * D13 is the reason — the container is **rendered to a picture** and attached. The picture is the
+ * record of what was sent; by tomorrow it and the container will differ, which is exactly what a sent
+ * message means.
  *
- * A **reference** never becomes an attachment. It is a link already — that is the whole of what a
- * reference is (ADR 0012) — so it is written as one and nothing is rendered.
+ * **Nothing carries a link to this instance.** It used to: every embed became `[Title](https://…/c/…)`
+ * beside its attachment. The recipient is somebody on a chat server or at a mail address — they have
+ * no account here, and a URL into a product they have never heard of is noise in their message at
+ * best. So an embed leaves as its picture and nothing else, and a *reference* — which is a link by
+ * definition (ADR 0012), and never an attachment — leaves as the container's title in plain text, so
+ * the sentence it was written into still reads.
+ *
+ * What the copy *inside* Note shows is a separate question with a better answer than a URL: the bytes
+ * that came back are the same bytes, so they are the same blob, and the blob still knows which
+ * container it was exported from (`BlobApi.exportedFrom`). The reader draws the container.
  *
  * The rendering is the platform's (`ctx.exports.render`), and so is the storage: the bytes come back
  * as a blob and are uploaded again **against the container that is sending**, because a plugin
@@ -68,6 +76,44 @@ export interface ExportOptions {
     onProgress?(label: string): void;
 }
 
+/**
+ * The other direction: which of these attachments are **exports of containers in here**.
+ *
+ * The counterpart of {@link exportEmbeds}, and the reason nothing has to be written into the message
+ * text. A picture that left as the export of a diagram comes back through the mirror as the same
+ * bytes, so it is the same blob (they are content-addressed), and the blob still carries the `export`
+ * reference the render wrote. Asking the platform is therefore enough to know that this file *is* that
+ * diagram — a fact no mirror can lose and no recipient's client can strip.
+ *
+ * What comes back is only what the caller may read: the platform answers `null` for a source that
+ * exists and is not theirs, which is the case where the file is all they should see anyway.
+ *
+ * Failures are answers here, not errors. One attachment the platform cannot trace must not stop a
+ * message being drawn — a mail with fifteen images in it would be gambling the whole body on the
+ * fifteenth request.
+ */
+export async function exportSources(
+    ctx: ContainerContext,
+    files: readonly { id: string; blobId: string }[]
+): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
+    await Promise.all(
+        files
+            .filter((file) => file.blobId)
+            .map(async (file) => {
+                try {
+                    const source = await ctx.blobs.exportedFrom(file.blobId, file.id);
+                    if (source) {
+                        found.set(file.id, source);
+                    }
+                } catch {
+                    // Not traceable. It is a file, which is what it looks like.
+                }
+            })
+    );
+    return found;
+}
+
 /** Where a container lives, as a URL somebody outside this product can follow. */
 export function containerUrl(containerId: string): string {
     return `${window.location.origin}/c/${containerId}`;
@@ -119,8 +165,15 @@ export async function exportEmbeds(ctx: ContainerContext, markdown: string, opti
     // From the end, so each replacement leaves every earlier offset valid.
     for (const embed of [...embeds].reverse()) {
         const label = labels.get(embed.ref.containerId) ?? { title: "A page in Note", url: "" };
-        text = `${text.slice(0, embed.from)}[${label.title}](${label.url})${text.slice(embed.to)}`;
+        // An embed goes out as its attachment and leaves nothing behind in the text: the picture is
+        // directly below the words, and a filename repeated as a caption is a caption for a reader who
+        // can already see the file. A reference is a word in a sentence, so it stays a word.
+        const replacement = embed.ref.mode === "embed" ? "" : label.title;
+        text = `${text.slice(0, embed.from)}${replacement}${text.slice(embed.to)}`;
     }
+    // A line that held nothing but an embed is now an empty line; two of them in a row are a gap in
+    // the message that nobody typed.
+    text = text.replace(/\n{3,}/g, "\n\n").trim();
 
     const attachments: OutboundAttachment[] = [];
     for (const embed of embeds) {

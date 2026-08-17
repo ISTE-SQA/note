@@ -105,6 +105,27 @@ function textAt(container: Container, key: string): string {
     return typeof config[key] === "string" ? (config[key] as string) : "";
 }
 
+/**
+ * The container the mirror made for one upstream message, by walking the room it is in.
+ *
+ * Called straight after a send, when the sync that would have created it has already run, so this is
+ * a lookup and not a wait. Bounded because a room's children are its whole mirrored history: a
+ * message that is not in the first thousand is one this pass did not write, and the honest answer
+ * there is "no id" rather than a walk through years of transcript.
+ */
+async function messageContainer(roomId: string, messageId: string): Promise<string | undefined> {
+    let seen = 0;
+    for await (const child of service.client.iterateChildren(roomId)) {
+        if (textAt(child, "messageId") === messageId) {
+            return child.id;
+        }
+        if ((seen += 1) >= 1000) {
+            return undefined;
+        }
+    }
+    return undefined;
+}
+
 /** A file the browser has already put in the platform: an attachment, or a rendered export (D13). */
 interface OutboundFile {
     blobId: string;
@@ -150,17 +171,21 @@ const rpc = serveRpc({
             const source = await connect(server);
             const markdown = payload.markdown ?? "";
             const attachments = payload.attachments ?? [];
+            let posted: string | undefined;
             try {
                 if (attachments.length === 0) {
-                    await source.send(channelId, markdown, { threadId: payload.threadId });
+                    posted = await source.send(channelId, markdown, { threadId: payload.threadId });
                 } else {
                     for (const [index, attachment] of attachments.entries()) {
                         const content = await service.client.readBlob(attachment.blobId, attachment.containerId);
-                        await source.upload(
+                        const id = await source.upload(
                             channelId,
                             { filename: attachment.filename, contentType: attachment.contentType, content },
                             { markdown: index === 0 ? markdown : undefined, threadId: payload.threadId }
                         );
+                        // The first is the one carrying the text — the message a caller means when it
+                        // says "the message I just sent".
+                        posted ??= id;
                     }
                 }
             } finally {
@@ -170,7 +195,11 @@ const rpc = serveRpc({
             // rather than up to a poll interval later.
             mirror ??= new ChatMirror({ client: service.client, logger });
             await mirror.syncServer(server.id);
-            return { sent: true };
+            // And *which* container it became, for a caller that wants to point at it afterwards —
+            // the calendar's guest list says "Invited at 09:12" and opens the message. Undefined is a
+            // fine answer: the send happened either way, and the mirror may simply not have it yet.
+            const containerId = posted ? await messageContainer(channel.id, posted) : undefined;
+            return { sent: true, ...(containerId ? { containerId } : {}) };
         },
 
         /**

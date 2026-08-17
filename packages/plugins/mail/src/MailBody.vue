@@ -6,7 +6,7 @@ import { addToCalendar, detectEvent, invitationAttachments, type DetectedEvent }
 import { text, type MessageInfo } from "./config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
-import { CONTENT, MarkdownView } from "@note/editor-document";
+import { CONTENT, EmbedHost, MarkdownView, exportSources } from "@note/editor-document";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
@@ -131,6 +131,17 @@ async function onAddToCalendar(): Promise<void> {
  */
 const invitations = computed(() => new Set(invitationAttachments(children.value).map((child) => child.id)));
 
+/**
+ * An attachment that is the **export of something in here**, drawn as that thing (§7.7).
+ *
+ * A table or a diagram written into a mail leaves as a rendered file, because SMTP has nowhere to put
+ * a container. The copy in `Sent` should still hold the real one — and it can, without a word about it
+ * in the message: what came back is byte-for-byte what went out, so it is the same blob, and the blob
+ * still carries the `export` reference the render wrote (`exportSources`). No link to this instance
+ * travels to the recipient, and nothing depends on the mail client leaving the body alone.
+ */
+const sources = ref<Map<string, string>>(new Map());
+
 async function load(): Promise<void> {
     loading.value = true;
     try {
@@ -150,6 +161,12 @@ async function load(): Promise<void> {
     // After the body and the files, because it needs both. Not awaited by `load`'s callers: a
     // capability call into another plugin must not be what a message waits for to appear.
     void detect();
+    void exportSources(
+        props.ctx,
+        children.value.map((file) => ({ id: file.id, blobId: text(file, "blobId") }))
+    ).then((found) => {
+        sources.value = found;
+    });
 }
 
 /**
@@ -216,6 +233,17 @@ watch(
 
         <p v-if="htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground">{{ htmlFailure }}</p>
 
+        <!-- What was embedded when this was written, still embedded. The recipient got the rendered
+             file; here it is the container it was rendered from. -->
+        <EmbedHost
+            v-for="[fileId, sourceId] in sources"
+            :key="fileId"
+            class="mt-3"
+            :container-id="sourceId"
+            mode="embed"
+            :render="embed"
+        />
+
         <!-- The invitation as the event itself, when it is one this instance has. Mounted through
              the shell, so this file knows that events exist and nothing about how one is drawn. -->
         <div
@@ -252,10 +280,13 @@ watch(
             containers rather than bytes on a message.
         -->
         <ul
-            v-if="attachments.filter((file) => !invitations.has(file.id)).length > 0"
+            v-if="attachments.filter((file) => !invitations.has(file.id) && !sources.has(file.id)).length > 0"
             class="mt-3 flex list-none flex-wrap gap-[0.4rem] border-t border-border pt-3"
         >
-            <li v-for="attachment in attachments.filter((file) => !invitations.has(file.id))" :key="attachment.id">
+            <li
+                v-for="attachment in attachments.filter((file) => !invitations.has(file.id) && !sources.has(file.id))"
+                :key="attachment.id"
+            >
                 <button
                     class="cursor-pointer rounded-full border border-border bg-background px-[0.6rem] py-1 text-[0.8125rem] hover:bg-accent hover:text-accent-foreground"
                     type="button"

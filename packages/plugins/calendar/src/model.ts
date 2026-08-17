@@ -70,6 +70,14 @@ export interface Invitee {
     via?: string;
     /** When the invitation went, ISO. Absent while it has not. */
     sentAt?: string;
+    /**
+     * The message that carried it: the mail in `Sent`, the message in the conversation.
+     *
+     * What turns "invited at 09:12" from an assertion into something openable — the words that were
+     * actually sent, on the channel they went out on. Absent when the channel's plugin could not name
+     * it, which is a link this row does without rather than an invitation in doubt.
+     */
+    messageId?: string;
     /** What the channel said when it did not go. Cleared by a send that works. */
     error?: string;
 }
@@ -161,6 +169,7 @@ function readInvitees(value: unknown): Invitee[] {
             ...(typeof raw.containerId === "string" && raw.containerId ? { containerId: raw.containerId } : {}),
             ...(typeof raw.via === "string" && raw.via ? { via: raw.via } : {}),
             ...(typeof raw.sentAt === "string" && raw.sentAt ? { sentAt: raw.sentAt } : {}),
+            ...(typeof raw.messageId === "string" && raw.messageId ? { messageId: raw.messageId } : {}),
             ...(typeof raw.error === "string" && raw.error ? { error: raw.error } : {})
         });
     }

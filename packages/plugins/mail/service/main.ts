@@ -175,6 +175,44 @@ async function ancestorOfType(from: Container, type: string): Promise<Container>
 }
 
 /**
+ * The container of the copy a mail we sent left in `Sent`, found by its `Message-ID`.
+ *
+ * The id is ours — `ImapMailProvider.send` mints it precisely so that the mirror can recognise the
+ * mail when it reads it back — and the mirror writes it into every message's config, so this is an
+ * exact match rather than a guess at a subject. What it is *for* is the guest list on an event: a row
+ * that says an invitation went at 09:12 should open the invitation, not merely assert it.
+ *
+ * Two levels, because a folder holds both shapes: a mail sits directly in it until somebody replies,
+ * and inside a `mail-thread` afterwards. Bounded, because the mirror keeps a window of a folder's
+ * history and not the whole of it — past that, "not found" is the truthful answer and costs a link,
+ * never the send.
+ */
+async function sentCopy(accountId: string, messageId: string): Promise<string | undefined> {
+    for await (const folder of service.client.iterateChildren(accountId)) {
+        if (folder.type !== "mail-folder" || configOf(folder).role !== "sent") {
+            continue;
+        }
+        let seen = 0;
+        for await (const child of service.client.iterateChildren(folder.id)) {
+            if (configOf(child).messageId === messageId) {
+                return child.id;
+            }
+            if (child.type === "mail-thread") {
+                for await (const message of service.client.iterateChildren(child.id)) {
+                    if (configOf(message).messageId === messageId) {
+                        return message.id;
+                    }
+                }
+            }
+            if ((seen += 1) >= 500) {
+                return undefined;
+            }
+        }
+    }
+    return undefined;
+}
+
+/**
  * The inbound half (ADR 0010): what the platform forwards when somebody presses Send.
  *
  * Sending is a **platform action**, not something the agent can reach: there is no send tool and no
@@ -284,13 +322,21 @@ const rpc = serveRpc({
                 await provider.close();
             }
             logger.info(`invited ${to.join(", ")} from ${account.title} (${sent.messageId})`);
-            // Same as a sent mail: the copy in `Sent` is the only record at this end, and the mirror
-            // pass that picks it up is not something the person pressing the button waits for.
+            // **Awaited**, unlike an ordinary send. The guest list is about to say "Invited at 09:12"
+            // and offer to open what was sent, and it can only do that if the copy in `Sent` is a
+            // container by the time this answers. A few seconds on a button somebody pressed once,
+            // for a row that would otherwise be a claim with nothing behind it.
             mirror ??= new MailMirror({ client: service.client, logger });
-            void mirror.syncAccount(account.id).catch((error: unknown) => {
+            let containerId: string | undefined;
+            try {
+                await mirror.syncAccount(account.id);
+                containerId = await sentCopy(account.id, sent.messageId);
+            } catch (error) {
+                // The mail has gone. A mirror pass that failed is a message that appears a minute
+                // later, not an invitation that did not happen.
                 logger.warn(`could not mirror ${account.title} after inviting`, error);
-            });
-            return { sent: true, filed: Boolean(sent.appended) };
+            }
+            return { sent: true, filed: Boolean(sent.appended), ...(containerId ? { containerId } : {}) };
         },
 
         /**

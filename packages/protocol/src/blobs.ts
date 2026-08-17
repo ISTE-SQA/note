@@ -97,6 +97,19 @@ export const blobAccessQuerySchema = z.object({
     containerId: idSchema
 });
 
+/**
+ * Where a blob came from, when it came from somewhere in here: the container it is an **export of**.
+ *
+ * `null` is the ordinary answer — most bytes are a file somebody uploaded — and it is also the answer
+ * when the source exists and the caller may not read it. The two are deliberately the same shape: a
+ * reader that could tell them apart would learn that a container it cannot see exists.
+ */
+export const blobSourceSchema = z.object({
+    containerId: idSchema.nullable()
+});
+
+export type BlobSource = z.infer<typeof blobSourceSchema>;
+
 export const blobContentQuerySchema = blobAccessQuerySchema.extend({
     /** Ask for `Content-Disposition: attachment` rather than inline rendering. */
     download: z

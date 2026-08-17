@@ -351,13 +351,16 @@ export class RocketChatSource implements ChatSource {
      * Posts a message. `chat.sendMessage` rather than `chat.postMessage`, because only the former
      * carries `tmid` — replying inside a thread is otherwise a new line in the channel.
      */
-    async send(roomId: string, markdown: string, options: { threadId?: string } = {}): Promise<void> {
-        await this.call("chat.sendMessage", {
+    async send(roomId: string, markdown: string, options: { threadId?: string } = {}): Promise<string | undefined> {
+        const answer = await this.call<{ message?: { _id?: string } }>("chat.sendMessage", {
             method: "POST",
             body: JSON.stringify({
                 message: { rid: roomId, msg: markdown, ...(options.threadId ? { tmid: options.threadId } : {}) }
             })
         });
+        // The upstream id of what was just posted, so the caller can find the container the mirror
+        // makes for it. Optional because a server that stops returning it is not a failed send.
+        return answer.message?._id;
     }
 
     /**
@@ -370,7 +373,7 @@ export class RocketChatSource implements ChatSource {
         roomId: string,
         file: ChatAttachment,
         options: { markdown?: string; threadId?: string } = {}
-    ): Promise<void> {
+    ): Promise<string | undefined> {
         const form = new FormData();
         // Copied into a plain `ArrayBuffer` first: a `Uint8Array` may be backed by a `SharedArrayBuffer`,
         // which `Blob` does not accept, and the type system is right that we cannot know which this is.
@@ -391,6 +394,10 @@ export class RocketChatSource implements ChatSource {
         if (!response.ok) {
             throw new Error(`RocketChat refused the upload (${response.status})`);
         }
+        // As in `send`: the id of the message the upload became, for the caller that wants to point at
+        // it afterwards. A body this cannot read is not a reason to call a successful upload failed.
+        const body = (await response.json().catch(() => undefined)) as { message?: { _id?: string } } | undefined;
+        return body?.message?._id;
     }
 
     async react(messageId: string, emoji: string, on: boolean): Promise<void> {

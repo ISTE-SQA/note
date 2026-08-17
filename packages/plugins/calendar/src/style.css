@@ -1000,12 +1000,31 @@
 
 /* --- an event embedded --------------------------------------------------------------------------- */
 
+/*
+ * A button, because the whole card opens the event — see `EventEmbed.vue`. Everything below is what a
+ * `<button>` has to be told to stop doing: it is a row of text, not a control with a look of its own.
+ */
 .event-embed {
     display: flex;
     gap: 0.75rem;
     align-items: center;
+    width: 100%;
     padding: 0.5rem 0.75rem;
+    font: inherit;
     color: var(--foreground);
+    text-align: start;
+    cursor: pointer;
+    background: none;
+    border: 0;
+}
+
+.event-embed:hover {
+    background: var(--accent);
+}
+
+.event-embed:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
 }
 
 .event-embed-date {

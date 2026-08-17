@@ -6,11 +6,12 @@ import { describe, expect, it } from "vitest";
 /**
  * What happens to an embedded container when the text it is in leaves this product (§7.6, §7.7).
  *
- * The property that matters is the second one: an embed must not arrive in somebody's inbox or
- * transcript as the literal `!embed[019ff…]`, and a **reference** must not become an attachment —
- * it is a link already, which is the whole of what a reference is.
+ * Three properties, and the third is the one that keeps being got wrong. An embed must not arrive in
+ * somebody's inbox or transcript as the literal `!embed[019ff…]`; a **reference** must not become an
+ * attachment, because it is a link already; and **nothing may carry a URL into this instance**, since
+ * the reader is on a chat server or at a mail address and has no account here.
  *
- * jsdom because the link is built against `window.location.origin`; nothing here draws anything.
+ * jsdom because a `ContainerContext` is built against a window; nothing here draws anything.
  */
 
 const TABLE = "019ffb2e-afd1-7187-83a9-4b06ab5f6911";
@@ -53,21 +54,22 @@ function fakeCtx(): { ctx: ContainerContext; calls: Calls } {
     return { ctx, calls };
 }
 
+/** Only ever asserted *against*: this address must not appear in anything that leaves. */
 const origin = "http://localhost:3000";
 
 describe("what leaves with a message", () => {
-    it("turns a reference into a link and renders nothing", async () => {
+    it("turns a reference into its title and renders nothing", async () => {
         const { ctx, calls } = fakeCtx();
         const outbound = await exportEmbeds(ctx, `see !embed[${PAGE}]{mode=link} for the rest`, { storeIn: "room" });
-        expect(outbound.text).toBe(`see [Page ${PAGE}](${origin}/c/${PAGE}) for the rest`);
+        expect(outbound.text).toBe(`see Page ${PAGE} for the rest`);
         expect(outbound.attachments).toEqual([]);
         expect(calls.rendered).toEqual([]);
     });
 
-    it("renders an embed and links it as well, so the message says where the real thing is", async () => {
+    it("sends an embed as its picture and nothing else — no caption, no link", async () => {
         const { ctx, calls } = fakeCtx();
         const outbound = await exportEmbeds(ctx, `the numbers:\n\n!embed[${TABLE}]{mode=embed}`, { storeIn: "room" });
-        expect(outbound.text).toBe(`the numbers:\n\n[Page ${TABLE}](${origin}/c/${TABLE})`);
+        expect(outbound.text).toBe("the numbers:");
         expect(calls.rendered).toEqual([TABLE]);
         expect(outbound.attachments).toEqual([
             {
@@ -84,7 +86,7 @@ describe("what leaves with a message", () => {
         const outbound = await exportEmbeds(ctx, `!embed[${TABLE}]{mode=embed} then !embed[${PAGE}]{mode=link}`, {
             storeIn: "room"
         });
-        expect(outbound.text).toBe(`[Page ${TABLE}](${origin}/c/${TABLE}) then [Page ${PAGE}](${origin}/c/${PAGE})`);
+        expect(outbound.text).toBe(`then Page ${PAGE}`);
         expect(calls.rendered).toEqual([TABLE]);
     });
 
@@ -102,7 +104,18 @@ describe("what leaves with a message", () => {
             throw new Error("no");
         };
         const outbound = await exportEmbeds(ctx, `!embed[${PAGE}]{mode=link}`, { storeIn: "room" });
-        expect(outbound.text).toBe(`[A page in Note](${origin}/c/${PAGE})`);
+        expect(outbound.text).toBe("A page in Note");
+    });
+
+    it("never writes this instance's address into what is sent", async () => {
+        const { ctx } = fakeCtx();
+        const outbound = await exportEmbeds(
+            ctx,
+            `look:\n\n!embed[${TABLE}]{mode=embed}\n\nand !embed[${PAGE}]{mode=link}`,
+            { storeIn: "room" }
+        );
+        expect(outbound.text).not.toContain(origin);
+        expect(outbound.text).not.toContain("/c/");
     });
 
     it("makes a file container per picture when the sender hands its service ids", async () => {

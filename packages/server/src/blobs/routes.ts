@@ -3,6 +3,7 @@ import {
     blobAccessQuerySchema,
     blobContentQuerySchema,
     blobSchema,
+    blobSourceSchema,
     createUploadRequestSchema,
     idSchema,
     updateBlobRequestSchema,
@@ -140,6 +141,29 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
             }
             return reply.send(content.body);
         }
+    );
+
+    /**
+     * "What is this a picture of?" — the container these bytes were exported from, when the caller may
+     * see it. What lets a mirrored copy of something sent from here be drawn as the thing itself
+     * (§7.7); see `BlobService.exportedFrom`.
+     */
+    routes.get(
+        "/api/blobs/:id/source",
+        {
+            preHandler: app.requireUserOrService,
+            schema: {
+                tags: ["blobs"],
+                params: paramsSchema,
+                querystring: blobAccessQuerySchema,
+                response: { 200: blobSourceSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => ({
+            containerId:
+                (await blobs.exportedFrom(actorOf(request), request.params.id, request.query.containerId))
+                    ?.containerId ?? null
+        })
     );
 
     routes.get(

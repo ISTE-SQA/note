@@ -157,6 +157,17 @@ export interface BlobApi {
      */
     bytes(blobId: string, containerId: string, options?: { signal?: AbortSignal }): Promise<ArrayBuffer>;
     /**
+     * The container these bytes are an **export of**, or `null` when they are not one — or when the
+     * caller may not read it, which answers the same way on purpose.
+     *
+     * For the round trip (§7.7, ADR 0025). A container put into a message leaves this product as a
+     * rendered file; the copy that comes back through the mirror is the same bytes and therefore the
+     * same blob, still carrying the `export` reference the render wrote. So a mirrored attachment can
+     * be drawn as the diagram, the table or the document it was made from — without a marker in the
+     * message text, and without sending anybody outside a link to an instance they cannot open.
+     */
+    exportedFrom(blobId: string, containerId: string): Promise<string | null>;
+    /**
      * The safe/unsafe override (§3.4). The flag travels with the bytes rather than with the container,
      * so marking a file safe marks it safe everywhere those exact bytes appear — which is the intended
      * meaning of "I have looked at this".

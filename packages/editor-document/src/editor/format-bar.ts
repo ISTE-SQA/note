@@ -26,6 +26,9 @@ interface Action {
     run?: (view: EditorView) => void;
 }
 
+/** Between the bar and the line it is about. */
+const GAP = 8;
+
 const ACTIONS: Action[] = [
     { icon: "bold", label: "Bold", format: "strong" },
     { icon: "italic", label: "Italic", format: "emphasis" },
@@ -134,6 +137,14 @@ class FormatBar {
      * returning something stale, which took the whole plugin down with it. The read/write pair is the
      * escape hatch provided for exactly this, and it also means the bar is positioned once per frame
      * rather than once per keystroke.
+     *
+     * **Viewport coordinates, and the bar is `fixed`.** It used to be positioned inside the editor's
+     * own element, which is fine for a page and wrong for a *box*: the chat composer is one line at the
+     * bottom of the window, so "above" never fitted inside it, the bar flipped below, and below the
+     * lowest line on the screen is off the screen. Measured, with a selection in a room's composer: the
+     * bar drawn at 984–1020 in a window 1000 tall. Fixed lets it float over the transcript instead,
+     * which is where every chat client puts it, and it is genuinely fixed in here — a plugin's shadow
+     * root inside a pane, with no transformed ancestor to turn it back into an absolute box (checked).
      */
     private place(): void {
         this.view.requestMeasure({
@@ -142,20 +153,35 @@ class FormatBar {
                 // Against the *start* of the selection, so the bar does not wander to wherever a drag
                 // happened to end.
                 const anchor = this.view.coordsAtPos(Math.min(range.from, range.to));
-                return anchor ? { anchor, box: this.view.dom.getBoundingClientRect() } : null;
+                return anchor ? { anchor, frame: this.view.dom.getBoundingClientRect() } : null;
             },
             write: (measured) => {
                 if (!measured || this.bar.hidden) {
                     return;
                 }
-                const { anchor, box } = measured;
+                const { anchor, frame } = measured;
                 const height = this.bar.offsetHeight || 32;
-                const top = anchor.top - box.top - height - 8;
-                const left = Math.max(4, Math.min(anchor.left - box.left - 8, box.width - this.bar.offsetWidth - 4));
-                // Below the line instead, when the selection starts on the first line of the pane and
-                // there is no room above it.
-                this.bar.style.top = `${top < 0 ? anchor.bottom - box.top + 8 : top}px`;
-                this.bar.style.left = `${left}px`;
+                const width = this.bar.offsetWidth || 160;
+                const viewport = this.view.dom.ownerDocument.defaultView;
+                const floor = viewport?.innerHeight ?? frame.bottom;
+                const ceiling = viewport?.innerWidth ?? frame.right;
+
+                const above = anchor.top - height - GAP;
+                const below = anchor.bottom + GAP;
+                // Above, and inside the editor — the ordinary case, and the one that keeps the bar
+                // off the shell's own chrome above a page.
+                // Otherwise below, while below is still inside both the editor and the window: a
+                // selection on the first line of a document has nothing above it but a tab strip.
+                // Otherwise above regardless of the editor, which is the composer: a box one line tall
+                // has no inside to be above in, and the only room is over the conversation.
+                const top =
+                    above >= frame.top
+                        ? above
+                        : below + height <= Math.min(frame.bottom, floor) - 4
+                          ? below
+                          : Math.max(4, above);
+                this.bar.style.top = `${top}px`;
+                this.bar.style.left = `${Math.max(4, Math.min(anchor.left - 8, ceiling - width - 4))}px`;
             }
         });
     }

@@ -615,7 +615,11 @@
  */
 
 .cm-note-format-bar {
-    position: absolute;
+    /*
+     * Fixed, and placed in viewport coordinates (`format-bar.ts`): a composer is one line at the
+     * bottom of the window, and a bar confined to that box has nowhere to be but off the screen.
+     */
+    position: fixed;
     z-index: 6;
     display: flex;
     align-items: center;

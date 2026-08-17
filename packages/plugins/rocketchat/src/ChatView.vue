@@ -247,8 +247,17 @@ onMounted(() => {
                 No room matches “{{ filter }}”.
             </p>
 
-            <section v-for="section in sections" :key="section.group" class="mt-2">
-                <div class="group/section flex items-center gap-1 pr-2 pl-1">
+            <!--
+                A section's heading is a heading *among* others: it separates this group of rooms from
+                the next one and folds it away when you want the next one nearer. Opened on its own —
+                which is what a `rocketchat-group` container is — there is no next one. The heading
+                then labels the only thing on screen, with the tab above already carrying that name,
+                and its one control folds the view into an empty rail with a title on it.
+
+                So the rail is the rooms, and nothing else.
+            -->
+            <section v-for="section in sections" :key="section.group" :class="isSection ? 'mt-1' : 'mt-2'">
+                <div v-if="!isSection" class="group/section flex items-center gap-1 pr-2 pl-1">
                     <button
                         class="flex flex-1 cursor-pointer items-center gap-[0.35rem] rounded-md border-0 bg-none px-[0.4rem] py-1 text-left text-[0.75rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase hover:text-foreground"
                         type="button"
@@ -293,7 +302,7 @@ onMounted(() => {
                     </Button>
                 </div>
 
-                <ul v-if="!isCollapsed(section.group)" class="mt-[0.1rem] list-none p-0">
+                <ul v-if="isSection || !isCollapsed(section.group)" class="mt-[0.1rem] list-none p-0">
                     <li v-for="row in section.rooms" :key="row.container.id">
                         <button
                             class="group/room flex w-full cursor-pointer items-center gap-[0.45rem] rounded-md border-0 py-[0.3rem] pr-[0.6rem] pl-[0.65rem] text-left hover:bg-accent hover:text-accent-foreground data-[selected]:bg-secondary data-[selected]:font-medium data-[selected]:text-secondary-foreground"

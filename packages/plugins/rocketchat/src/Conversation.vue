@@ -7,7 +7,7 @@ import { continues, dayLabel, readAvatars, readMessage, readRoom, sameDay, type 
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
  * One room: its transcript, its threads and the box you write in (§7.7).
@@ -316,6 +316,7 @@ async function showOlder(): Promise<boolean> {
         await nextTick();
         if (element) {
             element.scrollTop = element.scrollHeight - fromBottom;
+            seenTop = element.scrollTop;
         }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
@@ -356,7 +357,19 @@ async function fillTheView(): Promise<void> {
 }
 
 function onScroll(): void {
-    if (log.value && log.value.scrollTop < NEAR_TOP) {
+    const element = log.value;
+    if (!element) {
+        return;
+    }
+    // Reading upwards gives up the pin, and coming back to the end takes it again. This is the only
+    // place the reader decides it; everywhere else it is decided by what arrived. See `seenTop`.
+    if (element.scrollTop < seenTop - 1) {
+        pinned.value = false;
+    } else if (atBottom()) {
+        pinned.value = true;
+    }
+    seenTop = element.scrollTop;
+    if (element.scrollTop < NEAR_TOP) {
         void showOlder();
     }
 }
@@ -439,13 +452,83 @@ function atBottom(): boolean {
     return !element || element.scrollHeight - element.scrollTop - element.clientHeight < STICK_WITHIN;
 }
 
+/**
+ * **Whether the end is where we mean to be**, which is not the same question as whether we are there.
+ *
+ * Scrolling to the bottom once, on the tick after the messages render, is not enough and was what this
+ * did. A message is not finished when it is in the DOM: an attachment loads, a picture decodes, and an
+ * embedded container is mounted through the platform — a whole plugin instance in a shadow root, two
+ * async hops away — and every one of those arrives *after* the scroll and adds its height below the
+ * reader. Measured on opening a DM with eleven embeds in it: the transcript settled 1283px short, a
+ * page and a half above the newest message, and stayed there. It reads as a chat client that opens in
+ * the middle of last week.
+ *
+ * So the intent is kept rather than the position, and the observer below re-applies it every time the
+ * transcript changes height. It is dropped the moment the reader scrolls away from the end, which is
+ * the rule this had already: `onScroll` is what clears it, and coming back within `STICK_WITHIN`
+ * restores it.
+ */
+const pinned = ref(true);
+
+/**
+ * The last position anybody saw, so that a scroll the **reader** made can be told from one we made.
+ *
+ * Every move of the scroller fires the same event, and ours is delivered a frame later — by which time
+ * the next embed has grown the transcript underneath it. Asking "is it at the bottom now" in the
+ * handler therefore answers *no* about a scroll whose whole purpose was to go there, and drops the pin
+ * on the first thing that loads. Measured while getting this wrong: the transcript settled 292px short
+ * at 400ms and then 1095px short as the rest arrived, without a single reader gesture in it.
+ *
+ * Going **up** is the reader leaving the end, and that is the only thing that gives up the pin. Pinning
+ * only ever moves the scroller down, and content growing does not move it at all.
+ */
+let seenTop = 0;
+
+function toBottom(): void {
+    const element = log.value;
+    if (!element) {
+        return;
+    }
+    element.scrollTop = element.scrollHeight;
+    seenTop = element.scrollTop;
+}
+
 async function stickToBottom(force = false): Promise<void> {
-    const wasAtBottom = force || atBottom();
+    pinned.value = force || atBottom();
     await nextTick();
-    if (wasAtBottom && log.value) {
-        log.value.scrollTop = log.value.scrollHeight;
+    if (pinned.value) {
+        toBottom();
     }
 }
+
+/**
+ * The transcript's height, watched.
+ *
+ * On the **reel** rather than on the scroller: a `ResizeObserver` reports an element's own box, and
+ * the scroller's box is the pane — it does not change when a picture inside it doubles in height. The
+ * reel is the one element that wraps everything in the log, so its box *is* the content's height.
+ */
+const reel = useTemplateRef<HTMLElement>("reel");
+
+onMounted(() => {
+    const element = reel.value;
+    if (!element) {
+        return;
+    }
+    let seen = element.getBoundingClientRect().height;
+    const observer = new ResizeObserver((entries) => {
+        const height = entries[0]?.contentRect.height ?? seen;
+        if (height === seen) {
+            return;
+        }
+        seen = height;
+        if (pinned.value) {
+            toBottom();
+        }
+    });
+    observer.observe(element);
+    onBeforeUnmount(() => observer.disconnect());
+});
 
 /**
  * Opening this room: what we have, immediately — then, if this room has never been read, what the
@@ -617,48 +700,56 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                 @drop="onDrop($event, 'room')"
             >
                 <div ref="log" class="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-4" @scroll.passive="onScroll">
-                    <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
-                    <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground">Loading…</p>
-                    <p v-else-if="transcript.length === 0" class="mt-[0.4rem] px-4 text-muted-foreground">
-                        Nothing has been said in here yet.
-                    </p>
+                    <!-- One element around everything in the scroller, so that its height can be
+                         watched: a `ResizeObserver` on the scroller itself would report the pane,
+                         which does not change when an embed inside it finishes mounting. -->
+                    <div ref="reel">
+                        <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
+                        <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground">Loading…</p>
+                        <p v-else-if="transcript.length === 0" class="mt-[0.4rem] px-4 text-muted-foreground">
+                            Nothing has been said in here yet.
+                        </p>
 
-                    <!-- The top of what is loaded. Reaching it *is* the request for more, so there is
+                        <!-- The top of what is loaded. Reaching it *is* the request for more, so there is
                          nothing to press here: either a page is on its way, or this is the beginning
                          of the room and there is no page to ask for. -->
-                    <p v-else-if="paging" class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground">
-                        <span>Loading earlier messages…</span>
-                    </p>
-                    <p
-                        v-else-if="!hasOlder"
-                        class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground opacity-70"
-                    >
-                        <span>The beginning of the conversation</span>
-                    </p>
-
-                    <template v-for="entry in transcript" :key="entry.container.id">
                         <p
-                            v-if="entry.day"
-                            class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
+                            v-else-if="paging"
+                            class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground"
                         >
-                            <span>{{ entry.day }}</span>
+                            <span>Loading earlier messages…</span>
                         </p>
-                        <MessageRow
-                            :ctx="ctx"
-                            :container="entry.container"
-                            :info="entry.info"
-                            :body="bodyOf(entry.container)"
-                            :run="entry.run && !entry.day"
-                            :avatars="avatars"
-                            :people="people"
-                            :server-id="server?.id ?? ''"
-                            :self="self"
-                            :active="entry.container.id === threadOf"
-                            @person="card = $event"
-                            @open-thread="openThread"
-                            @shown="stickToBottom()"
-                        />
-                    </template>
+                        <p
+                            v-else-if="!hasOlder"
+                            class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground opacity-70"
+                        >
+                            <span>The beginning of the conversation</span>
+                        </p>
+
+                        <template v-for="entry in transcript" :key="entry.container.id">
+                            <p
+                                v-if="entry.day"
+                                class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
+                            >
+                                <span>{{ entry.day }}</span>
+                            </p>
+                            <MessageRow
+                                :ctx="ctx"
+                                :container="entry.container"
+                                :info="entry.info"
+                                :body="bodyOf(entry.container)"
+                                :run="entry.run && !entry.day"
+                                :avatars="avatars"
+                                :people="people"
+                                :server-id="server?.id ?? ''"
+                                :self="self"
+                                :active="entry.container.id === threadOf"
+                                @person="card = $event"
+                                @open-thread="openThread"
+                                @shown="stickToBottom()"
+                            />
+                        </template>
+                    </div>
                 </div>
 
                 <Composer ref="composer" :ctx="ctx" :room-id="roomId" @sent="stickToBottom(true)" />

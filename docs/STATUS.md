@@ -4730,3 +4730,37 @@ behaviour. Two notes for whoever runs it next: `page.goto` is a **full** navigat
 them through the API instead, and a `DELETE` with a `content-type` and no body is a 400. And the
 viewport is 1400 tall on purpose: the citation is a thousand pixels down that document, and scrolling
 to it can take the widget out of the DOM between measuring it and clicking it.
+
+### A section opened on its own, and a room that opens at the end (2026-08-17)
+
+**A `rocketchat-group` opened as a tab is its rooms, without the fold-away heading.** That heading
+separates one group of rooms from the _next_ one and folds this one away to bring the next one nearer.
+Opened alone there is no next one: it labelled the only thing on screen — with the tab above already
+carrying that name — and its one control folded the view into an empty rail with a title on it.
+
+**And a room opens at its newest message, and stays there while it fills in.** Reported, and the worst
+of the two: a chat client that opens in the middle of last week. The transcript scrolled to the bottom
+once, on the tick after the messages rendered, and a message is not finished when it is in the DOM —
+an attachment loads, a picture decodes, an embedded container is mounted through the platform two async
+hops away. Measured on a DM with eleven embeds: it settled **1283px short** and stayed there.
+
+The intent is kept now rather than the position, and a `ResizeObserver` on a **reel** — one element
+wrapping everything in the scroller, because an observer on the scroller reports the pane, which does
+not change when a picture inside it doubles — re-applies it on every change of height. Two things this
+had to get right:
+
+- **`onScroll` must not ask "am I at the bottom now".** Every move of the scroller fires the same
+  event, and ours is delivered a frame later, by which time the next embed has grown the transcript
+  underneath it — so the handler answered _no_ about a scroll whose whole purpose was to go there, and
+  dropped the pin on the first thing that loaded. It was 292px short at 400ms and 1095px short by the
+  end, without a reader gesture in it. Only scrolling **up** gives up the pin now (`seenTop`), because
+  pinning only ever moves the scroller down and content growing does not move it at all.
+- **The reader still wins.** Scrolled up 600px, the transcript stays there while the rest arrives —
+  which is the rule this always had and the reason it is a pin and not a `scrollIntoView`.
+
+Probe `scratchpad/chat.mjs`, 9/9, both halves checked against the old build: a lone "▸ Direct messages"
+heading over its own three rooms, and 1283px below the end. One note for the next session: **a tab that
+is not in front keeps its view mounted and laid out** — same box, same `getClientRects()`, hidden by
+the visibility property — so a deep query for "the rail" or "the transcript" finds whichever tab was
+opened first. `checkVisibility({ visibilityProperty: true })` is what tells them apart, and without it
+this probe cheerfully measured the wrong pane and reported a fix as broken.

@@ -1,6 +1,6 @@
 # 0025 — An unsent message is a container
 
-- **Status:** accepted
+- **Status:** accepted; the link beside an export is superseded by [ADR 0030](0030-an-export-remembers-what-it-was.md)
 - **Date:** 2026-08-15
 
 ## Context

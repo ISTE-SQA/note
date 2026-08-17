@@ -4538,3 +4538,44 @@ is the **event**, with the iCalendar as what that embed exports to for everybody
 Verified in a browser with a cold tab (fresh sign-in, calendar never opened): the message draws the
 event once, from its own text, with no `.ics` row beside it — and after deleting the event, the same
 message shows the `invite.ics` again. 9/9, plus five unit tests over the link rule.
+
+### Nothing about this product travels with a message (2026-08-17, ADR 0030)
+
+The section above is superseded in its central choice. A link into this instance is useless to the
+person the message was for — they have no account here — and the user said so about invitations and
+about embeds in the same breath. So **nothing that leaves carries a URL of ours**, and the copy inside
+Note is still the container, by a better route.
+
+- **`GET /api/blobs/:id/source`** answers "what is this a picture of". Blobs are deduplicated by
+  digest, so the attachment mirrored back _is_ the blob the render service made, still carrying the
+  `export` reference it wrote. Two permission checks (the blob through the container you hold it by,
+  then the source), and `null` covers both "not an export" and "not yours" on purpose.
+- **`exportEmbeds` writes nothing where an embed was** — the picture is directly below the words — and
+  turns a reference into the container's title as plain text so the sentence still reads.
+- **Both message readers ask `exportSources`** for their attachments and draw the container instead of
+  the file pill. The sender sees the live diagram; the recipient got the picture.
+- **An invitation is the appointment and the `.ics`.** The `UID` already names the event (ADR 0029),
+  so the round trip needs nothing else, and `wordsFor` no longer appends a link.
+- **A guest row opens what was sent.** Both channels now name the container they created — chat by
+  looking up the posted message id after the sync it already did, mail by awaiting the mirror pass and
+  finding the copy in `Sent` by `Message-ID` — and `SendInvitationResult.containerId` carries it to
+  the row.
+
+### Dropping on a room, and the box you write in (2026-08-17)
+
+- **Anywhere over a conversation takes a container.** Only the composer did, and only after it had been
+  clicked into an editor. `containerFromDrag` + `appendEmbed` (editor-document) are the editor's rules
+  with no editor under them; chat makes the draft if there is none, mail accepts while a reply is open.
+- **The divider above a composer is a grip.** Drag to resize, double-click to go back to growing with
+  the text, kept in view state. `.note-composer-grip` restates the shell's `.note-resizer`, as the chat
+  and mail splitters already do — the same gesture has to look the same.
+- **An offered embed with nothing behind it now stands down.** `UiApi.embed` marks the host element
+  `data-note-embed-state="unavailable"`, and the three callers that _offer_ (the invitation card, the
+  mail event, a `/c/<id>` link in rendered markdown) fall back to the file or to the link. Before this,
+  a room full of invitations to deleted events was a column of grey boxes saying "You do not have
+  access to this container".
+
+**Fixed on the way, all reported from screen:** the caption strip over an embed slid aside on hover to
+make room for the editor's ⋯ button in rendered markdown, where there is no editor and no button (the
+widget that draws one now says so on the card); clicking an embedded event did nothing and the click
+carried on into the message underneath (the card is a button and opens the event).

@@ -83,10 +83,14 @@ async function drawEvent(containerId: string | undefined): Promise<void> {
     disposeEvent?.();
     disposeEvent = undefined;
     await nextTick();
-    // The body may already carry a link to it, which the renderer draws as the event: an invitation
-    // sent from here has one beside the `.ics`, and drawing it again would be the same appointment
-    // twice in one mail.
-    if (!containerId || !eventHolder.value || body.value.includes(`/c/${containerId}`)) {
+    // The body may already carry a link to it, which the *markdown* renderer draws as the event — an
+    // invitation written before ADR 0030 has one — and drawing it again would be the same appointment
+    // twice in one mail. Only when the markdown is what is on screen, though: a mail with HTML is
+    // shown as its HTML (`MailHtmlView`), where a link is a link, so deferring to a renderer that is
+    // not running left the event drawn by nobody. `htmlBlobId` and not `html`, because which of the
+    // two will be shown is known from the container's config and the markup is a fetch away.
+    const drawnByTheRenderer = !htmlBlobId.value && body.value.includes(`/c/${containerId}`);
+    if (!containerId || !eventHolder.value || drawnByTheRenderer) {
         return;
     }
     try {

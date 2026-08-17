@@ -556,8 +556,23 @@ function toBottom(): void {
     seenTop = element.scrollTop;
 }
 
+/**
+ * **This may raise the pin and must never lower it.** Only the reader gives it up, by scrolling away
+ * from the end, and `onScroll` is the one place that decides that.
+ *
+ * It used to be `pinned.value = force || atBottom()`, and the difference is the whole bug the
+ * reporter kept seeing. One of the callers is a **picture finishing loading** (`MessageBody` emits
+ * `shown` from an image's `load`), and a picture that has just loaded is a picture that has just made
+ * the transcript several hundred pixels taller — so `atBottom()` at that instant is *false*, and the
+ * event whose entire purpose was to restore the end was the event that gave it up. Nothing afterwards
+ * could put it back: the reel's observer only re-pins something still pinned. Measured on a room with
+ * one 1400×900 screenshot in it: 733px short of the newest message, and it stayed there for as long
+ * as the room was open.
+ */
 async function stickToBottom(force = false): Promise<void> {
-    pinned.value = force || atBottom();
+    if (force || atBottom()) {
+        pinned.value = true;
+    }
     await nextTick();
     if (pinned.value) {
         toBottom();

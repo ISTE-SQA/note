@@ -861,6 +861,18 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         eye and are one thing to the hand: clicking the icon expands, clicking the
                         title opens, which is the split the row was already making, drawn where a
                         person can see it.
+
+                        **And the target is everything left of the title**, not the 16px square that is
+                        drawn. A 16px control in a 32px row leaves half the row's height beside it
+                        dead, and the padding and the gap either side of it are places the hand
+                        naturally lands — a click two pixels above the chevron opened the container
+                        instead of expanding it, which is the wrong half of the split and the one that
+                        costs a tab. So the button carries a transparent `::before` that reaches to the
+                        row's own edge, the full height of the row, and right to where the text begins.
+                        It moves with the button: while the badge is on the glyph the button already
+                        covers it, and while the chevron is out in its column the reach crosses the
+                        glyph and the gap to arrive at the same place. Nothing is drawn and nothing is
+                        laid out — it is a hit area, over the icon it shares the space with.
                     -->
                     <span
                         class="relative flex size-4 shrink-0 items-center justify-center transition-[margin] duration-200 ease-out"
@@ -876,8 +888,8 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                         <button
                             v-if="expandable"
                             type="button"
-                            class="absolute top-0 -left-5 flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-transform duration-200 ease-out hover:text-foreground"
-                            :class="badged && 'translate-x-5'"
+                            class="absolute top-0 -left-5 flex size-4 items-center justify-center rounded-sm text-muted-foreground transition-transform duration-200 ease-out before:absolute before:-inset-y-2 before:-left-2 before:content-[''] hover:text-foreground"
+                            :class="badged ? 'translate-x-5 before:-right-2' : 'before:-right-7'"
                             :aria-label="isOpen ? `Collapse ${title}` : `Expand ${title}`"
                             @click.stop="toggle"
                             @dblclick.stop

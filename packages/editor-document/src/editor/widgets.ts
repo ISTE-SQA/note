@@ -340,23 +340,35 @@ export class ImageWidget extends WidgetType {
  * shadow roots. `getBoundingClientRect` reads through both; a stylesheet could not. Re-measured on
  * resize, since typing in a cell changes the row's height under the grip.
  *
- * Containers that mark no entry keep the card-top fallback in `style.css`.
+ * **Failing an entry, the grip is as tall as what was drawn, up to a card's worth.** The fallback used
+ * to be flat — the top of the card and 1.9rem, which is a caption strip, because a card is what a
+ * block embed nearly always is. An embed that is *not* a card and not tall — a citation is two lines
+ * of a bibliography with no border at all — then got a handle half as tall again as the thing it
+ * belonged to, hanging below it into the paragraph underneath, with its glyph centred on nothing. The
+ * cap is what keeps every card's grip exactly where it was: a card is always taller than it, so the
+ * minimum is the old number, and only something shorter than a caption strip can change the answer.
  */
+/** `1.9rem`, the height `.cm-note-embed-block` gives a grip when there is nothing better to say. */
+const CARD_GRIP = 30.4;
+
 function alignGripToFirstRow(wrapper: HTMLElement, host: HTMLElement): () => void {
     let frame = 0;
     const measure = (): void => {
         const box = wrapper.getBoundingClientRect();
-        traceExtent(wrapper, host, box);
+        const drawn = traceExtent(wrapper, host, box);
         const entry = findEntry(host.shadowRoot ?? host, "start");
-        if (!entry) {
+        const row = entry?.getBoundingClientRect();
+        if (row && row.height > 0) {
+            wrapper.style.setProperty("--cm-note-grip-top", `${row.top - box.top}px`);
+            wrapper.style.setProperty("--cm-note-grip-height", `${row.height}px`);
             return;
         }
-        const row = entry.getBoundingClientRect();
-        if (row.height === 0) {
+        const height = Math.min(drawn.bottom - drawn.top, CARD_GRIP);
+        if (height <= 0) {
             return;
         }
-        wrapper.style.setProperty("--cm-note-grip-top", `${row.top - box.top}px`);
-        wrapper.style.setProperty("--cm-note-grip-height", `${row.height}px`);
+        wrapper.style.setProperty("--cm-note-grip-top", `${drawn.top - box.top}px`);
+        wrapper.style.setProperty("--cm-note-grip-height", `${height}px`);
     };
     // After the frame the mount painted in: the promise resolves when the container is created, which
     // is before its rows have been laid out and therefore before any of them has a height.
@@ -455,7 +467,8 @@ function markedBox(root: ParentNode, selector: string): Box | null {
     return box;
 }
 
-function traceExtent(wrapper: HTMLElement, host: HTMLElement, box: DOMRect): void {
+/** @returns the box the container drew in, which is the card's own when it marked nothing. */
+function traceExtent(wrapper: HTMLElement, host: HTMLElement, box: DOMRect): Box {
     const root = host.shadowRoot ?? host;
     const inset = (value: number): string => `${Math.max(0, value)}px`;
     /*
@@ -484,7 +497,7 @@ function traceExtent(wrapper: HTMLElement, host: HTMLElement, box: DOMRect): voi
 
     const menu = wrapper.querySelector<HTMLElement>(".cm-note-embed-menu");
     if (!menu) {
-        return;
+        return drawn;
     }
     // Where the ⋯ button stands, as an inset from the frame the stylesheet positions it against.
     //
@@ -503,6 +516,7 @@ function traceExtent(wrapper: HTMLElement, host: HTMLElement, box: DOMRect): voi
             ? inset(box.right - chrome.right - GAP_BESIDE - button.width - CORNER_GAP)
             : inset(box.right - card.right)
     );
+    return drawn;
 }
 
 /**

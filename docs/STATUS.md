@@ -4690,3 +4690,43 @@ instance. The reloaded page asks for the plugin entries with Vite's `?import` su
 (`…/assets/index-CbVocTIR.js?import`), which is a different cache key from the one the first load
 stored, so `cache.match(request)` misses and the bundle comes off the wire. Everything else in the
 gate is green: build, `lint:check`, `format:check` and the unit suite, and the other 59 e2e specs.
+
+### Four things asked for from screen (2026-08-17)
+
+**A citation embed stays prose, and stops being unreachable.** A `literature` source embedded in a
+page keeps `embedChrome: "none"` — it is a line of a bibliography and a border round it would say
+"a different container" where the point is that it belongs to the sentence quoting it. What it did not
+keep is being the one embed in the product you could not click: every card has a caption strip that
+opens what it names, and a citation has no caption. It opens through the shell's one door now, on the
+citation itself; the DOI link beside it still goes to the publisher, which is why they are two targets.
+
+**And its chrome came to meet it.** `CitationEmbed` marked no extent, so the host had only the card to
+aim at — and for a chrome-less `page`-width embed the card is the whole column. The ⋯ button therefore
+sat 900px from the two lines it belonged to (measured: citation ending at 807, button at 1324), and the
+drag handle was the 1.9rem a _caption strip_ wants beside a 21px line, hanging into the paragraph
+below. `data-note-embed-extent` on a `w-fit` box fixes the first (button now at 813, six pixels off the
+text). The second is fixed in the host, generally: `alignGripToFirstRow` falls back to the **drawn**
+box's top and height, capped at the old 1.9rem, so every card's grip stays exactly where it was — a
+card is always taller than the cap — and only something shorter than a caption strip can change the
+answer.
+
+**The sidebar's expander is everything left of the title.** It was the 16px chevron, in a 32px row,
+with the row's padding and the gap either side of it belonging to "open this container" — so a click
+two pixels above the chevron opened a tab instead of expanding, which is the wrong half of the split
+and the expensive one. The button carries a transparent `::before` reaching to the row's own edge, the
+full height of the row, and right to where the text begins; it moves with the button, so it covers the
+glyph in both the badge and the column state. The title is still the row.
+
+**A chat composer resizes while it is still empty.** Reported: dragging the box larger did nothing
+until you clicked into it, and then it jumped to the size asked for a minute earlier. A room nobody has
+typed in has no editor — the box is a placeholder button, and `--note-composer-min` is read by the
+editor's _scroller_, which is not there. Standing in for the editor means standing in for its height.
+Measured with the old markup: 41px, dragged, still 41px, then 208px the moment it was clicked. With the
+fix: 41 → 208 under the drag, and unchanged by the click.
+
+Probe `scratchpad/three.mjs`, 14/14, each of the four checked against a measurement of the old
+behaviour. Two notes for whoever runs it next: `page.goto` is a **full** navigation and runs nobody's
+`onBeforeUnmount`, so leaving a room that way does not drop the empty draft the probe made — it clears
+them through the API instead, and a `DELETE` with a `content-type` and no body is a 400. And the
+viewport is 1400 tall on purpose: the citation is a thousand pixels down that document, and scrolling
+to it can take the widget out of the DOM between measuring it and clicking it.

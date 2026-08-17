@@ -14,6 +14,7 @@ import {
     sameDay,
     type MessageInfo
 } from "./config";
+import { readSiteUrl } from "./config";
 import { containerFromDrag, isContainerDrag, openMenu, type MenuItem } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -234,6 +235,44 @@ const correctable = (): { containerId: string } | undefined => lastCorrectable()
  * this feature has: ↑ picks the last thing *you* said, which in a busy room is several lines up.
  */
 const correctingId = ref<string>();
+
+/**
+ * A coarse clock, so that "still editable" stops being true **on the screen** and not only in the
+ * answer given at the keystroke.
+ *
+ * The pencil on a message's hover bar is drawn from the same `editable()` as everything else, and a
+ * computed that read `Date.now()` would never re-run — a message would keep offering its pencil for
+ * as long as the tab stayed open, which is precisely what a *time* limit must not do. Fifteen seconds
+ * is finer than any window a server configures and coarse enough to cost nothing; the menu and the
+ * click itself still read the real clock, so the offer is never more generous than the truth by more
+ * than that.
+ */
+const now = ref(Date.now());
+onMounted(() => {
+    const ticking = setInterval(() => (now.value = Date.now()), 15_000);
+    props.ctx.onDispose(() => clearInterval(ticking));
+});
+
+/** Whether this message's pencil should be there at all. */
+function canEdit(entry: Entry): boolean {
+    return props.ctx.permission.value !== "view" && editable(entry.info, policy.value, self.value, now.value);
+}
+
+/** The address the chat server calls itself by — what a quote has to be written against. */
+const siteUrl = computed(() => readSiteUrl(server.value));
+
+/**
+ * Quoting: the message goes into the box below as an **embed of itself**.
+ *
+ * Which is all a quote is here, and what makes it more than a screenshot of one — the card in the
+ * message being written is the real container, so it opens, it has a backlink, and it survives being
+ * dragged into a page. On the way out it becomes the link RocketChat expects (`quote.ts`), and a
+ * quote arriving from RocketChat becomes exactly this embed on the way in.
+ */
+async function quote(container: Container, where: "room" | "thread"): Promise<void> {
+    const box = where === "thread" ? threadComposer.value : composer.value;
+    await box?.accept(container.id, "embed");
+}
 
 /**
  * Every mirrored message in the room, in the order it was said.
@@ -719,6 +758,7 @@ function openMessageMenu(entry: Entry, at: { x: number; y: number }, where: "roo
             run: () => void box?.startCorrection(entry.container.id)
         });
     }
+    items.push({ label: "Quote", icon: "quote", run: () => void quote(entry.container, where) });
     if (where === "room") {
         items.push({
             label: entry.info.replyCount > 0 ? "Open the thread" : "Reply in a thread",
@@ -906,10 +946,13 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                                 :self="self"
                                 :active="entry.container.id === threadOf"
                                 :correcting="entry.container.id === correctingId"
+                                :can-edit="canEdit(entry)"
                                 @person="card = $event"
                                 @open-thread="openThread"
                                 @shown="stickToBottom()"
                                 @menu="openMessageMenu(entry, $event, 'room')"
+                                @quote="quote($event, 'room')"
+                                @edit="composer?.startCorrection($event.id)"
                             />
                         </template>
                     </div>
@@ -920,6 +963,7 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                     :ctx="ctx"
                     :room-id="roomId"
                     :correctable="correctable"
+                    :site-url="siteUrl"
                     @sent="stickToBottom(true)"
                     @edited="stickToBottom()"
                     @correcting="correctingId = $event"
@@ -980,8 +1024,11 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                         :server-id="server?.id ?? ''"
                         :self="self"
                         :correcting="threadParent.container.id === correctingId"
+                        :can-edit="canEdit({ ...threadParent, run: false, day: '' })"
                         @person="card = $event"
                         @menu="openMessageMenu({ ...threadParent, run: false, day: '' }, $event, 'thread')"
+                        @quote="quote($event, 'thread')"
+                        @edit="threadComposer?.startCorrection($event.id)"
                     />
                     <p class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground">
                         <span>Replies</span>
@@ -999,8 +1046,11 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                         :server-id="server?.id ?? ''"
                         :self="self"
                         :correcting="reply.container.id === correctingId"
+                        :can-edit="canEdit(reply)"
                         @person="card = $event"
                         @menu="openMessageMenu(reply, $event, 'thread')"
+                        @quote="quote($event, 'thread')"
+                        @edit="threadComposer?.startCorrection($event.id)"
                     />
                 </div>
                 <Composer
@@ -1008,6 +1058,7 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                     :ctx="ctx"
                     :room-id="roomId"
                     :thread-id="threadParent.info.messageId"
+                    :site-url="siteUrl"
                     placeholder="Reply in this thread…"
                     @correcting="correctingId = $event"
                 />

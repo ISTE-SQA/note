@@ -151,3 +151,29 @@
     margin-inline: 0;
     max-width: min(var(--note-measure, 56rem), 100%);
 }
+
+/*
+ * A button on the bar that rides a message's top right corner.
+ *
+ * Here rather than in the class list because there are five of them and they are one control repeated
+ * — the same argument `chat-icon-button` above makes, and this is its smaller sibling: no border of
+ * its own, since the bar around them draws one for the group.
+ */
+.chat-action {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.55rem;
+    height: 1.55rem;
+    padding: 0;
+    border: none;
+    border-radius: calc(var(--radius) - 4px);
+    background: transparent;
+    color: var(--muted-foreground);
+    cursor: pointer;
+}
+
+.chat-action:hover {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}

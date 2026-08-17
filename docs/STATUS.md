@@ -4905,3 +4905,36 @@ the older one carries the edit and the newer one is untouched; that somebody els
 no Edit at all (asked in `#general`, where somebody else has actually spoken); that turning
 `Message_AllowEditing` off greys the item without a reload; and that a correction started mid-sentence
 gives the sentence back on Escape.
+
+## Quoting, the hover bar, and picking a reaction
+
+Three things, one commit each, all verified against the running dev RocketChat by
+`scratchpad/actions.mjs` (14/14).
+
+**A quote is an embed** — ADR 0032. Inbound, the mirror rewrites a quote link into
+`!embed[<message container>]{mode=embed}`; outbound, the composer turns an embedded `rocketchat-message`
+back into the link, _before_ the embed renderer would have made a picture of it. Facts about RocketChat
+that were measured rather than read, all three load-bearing: a quote is a link with a blank label; the
+server only expands it when the link is built on its own `Site_Url` (the same link against `127.0.0.1`
+where the setting said `localhost` posted as a plain link); the path is ignored entirely. `Site_Url` is
+therefore mirrored onto the server container beside the editing policy, in the same settings read.
+
+**The hover bar** rides the top right corner of a message, the way RocketChat's own client does: react,
+quote, reply in a thread, edit (only when the server would still take it), and ⋯ for the same menu the
+right-click opens. There is one list of what may be done to a message, not two.
+
+**A reaction can now be _added_**, not only joined. The palette offers the shortcodes `ReactionMark` has
+a drawing for, because everything else arrives as a word — a picker whose choices mostly render as
+"sob" would be a picker that lies about what it does. Reactions from other clients still show whatever
+they are.
+
+Two bugs found on the way, both older than this work:
+
+1. **A container put into the composer never reached the box.** `accept()` splices into the draft and
+   the editor's binding takes a change made by this peer for its own, so the document held
+   `!embed[…]{mode=embed}` while the composer showed "Write a message…" — measured exactly like that.
+   Every way in has this shape: a drop from the sidebar, a drop on the transcript, and now quoting.
+   Fixed the same way the recall path was, by rebuilding the editor from the document.
+2. The pencil on the hover bar needs `editable()` to expire **on the screen**, not only in the answer
+   given at the keystroke, so the conversation now holds a fifteen-second clock. The menu and the click
+   still read the real one.

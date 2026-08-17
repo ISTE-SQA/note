@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import MessageBody from "./MessageBody.vue";
+import ReactionPicker from "./ReactionPicker.vue";
 import StatusDot from "./StatusDot.vue";
 import ReactionMark from "./ReactionMark.vue";
 import { avatarColours, initialsOf } from "./avatar";
@@ -46,11 +47,21 @@ const props = defineProps<{
      * replacing what this says, and the only other sign of it is three words above the box.
      */
     correcting?: boolean;
+    /**
+     * Whether the server would still take a correction to this one — decided by the conversation,
+     * which holds the policy and a clock that ticks (`Conversation.vue`). It only governs whether the
+     * pencil is *offered*; the server checks again, and its clock is the one that counts.
+     */
+    canEdit?: boolean;
 }>();
 
 const emit = defineEmits<{
     openThread: [Container];
     shown: [];
+    /** Quote this message: it goes into the box below as an embed of itself (`quote.ts`). */
+    quote: [Container];
+    /** Correct this message: the box below takes it over. */
+    edit: [Container];
     /**
      * Right-clicked, with the pointer's place on screen. The menu itself is the conversation's,
      * because what may be done to a message depends on the server's editing policy and on which
@@ -62,6 +73,29 @@ const emit = defineEmits<{
 }>();
 
 const busy = ref("");
+/** Where the reaction palette is anchored, while it is open. One message at a time, by construction. */
+const picking = ref<{ x: number; y: number }>();
+
+/** What this account has already reacted with, so the palette can show those as pressed. */
+const reacted = computed(() =>
+    props.info.reactions.filter((reaction) => mine(reaction.usernames)).map((reaction) => reaction.emoji)
+);
+
+function openPicker(event: MouseEvent): void {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    picking.value = { x: box.left + box.width / 2, y: box.top };
+}
+
+/** The ⋯ opens the same menu the right-click does, under the button rather than at the pointer. */
+function menuAt(event: MouseEvent): { x: number; y: number } {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    return { x: box.right - 8, y: box.bottom + 4 };
+}
+
+function pick(emoji: string): void {
+    picking.value = undefined;
+    void react(emoji, !reacted.value.includes(emoji));
+}
 
 const name = computed(() => speakerName(props.info));
 const avatarUrl = computed(() => {
@@ -132,7 +166,7 @@ async function react(emoji: string, on: boolean): Promise<void> {
 
 <template>
     <article
-        class="group/message flex gap-[0.65rem] rounded-md px-[0.35rem] py-[0.12rem] hover:bg-[color-mix(in_oklab,var(--accent)_45%,transparent)] data-[active]:bg-secondary data-[correcting]:bg-[color-mix(in_oklab,var(--primary)_22%,var(--background))]"
+        class="group/message relative flex gap-[0.65rem] rounded-md px-[0.35rem] py-[0.12rem] hover:bg-[color-mix(in_oklab,var(--accent)_45%,transparent)] data-[active]:bg-secondary data-[correcting]:bg-[color-mix(in_oklab,var(--primary)_22%,var(--background))]"
         data-slot="chat-message"
         :data-run="run || undefined"
         :data-active="active || undefined"
@@ -141,6 +175,133 @@ async function react(emoji: string, on: boolean): Promise<void> {
         @dragstart="startChatDrag($event, container.id, container.title)"
         @contextmenu.prevent="emit('menu', { x: $event.clientX, y: $event.clientY })"
     >
+        <!--
+            What can be done to this message, where RocketChat's own client puts it: riding the top
+            right corner, on hover. The right-click menu has the same actions and one or two more —
+            this is the *fast* path, and the reason it exists is that the actions people use are the
+            ones they use constantly, and a menu is two gestures for each of them.
+
+            `-top-3` lifts it over the row's own top edge so that it sits between this message and
+            the one above rather than on top of this one's first line, which is where the name is.
+            It stays while something inside it has focus, or tabbing to a button would dismiss it.
+        -->
+        <div
+            class="absolute -top-3 right-2 z-10 flex items-center gap-[0.1rem] rounded-md border border-border bg-popover p-[0.1rem] opacity-0 shadow-[0_6px_16px_-8px_rgb(0_0_0/35%)] group-hover/message:opacity-100 focus-within:opacity-100"
+            data-slot="message-actions"
+        >
+            <button
+                class="chat-action"
+                type="button"
+                data-tip="React"
+                aria-label="React to this message"
+                @click="openPicker"
+            >
+                <svg
+                    viewBox="0 0 24 24"
+                    width="15"
+                    height="15"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                >
+                    <path d="M20.5 12a8.5 8.5 0 1 1-6-8.13" />
+                    <path d="M8.5 14.5S10 16.5 12 16.5s3.5-2 3.5-2M9 9.5h.01M15 9.5h.01M18 2v6M21 5h-6" />
+                </svg>
+            </button>
+            <button
+                class="chat-action"
+                type="button"
+                data-tip="Quote"
+                aria-label="Quote this message"
+                @click="emit('quote', container)"
+            >
+                <svg
+                    viewBox="0 0 24 24"
+                    width="15"
+                    height="15"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                >
+                    <path d="M10 11H6.5A2.5 2.5 0 0 1 4 8.5v-.5A3 3 0 0 1 7 5M10 11v2a5 5 0 0 1-5 5" />
+                    <path d="M20 11h-3.5A2.5 2.5 0 0 1 14 8.5v-.5a3 3 0 0 1 3-3M20 11v2a5 5 0 0 1-5 5" />
+                </svg>
+            </button>
+            <button
+                class="chat-action"
+                type="button"
+                data-tip="Reply in a thread"
+                aria-label="Reply in a thread"
+                @click="emit('openThread', container)"
+            >
+                <svg
+                    viewBox="0 0 24 24"
+                    width="15"
+                    height="15"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                >
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                </svg>
+            </button>
+            <button
+                v-if="canEdit"
+                class="chat-action"
+                type="button"
+                data-tip="Edit"
+                aria-label="Edit this message"
+                @click="emit('edit', container)"
+            >
+                <svg
+                    viewBox="0 0 24 24"
+                    width="15"
+                    height="15"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                >
+                    <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+                </svg>
+            </button>
+            <!-- Everything else, in the menu the right-click opens — so there is one list of what may
+                 be done to a message and not two that drift apart. -->
+            <button
+                class="chat-action"
+                type="button"
+                data-tip="More"
+                aria-label="More"
+                @click="emit('menu', menuAt($event))"
+            >
+                <svg
+                    viewBox="0 0 24 24"
+                    width="15"
+                    height="15"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                >
+                    <path d="M12 12h.01M19 12h.01M5 12h.01" />
+                </svg>
+            </button>
+        </div>
+
+        <ReactionPicker v-if="picking" :at="picking" :mine="reacted" @pick="pick" @close="picking = undefined" />
+
         <!-- `items-start`, or the face's box stretches to the height of the whole message and the dot
              positioned against its bottom corner lands beside the last line of the text. -->
         <div class="flex flex-none basis-9 items-start justify-center pt-[0.3rem]">

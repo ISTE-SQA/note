@@ -31,8 +31,26 @@ export interface ComposerResize {
     reset(): void;
 }
 
-/** Under this there is not room for one line and its padding, and the box stops being a box. */
-const floor = 56;
+/**
+ * Under this there is not room for one line and its padding, and the box stops being a box.
+ *
+ * **It is that measurement, now.** It used to be a flat 56 with this same sentence over it, and it was
+ * fifteen pixels more than the thing it claimed to be: an empty chat composer is `--chat-line` tall,
+ * 41.5px, so dragging the box *down* stopped well above where it started and there was no way back to
+ * the size it had before anybody touched it. Reported the day the empty box became draggable at all,
+ * which is what made it visible — with an editor in it the box was usually taller than 56 anyway.
+ *
+ * Derived rather than guessed, and from the one place that decides it: a composer's text is
+ * `min-block-size: 1.5rem` inside `0.45rem` of padding (`style.css`), so one line is 2.4rem. In rem
+ * rather than pixels because that is what the stylesheet says, and the two must not drift apart when
+ * somebody scales their type.
+ */
+const FLOOR_REM = 2.4;
+
+function floorOf(): number {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return (Number.isFinite(rem) && rem > 0 ? rem : 16) * FLOOR_REM;
+}
 
 /**
  * @param measure the box being resized, so a drag starts from the height it actually has rather than
@@ -65,6 +83,10 @@ export function useComposerResize(
         event.preventDefault();
         const grip = event.currentTarget as HTMLElement;
         const from = event.clientY;
+        const floor = floorOf();
+        // From the box that is on screen, whatever is drawing it. A composer nobody has typed in has
+        // no editor in it yet — the room draws a placeholder until somebody engages — and starting
+        // from the floor instead made the first pixel of the drag jump the box to the floor's height.
         const start = height.value || measure()?.getBoundingClientRect().height || floor;
         // The ceiling is the window rather than the pane: a pane cannot be measured from here, and a
         // box taller than the screen is the one size that is certainly wrong.

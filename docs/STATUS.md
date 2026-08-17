@@ -4764,3 +4764,19 @@ is not in front keeps its view mounted and laid out** — same box, same `getCli
 the visibility property — so a deep query for "the rail" or "the transcript" finds whichever tab was
 opened first. `checkVisibility({ visibilityProperty: true })` is what tells them apart, and without it
 this probe cheerfully measured the wrong pane and reported a fix as broken.
+
+**And it comes back down again.** Reported straight after: the empty box grows, but the smallest it can
+be dragged to is taller than it was before anybody touched it. The floor in `composer-resize.ts` was a
+flat **56px** under a comment claiming it was "one line and its padding" — it was fifteen more than
+that. An empty chat box is `--chat-line`, 41.5px, so dragging down stopped at 58 and there was no way
+back. It only became visible when the empty box became draggable at all, because with an editor in it
+the box is usually taller than 56 anyway.
+
+The floor is that measurement now, derived from the one place that decides it: a composer's text is
+`min-block-size: 1.5rem` inside `0.45rem` of padding, so one line is **2.4rem**, read against the root
+font size rather than written as a pixel count. The same drag also used to _start_ from the floor when
+there was no editor to measure — so the first pixel of movement jumped an empty box from 41.5 to 56, and
+`41.5 → 258` on a 200px drag. It measures the placeholder now
+(`[data-slot=composer-placeholder]`), and the same drag is `41.5 → 241.5 → 41.5`.
+
+Probe `scratchpad/composer.mjs`, 5/5, checked against the old build (`41.5 → 258 → 58`).

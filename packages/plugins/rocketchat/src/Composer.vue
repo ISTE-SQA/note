@@ -84,7 +84,13 @@ onMounted(() => {
 // boxes, so they are two heights. One key each, or dragging either one moved both.
 const resize = useComposerResize(
     props.ctx,
-    () => host.value?.querySelector<HTMLElement>(".cm-scroller"),
+    // The editor's scroller, or — before anybody has engaged and there is no editor — the placeholder
+    // standing in for it. A drag starts from the height of the box on screen, and until this had
+    // something to measure in the second case it started from the floor instead, so the first pixel
+    // of movement jumped an empty box to the floor's height.
+    () =>
+        host.value?.querySelector<HTMLElement>(".cm-scroller") ??
+        host.value?.querySelector<HTMLElement>("[data-slot=composer-placeholder]"),
     props.threadId ? "composerHeight:thread" : "composerHeight"
 );
 
@@ -346,6 +352,7 @@ async function send(): Promise<void> {
                     v-else
                     class="flex w-full cursor-text items-start rounded-lg border-0 bg-transparent px-[0.65rem] py-[0.45rem] text-start text-muted-foreground disabled:cursor-default [min-block-size:var(--note-composer-min,calc(var(--chat-line)-2px))]"
                     type="button"
+                    data-slot="composer-placeholder"
                     :disabled="starting || ctx.permission.value === 'view'"
                     @click="begin"
                     @focus="begin"

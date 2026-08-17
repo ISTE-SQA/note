@@ -14,7 +14,7 @@ import {
     sameDay,
     type MessageInfo
 } from "./config";
-import { containerFromDrag, isContainerDrag } from "@note/editor-document";
+import { containerFromDrag, isContainerDrag, openMenu, type MenuItem } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
@@ -661,7 +661,15 @@ onMounted(() => {
      */
     let pending: ReturnType<typeof setTimeout> | undefined;
     const stop = props.ctx.containers.onChanged((event) => {
-        if (event.parentId !== roomId.value && event.containerId !== roomId.value) {
+        // The **server** container as well as the room: it is where the mirror writes the editing
+        // policy, and an open conversation that never re-read it went on offering Edit for hours
+        // after an administrator turned editing off. Measured: the menu still offered it four seconds
+        // after `Message_AllowEditing` went false and the mirror had written the change.
+        if (
+            event.parentId !== roomId.value &&
+            event.containerId !== roomId.value &&
+            event.containerId !== server.value?.id
+        ) {
             return;
         }
         clearTimeout(pending);
@@ -672,6 +680,75 @@ onMounted(() => {
         stop();
     });
 });
+
+/* --- what may be done to a message ------------------------------------------------------------- */
+
+/**
+ * The right-click menu on a message.
+ *
+ * **The editor's own menu, not a new one.** The box at the bottom of this room *is* that editor, and a
+ * right-click three centimetres above it that opened a differently-shaped popup would read as two
+ * products stitched together. It is also the only menu whose stylesheet is already inside this shadow
+ * root, and the only one that has already been through the `composedPath` dismissal problem every menu
+ * inside a shadow root has to solve (`editor-document/editor/menu.ts`).
+ *
+ * **Edit is the point of it.** ↑ in an empty box corrects the last thing you said, which is the fast
+ * path and the wrong one for a message four lines up — that is what this is for, and it is why the item
+ * is only on your own messages. When the server's window has closed it stays and is greyed: "yours, but
+ * not any more" is worth saying, and an item that comes and goes is an item nobody can look for.
+ */
+const view = useTemplateRef<HTMLElement>("view");
+
+function openMessageMenu(entry: Entry, at: { x: number; y: number }, where: "room" | "thread"): void {
+    const root = view.value;
+    if (!root) {
+        return;
+    }
+    // The box beside the message that was clicked: in the thread panel that is the thread's own.
+    const box = where === "thread" ? threadComposer.value : composer.value;
+    const mine = self.value.length > 0 && entry.info.username === self.value;
+    const items: MenuItem[] = [];
+    if (mine) {
+        items.push({
+            label: "Edit",
+            icon: "pencil",
+            // The clock is read here, at the click, for the same reason `correctable` is a function:
+            // the window closes while the room is open, and an item decided earlier lies about now.
+            disabled:
+                props.ctx.permission.value === "view" || !editable(entry.info, policy.value, self.value, Date.now()),
+            run: () => void box?.startCorrection(entry.container.id)
+        });
+    }
+    if (where === "room") {
+        items.push({
+            label: entry.info.replyCount > 0 ? "Open the thread" : "Reply in a thread",
+            icon: "message",
+            run: () => void openThread(entry.container)
+        });
+    }
+    items.push({ label: "Copy the text", icon: "copy", run: () => void copyText(entry.container) });
+    openMenu(root, at.x, at.y, items);
+}
+
+/**
+ * The message's markdown, on the clipboard.
+ *
+ * What is copied is the text the mirror stored rather than the rendered HTML: this is "give me what
+ * they said", and pasting it into a document should be the words and not a piece of somebody's
+ * transcript.
+ */
+async function copyText(container: Container): Promise<void> {
+    const body = bodyOf(container);
+    if (!body) {
+        return;
+    }
+    try {
+        await navigator.clipboard.writeText(body);
+    } catch (error) {
+        // The one failure worth a word: a browser that refuses the clipboard leaves no other sign.
+        props.ctx.ui.toast("The clipboard would not take it", { kind: "error", description: String(error) });
+    }
+}
 
 /**
  * Dropping a container **on the room**, rather than into the box at the bottom of it.
@@ -685,10 +762,12 @@ onMounted(() => {
  * the reply. Two targets rather than one because they are two messages, and which one somebody meant
  * is exactly what the pointer says.
  */
-const composer = useTemplateRef<{ accept(containerId: string, mode: "embed" | "link"): Promise<void> }>("composer");
-const threadComposer = useTemplateRef<{ accept(containerId: string, mode: "embed" | "link"): Promise<void> }>(
-    "threadComposer"
-);
+interface ComposerBox {
+    accept(containerId: string, mode: "embed" | "link"): Promise<void>;
+    startCorrection(containerId: string): Promise<void>;
+}
+const composer = useTemplateRef<ComposerBox>("composer");
+const threadComposer = useTemplateRef<ComposerBox>("threadComposer");
 const dropping = ref<"room" | "thread">();
 
 function overDrop(event: DragEvent, where: "room" | "thread"): void {
@@ -725,8 +804,12 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
 </script>
 
 <template>
+    <!-- `relative` is load-bearing: the right-click menu is positioned inside this element, and this
+         is the one box that contains both the transcript and the thread panel without being a
+         scroller — a menu opened inside either of those would be clipped by it. -->
     <div
-        class="chat-conversation flex h-full min-h-0 min-w-0 flex-col text-[0.875rem] text-foreground"
+        ref="view"
+        class="chat-conversation relative flex h-full min-h-0 min-w-0 flex-col text-[0.875rem] text-foreground"
         data-slot="chat-conversation"
     >
         <header
@@ -826,6 +909,7 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                                 @person="card = $event"
                                 @open-thread="openThread"
                                 @shown="stickToBottom()"
+                                @menu="openMessageMenu(entry, $event, 'room')"
                             />
                         </template>
                     </div>
@@ -895,7 +979,9 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                         :people="people"
                         :server-id="server?.id ?? ''"
                         :self="self"
+                        :correcting="threadParent.container.id === correctingId"
                         @person="card = $event"
+                        @menu="openMessageMenu({ ...threadParent, run: false, day: '' }, $event, 'thread')"
                     />
                     <p class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground">
                         <span>Replies</span>
@@ -912,7 +998,9 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                         :people="people"
                         :server-id="server?.id ?? ''"
                         :self="self"
+                        :correcting="reply.container.id === correctingId"
                         @person="card = $event"
+                        @menu="openMessageMenu(reply, $event, 'thread')"
                     />
                 </div>
                 <Composer
@@ -921,6 +1009,7 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                     :room-id="roomId"
                     :thread-id="threadParent.info.messageId"
                     placeholder="Reply in this thread…"
+                    @correcting="correctingId = $event"
                 />
                 <div
                     v-if="dropping === 'thread'"

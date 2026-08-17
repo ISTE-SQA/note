@@ -36,6 +36,10 @@ export const iconPaths = {
     // Lucide's three dots are filled circles rather than strokes; at `stroke-width: 2` a zero-length
     // stroked path with a round cap draws the same dot, which keeps every icon here one shape family.
     ellipsis: ["M12 12h.01", "M19 12h.01", "M5 12h.01"],
+    /** Lucide `square-pen`, drawn the short way — the same two strokes the chat composer's banner uses. */
+    pencil: ["M12 20h9", "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"],
+    /** Lucide `message-square`: a reply, a thread, a conversation. */
+    message: ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"],
     "move-horizontal": ["m18 8 4 4-4 4", "M2 12h20", "m6 8-4 4 4 4"],
     trash: ["M3 6h18", "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"]
 } as const;

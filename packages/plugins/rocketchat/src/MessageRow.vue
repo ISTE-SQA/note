@@ -51,6 +51,12 @@ const props = defineProps<{
 const emit = defineEmits<{
     openThread: [Container];
     shown: [];
+    /**
+     * Right-clicked, with the pointer's place on screen. The menu itself is the conversation's,
+     * because what may be done to a message depends on the server's editing policy and on which
+     * account this is — neither of which a row knows, and both of which it would have to be told.
+     */
+    menu: [{ x: number; y: number }];
     /** Somebody's name or face was clicked: the conversation draws the card, beside where it happened. */
     person: [{ containerId: string; anchor: { x: number; y: number; width: number; height: number } }];
 }>();
@@ -126,13 +132,14 @@ async function react(emoji: string, on: boolean): Promise<void> {
 
 <template>
     <article
-        class="group/message flex gap-[0.65rem] rounded-md px-[0.35rem] py-[0.12rem] hover:bg-[color-mix(in_oklab,var(--accent)_45%,transparent)] data-[active]:bg-secondary data-[correcting]:bg-[color-mix(in_oklab,var(--primary)_18%,var(--background))] data-[correcting]:shadow-[inset_2px_0_0_var(--primary)]"
+        class="group/message flex gap-[0.65rem] rounded-md px-[0.35rem] py-[0.12rem] hover:bg-[color-mix(in_oklab,var(--accent)_45%,transparent)] data-[active]:bg-secondary data-[correcting]:bg-[color-mix(in_oklab,var(--primary)_22%,var(--background))]"
         data-slot="chat-message"
         :data-run="run || undefined"
         :data-active="active || undefined"
         :data-correcting="correcting || undefined"
         draggable="true"
         @dragstart="startChatDrag($event, container.id, container.title)"
+        @contextmenu.prevent="emit('menu', { x: $event.clientX, y: $event.clientY })"
     >
         <!-- `items-start`, or the face's box stretches to the height of the whole message and the dot
              positioned against its bottom corner lands beside the last line of the text. -->

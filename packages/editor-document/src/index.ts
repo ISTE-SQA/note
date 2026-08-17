@@ -44,6 +44,15 @@ export {
     type OutboundAttachment
 } from "./editor/outbound.js";
 export { editOnUp, sendOnEnter } from "./editor/submit.js";
+/**
+ * The little menu the editor draws for itself, offered to plugins that draw their own surfaces.
+ *
+ * Not a generosity — a *constraint*. A chat message and the message box under it are one screen, and
+ * the box is this editor: a right-click on the transcript that opened something of a different size,
+ * with different padding and a different hover, would read as two products stitched together. It is
+ * also the only menu whose stylesheet is already inside every shadow root this editor is mounted in.
+ */
+export { closeMenu, openMenu, type MenuItem } from "./editor/menu.js";
 export { embedResize } from "./editor/embed-resize.js";
 export { useComposerResize, type ComposerResize } from "./editor/composer-resize.js";
 export { blockDrag, draggableBlocks, type BlockDragOptions, type DraggableBlock } from "./editor/block-drag.js";

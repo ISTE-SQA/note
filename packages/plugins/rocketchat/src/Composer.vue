@@ -189,9 +189,10 @@ function setText(value: string): void {
 /**
  * The message this box is rewriting, while it is rewriting one.
  *
- * ↑ in an empty box is the chat convention for "let me fix that", and it is the only way to reach an
- * edit here: there is no pencil on the message, because the box you type in is where you type, and a
- * second editor opening inside the transcript is a second place for the same sentence to live.
+ * Two ways in: ↑ in an empty box, which is the chat convention for "let me fix that", and **Edit** on
+ * the message's own right-click menu, which is how you reach one further up. There is no pencil drawn
+ * on the message itself, because the box you type in is where you type, and a second editor opening
+ * inside the transcript is a second place for the same sentence to live.
  *
  * The draft is reused rather than a new document made — it is the same box, doing the same thing with
  * a different destination — so `/table`, an embed, a drop, undo and the resize all keep working
@@ -199,10 +200,20 @@ function setText(value: string): void {
  */
 const correcting = shallowRef<{ containerId: string }>();
 
-// One place, so that every way in and out of a correction announces itself: ↑, Escape, the save, and
-// leaving the room. Four call sites emitting for themselves is four chances for the transcript to
-// keep a message lit that nothing is aimed at any more.
+// One place, so that every way in and out of a correction announces itself: ↑, the menu, Escape, the
+// save, and leaving the room. Five call sites emitting for themselves is five chances for the
+// transcript to keep a message lit that nothing is aimed at any more.
 watch(correcting, (value) => emit("correcting", value?.containerId));
+
+/**
+ * What was in the box before a correction took it over, put back when the correction ends.
+ *
+ * ↑ needs none of this — it is only offered when the box is empty. The menu is the reason: it can be
+ * used halfway through writing something else, and a gesture that silently threw away a half-written
+ * message would be a gesture nobody uses twice. Kept as text rather than as a document, because it
+ * goes back in through the same one-splice replacement everything else here uses.
+ */
+let stashed = "";
 
 /**
  * Takes the offer, if there is one. Answers whether it did — `editOnUp` hands the key back when not,
@@ -213,13 +224,39 @@ function correct(): boolean {
     if (!offer || correcting.value || !handle.value || props.ctx.permission.value === "view") {
         return false;
     }
-    correcting.value = offer;
     // The key is taken now and the text arrives in a moment: `editOnUp` needs a synchronous yes or no,
     // and the *answer* — is there a message of mine the server would still take — is synchronous. Only
     // its text is a fetch, and it is fetched rather than taken from the transcript because a message
     // sent seconds ago is one the transcript may not have read yet.
-    void fill(offer.containerId);
+    void startCorrection(offer.containerId);
     return true;
+}
+
+/**
+ * Correcting **that** message: the menu's half of the gesture, and what ↑ goes through as well.
+ *
+ * Whether the server would still take it is decided by the conversation before this is called — it is
+ * what holds the policy and the clock — so this is the mechanism and not the judgement. The box may
+ * not exist yet (a room that has only been read has no draft) and it may hold something already, and
+ * both are handled here rather than at each call site.
+ */
+async function startCorrection(containerId: string): Promise<void> {
+    if (props.ctx.permission.value === "view" || correcting.value?.containerId === containerId) {
+        return;
+    }
+    if (!handle.value) {
+        await begin();
+    }
+    if (!handle.value) {
+        return;
+    }
+    // Only the *draft* is stashed. Switching straight from one correction to another must not put
+    // somebody's last message where their unsent one was.
+    if (!correcting.value) {
+        stashed = text();
+    }
+    correcting.value = { containerId };
+    void fill(containerId);
 }
 
 async function fill(containerId: string): Promise<void> {
@@ -238,18 +275,14 @@ async function fill(containerId: string): Promise<void> {
     focusWhenReady();
 }
 
-/**
- * Escape puts it back — the box empty, the message as it was.
- *
- * The text is cleared rather than restored to whatever was in the box before ↑, because ↑ is only
- * offered when the box is empty: there is nothing to restore.
- */
+/** Escape puts it back — the message as it was, and whatever was in the box before it. */
 function cancelCorrection(): void {
     if (!correcting.value) {
         return;
     }
     correcting.value = undefined;
-    setText("");
+    setText(stashed);
+    stashed = "";
     void nextTick(() => focusWhenReady());
 }
 
@@ -261,13 +294,10 @@ function cancelCorrection(): void {
  * what clicking does, so the draft that gets made is the one that would have been made anyway.
  */
 async function correctFromRest(): Promise<void> {
-    if (!props.correctable?.()) {
-        return;
+    const offer = props.correctable?.();
+    if (offer) {
+        await startCorrection(offer.containerId);
     }
-    if (!handle.value) {
-        await begin();
-    }
-    correct();
 }
 
 /**
@@ -297,7 +327,9 @@ async function accept(containerId: string, mode: "embed" | "link"): Promise<void
     focusWhenReady();
 }
 
-defineExpose({ accept });
+// `startCorrection` is here as well as behind ↑ because the transcript's own right-click menu is the
+// way to reach a message further up than the last one, and the conversation is what draws that menu.
+defineExpose({ accept, startCorrection });
 
 const canSend = computed(() => {
     // Read so that the computed re-runs on every edit: the text lives in a CRDT, which Vue cannot see.
@@ -380,8 +412,10 @@ async function releaseDraft(): Promise<void> {
     const current = draft.value;
     const body = text();
     // A correction belongs to the room it was opened in. Carrying it to the next room would aim the
-    // next Enter at a message in the one just left.
+    // next Enter at a message in the one just left — and the message that was being written before it
+    // belongs to that room too, so it goes out with the draft rather than into the next one.
     correcting.value = undefined;
+    stashed = "";
     unwatch?.();
     unwatch = undefined;
     handle.value = undefined;
@@ -487,7 +521,10 @@ async function sendCorrection(body: string): Promise<void> {
             payload: { markdown: convert(body).trim() }
         });
         correcting.value = undefined;
-        setText("");
+        // The message being written before the correction interrupted it comes back, as it does on
+        // Escape: the correction was the detour, not the thing that replaced it.
+        setText(stashed);
+        stashed = "";
         emit("edited", target.containerId);
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);

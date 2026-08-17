@@ -464,14 +464,29 @@ function onScroll(): void {
     if (!element) {
         return;
     }
-    // Reading upwards gives up the pin, and coming back to the end takes it again. This is the only
-    // place the reader decides it; everywhere else it is decided by what arrived. See `seenTop` and
-    // `seenHeight` — a scroller whose content shrank moved itself, and that is not a reader.
+    /*
+     * Reading upwards gives up the pin, and coming back to the end takes it again. This is the only
+     * place the reader decides it; everywhere else it is decided by what arrived.
+     *
+     * Two things are not the reader, and both were read as one:
+     *
+     * - a scroller whose content **shrank** moved itself, because the browser clamps a `scrollTop`
+     *   that is now past the end (`seenHeight`);
+     * - a **few pixels** of drift while the transcript is settling. Measured in a room where an image
+     *   was still loading: `top=2153 seen=2162 h=3071 seenH=3007` — nine pixels up while the content
+     *   grew sixty-four, with nobody touching anything. A reader who leaves the end moves tens of
+     *   pixels; nine is layout.
+     *
+     * So being at the end vetoes giving it up, and "at the end" is the tolerance the stick already
+     * has (`STICK_WITHIN`). Note the asymmetry: this may *keep* the pin on a measurement of where we
+     * are, and may never take it — asking "am I at the bottom now" and answering *no* is what dropped
+     * the pin on the first thing that loaded, twice, in two earlier versions of this file.
+     */
     const shrank = element.scrollHeight < seenHeight;
-    if (element.scrollTop < seenTop - 1 && !shrank) {
-        pinned.value = false;
-    } else if (atBottom()) {
+    if (atBottom()) {
         pinned.value = true;
+    } else if (element.scrollTop < seenTop - 1 && !shrank) {
+        pinned.value = false;
     }
     seenTop = element.scrollTop;
     seenHeight = element.scrollHeight;

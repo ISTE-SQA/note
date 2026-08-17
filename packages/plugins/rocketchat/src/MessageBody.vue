@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { ContainerContext } from "@note/plugin-api";
-import type { Container } from "@note/protocol";
+import type { Container, RenderMode } from "@note/protocol";
 import { MarkdownView } from "@note/editor-document";
 import InvitationCard from "./InvitationCard.vue";
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
  * One message's text and whatever it carried.
@@ -55,11 +55,45 @@ const ready = ref(false);
 const invitations = shallowRef<{ container: Container; ics: string }[]>([]);
 const drawnAsEvent = ref<Record<string, boolean>>({});
 
+/**
+ * Whether the message text points at a container **that is still there**.
+ *
+ * The link is what the renderer draws as the event (`nodes.ts`), so when it resolves there is nothing
+ * for the invitation card or for the exported `.ics` to add — the same appointment three times. When
+ * it does *not* resolve, both come back: an event somebody deleted leaves a message that still
+ * carried a real invitation, and the file is the last honest copy of it.
+ */
+const linkedContainers = computed(() => [
+    ...new Set([...props.body.matchAll(/\/c\/([0-9a-f]{8}-[0-9a-f-]{27})/gi)].map((match) => match[1]))
+]);
+const linksAContainer = ref(false);
+/** Until this is true, nothing decides anything: the answer is one request away and worth waiting for. */
+const linksChecked = ref(false);
+
+async function checkLinks(): Promise<void> {
+    for (const id of linkedContainers.value) {
+        const alive = await props.ctx.containers
+            .get(id)
+            .then(() => true)
+            .catch(() => false);
+        if (alive) {
+            linksAContainer.value = true;
+            linksChecked.value = true;
+            return;
+        }
+    }
+    linksAContainer.value = false;
+    linksChecked.value = true;
+}
+
 function isInvitation(file: Attachment): boolean {
     return file.contentType.toLowerCase().startsWith("text/calendar") || file.filename.toLowerCase().endsWith(".ics");
 }
 
 const hasText = computed(() => props.body.trim().length > 0);
+
+const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
+    props.ctx.ui.embed(containerId, element, options);
 
 /**
  * Opening a picture — and, beside it, every other picture **in the room**.
@@ -141,6 +175,21 @@ function describe(container: Container): Attachment {
     };
 }
 
+// Watched rather than read once: the single-message view fetches the text and hands it down *after*
+// this is mounted, so a check that ran on mount asked its question of an empty string and answered
+// "no links here" — which put the invitation card back beside the event the link had already drawn.
+watch(
+    linkedContainers,
+    (ids) => {
+        if (ids.length > 0) {
+            void checkLinks();
+        } else {
+            linksChecked.value = true;
+        }
+    },
+    { immediate: true }
+);
+
 onMounted(async () => {
     if (!props.hasFile) {
         // The overwhelming majority of messages. `hasFile` is on the container the mirror wrote, so
@@ -171,16 +220,27 @@ onMounted(async () => {
 
 <template>
     <div class="chat-body pt-[0.05rem]">
-        <MarkdownView v-if="hasText" :source="body" />
+        <!-- `embed` is what turns a link to a container in this instance into that container: an
+             invitation carries a link to its event beside the exported `.ics` (ADR 0025), and a
+             message that drew the URL instead would have forgotten what it sent. -->
+        <MarkdownView v-if="hasText" :source="body" :embed="embed" />
         <InvitationCard
-            v-for="invitation in invitations"
+            v-for="invitation in linksChecked && !linksAContainer ? invitations : []"
             :key="invitation.container.id"
             :ctx="ctx"
             :ics="invitation.ics"
             @resolved="drawnAsEvent[invitation.container.id] = $event"
         />
         <ul v-if="files.length > 0" class="mt-[0.35rem] flex list-none flex-wrap gap-[0.4rem] p-0">
-            <li v-for="file in files" v-show="!drawnAsEvent[file.container.id]" :key="file.container.id">
+            <!-- The `.ics` is the *export* of the event above it (ADR 0025). Once the event itself is
+                 drawn there is nothing for a second row to add: it is the same appointment, named
+                 after the file format it left the building in. -->
+            <li
+                v-for="file in files"
+                v-show="!drawnAsEvent[file.container.id] && !(linksAContainer && isInvitation(file))"
+                :data-testid="isInvitation(file) ? 'chat-invitation-file' : undefined"
+                :key="file.container.id"
+            >
                 <button
                     v-if="file.imageUrl"
                     class="block cursor-zoom-in overflow-hidden rounded-lg border border-border bg-none p-0 [inline-size:min(28rem,100%,calc(20rem*var(--w,4)/var(--h,3)),calc(var(--w,448)*1px))] [&_img]:block [&_img]:h-auto [&_img]:w-full"

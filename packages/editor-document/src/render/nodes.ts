@@ -40,12 +40,60 @@ interface RenderContext extends RenderOptions {
     gallery?: PreviewImage[];
 }
 
+/**
+ * A link **to a container in this instance** — `https://…/c/019ff…` — is that container, not a URL.
+ *
+ * It exists because of the round trip. An embed is `!embed[id]{mode}` in the source, and that syntax
+ * cannot leave the building: a message sent to RocketChat or to somebody's Outlook carries a *link*
+ * beside the exported file (ADR 0025), because a link is the one form every other system understands.
+ * So the copy that comes back through the mirror has a URL where the embed was, and a product that
+ * renders it as a URL has forgotten what it sent — a calendar invitation arrives as a blue `/c/019ff…`
+ * under an attachment, when the reader is looking at their own event.
+ *
+ * **A link alone in a paragraph is an embed; a link in a sentence is a reference.** That is the same
+ * distinction `isBlockLevelEmbed` draws for the real syntax, and the same one a person means: a line
+ * that is only a pointer is *about* the thing, and a word in a sentence points at it.
+ *
+ * Only this origin, and only what looks like a container id. Somebody else's `/c/` is somebody else's
+ * page.
+ */
+const containerLink = /^\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+export function containerIdOfLink(href: string): string | undefined {
+    if (typeof window === "undefined") {
+        return undefined;
+    }
+    try {
+        const url = new URL(href, window.location.origin);
+        if (url.origin !== window.location.origin) {
+            return undefined;
+        }
+        return containerLink.exec(url.pathname)?.[1];
+    } catch {
+        return undefined;
+    }
+}
+
+/** A paragraph whose whole content is one link to a container: the block form. */
+function loneContainerLink(block: Block): string | undefined {
+    if (block.kind !== "paragraph") {
+        return undefined;
+    }
+    const meaningful = block.children.filter((child) => child.kind !== "text" || child.value.trim().length > 0);
+    const [only] = meaningful;
+    return meaningful.length === 1 && only?.kind === "link" ? containerIdOfLink(only.href) : undefined;
+}
+
 export function renderBlocks(blocks: Block[], options: RenderOptions = {}): VNode[] {
     const context: RenderContext = { ...options, gallery: (options as RenderContext).gallery ?? [] };
     return blocks.map((block, index) => renderBlock(block, context, index));
 }
 
 function renderBlock(block: Block, options: RenderContext, key: number): VNode {
+    const linked = loneContainerLink(block);
+    if (linked) {
+        return h(EmbedHost, { key, containerId: linked, mode: "embed", render: options.embed });
+    }
     switch (block.kind) {
         case "paragraph":
             return h("p", { key }, renderInlines(block.children, options));
@@ -107,7 +155,13 @@ function renderInline(inline: Inline, options: RenderContext, key: number): VNod
             return h("s", { key }, renderInlines(inline.children, options));
         case "code":
             return h("code", { key }, inline.value);
-        case "link":
+        case "link": {
+            // A link to a container here is a reference to it — a badge with its icon and title,
+            // which is what the reader wants and what the same link renders as everywhere else.
+            const referenced = containerIdOfLink(inline.href);
+            if (referenced) {
+                return h(EmbedHost, { key, containerId: referenced, mode: "link", render: options.embed });
+            }
             // `rel` is not optional: a document can contain anyone's link, including one pasted from
             // a mail we mirrored, and `noopener` is what stops the target reaching back into the tab.
             //
@@ -125,6 +179,7 @@ function renderInline(inline: Inline, options: RenderContext, key: number): VNod
                 },
                 renderInlines(inline.children, options)
             );
+        }
         case "image": {
             // Clicking it opens the shell's viewer, wherever this is being rendered — see
             // `preview.ts`. The cursor says so; without that the picture looks like an illustration

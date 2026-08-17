@@ -4512,3 +4512,29 @@ chat plugin's.
 Verified in a browser with a **cold tab** — a fresh sign-in that never opened the calendar — which is
 the case that used to fail: the message draws the event. With the event deleted, the same message
 falls back to the `invite.ics` it carries, which is still exactly what it is.
+
+### The invitation _is_ the event, and the ics is what it exports to (2026-08-17)
+
+The first cut recognised the appointment by sniffing the `.ics` attachment. That works and reads
+backwards: the message carried a file, and the event was inferred from it. What a message should carry
+is the **event**, with the iCalendar as what that embed exports to for everybody outside (ADR 0025).
+
+- **A link to a container in this instance is that container** (`render/nodes.ts`). An embed cannot
+  leave the building as `!embed[id]{mode}`, so what goes to RocketChat or to an Outlook is a link
+  beside the exported file — and the copy that comes back through the mirror has to be read as what
+  was sent. A link **alone in a paragraph** renders as the embed; a link **in a sentence** renders as
+  a reference badge, which is the same distinction `isBlockLevelEmbed` draws for the real syntax.
+  Only this origin, only a container id.
+- **Both message renderers now mount embeds** — chat and mail pass `ctx.ui.embed` into `MarkdownView`,
+  which they never did. Any container linked from a message is drawn, not only events.
+- **The invitation carries `[title](…/c/<id>)` on its own line.** A bare URL would not do: this dialect
+  does not autolink, so it came back through the mirror as a run of text and rendered as one.
+- **Nothing is said twice.** When the link resolves, the invitation card stands down and the exported
+  `.ics` is not listed beside the event it exported. When it does _not_ resolve — the event was
+  deleted — both come back, because the file is then the last honest copy of the invitation.
+- The link check is watched rather than read once: the single-message view hands the body down _after_
+  mounting, so a check that ran on mount asked its question of an empty string.
+
+Verified in a browser with a cold tab (fresh sign-in, calendar never opened): the message draws the
+event once, from its own text, with no `.ics` row beside it — and after deleting the event, the same
+message shows the `invite.ics` again. 9/9, plus five unit tests over the link rule.

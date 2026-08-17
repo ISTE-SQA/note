@@ -5,7 +5,7 @@ import { startMailDrag } from "./drag";
 import { addToCalendar, detectEvent, invitationAttachments, type DetectedEvent } from "./invitation";
 import { text, type MessageInfo } from "./config";
 import type { ContainerContext } from "@note/plugin-api";
-import type { Container } from "@note/protocol";
+import type { Container, RenderMode } from "@note/protocol";
 import { CONTENT, MarkdownView } from "@note/editor-document";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
@@ -72,6 +72,10 @@ const adding = ref(false);
  * and the real thing is mounted through `ctx.ui.embed`, live, so a meeting that moves is not a stale
  * sentence in a mailbox.
  */
+/** What turns a link to a container in this instance into that container. See `nodes.ts`. */
+const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
+    props.ctx.ui.embed(containerId, element, options);
+
 const eventHolder = ref<HTMLElement>();
 let disposeEvent: (() => void) | undefined;
 
@@ -79,7 +83,10 @@ async function drawEvent(containerId: string | undefined): Promise<void> {
     disposeEvent?.();
     disposeEvent = undefined;
     await nextTick();
-    if (!containerId || !eventHolder.value) {
+    // The body may already carry a link to it, which the renderer draws as the event: an invitation
+    // sent from here has one beside the `.ics`, and drawing it again would be the same appointment
+    // twice in one mail.
+    if (!containerId || !eventHolder.value || body.value.includes(`/c/${containerId}`)) {
         return;
     }
     try {
@@ -205,7 +212,7 @@ watch(
         <p v-if="loading" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
         <MailHtmlView v-else-if="html" :ctx="ctx" :source="html" :container-id="container.id" :attachments="children" />
         <p v-else-if="htmlBlobId && !htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
-        <MarkdownView v-else :source="body" />
+        <MarkdownView v-else :source="body" :embed="embed" />
 
         <p v-if="htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground">{{ htmlFailure }}</p>
 

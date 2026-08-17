@@ -1,10 +1,12 @@
 import {
+    EXPORT_PADDING,
     isEmpty,
     readBackground,
     readElements,
     readFiles,
     readStamps,
     rememberElements,
+    sceneBounds,
     sceneToText,
     stamp,
     writeBackground,
@@ -162,5 +164,52 @@ describe("the excalidraw scene", () => {
         ];
 
         expect(sceneToText(elements)).toBe("Ingest\nCollect");
+    });
+});
+
+/**
+ * How big the picture will be, answered from the scene rather than by drawing it.
+ *
+ * It is what lets a preview reserve its space a second before the drawing arrives, so the numbers
+ * matter: a box of the wrong shape is a card that still jumps, only differently.
+ */
+describe("the size of a scene", () => {
+    it("is the union of what is on the canvas, plus the export's own padding", () => {
+        const bounds = sceneBounds([
+            element("a", { x: 0, y: 0, width: 100, height: 50 }),
+            element("b", { x: 150, y: 20, width: 50, height: 100 })
+        ]);
+        expect(bounds).toEqual({ width: 200 + 2 * EXPORT_PADDING, height: 120 + 2 * EXPORT_PADDING });
+    });
+
+    it("counts elements that start left of or above the origin", () => {
+        const bounds = sceneBounds([element("a", { x: -40, y: -10, width: 20, height: 20 })]);
+        expect(bounds).toEqual({ width: 20 + 2 * EXPORT_PADDING, height: 20 + 2 * EXPORT_PADDING });
+    });
+
+    it("handles a negative width, which is what dragging leftwards makes", () => {
+        const bounds = sceneBounds([element("a", { x: 100, y: 100, width: -60, height: -20 })]);
+        expect(bounds).toEqual({ width: 60 + 2 * EXPORT_PADDING, height: 20 + 2 * EXPORT_PADDING });
+    });
+
+    it("ignores tombstones, which are not drawn", () => {
+        const bounds = sceneBounds([
+            element("a", { x: 0, y: 0, width: 10, height: 10 }),
+            element("b", { x: 0, y: 0, width: 900, height: 900, isDeleted: true })
+        ]);
+        expect(bounds).toEqual({ width: 10 + 2 * EXPORT_PADDING, height: 10 + 2 * EXPORT_PADDING });
+    });
+
+    it("ignores an element with no geometry rather than answering NaN", () => {
+        const bounds = sceneBounds([
+            element("a", { x: 0, y: 0, width: 30, height: 30 }),
+            element("b", { x: "somewhere", y: 0, width: 10, height: 10 })
+        ]);
+        expect(bounds).toEqual({ width: 30 + 2 * EXPORT_PADDING, height: 30 + 2 * EXPORT_PADDING });
+    });
+
+    it("has nothing to say about an empty canvas", () => {
+        expect(sceneBounds([])).toBeUndefined();
+        expect(sceneBounds([element("a", { x: 5, y: 5, width: 0, height: 0 })])).toBeUndefined();
     });
 });

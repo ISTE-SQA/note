@@ -11,3 +11,21 @@
 @import "@note/ui/plugin.css";
 
 @source "./";
+
+/*
+ * The frame a preview reserves for itself while it is being drawn.
+ *
+ * Rendering a drawing takes a moment — the Excalidraw bundle is a dynamic import and the pictures on
+ * the canvas are blobs — and the card used to have no content at all until it landed: a bar of chrome
+ * with nothing under it, which then jumped to its full height. A room with several of them opened as a
+ * stack of empty boxes popping one after another. `DrawingPreview` now knows the shape from the scene
+ * itself (`sceneBounds`) and puts it on the frame, so what shows during that moment is an empty box of
+ * exactly the right size, and the picture arrives into it without moving anything.
+ */
+.drawing-frame {
+    border-radius: calc(var(--radius) - 4px);
+}
+
+.drawing-frame-waiting {
+    background: color-mix(in oklab, var(--muted) 45%, transparent);
+}

@@ -4938,3 +4938,30 @@ Two bugs found on the way, both older than this work:
 2. The pencil on the hover bar needs `editable()` to expire **on the screen**, not only in the answer
    given at the keystroke, so the conversation now holds a fifteen-second clock. The menu and the click
    still read the real one.
+
+## A drawing no longer flashes into place (`excalidraw`)
+
+Reported as "a really weird flash of unstyled whatever, which is not even static" when opening a chat
+with drawings in it. Filmed, frame by frame (`scratchpad/chatflash.mjs`, `scratchpad/drawflash.mjs`):
+what happens is that a `DrawingPreview` has **no content at all** for about a second — the Excalidraw
+bundle is a dynamic import, the pictures on the canvas are blobs, and the SVG export comes after both —
+so the card collapses to a bar of chrome with nothing under it, and then jumps to its full height. A
+room with several of them opens as a stack of empty boxes popping one after another, shoving the
+conversation each time.
+
+The scene knows how big it is: every element carries its own position and size, so the union of them is
+the box the picture will have. `sceneBounds()` (pure, in `scene.ts`, six unit tests) is read _before_
+the expensive part and put on the frame as an `aspect-ratio`, with a quiet fill while it waits. The
+card is therefore the right size from the first paint and the drawing arrives into it.
+
+Measured on a page with two drawings, sampled every 100ms from the first paint: first-seen height 277
+and 330 against final heights of 281 and 330 — 1.4% and 0%. With the reservation removed again, the
+same probe reports 0 → 281 and 0 → 330, and catches the collapsed card. `scratchpad/drawing.mjs`, 3/3.
+
+The 1.4% is the difference between the scene's own bounds and what `exportToSvg` measures, which
+includes stroke geometry. Not worth chasing: four pixels on a card that is about to be replaced by the
+picture itself.
+
+**Still open, same shape, other plugins.** A PDF embedded in a message shows "Loading…" in a collapsed
+card, and a quoted message shows an empty bar, for the same reason: neither reserves the space it is
+about to need. Each is its own plugin's fix.

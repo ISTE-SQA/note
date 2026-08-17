@@ -62,6 +62,9 @@ export interface StoredFile {
     mimeType: string;
 }
 
+/** What `DrawingPreview` asks `exportToSvg` for, and what {@link sceneBounds} therefore adds. */
+export const EXPORT_PADDING = 8;
+
 const ELEMENTS = "elements";
 const FILES = "files";
 const SCENE = "scene";
@@ -76,6 +79,54 @@ const SCENE = "scene";
  */
 export function stamp(element: Pick<StoredElement, "version" | "versionNonce">): string {
     return `${element.version}.${element.versionNonce}`;
+}
+
+/**
+ * How big the scene is, in its own coordinates — the box a picture of it will have.
+ *
+ * Here so that a preview can **reserve the right space before it draws anything**. Rendering one
+ * costs a dynamic import of the whole Excalidraw bundle, the blobs of every image on the canvas, and
+ * an SVG export; until that lands the card has no content and collapses to nothing, and then jumps to
+ * its full height when it arrives. In a chat that is a wall of empty boxes that pop, one after
+ * another, as a room opens — which is what "a flash of unstyled whatever, and not even static" was
+ * describing. The scene itself answers the question for free: every element carries its own position
+ * and size, and the union of them is what the export is a picture of.
+ *
+ * Rotation is ignored, and deliberately: `angle` turns an element inside its own box, so a rotated
+ * rectangle can stick out of the union by a few pixels. Being a few pixels out on a box that is about
+ * to be replaced by the real drawing is not worth the trigonometry — the frame is sized by aspect
+ * ratio, not pinned to the pixel.
+ *
+ * `undefined` when there is nothing to measure, which is an empty canvas: it has its own message.
+ */
+export function sceneBounds(elements: StoredElement[]): { width: number; height: number } | undefined {
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (const element of elements) {
+        if (element.isDeleted) {
+            continue;
+        }
+        const x = Number(element.x);
+        const y = Number(element.y);
+        const width = Number(element.width);
+        const height = Number(element.height);
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) {
+            continue;
+        }
+        left = Math.min(left, x, x + width);
+        top = Math.min(top, y, y + height);
+        right = Math.max(right, x, x + width);
+        bottom = Math.max(bottom, y, y + height);
+    }
+    if (!Number.isFinite(left) || right <= left || bottom <= top) {
+        return undefined;
+    }
+    // The same padding `exportToSvg` is asked for, on all four sides, so this is the box the picture
+    // will actually have rather than the box the drawing occupies inside it.
+    const padding = 2 * EXPORT_PADDING;
+    return { width: right - left + padding, height: bottom - top + padding };
 }
 
 /**

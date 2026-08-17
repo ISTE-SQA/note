@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { convert } from "./outbound";
+import { embeddedIds, quoteLink, unembedQuotes } from "./quote";
 import { createDraft, dropEmptyDraft, findDraft } from "./draft";
 import {
     CONTENT,
@@ -62,6 +63,15 @@ const props = defineProps<{
      * account's handle and the server's policy; the composer's part is the gesture.
      */
     correctable?: () => { containerId: string } | undefined;
+    /**
+     * The address the chat server calls itself by, mirrored onto the server container.
+     *
+     * Only quoting needs it, and quoting cannot be faked: RocketChat turns a link into a quote when
+     * it is written against exactly this host, and against no other. Absent, an embedded message goes
+     * out as a picture like every other embed — which is a worse answer than a quote and a much better
+     * one than a link that renders as a link.
+     */
+    siteUrl?: string;
 }>();
 
 const emit = defineEmits<{
@@ -324,6 +334,14 @@ async function accept(containerId: string, mode: "embed" | "link"): Promise<void
     }
     await appendEmbed(props.ctx, opened, draft.value.id, containerId, mode);
     revision.value += 1;
+    // **Rebuilt from the document**, for the reason `editorKey` exists: a splice made by this peer is
+    // one the editor's binding takes for its own and does not apply back, so the embed landed in the
+    // draft and the box on screen went on showing its placeholder. Measured with the quote button:
+    // the draft container held `!embed[…]{mode=embed}` while the composer read "Write a message…".
+    // Every way in here has the same shape — a drop from the sidebar, a drop on the transcript, the
+    // quote action — and all of them were putting containers into a document nobody could see.
+    editorKey.value += 1;
+    await nextTick();
     focusWhenReady();
 }
 
@@ -447,7 +465,11 @@ async function send(typed?: string): Promise<void> {
     failure.value = "";
     const current = draft.value;
     try {
-        const outbound = await exportEmbeds(props.ctx, body, {
+        // Quotes first, and *before* the renderer sees them: an embedded message is a quote in
+        // RocketChat's own vocabulary, and a picture of somebody's sentence would be a worse copy of
+        // a thing the other end can draw itself — with no way to click through to the original.
+        const quoted = await asQuotes(body);
+        const outbound = await exportEmbeds(props.ctx, quoted, {
             // Against the room rather than the draft: the draft is about to be deleted, and the
             // picture is the record of what was sent, which belongs where the message is going. The
             // platform deduplicates by digest, so it exists once however many times it is sent.
@@ -493,6 +515,33 @@ async function send(typed?: string): Promise<void> {
         sending.value = false;
         progress.value = "";
     }
+}
+
+/**
+ * The embedded **messages** in what is about to be sent, turned back into RocketChat quotes.
+ *
+ * Every other kind of embed is left for the renderer: a table or a diagram has nothing to be in a
+ * chat message but a picture (D13). A message has — it is one of *theirs*, and the link form is what
+ * every client on that server draws as a quotation with the author and the time on it.
+ *
+ * Containers are asked about one at a time and only when there is an embed at all, which is at most a
+ * handful per message; a failure to read one leaves it as an embed for the renderer.
+ */
+async function asQuotes(body: string): Promise<string> {
+    const ids = embeddedIds(body);
+    if (ids.length === 0 || !props.siteUrl) {
+        return body;
+    }
+    const links = new Map<string, string>();
+    for (const containerId of ids) {
+        const container = await props.ctx.containers.get(containerId).catch(() => undefined);
+        const config = (container?.config as Record<string, unknown> | null) ?? {};
+        const messageId = typeof config.messageId === "string" ? config.messageId : "";
+        if (container?.type === "rocketchat-message" && messageId) {
+            links.set(containerId, quoteLink(props.siteUrl, messageId));
+        }
+    }
+    return unembedQuotes(body, (containerId) => links.get(containerId));
 }
 
 /**

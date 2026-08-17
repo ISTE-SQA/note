@@ -40,6 +40,11 @@ export const iconPaths = {
     pencil: ["M12 20h9", "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"],
     /** Lucide `message-square`: a reply, a thread, a conversation. */
     message: ["M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"],
+    /** Lucide `quote`: two pairs of marks, which is what quoting looks like everywhere. */
+    quote: [
+        "M10 11H6.5A2.5 2.5 0 0 1 4 8.5v-.5A3 3 0 0 1 7 5M10 11v2a5 5 0 0 1-5 5",
+        "M20 11h-3.5A2.5 2.5 0 0 1 14 8.5v-.5a3 3 0 0 1 3-3M20 11v2a5 5 0 0 1-5 5"
+    ],
     "move-horizontal": ["m18 8 4 4-4 4", "M2 12h20", "m6 8-4 4 4 4"],
     trash: ["M3 6h18", "M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"]
 } as const;

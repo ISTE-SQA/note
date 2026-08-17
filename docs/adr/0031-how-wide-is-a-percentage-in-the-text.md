@@ -87,6 +87,12 @@ statement about the layout, and survives all five.
   the width of the page.
 - The floor is 10% and the ceiling is 100%. Under the floor a handle cannot be grabbed to undo what it
   did, and there is no such thing as wider than the page.
+- **What a container marked is clipped to the card before anything is placed against it.** A container
+  can be wider than the box it was given — a table whose narrowest column is an unbreakable id cannot
+  shrink past it, so a card dragged to 215px still holds a grid 819 wide, scrolling inside its own
+  scroller. Those cells have real rectangles a hundred pixels beyond the card, all of them behind the
+  clip, and chrome placed against them floats in the middle of the page beside a table that visibly
+  ends somewhere else. The visible edge is the answer to every question the host asks.
 - A table's column shares are honoured under **automatic** table layout, which makes them a strong
   preference rather than a law: a column cannot be dragged narrower than the longest word in it.
   `table-layout: fixed` would make them exact and cannot be used — fixed layout takes the table's width

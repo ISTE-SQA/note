@@ -413,6 +413,28 @@ interface Box {
     left: number;
 }
 
+/**
+ * What is marked, clipped to the box it was drawn in.
+ *
+ * A container can be **wider than the card it is in** — a table whose narrowest column is an unbreakable
+ * id cannot shrink past it, so at a card narrowed to 215px the grid is still 819 and scrolls inside its
+ * own scroller. Its cells are then laid out at coordinates a hundred pixels beyond the card's edge:
+ * real rectangles, and every one of them behind the clip. Chrome placed against those is chrome
+ * floating in the middle of the page beside a table that visibly ends somewhere else — the resize
+ * handle a hand's width out into the prose, and the ring around a rectangle containing nothing.
+ *
+ * So the intersection, not the union: the visible edge of the thing is the answer to every question
+ * this file asks, and past the card there is nothing to point at.
+ */
+function clipTo(box: Box, card: Box): Box {
+    return {
+        top: Math.max(box.top, card.top),
+        right: Math.min(box.right, card.right),
+        bottom: Math.min(box.bottom, card.bottom),
+        left: Math.max(box.left, card.left)
+    };
+}
+
 /** The union of everything marked with this selector, or null if nothing marked is on screen. */
 function markedBox(root: ParentNode, selector: string): Box | null {
     let box: Box | null = null;
@@ -445,9 +467,15 @@ function traceExtent(wrapper: HTMLElement, host: HTMLElement, box: DOMRect): voi
      * from the thing whose menu it opens.
      */
     const card = host.getBoundingClientRect();
-    const outer = markedBox(root, OUTER_EXTENT);
+    // Clipped to the card, because a container may be wider than the box it was given and then the
+    // part of it past the edge is scrolled away — see `clipTo`.
+    const mark = (selector: string): Box | null => {
+        const found = markedBox(root, selector);
+        return found && clipTo(found, card);
+    };
+    const outer = mark(OUTER_EXTENT);
     // A container that marks only one of the two means the same thing by both.
-    const marked = markedBox(root, CONTENT_EXTENT) ?? outer;
+    const marked = mark(CONTENT_EXTENT) ?? outer;
     const drawn = marked ?? card;
     wrapper.style.setProperty("--cm-note-embed-drawn-top", inset(drawn.top - box.top));
     wrapper.style.setProperty("--cm-note-embed-drawn-right", inset(box.right - drawn.right));

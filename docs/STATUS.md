@@ -4644,3 +4644,11 @@ of the grid's own right edge and with a transparent background, 12 boundary hand
 with the third column and the total both unmoved, the arrangement still there after a reload, and both
 sample tables back to 114/312/327 and 114/113/417 at the end. A separate probe confirms dragging one
 table's boundary leaves the other table on the page untouched.
+
+**Reported from screen, same day:** dragging a table's outline past the point where its columns can
+shrink left the handle floating in the middle of the page, a hand's width from a table that visibly
+ended somewhere else. The table was right — a grid whose narrowest column is an unbreakable id cannot
+go below it, so at a 215px card it is still 819 wide and scrolls inside its own scroller — and the
+chrome was measuring the cells' real rectangles, all of them behind the clip. `traceExtent` now clips
+what a container marked to the card before placing anything against it. Probe: table 819 in a card of
+674, handle at 674.

@@ -85,9 +85,16 @@
  * enormous final column, because the extra width has to go somewhere. A table is content, not a
  * layout: three short columns should look like three short columns.
  *
- * `max-content` rather than `auto` so the columns size to their text rather than to the space
- * available, and the cell's own `max-width` is what stops one long paragraph making a column half a
- * screen wide. Past that the scroller takes over, which is why nothing here caps the table.
+ * The columns size to their text rather than to the space available, and the cell's own `max-width` is
+ * what stops one long paragraph making a column half a screen wide. Past that the scroller takes over,
+ * which is why nothing here caps the table.
+ *
+ * **`width: 100%` says both of those things at once**, which is why it is not `max-content`. A
+ * percentage against a box with no definite width of its own resolves to `auto`, and `auto` on a table
+ * is shrink-to-fit — the content-sized behaviour above, unchanged, for a table embedded in a card that
+ * is sizing itself to the table (`embedSize: "natural"`). The moment the box *does* have a width —
+ * somebody dragged the card's edge (ADR 0031), or the table is a pane — the same declaration means
+ * "fill it", so the grid follows the edge being dragged instead of the card growing away from it.
  */
 .note-table table {
     /*
@@ -99,10 +106,25 @@
      */
     border-collapse: separate;
     border-spacing: 0;
-    width: max-content;
+    width: 100%;
     max-width: 100%;
 }
 
+/*
+ * The shares are honoured under **automatic** layout, deliberately, and `table-layout: fixed` is not
+ * used even though it is the obvious answer.
+ *
+ * Fixed layout would make the percentages exact. It also takes the table's width *from the columns*,
+ * and a percentage has no width until the table has one — so a fixed-layout table inside a card that
+ * is sizing itself to the table (`embedSize: "natural"`) collapses to the width of its own minimum
+ * content. Measured: 429px for a grid whose text needs 753.
+ *
+ * Automatic layout keeps the intrinsic width the content's, so the card still hugs the grid and
+ * arranging the columns does not change how wide the table is — only how it is divided. The price is
+ * that a share is a *strong preference* rather than a law: a column cannot be dragged narrower than
+ * the longest word in it. That is the better failure. A column crushed to a sliver with its text
+ * scrolling sideways is not the arrangement anybody was asking for.
+ */
 .note-table td,
 .note-table th {
     border: 0 solid var(--border, currentColor);
@@ -214,6 +236,62 @@
      * whatever the row's height. The button carries its own `line-height: 1`.
      */
     line-height: 0;
+}
+
+/*
+ * The boundary between two columns, which is the handle that changes how they share the grid.
+ *
+ * **It is the grid line, not a strip beside it.** The cell already draws a border on exactly this
+ * edge; a handle with a hairline of its own would be two lines where the reader sees one boundary. So
+ * this element is a hit area and a highlight, and what lights up under the pointer is the line that
+ * was there all along — the same bargain `editor-document`'s `.cm-note-size-grip` makes on the table's
+ * outer edge, so the two halves of the gesture look like one thing.
+ *
+ * Positioned against the cell's padding box, which is inside the border by exactly the border's width;
+ * `::after` reaches back over it. Every cell in a column carries one and they line up into a single
+ * edge, which is why the lit state is driven by a shared `boundary` rather than by `:hover` — the row
+ * beside the pointer lighting up on its own would be a table that flickers as you read it.
+ */
+.note-table-colgrip {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: 2;
+    inline-size: 1px;
+    cursor: col-resize;
+}
+
+/* The hit area, four pixels either side of the line, as every other resizer in the product has. */
+.note-table-colgrip::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -4px;
+}
+
+.note-table-colgrip::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -1px;
+    background: var(--brand, currentColor);
+    opacity: 0;
+    transition: opacity 150ms;
+    pointer-events: none;
+}
+
+.note-table-colgrip-on::after {
+    opacity: 0.7;
+}
+
+.note-table-colgrip[data-dragging]::after {
+    opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .note-table-colgrip::after {
+        transition: none;
+    }
 }
 
 /* The tick on the chosen alignment. A pseudo-element, so it belongs to a rule rather than to a class

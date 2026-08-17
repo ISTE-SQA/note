@@ -2,12 +2,14 @@ import {
     addColumn,
     addRow,
     cellKey,
+    clearColumnWidths,
     fillFromCells,
     initialise,
     readGrid,
     removeColumn,
     removeRow,
-    setCellText
+    setCellText,
+    setColumnWidths
 } from "../src/model.js";
 import { LoroDoc } from "loro-crdt";
 import { describe, expect, it } from "vitest";
@@ -158,5 +160,51 @@ describe("the table model", () => {
         const grid = readGrid(doc);
         expect(grid.rows).toHaveLength(2);
         expect(grid.rows[0]!.id).toBe(first);
+    });
+
+    it("stores column shares that add up, whatever it was handed", () => {
+        const doc = docWith([["a", "b", "c"]]);
+        const [first, second, third] = readGrid(doc).columns.map((column) => column.id);
+        // Two numbers for three columns, and they do not add up to anything in particular. Both are
+        // ordinary: a drag names the two columns either side of one boundary, and two people dragging
+        // two different boundaries leave a set that only the CRDT has ever seen as a whole.
+        setColumnWidths(doc, { [first!]: 60, [second!]: 20 });
+        const widths = readGrid(doc).columns.map((column) => column.width!);
+        expect(widths.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 1);
+        expect(widths[0]! / widths[1]!).toBeCloseTo(3, 1);
+        expect(third).toBeDefined();
+    });
+
+    it("gives a new column a share of an arranged grid, and takes a deleted one's back", () => {
+        const doc = docWith([["a", "b"]]);
+        const [first, second] = readGrid(doc).columns.map((column) => column.id);
+        setColumnWidths(doc, { [first!]: 70, [second!]: 30 });
+
+        addColumn(doc);
+        const three = readGrid(doc).columns.map((column) => column.width!);
+        expect(three).toHaveLength(3);
+        expect(three.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 1);
+        // Each of the two gave up the same fraction, so what they meant by 70:30 survives.
+        expect(three[0]! / three[1]!).toBeCloseTo(70 / 30, 1);
+
+        removeColumn(doc, second!);
+        const two = readGrid(doc).columns.map((column) => column.width!);
+        expect(two).toHaveLength(2);
+        expect(two.reduce((sum, width) => sum + width, 0)).toBeCloseTo(100, 1);
+    });
+
+    it("leaves a grid nobody has arranged alone", () => {
+        const doc = docWith([["a", "b"]]);
+        addColumn(doc);
+        expect(readGrid(doc).columns.every((column) => column.width === undefined)).toBe(true);
+    });
+
+    it("goes back to columns that fit their content", () => {
+        const doc = docWith([["a", "b"]]);
+        const [first] = readGrid(doc).columns.map((column) => column.id);
+        setColumnWidths(doc, { [first!]: 80 });
+        expect(readGrid(doc).columns[0]!.width).toBeDefined();
+        clearColumnWidths(doc);
+        expect(readGrid(doc).columns.every((column) => column.width === undefined)).toBe(true);
     });
 });

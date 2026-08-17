@@ -43,6 +43,19 @@ some particular page, and there was no way for the person reading the page to sa
    picture, `![alt](src){width=45}`, set by dragging the handle on the trailing edge and removed by
    double-clicking it.
 
+**The handle is the outline of the thing, not a strip beside it.** The edge being dragged always has a
+border already drawn on it by somebody — the card's, a table's own outer grid line — so the handle
+carries no hairline of its own and what lights up under the pointer is that border. It is positioned
+against the box the container _marked as what it drew_ rather than against the card, because a table's
+grid ends where its last column's border is and the card around it is a centimetre wider: the row
+grips stand out there.
+
+**How the columns divide the table is the same gesture one level down.** A `table@1` column carries a
+`width` — a percentage of the grid, with the same "either all of them or none" invariant that keeps it
+a set of proportions — and the boundary between two columns is a handle drawn exactly like the outer
+one. The two compose: the outer edge says how wide the grid is, an inner edge says how it is shared
+out, and because both are proportions, narrowing the table afterwards keeps the arrangement.
+
 **The width lives in the document text.** It is the same decision ADR 0001 made about the embed
 itself, for the same reasons: it moves with the text under a CRDT splice, undoes as one operation,
 copies when the text is copied, syncs to everybody reading, and needs no second store that could fall
@@ -74,3 +87,14 @@ statement about the layout, and survives all five.
   the width of the page.
 - The floor is 10% and the ceiling is 100%. Under the floor a handle cannot be grabbed to undo what it
   did, and there is no such thing as wider than the page.
+- A table's column shares are honoured under **automatic** table layout, which makes them a strong
+  preference rather than a law: a column cannot be dragged narrower than the longest word in it.
+  `table-layout: fixed` would make them exact and cannot be used — fixed layout takes the table's width
+  from its columns, and a percentage has no width until the table has one, so a fixed-layout table
+  inside a card that is sizing itself to the table collapses to its minimum content (429px measured,
+  for a grid whose text needs 753). Automatic layout keeps the intrinsic width the content's, so
+  arranging the columns changes how the grid is divided and never how wide it is.
+- A share must be written as a plain percentage. `calc((100% - var(--note-table-grip)) * 0.6)` — the
+  obvious way to keep the shares clear of the column the row grips stand in — is valid CSS that
+  Chromium's table layout silently ignores, leaving every column exactly the width it already had. The
+  gutter gets a length of its own instead and the browser scales what remains.

@@ -727,6 +727,17 @@
 .cm-note-embed-block {
     display: block;
     padding: 0.5rem 0;
+    /*
+     * Where the container's own edges are, as insets from this wrapper — measured in `traceExtent` and
+     * written back over these. Declared here rather than left to each `var()`'s fallback because a
+     * custom property inherits *through a shadow boundary*: an embed inside an embedded document, or a
+     * picture in one, would otherwise be positioned against the outer card's measurements.
+     */
+    --cm-note-embed-drawn-top: 0.5rem;
+    --cm-note-embed-drawn-right: 0px;
+    --cm-note-embed-drawn-bottom: 0.5rem;
+    --cm-note-embed-drawn-left: 0px;
+    --cm-note-embed-inset: 0px;
 }
 
 .cm-note-embed-block > .cm-note-embed,
@@ -955,27 +966,29 @@
  * hairline, same four-pixel hit strip either side of it, same brand highlight under the pointer,
  * solid while it is being dragged.
  *
- * It stands at `--cm-note-embed-edge` — how much of the frame the card left empty on its right,
- * measured in `widgets.ts` — because since embeds stopped filling the width, the card's edge and the
- * frame's are different places, and the one being dragged is the card's.
+ * **It has no line of its own, and stands on the one that is already there.** The edge being dragged
+ * always has a border drawn on it by somebody — the card's, or a table's own outer grid line — and a
+ * second hairline beside it is two lines where the reader sees one boundary. So this element is the
+ * hit area and the highlight; what lights up under the pointer is the outline of the thing itself.
+ *
+ * Which is why it is positioned against `--cm-note-embed-drawn-*`, the box the container marked as
+ * what it drew (`traceExtent`), rather than against the card: a table's grid ends where its last
+ * column's border is, and the card around it is a centimetre wider because the row grips stand out
+ * there. The properties fall back to the card's own edges for everything that marks nothing.
  */
 .cm-note-size-grip {
     position: absolute;
-    /* The card's own height: the wrapper reserves half a rem above and below it. */
-    inset-block: 0.5rem;
-    inset-inline-end: var(--cm-note-embed-edge, 0px);
+    inset-block: var(--cm-note-embed-drawn-top, 0.5rem) var(--cm-note-embed-drawn-bottom, 0.5rem);
+    inset-inline-end: var(--cm-note-embed-drawn-right, 0px);
     z-index: 3;
     inline-size: 1px;
-    background: var(--border, currentColor);
     cursor: col-resize;
     /*
-     * Hidden *and* inert until the card is under the pointer or selected. Opacity alone would leave
-     * an eight-pixel strip of invisible handle down the edge of every embed in the document,
-     * swallowing clicks meant for the last column of a table.
+     * Inert until the card is under the pointer or selected, or an eight-pixel strip of invisible
+     * handle runs down the edge of every embed in the document, swallowing clicks meant for the last
+     * column of a table.
      */
-    opacity: 0;
     pointer-events: none;
-    transition: opacity 120ms ease;
 }
 
 /* The hit area. Above the card either side of it, so a drag that strays a few pixels is still a drag. */
@@ -1011,12 +1024,10 @@
 .cm-note-image-box:hover > .cm-note-size-grip,
 .cm-note-size-grip:hover,
 .cm-note-size-grip[data-dragging] {
-    opacity: 1;
     pointer-events: auto;
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .cm-note-size-grip,
     .cm-note-size-grip::after {
         transition: none;
     }
@@ -1037,8 +1048,10 @@
     line-height: 0;
 }
 
+/* Stated rather than inherited, for the reason `.cm-note-embed-block` declares its four. */
 .cm-note-image-box > .cm-note-size-grip {
     inset-block: 0;
+    inset-inline-end: 0;
 }
 
 /*

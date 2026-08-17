@@ -40,6 +40,15 @@ void props.ctx.document(props.ctx.containerId).then(async (handle) => {
             v-if="grid"
             class="border-collapse [&_td]:border [&_td]:border-border [&_td]:px-[0.6rem] [&_td]:py-[0.3rem] [&_td]:text-left [&_th]:border [&_th]:border-border [&_th]:px-[0.6rem] [&_th]:py-[0.3rem] [&_th]:text-left"
         >
+            <!-- The shares somebody arranged, if they did. A picture of a table that laid its columns
+                 out differently from the table would be a picture of a different table. -->
+            <colgroup v-if="grid.columns.some((column) => column.width !== undefined)">
+                <col
+                    v-for="column in grid.columns"
+                    :key="column.id"
+                    :style="{ width: column.width === undefined ? undefined : `${column.width}%` }"
+                />
+            </colgroup>
             <tbody>
                 <tr v-for="(row, rowIndex) in grid.rows" :key="row.id">
                     <component

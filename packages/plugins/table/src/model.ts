@@ -48,6 +48,20 @@ export type CellAlign = "left" | "center" | "right";
 export interface ColumnMeta {
     id: string;
     align?: CellAlign;
+    /**
+     * The share of the grid this column takes, as a percentage of all of them.
+     *
+     * A **proportion**, not a size, and that is the whole of the design: a table is as wide as it is
+     * for reasons of its own — the content, the box it was embedded in, a width somebody dragged onto
+     * that box — and how the columns divide that width is a separate question with a separate answer.
+     * Stated as percentages the two never fight: narrowing the table narrows every column by the same
+     * fraction and the layout the person arranged survives it.
+     *
+     * Either every column has one or none do (`rebalance`). A table where two columns had been given a
+     * share and the rest were still sizing themselves to their text would be a table whose columns
+     * changed width as it was typed into, which is exactly the thing being escaped from.
+     */
+    width?: number;
 }
 
 export interface RowMeta {
@@ -158,6 +172,7 @@ export function initialise(doc: LoroDoc, size: { rows: number; columns: number }
 
 export function addColumn(doc: LoroDoc, index?: number): string {
     const id = insertColumn(doc, index ?? columnList(doc).length);
+    rebalance(doc);
     doc.commit();
     return id;
 }
@@ -180,6 +195,7 @@ export function removeColumn(doc: LoroDoc, columnId: string): void {
     for (const row of rowList(doc).toJSON() as RowMeta[]) {
         cellMap(doc).delete(cellKey(row.id, columnId));
     }
+    rebalance(doc);
     doc.commit();
 }
 
@@ -223,6 +239,76 @@ export function setAlign(doc: LoroDoc, columnId: string, align: CellAlign): void
 export function setHeaderRow(doc: LoroDoc, headerRow: boolean): void {
     doc.getMap(META).set("headerRow", headerRow);
     doc.commit();
+}
+
+// --- column widths -----------------------------------------------------------------------------
+
+/** Under this a column is a sliver with nothing legible in it, and the handle that made it unreachable. */
+export const MIN_COLUMN_SHARE = 4;
+
+function columnMapsOf(doc: LoroDoc): { meta: ColumnMeta; map: LoroMap }[] {
+    const columns = columnList(doc);
+    const metas = columns.toJSON() as ColumnMeta[];
+    const out: { meta: ColumnMeta; map: LoroMap }[] = [];
+    for (let index = 0; index < columns.length; index++) {
+        const map = columns.get(index);
+        const meta = metas[index];
+        if (map instanceof LoroMap && meta) {
+            out.push({ meta, map });
+        }
+    }
+    return out;
+}
+
+/** Two decimals: enough that ten columns still add up, few enough to compare and to read in a diff. */
+function share(value: number): number {
+    return Math.round(value * 100) / 100;
+}
+
+/**
+ * Writes the columns' shares, normalised so they add up to a hundred.
+ *
+ * Normalising here rather than trusting the caller is what makes the invariant hold under
+ * concurrency: two people dragging two different boundaries produce two sets of numbers, the CRDT
+ * takes one field from each, and the sum is then whatever it happens to be. Percentages that do not
+ * add up are not wrong by much — every column is off by the same factor — but a table that drifts a
+ * little wider on every edit is a table that eventually looks broken. Anything that reads them
+ * divides by the total anyway; this keeps the stored numbers honest.
+ */
+export function setColumnWidths(doc: LoroDoc, widths: Record<string, number>): void {
+    const columns = columnMapsOf(doc);
+    const raw = columns.map(({ meta }) => Math.max(MIN_COLUMN_SHARE, widths[meta.id] ?? meta.width ?? 0));
+    const total = raw.reduce((sum, value) => sum + value, 0);
+    if (total <= 0) {
+        return;
+    }
+    columns.forEach(({ map }, index) => map.set("width", share((raw[index]! / total) * 100)));
+    doc.commit();
+}
+
+/** Back to columns that size themselves to what is in them. */
+export function clearColumnWidths(doc: LoroDoc): void {
+    for (const { map } of columnMapsOf(doc)) {
+        map.delete("width");
+    }
+    doc.commit();
+}
+
+/**
+ * Keeps "every column has a share, or none do" true across an insert or a delete.
+ *
+ * A new column in a table whose widths were arranged arrives with none, and a deleted one leaves its
+ * share behind as a gap — in both cases the remaining numbers no longer describe the grid. The new
+ * column is given an even share and everything is scaled back to a hundred, which reads as "the others
+ * each gave up a little", and is the only redistribution that does not privilege one of them.
+ */
+function rebalance(doc: LoroDoc): void {
+    const columns = columnMapsOf(doc);
+    if (columns.length === 0 || !columns.some(({ meta }) => meta.width !== undefined)) {
+        return;
+    }
+    const even = 100 / columns.length;
+    setColumnWidths(doc, Object.fromEntries(columns.map(({ meta }) => [meta.id, meta.width ?? even])));
 }
 
 // --- cell content ------------------------------------------------------------------------------

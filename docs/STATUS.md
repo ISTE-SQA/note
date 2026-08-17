@@ -4613,3 +4613,34 @@ the source byte-identical to what it was; a typed picture went 600 → 294px and
 chat DM draws its appointments at 415 and 396 of a 1197px message body. At an 820px window the
 document's scroller reports no horizontal overflow at all, which is the regression `contain` was added
 for.
+
+### The outline is the handle, and columns divide the width (2026-08-17, ADR 0031)
+
+Two corrections to the section above, both asked for from screen.
+
+- **The handle is the table's own outline.** It drew a hairline of its own at the _card's_ edge, which
+  for a table is a centimetre outside the grid — two lines where the reader sees one boundary, and the
+  wrong one being dragged. It now carries no line at all: it stands on `--cm-note-embed-drawn-right`,
+  the extent the container marked, and what lights up under the pointer is the border already there.
+  The same for the card-chromed embeds, whose border it was doubling.
+- **A table's columns share the grid by proportion.** `ColumnMeta.width` is a percentage, the boundary
+  between two columns is a handle drawn exactly like the outer one, and the two compose: the outer edge
+  says how wide the grid is, an inner one how it is divided, and both survive the other being changed.
+  Double-click, or "Fit columns to content" on the column menu, puts it back.
+
+Two things this cost, both recorded in the ADR because they are the kind of thing that gets "fixed"
+back: `table-layout` stays **automatic** (fixed layout takes the table's width from its columns, and a
+fixed-layout table inside a card that hugs it collapses to 429px for a grid whose text needs 753), and
+a share must be a **plain percentage** — `calc((100% - var(--note-table-grip)) * 0.6)` is valid CSS
+that Chromium's table layout silently drops, which cost an hour of "the drag does nothing". The
+`<table>` also went from `width: max-content` to `width: 100%`: against a box with no width of its own
+that resolves to `auto`, which is the same shrink-to-fit as before, and against one that _has_ a width
+it means "fill it" — so the grid follows the outline being dragged instead of the card growing away
+from it.
+
+Verified in a browser, 13/13, from a reset baseline and reset again afterwards: the handle within 2px
+of the grid's own right edge and with a transparent background, 12 boundary handles for 3 columns over
+6 rows, the grid narrowing 1261 → 865 with the handle, one boundary moving 114/216/224 → 203/129/222
+with the third column and the total both unmoved, the arrangement still there after a reload, and both
+sample tables back to 114/312/327 and 114/113/417 at the end. A separate probe confirms dragging one
+table's boundary leaves the other table on the page untouched.

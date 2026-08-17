@@ -439,14 +439,12 @@ function traceExtent(wrapper: HTMLElement, host: HTMLElement, box: DOMRect): voi
     /*
      * The card's own edge, which since embeds stopped being full width by default is not the frame's.
      *
-     * It is the baseline every measurement below falls back to and the one the resize handle stands
-     * on. A card capped at the embed measure inside a wider document leaves real estate on its right,
-     * and everything the editor draws against the *frame* was out in it: the handle a hand's width
-     * from the edge it resizes, the ring around a rectangle of nothing.
+     * It is the baseline every measurement below falls back to. A card capped at the embed measure
+     * inside a wider document leaves real estate on its right, and everything the editor draws against
+     * the *frame* was out in it: the ring around a rectangle of nothing, the ⋯ button a hand's width
+     * from the thing whose menu it opens.
      */
     const card = host.getBoundingClientRect();
-    wrapper.style.setProperty("--cm-note-embed-edge", inset(box.right - card.right));
-
     const outer = markedBox(root, OUTER_EXTENT);
     // A container that marks only one of the two means the same thing by both.
     const marked = markedBox(root, CONTENT_EXTENT) ?? outer;

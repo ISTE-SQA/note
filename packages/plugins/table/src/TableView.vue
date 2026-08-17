@@ -7,12 +7,15 @@ import {
     addColumn,
     addRow,
     cellKey,
+    clearColumnWidths,
     initialise,
+    MIN_COLUMN_SHARE,
     moveColumn,
     moveRow,
     removeColumn,
     removeRow,
     setAlign,
+    setColumnWidths,
     setHeaderRow,
     type CellAlign,
     type Grid
@@ -183,6 +186,104 @@ const ALIGNMENTS: { value: CellAlign; label: string }[] = [
 const menuColumn = computed(() =>
     menu.value?.kind === "column" ? columns.value.find((column) => column.id === menu.value?.id) : undefined
 );
+
+// --- column widths ---------------------------------------------------------------------------------
+
+/**
+ * The proportions the columns divide the grid by, and the boundary you drag to change them.
+ *
+ * It is the same gesture as the one on the table's outer edge — that one says how wide the whole grid
+ * is, this one says how it is shared out — and it is drawn the same way on purpose: the line already
+ * on screen *is* the handle, and it lights up under the pointer rather than growing a second line
+ * beside itself. The last column has none, because its right edge is the table's edge and belongs to
+ * the gesture that resizes the table.
+ *
+ * Everything is a percentage of the grid (`ColumnMeta.width`), so a table narrowed afterwards keeps
+ * the arrangement rather than losing it to arithmetic.
+ */
+const boundary = ref<string | null>(null);
+/** The shares being dragged right now, before anything is written to the document. */
+const preview = ref<Record<string, number> | null>(null);
+
+const sized = computed(() => preview.value !== null || columns.value.some((column) => column.width !== undefined));
+
+/**
+ * A share as a plain percentage, which is the one form a `<col>` actually honours.
+ *
+ * `calc((100% - var(--note-table-grip)) * 0.6)` was here first, to keep the shares clear of the column
+ * the row grips stand in — arithmetic that is perfectly valid CSS and that Chromium's table layout
+ * silently drops on the floor, leaving every column the width it already had. Percentages and lengths
+ * are what a column width may be, so the gutter is given a length of its own instead and the browser
+ * scales what is left; measured, three columns asked for 60/20/20 of a 573px table come out 332/111/111
+ * beside a 20px gutter, which is 60/20/20 of what remains.
+ */
+function columnWidth(column: { id: string; width?: number }): string | undefined {
+    const value = preview.value?.[column.id] ?? column.width;
+    return value === undefined ? undefined : `${value}%`;
+}
+
+/** Every data column's width in pixels, read off the first body row. */
+function measureColumns(from: HTMLElement): number[] {
+    const table = from.closest("table");
+    const cells = table?.querySelectorAll<HTMLElement>("tbody tr:first-child td[data-cell]") ?? [];
+    return [...cells].map((cell) => cell.getBoundingClientRect().width);
+}
+
+/**
+ * Dragging the boundary after column `index`.
+ *
+ * The two columns either side of it trade width and everything else is left alone, which is what makes
+ * this a boundary rather than a slider: pulling one edge must not ripple down the grid and rearrange
+ * columns nobody touched. The first drag on a table that has never been arranged **seeds every column**
+ * from the width it currently has, so the numbers start out describing exactly what is on screen and
+ * the grid does not jump on the first pixel of movement.
+ */
+function startColumnDrag(index: number, event: PointerEvent): void {
+    if (!editable.value || event.button !== 0) {
+        return;
+    }
+    const grip = event.currentTarget as HTMLElement;
+    const pixels = measureColumns(grip);
+    const total = pixels.reduce((sum, width) => sum + width, 0);
+    const left = pixels[index];
+    const right = pixels[index + 1];
+    if (total <= 0 || left === undefined || right === undefined) {
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+
+    const ids = columns.value.map((column) => column.id);
+    const seed = Object.fromEntries(ids.map((id, at) => [id, ((pixels[at] ?? 0) / total) * 100]));
+    const floor = (MIN_COLUMN_SHARE / 100) * total;
+    const from = event.clientX;
+
+    const move = (moved: PointerEvent): void => {
+        const delta = Math.min(Math.max(moved.clientX - from, floor - left), right - floor);
+        preview.value = {
+            ...seed,
+            [ids[index]!]: ((left + delta) / total) * 100,
+            [ids[index + 1]!]: ((right - delta) / total) * 100
+        };
+    };
+    const done = (): void => {
+        delete grip.dataset.dragging;
+        grip.releasePointerCapture(event.pointerId);
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("pointerup", done);
+        grip.removeEventListener("pointercancel", done);
+        const chosen = preview.value;
+        preview.value = null;
+        if (chosen) {
+            setColumnWidths(doc(), chosen);
+        }
+    };
+    grip.dataset.dragging = "";
+    grip.setPointerCapture(event.pointerId);
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", done);
+    grip.addEventListener("pointercancel", done);
+}
 
 // --- keyboard navigation ---------------------------------------------------------------------------
 
@@ -383,6 +484,15 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                 below.
             -->
             <table data-note-embed-extent>
+                <!-- The shares, when somebody has arranged them. A `<colgroup>` rather than a width on
+                     each `<td>`: a column is one thing and its width is said once, and the row grips'
+                     column keeps sizing itself to the grips. Absent entirely until the first drag, so
+                     an untouched table is still as wide as its content and no wider. -->
+                <colgroup v-if="sized">
+                    <col v-for="column in columns" :key="column.id" :style="{ width: columnWidth(column) }" />
+                    <col v-if="editable" style="width: var(--note-table-grip)" />
+                </colgroup>
+
                 <thead v-if="editable">
                     <tr>
                         <th
@@ -457,6 +567,22 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                                 :editable="editable"
                                 @move="(step, column0, event) => move(rowIndex, columnIndex, step, column0, event)"
                             />
+
+                            <!-- The boundary with the next column, on the grid line that is already
+                                 drawn there. One per cell rather than one per column, because a cell
+                                 is the only element in a table that a full-height overlay can be
+                                 positioned inside; they line up into a single edge, and share the
+                                 hover so the whole edge lights up rather than the row you happen to
+                                 be beside. The last column has none — its edge resizes the table. -->
+                            <span
+                                v-if="editable && columnIndex < columns.length - 1"
+                                class="note-table-colgrip"
+                                :class="boundary === column.id ? 'note-table-colgrip-on' : ''"
+                                @pointerenter="boundary = column.id"
+                                @pointerleave="boundary = null"
+                                @pointerdown="startColumnDrag(columnIndex, $event)"
+                                @dblclick.prevent="clearColumnWidths(doc())"
+                            ></span>
                         </td>
 
                         <td v-if="editable" class="note-table-rowgrip">
@@ -596,6 +722,20 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                 >
                     {{ option.label }}
                 </Button>
+                <!-- A width is set by dragging an edge, and no drag gets back to "however wide the
+                     text needs" — that is not a position the handle has. So the menu says it. -->
+                <template v-if="sized">
+                    <div class="my-1 h-px bg-border"></div>
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        class="justify-start"
+                        type="button"
+                        @click="run(() => clearColumnWidths(doc()))"
+                    >
+                        Fit columns to content
+                    </Button>
+                </template>
                 <div class="my-1 h-px bg-border"></div>
                 <Button
                     variant="ghost"

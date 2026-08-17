@@ -777,6 +777,19 @@
 }
 
 /*
+ * A type that is *part of the page it is on* takes the page's width.
+ *
+ * It is the answer for the things that also refuse the card — a wiki page rendered as the document
+ * around it, a citation in the sentence quoting it — and it is not the same statement as `natural`.
+ * Those are prose, and prose has no natural width; capped at the embed measure they would be a column
+ * of text narrower than the column of text containing it, with no border on screen to say why.
+ */
+.cm-note-embed-block > .cm-note-embed[data-note-embed-size="page"],
+.note-embed[data-note-embed-size="page"] {
+    max-inline-size: 100%;
+}
+
+/*
  * Some container types are not windows onto somewhere else — a table is part of the page it is on,
  * and it has borders of its own, so a card around it is a second frame around the first. The host
  * sets `data-note-embed-chrome="none"` on the element it mounted into, from the type's

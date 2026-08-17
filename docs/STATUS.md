@@ -4588,8 +4588,12 @@ Everything embedded was the width of the page. Now there are three answers, in o
   `fit-content` around what the container drew. `calendar-event` and `table` declare it. It costs the
   card its `contain: inline-size` (containment means there is no intrinsic size to fit to), so
   declaring it is a promise that the type's minimum width is modest.
-- **Everything else is capped** at `--note-embed-measure`, 32rem: the same idea as prose's 56rem
-  measure, applied to the things in a document that are not prose. A cap, not a size.
+- **Everything else is capped** at `--note-embed-measure`, 32rem (`embedSize: "measure"`, the
+  default): the same idea as prose's 56rem measure, applied to the things in a document that are not
+  prose. A cap, not a size.
+- **A type that is part of the page takes the page's width**, `embedSize: "page"` — a wiki page, a
+  citation. It goes with `embedChrome: "none"` wherever that was chosen _because the thing is prose_:
+  capping those would be a narrower column of text inside a wider one, with no border to say why.
 - **A width dragged onto one embed beats both**, and is written into the document —
   `{mode=embed,width=45}`, and `![alt](src){width=45}` for a picture. Percent-only and deliberately
   so; see the ADR. The handle is `.cm-note-size-grip`, the shell's `.note-resizer` restated for the

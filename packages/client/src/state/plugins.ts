@@ -864,17 +864,19 @@ function placeholder(message: string): HTMLElement {
  * been fetched, and `embedChrome` is unknown until the plugin that declares the type has loaded; both
  * fall back to `card`, which is the documented default and the safer thing to draw.
  */
-async function embedShapeFor(containerId: string): Promise<{ chrome: "card" | "none"; size: "natural" | "fill" }> {
+type EmbedShape = { chrome: "card" | "none"; size: "natural" | "measure" | "page" };
+
+async function embedShapeFor(containerId: string): Promise<EmbedShape> {
     try {
         const container = containersById.get(containerId) ?? (await ensureContainer(containerId));
         await ensurePluginsLoaded();
         const impl = containerTypeFor(container.type)?.impl;
-        return { chrome: impl?.embedChrome ?? "card", size: impl?.embedSize ?? "fill" };
+        return { chrome: impl?.embedChrome ?? "card", size: impl?.embedSize ?? "measure" };
     } catch {
         // Forbidden, deleted, or a registry that will not load. `EmbeddedContainer` renders the
         // placeholder for the first two, and a placeholder wants the card — at the width of a card,
-        // since a sentence about not being allowed to look is prose and prose fills what it is given.
-        return { chrome: "card", size: "fill" };
+        // since a sentence about not being allowed to look is prose in a box like any other.
+        return { chrome: "card", size: "measure" };
     }
 }
 
@@ -921,9 +923,9 @@ const ui: UiApi = {
         const chrome = options?.mode === "reference" ? "none" : (options?.chrome ?? shape.chrome);
         element.dataset.noteEmbedChrome = chrome;
         // How wide the type wants to be, said the same way and read by the same stylesheet
-        // (`ContainerTypeImpl.embedSize`). A reference is a word in a sentence and has no width of its
-        // own to declare; everything else is a card, sized either to what it drew or to the host's cap.
-        element.dataset.noteEmbedSize = options?.mode === "reference" ? "fill" : shape.size;
+        // (`ContainerTypeImpl.embedSize`). A reference is a word in a sentence: it takes the line it
+        // is in and is never capped, whatever the type it names would say about its own card.
+        element.dataset.noteEmbedSize = options?.mode === "reference" ? "page" : shape.size;
 
         /*
          * Whether there is anything to draw, said on the element the caller owns.

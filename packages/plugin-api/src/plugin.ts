@@ -80,24 +80,28 @@ export interface ContainerTypeImpl {
      */
     embedChrome?: "card" | "none";
     /**
-     * How wide this type wants to be when it is embedded. Defaults to `fill`.
+     * How wide this type wants to be when it is embedded. Defaults to `measure`.
      *
-     * `fill` means "as wide as you can give me, within reason" — a drawing, a page of a PDF, a
-     * document. There is no width at which those are finished, so the host caps them at a measure of
-     * its own choosing rather than letting them run the width of a maximised window.
+     * `measure` means "as wide as you can give me, within reason" — a drawing, a page of a PDF, an
+     * embedded document. There is no width at which those are *finished*, so the host caps them at a
+     * measure of its own rather than letting them run the width of a maximised window. It is the
+     * default because it is the safe answer: a thing narrower than the cap keeps its own width.
      *
      * `natural` means "I know how wide I am": a calendar event is the size of an appointment, a table
-     * is the size of its columns. Given the whole width they would draw a small thing in the corner of
-     * a large empty box, which is what an embedded appointment in a chat message looked like.
+     * is the size of its columns. Given the whole width they draw a small thing in the corner of a
+     * large empty box, which is what an embedded appointment in a chat message looked like. Declaring
+     * it is a promise that the type's *minimum* width is modest, because the host stops constraining
+     * the width in order to ask; a type whose content cannot be made narrower should not.
      *
-     * Declaring `natural` is a promise that the promise can be kept — that the type's *minimum* width
-     * is modest — because the host stops constraining it in order to ask. A type whose content cannot
-     * be made narrower (one long unbroken line) should say `fill` and scroll inside what it is given.
+     * `page` means "I am part of the page, and the page's width is mine" — a wiki page rendered as the
+     * document around it, a citation in a sentence. It is the answer for anything that also sets
+     * `embedChrome: "none"` *because it is prose*: a cap with no card to explain it is a column of
+     * text that is narrower than the column of text it is inside, for no reason a reader can see.
      *
-     * Either way the person reading has the last word: a width dragged onto one embed is written into
-     * the document and overrides this (`EmbedRef.width`).
+     * Whichever is chosen, the person reading has the last word: a width dragged onto one embed is
+     * written into the document and overrides this (`EmbedRef.width`).
      */
-    embedSize?: "natural" | "fill";
+    embedSize?: "natural" | "measure" | "page";
     /**
      * Whether a container of this type takes an **embed dropped into its body**: dragging a sidebar
      * row onto an open document puts the container in the text where it landed.

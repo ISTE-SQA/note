@@ -50,6 +50,9 @@ const page: ContainerTypeImpl = {
     // A wiki page embedded in a document is part of that page's argument, not a quotation of another
     // system, so it is not boxed. The renderer already makes it look like the document around it.
     embedChrome: "none",
+    // And the page's width with it: prose inside prose, in a narrower column and with no border to
+    // explain the narrowing, reads as a rendering fault rather than as a quotation.
+    embedSize: "page",
     /**
      * The page as prose (§5's `toText`), which is what the agent is given and what search indexes.
      *

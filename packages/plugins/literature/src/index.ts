@@ -36,6 +36,9 @@ const literature: ContainerTypeImpl = {
     /** A citation is a line of text, not a card in a box: it belongs in the sentence quoting it. */
     embedChrome: "none",
 
+    /** And it wraps like the sentence around it, rather than in a column of its own half that width. */
+    embedSize: "page",
+
     /**
      * The record, and then what we wrote about it (ADR 0024).
      *

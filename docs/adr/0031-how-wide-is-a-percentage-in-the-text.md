@@ -32,10 +32,15 @@ some particular page, and there was no way for the person reading the page to sa
    trade being made: containment means _there is no intrinsic size to fit to_, so declaring `natural`
    is a promise that the type's minimum width is modest. Everything else keeps the containment and
    the guarantee that goes with it.
-2. **Everything else is capped at a measure**, `--note-embed-measure`, 32rem — the same idea as the
-   56rem measure prose already had, and a cap rather than a size, so a small thing stays small.
-3. **A width written on one embed beats both.** `!embed[…]{mode=embed,width=45}` and, for a picture,
-   `![alt](src){width=45}`, set by dragging the handle on the trailing edge and removed by
+2. **Everything else is capped at a measure**, `embedSize: "measure"` and `--note-embed-measure`,
+   32rem — the same idea as the 56rem measure prose already had, and a cap rather than a size, so a
+   small thing stays small. It is the default because it is the safe answer.
+3. **A type that is _part of the page_ takes the page's width**, `embedSize: "page"`. This is the
+   answer for what also refuses the card because it is prose — a wiki page rendered as the document
+   around it, a citation in the sentence quoting it. Capping those would draw a column of text
+   narrower than the column of text containing it, with nothing on screen to explain the narrowing.
+4. **A width written on one embed beats all three.** `!embed[…]{mode=embed,width=45}` and, for a
+   picture, `![alt](src){width=45}`, set by dragging the handle on the trailing edge and removed by
    double-clicking it.
 
 **The width lives in the document text.** It is the same decision ADR 0001 made about the embed

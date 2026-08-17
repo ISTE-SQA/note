@@ -4965,3 +4965,29 @@ picture itself.
 **Still open, same shape, other plugins.** A PDF embedded in a message shows "Loading…" in a collapsed
 card, and a quoted message shows an empty bar, for the same reason: neither reserves the space it is
 about to need. Each is its own plugin's fix.
+
+## An embed reserves a card's worth of space while it is mounting
+
+The other half of the flash, one level up from any plugin. Mounting an embed is asynchronous — the
+container's type is looked up, the plugin's bundle fetched, its component mounted — and until that
+lands the element is empty and therefore nothing tall, so the card around it is a title bar with a
+hairline under it that then jumps to whatever arrives.
+
+`ui.embed` marks the element `data-note-embed-loading` while it is on its way and clears it on every
+path out (mounted, refused, unplaceable); `editor-document/style.css` gives it `2.5rem` and a quiet
+fill while it is there.
+
+**Only cards.** A reference is a badge in a sentence, and a chrome-less embed is whatever its type drew
+— a citation is a line of text. Reserving for either would be a hole that _shrinks_ when the content
+lands, and content moving up under a reader is worse than content growing down. It also does not guess
+the final height: only the container knows that, and it is not there yet. What it buys is a card that
+looks like a card from the first paint, and one small step instead of the whole height of the thing.
+
+Measured on a page with a paper, a chat message and a drawing embedded (`scratchpad/skeleton.mjs`,
+2/2): every card is 40px in the first sample instead of 0, and no sample catches one below 30px.
+
+**Not done, deliberately** — the exact-size cases from the same conversation: image dimensions stored
+on the blob at upload (which would fix chat pictures at the source, and with them a whole class of
+scroll-pin problem) and any plugin that could reserve from what it already knows. A PDF's first page
+and a quoted message's height are _not_ knowable in advance, and guessing them would trade a flash for
+a wrong box.

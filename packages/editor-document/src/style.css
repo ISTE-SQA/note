@@ -1665,3 +1665,29 @@
     padding: 0.45rem 0.65rem 0.45rem 1.6rem;
     min-block-size: 1.5rem;
 }
+
+/*
+ * An embed with nothing in it **yet**.
+ *
+ * Mounting one is asynchronous — the type has to be resolved, the plugin's bundle fetched and its
+ * component mounted — and until that lands the element is empty and so has no height at all. The card
+ * around it was therefore a title bar with a hairline under it, which then jumped to the full height
+ * of whatever arrived; a chat room with several embeds in it opened as a stack of bars popping one
+ * after another. The shell marks the element while it is on its way (`ui.embed`), and this is the
+ * "something is coming" that goes in the gap.
+ *
+ * **Only a card.** A reference is a badge in a sentence and a chrome-less embed is whatever its type
+ * drew — a citation is a line of text — and reserving two and a half rems for either would be a hole
+ * that *shrinks* when the content lands, which is worse than the gap it was trying to fill: content
+ * moving up under a reader is more disruptive than content growing down.
+ *
+ * It deliberately does not guess the final height. Only the container knows that, and it is not here
+ * yet; what this buys is a card that looks like a card from the first paint, and one small step when
+ * the content lands instead of the whole height of the thing.
+ */
+[data-note-embed-loading][data-note-embed-chrome="card"],
+[data-note-embed-loading]:not([data-note-embed-chrome]) {
+    min-block-size: 2.5rem;
+    border-radius: calc(var(--radius, 0.625rem) - 4px);
+    background: color-mix(in oklab, var(--muted, currentColor) 45%, transparent);
+}

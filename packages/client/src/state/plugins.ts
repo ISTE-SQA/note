@@ -911,6 +911,26 @@ const ui: UiApi = {
         void openContainer(containerId);
     },
     async embed(containerId, element, options) {
+        /*
+         * **Space, before there is anything to put in it.**
+         *
+         * Everything below this line is asynchronous: the container's type has to be looked up, the
+         * plugin's bundle fetched, its component mounted. Until that lands the element is empty and
+         * therefore *nothing tall*, so a card drawn around it is a title bar with a hairline under it
+         * — and then the content arrives and it jumps to its full height. A chat room with several in
+         * it opens as a stack of bars popping one after another.
+         *
+         * The attribute says "on its way"; the stylesheet gives it a small quiet body while it is
+         * there (`editor-document/style.css`). It cannot say *how* tall, because only the container
+         * knows that and it is not here yet — what it buys is a card that looks like a card from the
+         * first paint instead of a glitch, and the change when the content lands is one small step
+         * rather than the whole height of the thing.
+         */
+        element.dataset.noteEmbedLoading = "";
+        const drawn = (): void => {
+            delete element.dataset.noteEmbedLoading;
+        };
+
         // Its own shadow root, one level inside the embedding plugin's: the embedded plugin gets the
         // isolation every container instance gets, and the embedder cannot style what it embeds.
         const root = element.shadowRoot ?? element.attachShadow({ mode: "open" });
@@ -971,10 +991,12 @@ const ui: UiApi = {
         // detached and invisible, for as long as there is memory. Refusing costs nothing in exchange,
         // because an element outside the document renders to nobody either way.
         if (mounts && !(await whenConnected(element))) {
+            drawn();
             root.replaceChildren(placeholder("This embed could not be placed on the page."));
             return () => root.replaceChildren();
         }
         if (mounts && containerChain(element).includes(containerId)) {
+            drawn();
             root.replaceChildren(placeholder("This container is already open further up; it cannot embed itself."));
             return () => root.replaceChildren();
         }
@@ -1011,6 +1033,7 @@ const ui: UiApi = {
             logger.error(`embedded container ${containerId} failed`, info, error);
         };
         app.mount(point);
+        drawn();
         return () => {
             stopTheme();
             app.unmount();

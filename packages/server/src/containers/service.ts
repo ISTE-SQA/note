@@ -148,7 +148,13 @@ export class ContainerService {
 
         // Keyset pagination on (sortKey, id): stable while other people are inserting siblings, which
         // an offset would not be.
-        const cursor = options.after ? await this.row(options.after) : undefined;
+        //
+        // The cursor has to be a child of the parent being listed. A bare lookup answered "no such
+        // container" for an id that does not exist and succeeded for one that does — anywhere on the
+        // instance, with no permission involved — which made this the one place a container id could
+        // be told apart from a made-up one. That is precisely the distinction `require` throws 404 to
+        // erase. A cursor from somewhere else is a malformed cursor, and says so.
+        const cursor = options.after ? await this.cursorRow(parentId, options.after) : undefined;
         const conditions = [eq(containers.parentId, parentId)];
         if (!options.includeDeleted) {
             conditions.push(isNull(containers.deletedAt));
@@ -376,6 +382,7 @@ export class ContainerService {
             throw badRequest("A container cannot be moved to the top level");
         }
         await this.acl.requireActor(actor, request.parentId, "edit");
+        await this.assertMayReparent(actor, containerId, request.parentId);
         // Warmed before the transaction opens: the type map is read inside it, and a cold cache would
         // have the transaction waiting on a second connection from the same pool.
         await this.types.ready();
@@ -431,6 +438,37 @@ export class ContainerService {
 
         this.emit({ containerId, parentId: moved.parentId, change: "moved" });
         return toDto(moved, permission, await this.hasChildren(containerId));
+    }
+
+    /**
+     * Whether this actor may move the container to a parent governed by different grants.
+     *
+     * Re-parenting is a sharing decision wearing a different hat. A container inherits its permissions
+     * from where it sits, so carrying one into another part of the tree hands it to everybody who can
+     * read *that* part — which is exactly what `PUT /acl` requires `admin` for, and what `move` used
+     * to do for `edit`. A collaborator with `edit` on somebody's folder could take a document out of it
+     * and into their own, where their own grantees could read it, and the owner would see nothing
+     * unusual: they still own the row, so they keep `admin` on it.
+     *
+     * Two cases are deliberately left at `edit`, because neither changes who can see anything:
+     *
+     * - **Reordering, and any move inside the same governing chain.** Both parents resolve to the same
+     *   ACL root, so the same grants applied before and apply after. This is the common case — dragging
+     *   a document between two folders of a project that was shared as a whole — and requiring `admin`
+     *   for it would make ordinary collaboration need ownership.
+     * - **A container that does not inherit.** Its grants are its own wherever it sits, so moving it
+     *   tells nobody anything new.
+     */
+    private async assertMayReparent(actor: Actor, containerId: string, parentId: string): Promise<void> {
+        const container = await this.row(containerId);
+        if (container.parentId === parentId || !container.inheritAcl) {
+            return;
+        }
+        const [from, to] = await Promise.all([this.acl.aclRootOf(containerId), this.acl.aclRootOf(parentId)]);
+        if (from === to) {
+            return;
+        }
+        await this.acl.requireActor(actor, containerId, "admin");
     }
 
     /**
@@ -524,6 +562,19 @@ export class ContainerService {
         const row = await this.row(containerId);
         this.emit({ containerId, parentId: row.parentId, change: "restored" });
         return toDto(row, permission, await this.hasChildren(containerId));
+    }
+
+    /** The keyset cursor, which must be a child of the page being listed. See {@link children}. */
+    private async cursorRow(parentId: string, cursorId: string): Promise<ContainerRow> {
+        const [row] = await this.db
+            .select()
+            .from(containers)
+            .where(and(eq(containers.id, cursorId), eq(containers.parentId, parentId)))
+            .limit(1);
+        if (!row) {
+            throw badRequest("That cursor does not belong to this listing");
+        }
+        return row;
     }
 
     async row(containerId: string): Promise<ContainerRow> {

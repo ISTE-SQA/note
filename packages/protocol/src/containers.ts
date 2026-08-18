@@ -289,12 +289,24 @@ export const containerAclSchema = z.object({
 
 export type ContainerAcl = z.infer<typeof containerAclSchema>;
 
+/**
+ * Grants that may be **written**. Reading them back uses {@link aclGrantSchema}, which still knows
+ * about groups, because rows written before this narrowing may exist and the dialog has to show them.
+ *
+ * `user` only, on purpose. `subject_type` has had a `group` member since the first migration and no
+ * resolver has ever looked at one: `resolve`, `resolveRoots`, `resolveChildren` and `filterReadable`
+ * all filter on `subject_type = 'user'`. A group grant was therefore accepted, stored, listed back in
+ * the sharing dialog — and enforced nowhere, so the dialog could show an arrangement that was not in
+ * effect. It failed closed, which is the right direction, but it left two things disagreeing about
+ * who has access and made "implement groups" a change that would silently switch on every grant
+ * written in the meantime. Until a resolver knows what a group is, this refuses to record one.
+ */
 export const setAclRequestSchema = z.object({
     inherit: z.boolean().optional(),
     grants: z
         .array(
             z.object({
-                subjectType: z.enum(subjectTypes),
+                subjectType: z.literal("user"),
                 subjectId: idSchema,
                 level: z.enum(permissionLevels)
             })

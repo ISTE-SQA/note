@@ -761,3 +761,132 @@ describe("hasChildren", () => {
         expect((await service.roots(owner.id))[0]!.hasChildren).toBe(true);
     });
 });
+
+describe("re-parenting is a sharing decision", () => {
+    it("needs admin to carry a container out of the chain that governs it, and edit to stay inside it", async () => {
+        const ownerRoot = await service.ensureUserRoot(owner.id);
+        const project = await service.create(owner.id, {
+            type: "directory",
+            parentId: ownerRoot.id,
+            title: "Project",
+            icon: null,
+            config: null
+        });
+        const inbox = await service.create(owner.id, {
+            type: "directory",
+            parentId: project.id,
+            title: "Inbox",
+            icon: null,
+            config: null
+        });
+        const archive = await service.create(owner.id, {
+            type: "directory",
+            parentId: project.id,
+            title: "Archive",
+            icon: null,
+            config: null
+        });
+        const note = await service.create(owner.id, {
+            type: "directory",
+            parentId: inbox.id,
+            title: "A note",
+            icon: null,
+            config: null
+        });
+
+        // The whole project is shared, at `edit` — a collaborator, not an owner.
+        await acl.replaceGrants(project.id, owner.id, [{ subjectType: "user", subjectId: stranger.id, level: "edit" }]);
+        expect(await acl.resolve(stranger.id, note.id)).toBe("edit");
+
+        // Inside the project, both parents are governed by the same grant, so nobody's access
+        // changes and `edit` is the whole requirement. This is the ordinary drag between folders.
+        const moved = await service.move(stranger.id, note.id, { parentId: archive.id });
+        expect(moved.parentId).toBe(archive.id);
+
+        // Out of it is a different matter: the note would inherit the stranger's own grants instead,
+        // which is the sharing dialog's decision and needs what the sharing dialog needs.
+        const strangerRoot = await service.ensureUserRoot(stranger.id);
+        await expect(service.move(stranger.id, note.id, { parentId: strangerRoot.id })).rejects.toMatchObject({
+            code: "forbidden"
+        });
+
+        // The owner, who has admin on it, may.
+        const carried = await service.move(owner.id, note.id, { parentId: ownerRoot.id });
+        expect(carried.parentId).toBe(ownerRoot.id);
+
+        await acl.replaceGrants(project.id, owner.id, []);
+    });
+});
+
+describe("the children cursor", () => {
+    it("refuses a cursor belonging to another listing rather than saying whether it exists", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const here = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Here",
+            icon: null,
+            config: null
+        });
+        const elsewhere = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Elsewhere",
+            icon: null,
+            config: null
+        });
+        const inside = await service.create(owner.id, {
+            type: "directory",
+            parentId: elsewhere.id,
+            title: "Inside",
+            icon: null,
+            config: null
+        });
+
+        // A real container, and a made-up one, answer the same way: neither is a cursor for this
+        // page. A `not_found` for one and a page for the other would tell a caller which ids exist.
+        for (const cursor of [inside.id, uuidv7()]) {
+            await expect(
+                service.children(owner.id, here.id, { after: cursor, limit: 10, includeDeleted: false })
+            ).rejects.toMatchObject({ code: "bad_request" });
+        }
+    });
+});
+
+describe("sharing", () => {
+    it("refuses to record a grant to a subject no resolver understands", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const shared = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Shared",
+            icon: null,
+            config: null
+        });
+
+        // `subject_type` has had a `group` member since the first migration and no resolver has ever
+        // looked at one. Storing it meant the dialog could show an arrangement that was not in
+        // effect — and made implementing groups a change that would silently switch on every grant
+        // written in the meantime.
+        const response = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${shared.id}/acl`,
+            headers: { authorization: `Bearer ${owner.token}` },
+            payload: { grants: [{ subjectType: "group", subjectId: uuidv7(), level: "edit" }] }
+        });
+        expect(response.statusCode).toBe(400);
+        expect(await acl.listGrants(shared.id)).toHaveLength(0);
+
+        // A grant to a person is recorded as it always was.
+        const allowed = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${shared.id}/acl`,
+            headers: { authorization: `Bearer ${owner.token}` },
+            payload: { grants: [{ subjectType: "user", subjectId: stranger.id, level: "edit" }] }
+        });
+        expect(allowed.statusCode).toBe(204);
+        expect(await acl.resolve(stranger.id, shared.id)).toBe("edit");
+
+        await acl.replaceGrants(shared.id, owner.id, []);
+    });
+});

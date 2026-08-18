@@ -120,10 +120,26 @@ function same(left: unknown, right: unknown): boolean {
  * other — so a service that re-mirrors on "the site changed" re-mirrors because it just mirrored,
  * forever. Comparing this instead means the event only does something when the *connection* changed.
  * A password lives in secrets and is not in here: changing one waits for the next scheduled pass,
- * which is a five-minute delay on a rare action, and is worth not reopening the loop for.
+ * which is a five-minute delay on a rare action, and is worth not reopening the loop for. `auth` is,
+ * though — it is ordinary configuration, and switching a wiki from anonymous to signed-in is the one
+ * change somebody makes *while watching the tree* to see whether it worked.
  */
+/**
+ * A short, one-way digest of a credential, for noticing that it changed.
+ *
+ * Not a security boundary and not trying to be one — it never leaves the process, and the thing it
+ * guards against is a *comparison* holding a password in memory longer than the pass that read it.
+ */
+function hash(value: string): string {
+    let digest = 0;
+    for (let index = 0; index < value.length; index += 1) {
+        digest = (Math.imul(digest, 31) + value.charCodeAt(index)) | 0;
+    }
+    return digest.toString(36);
+}
+
 function fingerprint(config: Record<string, unknown>): string {
-    return JSON.stringify([config.url, config.username, config.namespace, config.pages]);
+    return JSON.stringify([config.url, config.auth, config.username, config.namespace, config.pages]);
 }
 
 export interface MirrorDeps {
@@ -179,10 +195,27 @@ export class WikiMirror {
      * other and was, before this, enough to start the next pass.
      */
     async syncIfSettingsChanged(site: Container): Promise<void> {
-        if (this.mirroredWith.get(site.id) === fingerprint(configOf(site))) {
+        if (this.mirroredWith.get(site.id) === (await this.settingsMark(site))) {
             return;
         }
         await this.syncSite(site.id);
+    }
+
+    /**
+     * The fingerprint plus the credential, which is a separate question to the platform.
+     *
+     * Asked here and not in {@link fingerprint} because a secret is not in the container: a password
+     * changed on its own leaves `config` byte-for-byte identical, and without this the person who has
+     * just fixed their password watches nothing happen for five minutes and concludes it did not
+     * work. The values themselves never go further than this line — what is kept is their length and
+     * whether they are set, which is enough to notice a change and not enough to be one.
+     */
+    private async settingsMark(site: Container): Promise<string> {
+        const secrets = await this.deps.client.getSecrets(site.id).catch(() => ({}) as Record<string, string>);
+        const shape = Object.entries(secrets)
+            .map(([name, value]) => `${name}:${value.length}:${hash(value)}`)
+            .sort();
+        return `${fingerprint(configOf(site))}|${shape.join(",")}`;
     }
 
     async syncAll(): Promise<void> {
@@ -227,7 +260,7 @@ export class WikiMirror {
             this.deps.logger.warn(`${site.title} is not configured yet; skipping`);
             return;
         }
-        this.mirroredWith.set(siteId, fingerprint(configOf(site)));
+        this.mirroredWith.set(siteId, await this.settingsMark(site));
 
         try {
             const stubs = await source.listPages(settings.namespace, settings.pages);
@@ -301,7 +334,7 @@ export class WikiMirror {
             await this.deps.client.updateContainer(siteId, { config });
             // The write above is itself an update event, and the next pass must not read our own
             // bookkeeping as a reason to run again.
-            this.mirroredWith.set(siteId, fingerprint(config));
+            this.mirroredWith.set(siteId, await this.settingsMark({ ...site, config }));
         } finally {
             await source.close();
         }

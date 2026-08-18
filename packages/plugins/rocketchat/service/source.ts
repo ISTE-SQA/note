@@ -223,10 +223,24 @@ export interface ChatSource {
     close(): Promise<void>;
 }
 
+/**
+ * How an account signs in (ADR 0033).
+ *
+ * `password` is `/api/v1/login` with the two things a person types. `token` is a **personal access
+ * token**, which the same endpoint takes as `resume` — the route RocketChat's own clients use to come
+ * back to a session they already had. It is the better one where the server allows it: revocable by
+ * itself, unaffected by a password change, and the only one of the two that a two-factor account can
+ * use at all.
+ */
+export type ChatAuthMethod = "password" | "token";
+
 export interface ChatAccountSettings {
     url: string;
+    auth: ChatAuthMethod;
     username: string;
     password: string;
+    /** The personal access token, for `token`. Empty otherwise. */
+    token: string;
     /**
      * How many messages one page of history is — the first window of a room, and each step of
      * scrolling up through it afterwards.
@@ -246,8 +260,12 @@ export function readSettings(config: Record<string, unknown>, secrets: Record<st
         // A trailing slash turns every request path into a double slash, which RocketChat answers
         // with a redirect the fetch refuses to follow.
         url: text("url").replace(/\/+$/, ""),
+        // An account added before the method was a question sent a username and a password, and must
+        // keep doing exactly that.
+        auth: text("auth") === "token" ? "token" : "password",
         username: text("username"),
         password: secrets.password ?? "",
+        token: secrets.token ?? "",
         recent: Math.min(Math.max(recent, 1), 1000)
     };
 }

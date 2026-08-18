@@ -57,15 +57,45 @@ export const manifest = {
             requiresConfiguration: true,
             configSchema: {
                 type: "object",
-                required: ["url", "username", "password"],
+                required: ["url", "auth", "username", "password", "token"],
                 properties: {
                     url: {
                         type: "string",
                         title: "Server URL",
                         description: "For example https://chat.example.com — no trailing path."
                     },
-                    username: { type: "string", title: "Username" },
-                    password: { type: "string", title: "Password or personal access token" },
+                    /**
+                     * How this account signs in (ADR 0033). A personal access token is the better
+                     * answer where the server allows one — it is revocable on its own, it survives a
+                     * password change, and it is the only one of the two that gets past two-factor
+                     * authentication.
+                     */
+                    auth: {
+                        type: "string",
+                        title: "Sign-in",
+                        enum: ["password", "token"],
+                        default: "password",
+                        "x-note-enum-labels": {
+                            password: "Username and password",
+                            token: "Personal access token"
+                        }
+                    },
+                    username: {
+                        type: "string",
+                        title: "Username",
+                        "x-note-visible-when": { field: "auth", equals: ["password"] }
+                    },
+                    password: {
+                        type: "string",
+                        title: "Password",
+                        "x-note-visible-when": { field: "auth", equals: ["password"] }
+                    },
+                    token: {
+                        type: "string",
+                        title: "Personal access token",
+                        description: "Made under My Account → Personal Access Tokens on the server.",
+                        "x-note-visible-when": { field: "auth", equals: ["token"] }
+                    },
                     recent: {
                         type: "integer",
                         title: "Messages per page of history",
@@ -76,7 +106,7 @@ export const manifest = {
                     }
                 }
             },
-            secrets: ["password"],
+            secrets: ["password", "token"],
             /**
              * The chat half of the platform's contacts (§7.9): the people mirrored from this server,
              * and a direct message as the way to invite one of them.

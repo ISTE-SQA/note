@@ -77,21 +77,64 @@ function readStatus(status: string | undefined): ChatUser["status"] {
 
 export class RocketChatSource implements ChatSource {
     private auth: { userId: string; token: string } | undefined;
+    /**
+     * The login that is currently in flight, so concurrent first calls share one.
+     *
+     * `listRooms` opens with a `Promise.all` of two requests, and both of them used to find no token,
+     * both log in, and leave the server with two sessions for one mirror pass — on a server that
+     * rate-limits logins, which RocketChat does by default, that is half the budget spent on a
+     * duplicate.
+     */
+    private pending: Promise<{ userId: string; token: string }> | undefined;
 
     constructor(private readonly settings: ChatAccountSettings) {}
 
+    /**
+     * Trades the stored credential for the pair of headers every other call carries.
+     *
+     * Both methods go through `/api/v1/login`, which is deliberate: a personal access token is not a
+     * session, and RocketChat's own way of turning one into a session is the `resume` field of this
+     * same endpoint. Doing it here rather than sending the token as `X-Auth-Token` directly is what
+     * saves the account dialog from also asking for a user id, which nobody knows by heart — the
+     * answer comes back in the login's own payload.
+     */
     private async login(): Promise<{ userId: string; token: string }> {
         if (this.auth) {
             return this.auth;
         }
+        // Cleared either way: a failed login must not be the answer every later call waits on.
+        this.pending ??= this.authenticate().finally(() => {
+            this.pending = undefined;
+        });
+        return this.pending;
+    }
+
+    private async authenticate(): Promise<{ userId: string; token: string }> {
+        const credential =
+            this.settings.auth === "token"
+                ? { resume: this.settings.token }
+                : { user: this.settings.username, password: this.settings.password };
+        if (!Object.values(credential).every(Boolean)) {
+            throw new Error(
+                this.settings.auth === "token"
+                    ? "this server is set to sign in with a personal access token and none is stored"
+                    : "this server is set to sign in with a password and one half of it is missing"
+            );
+        }
         const response = await fetch(`${this.settings.url}/api/v1/login`, {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ user: this.settings.username, password: this.settings.password }),
+            body: JSON.stringify(credential),
             signal: AbortSignal.timeout(15_000)
         });
         if (!response.ok) {
-            throw new Error(`RocketChat refused the login (${response.status})`);
+            // 401 here is the credential, whichever kind it is, and saying which kind was tried is
+            // the difference between checking a password and checking a token that was revoked.
+            throw new Error(
+                this.settings.auth === "token"
+                    ? `RocketChat refused the personal access token (${response.status})`
+                    : `RocketChat refused the login for ${this.settings.username} (${response.status})`
+            );
         }
         const result = (await response.json()) as LoginResult;
         if (!result.data?.authToken || !result.data.userId) {

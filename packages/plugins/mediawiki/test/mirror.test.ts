@@ -16,6 +16,8 @@ let nextId = 0;
 
 function fakePlatform() {
     const containers = new Map<string, Container>();
+    /** One jar for the whole fake platform: the tests here only ever have one site with one password. */
+    const secrets: Record<string, string> = {};
     const content = new Map<string, string>();
     const blobs = new Map<string, { containerId: string; bytes: Uint8Array }>();
 
@@ -62,7 +64,7 @@ function fakePlatform() {
             return containers.get(id)!;
         },
         async getSecrets() {
-            return {};
+            return { ...secrets };
         },
         async createContainer(input: Record<string, unknown>) {
             return make(input);
@@ -88,7 +90,7 @@ function fakePlatform() {
         }
     } as unknown as PluginServiceClient;
 
-    return { client, containers, content, blobs, make };
+    return { client, containers, content, blobs, secrets, make };
 }
 
 const logger = { debug() {}, info() {}, warn() {}, error() {} };
@@ -384,6 +386,26 @@ describe("the wiki mirror", () => {
         await mirror.syncIfSettingsChanged(platform.containers.get(site.id)!);
 
         expect(wiki.listCalls).toBe(1);
+    });
+
+    /**
+     * The change somebody makes while watching: a password that was wrong, corrected. It leaves the
+     * site's `config` byte-for-byte identical, so a mirror comparing only that sees no reason to try
+     * again and the fix appears not to have worked until the next scheduled pass.
+     */
+    it("mirrors again when only the stored credential changed", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([{ title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+
+        platform.secrets.password = "the-wrong-one";
+        await mirror.syncSite(site.id);
+
+        platform.secrets.password = "the-right-one";
+        await mirror.syncIfSettingsChanged(platform.containers.get(site.id)!);
+
+        expect(wiki.listCalls).toBe(2);
     });
 
     it("mirrors again when the site is pointed at another wiki", async () => {

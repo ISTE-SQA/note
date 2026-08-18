@@ -8,7 +8,7 @@
  *
  * **What it supports, on purpose:** an object schema whose properties are `string`, `number`,
  * `integer`, `boolean`, or any of those constrained by `enum`, with `title`, `description`, `default`
- * and `required`. That is the whole of it.
+ * and `required` — plus the three `x-note-` annotations below. That is the whole of it.
  *
  * **What it refuses:** everything else — arrays, nested objects, `oneOf`/`anyOf`/`allOf`, `$ref`,
  * untyped properties. Refusing means rendering the field as an explicit "unsupported field type" row,
@@ -37,6 +37,45 @@ export type SupportedKind = "string" | "number" | "integer" | "boolean" | "enum"
  */
 export const CONTAINER_ANNOTATION = "x-note-container";
 
+/**
+ * Human labels for an `enum`, keyed by the value.
+ *
+ * ```json
+ * "auth": { "type": "string", "enum": ["none", "botPassword"],
+ *           "x-note-enum-labels": { "none": "No sign-in", "botPassword": "Bot password" } }
+ * ```
+ *
+ * Without it the select shows the wire value, which is written for the code that reads it —
+ * `botPassword` is a correct thing to store and a poor thing to offer somebody. JSON Schema has no
+ * standard for this (the idiomatic `oneOf` of `const`/`title` is a combinator, and combinators are
+ * refused here on purpose), so it is an annotation like the other two.
+ */
+export const ENUM_LABELS_ANNOTATION = "x-note-enum-labels";
+
+/**
+ * Shows a field only when another field has one of the listed values.
+ *
+ * ```json
+ * "password": { "type": "string", "x-note-visible-when": { "field": "auth", "equals": ["botPassword"] } }
+ * ```
+ *
+ * This exists for one shape and is deliberately no more general than it: a form that asks **how** to
+ * sign in and then asks for the credentials that method needs. Showing all of them at once asks a
+ * person to work out which four of the seven boxes apply to them, and marking any of them `required`
+ * would then be a lie for everybody who picked a different method.
+ *
+ * A hidden field is not validated and its stored value is left exactly as it was ({@link toSettings}),
+ * which is the same promise unsupported fields get: the dialog never destroys configuration it did
+ * not draw. So switching a method back and forth does not lose the credentials of either.
+ */
+export const VISIBLE_WHEN_ANNOTATION = "x-note-visible-when";
+
+/** What {@link VISIBLE_WHEN_ANNOTATION} parses into: the controlling field and the values that show this one. */
+export interface VisibleWhen {
+    field: string;
+    equals: (string | number | boolean)[];
+}
+
 export interface EnumOption {
     /** Stable key for the `<Select>`, which speaks strings only. */
     key: string;
@@ -51,6 +90,8 @@ interface FieldBase {
     label: string;
     description?: string;
     required: boolean;
+    /** Set by {@link VISIBLE_WHEN_ANNOTATION}: this field is drawn only for certain values of another. */
+    visibleWhen?: VisibleWhen;
 }
 
 export interface SupportedField extends FieldBase {
@@ -128,7 +169,13 @@ function field(name: string, raw: unknown, required: boolean): SchemaField {
         name,
         label: stringOrUndefined(raw.title) ?? name,
         required,
-        ...(stringOrUndefined(raw.description) !== undefined && { description: String(raw.description) })
+        ...(stringOrUndefined(raw.description) !== undefined && { description: String(raw.description) }),
+        // Read before the refusals below, so a field the dialog cannot draw is at least drawn in the
+        // right place — an unsupported credential belonging to one sign-in method should not be shown
+        // to somebody who picked another.
+        ...(visibleWhen(raw[VISIBLE_WHEN_ANNOTATION]) !== undefined && {
+            visibleWhen: visibleWhen(raw[VISIBLE_WHEN_ANNOTATION])
+        })
     };
 
     for (const combinator of ["oneOf", "anyOf", "allOf", "not", "$ref"]) {
@@ -141,11 +188,17 @@ function field(name: string, raw: unknown, required: boolean): SchemaField {
         if (!Array.isArray(raw.enum) || raw.enum.length === 0 || !raw.enum.every(isScalar)) {
             return { ...base, kind: "unsupported", detail: "an `enum` of non-scalar values" };
         }
+        const labels = raw[ENUM_LABELS_ANNOTATION];
+        const labelled = isRecord(labels) ? labels : {};
         return {
             ...base,
             kind: "enum",
             ...(raw.default !== undefined && { default: raw.default }),
-            options: raw.enum.map((value) => ({ key: String(value), label: String(value), value }))
+            options: raw.enum.map((value) => ({
+                key: String(value),
+                label: stringOrUndefined(labelled[String(value)]) ?? String(value),
+                value
+            }))
         };
     }
 
@@ -166,6 +219,43 @@ function field(name: string, raw: unknown, required: boolean): SchemaField {
     }
 
     return { ...base, kind: "unsupported", detail: describeType(type) };
+}
+
+/**
+ * Whether a field is drawn, given what the rest of the form currently says.
+ *
+ * The draft rather than the stored settings, because the answer has to change **as somebody types**:
+ * picking a different sign-in method in the select must swap the credential fields under it in the
+ * same breath, not on the next save.
+ *
+ * A rule pointing at a field that does not exist shows the field. A schema that says "only when
+ * `auth` is X" and has no `auth` is a mistake in the manifest, and hiding a credential box forever is
+ * the worst way to report one.
+ */
+export function isVisible(field: SchemaField, draft: FormDraft): boolean {
+    const rule = field.visibleWhen;
+    if (!rule) {
+        return true;
+    }
+    const current = draft[rule.field];
+    if (current === undefined) {
+        return true;
+    }
+    return rule.equals.some((value) => (typeof current === "boolean" ? current === value : String(value) === current));
+}
+
+/** The fields to draw, in order. What every consumer of {@link parseSettingsSchema} should iterate. */
+export function visibleFields(form: SchemaForm, draft: FormDraft): SchemaField[] {
+    return form.fields.filter((field) => isVisible(field, draft));
+}
+
+function visibleWhen(raw: unknown): VisibleWhen | undefined {
+    if (!isRecord(raw)) {
+        return undefined;
+    }
+    const field = stringOrUndefined(raw.field);
+    const equals = Array.isArray(raw.equals) ? raw.equals.filter(isScalar) : [];
+    return field !== undefined && equals.length > 0 ? { field, equals } : undefined;
 }
 
 /**
@@ -198,7 +288,8 @@ export interface SaveResult {
 /**
  * Merges the draft back over the settings that are already stored. Starting from `settings` rather
  * than from `{}` is the whole reason unsupported fields are safe: the PATCH replaces the settings
- * object wholesale, so anything this form could not draw has to be carried across by hand.
+ * object wholesale, so anything this form could not draw has to be carried across by hand — and a
+ * field hidden by {@link VISIBLE_WHEN_ANNOTATION} is carried across by exactly the same route.
  */
 export function toSettings(form: SchemaForm, draft: FormDraft, settings: Record<string, unknown>): SaveResult {
     const values: Record<string, unknown> = { ...settings };
@@ -206,6 +297,12 @@ export function toSettings(form: SchemaForm, draft: FormDraft, settings: Record<
 
     for (const entry of form.fields) {
         if (entry.kind === "unsupported") {
+            continue;
+        }
+        if (!isVisible(entry, draft)) {
+            // Not asked, so not answered — and whatever is stored under it stays stored. A person
+            // who switches a mail account from a password to a token and back should find their
+            // ports where they left them, and must not be told a hidden box is required.
             continue;
         }
         const raw = draft[entry.name];

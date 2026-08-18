@@ -71,3 +71,5 @@ What this makes easy, what it makes hard, and what would have to change to rever
 | [0029](0029-contacts-are-a-question-every-plugin-answers.md)               | Contacts are a question every plugin answers; the channel delivers                  | accepted |
 | [0030](0030-an-export-remembers-what-it-was.md)                            | An export remembers what it was, so no link travels with the message                | accepted |
 | [0031](0031-how-wide-is-a-percentage-in-the-text.md)                       | How wide something is belongs in the text, as a percentage                          | accepted |
+| [0032](0032-somebody-elses-quote-is-our-embed.md)                          | Somebody else's quote is our embed                                                  | accepted |
+| [0033](0033-signing-in-is-a-setting.md)                                    | Signing in is a setting, not a shape                                                | accepted |

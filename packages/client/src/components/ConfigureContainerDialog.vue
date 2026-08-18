@@ -4,8 +4,16 @@ import { Button } from "@note/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { Switch } from "@note/ui/switch";
-import { parseSettingsSchema, toDraft, toSettings, type FormDraft, type SchemaForm } from "@/lib/json-schema-form";
+import {
+    parseSettingsSchema,
+    toDraft,
+    toSettings,
+    visibleFields,
+    type FormDraft,
+    type SchemaForm
+} from "@/lib/json-schema-form";
 import { answerConfiguration, pendingConfigure } from "@/state/configure";
 import { createConfigured, reconfigure } from "@/state/containers";
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
@@ -59,6 +67,12 @@ const form = computed<SchemaForm>(() => {
 
 const title = ref("");
 const draft = ref<FormDraft>({});
+/**
+ * The fields as they stand right now, which is not the same list as `form.fields`: a type may hide a
+ * field behind another's value (`x-note-visible-when`), and an account that asks *how* to sign in
+ * should show the boxes for the method that was picked and no others.
+ */
+const shown = computed(() => visibleFields(form.value, draft.value));
 const errors = ref<Record<string, string>>({});
 const saving = ref(false);
 const failure = ref("");
@@ -148,7 +162,7 @@ async function submit(): Promise<void> {
                     <Input id="configure-title" ref="titleInput" v-model="title" autocomplete="off" />
                 </div>
 
-                <div v-for="field in form.fields" :key="field.name" class="flex flex-col gap-1.5">
+                <div v-for="field in shown" :key="field.name" class="flex flex-col gap-1.5">
                     <template v-if="field.kind === 'unsupported'">
                         <p class="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
                             <span class="font-medium text-foreground">{{ field.label }}</span>
@@ -190,7 +204,23 @@ async function submit(): Promise<void> {
                             {{ field.label }}
                             <span v-if="field.required" class="text-destructive">*</span>
                         </Label>
+                        <Select
+                            v-if="field.kind === 'enum'"
+                            :model-value="text(field.name)"
+                            @update:model-value="draft[field.name] = String($event ?? '')"
+                        >
+                            <SelectTrigger :id="`configure-${field.name}`" class="w-full">
+                                <SelectValue :placeholder="field.label" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem v-for="option in field.options" :key="option.key" :value="option.key">
+                                    {{ option.label }}
+                                </SelectItem>
+                            </SelectContent>
+                        </Select>
+
                         <Input
+                            v-else
                             :id="`configure-${field.name}`"
                             :type="isSecret(field.name) ? 'password' : field.kind === 'string' ? 'text' : 'number'"
                             :placeholder="isSecret(field.name) && storedSecrets.has(field.name) ? 'Unchanged' : ''"

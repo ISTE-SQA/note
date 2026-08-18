@@ -5173,3 +5173,36 @@ empty line. Six tests, and the browser measured both directions: `Above / [CARD]
 caret on the blank line becomes `Above / [CARD selected] / Below` for Backspace, and the mirror of it
 for Delete. Counter-tested by taking the branch out and rebuilding — the blank line survives both keys,
 which is the reported bug.
+
+## Signing in to a wiki is a setting now
+
+`wiki.example.org` is behind PluggableAuth and denies anonymous API reads, so the
+MediaWiki plugin could not read it at all: it had one idea of a credential (a username and a password
+through `action=login`) and that wiki has no password a program can send. Measured against it —
+`action=clientlogin` with a username and password answers `status: REDIRECT` to the university's own
+provider, and its `meta=authmanagerinfo` lists no `PasswordAuthenticationRequest` at all.
+
+A site now declares `auth`: `none`, `botPassword`, `password` or `oauth2`, and the account dialog
+shows the credentials that choice needs and no others (ADR 0033, two new `x-note-` annotations in
+`lib/json-schema-form.ts`). RocketChat gained the same shape — `password` or `token`, the latter sent
+as `/api/v1/login`'s `resume`, which is what its manifest had been promising since it was written and
+never doing. Mail is deliberately unchanged; XOAUTH2 without the refresh half expires over lunch.
+
+**For the SQA wiki specifically, a bot password is the only thing that will work.** Make one at
+`Special:BotPasswords` while signed in through SSO, grant it Basic, and paste the whole `Name@appid`
+into Username. The plugin's own error messages now say this, in the failure paths where somebody would
+otherwise conclude they had mistyped their password.
+
+Two things came out of it that were not the ask. `assert=user` now rides on every signed-in request:
+without it a lapsed session reads as a wiki whose pages have all been deleted. And the wiki's settings
+fingerprint now includes a digest of the stored secrets, because correcting a password left `config`
+byte-for-byte identical and nothing happened for five minutes — indistinguishable from the correction
+not working. RocketChat also stopped logging in twice for every first pass (`listRooms` opens with a
+`Promise.all`, and both halves used to authenticate).
+
+**Verified against real MediaWikis, not only fakes.** All four methods against the `mediawiki:1.43`
+test container at `localhost:8082` (a bot password made with `maintenance/run.php createBotPassword`),
+and every failure path against the SQA wiki itself. In the browser: the dialog swapping its credential
+boxes per method, complaining only about the ones it is showing, and a bot password saved through it
+— the wiki's own access log shows the token request, the `action=login` POST, and then the listing
+carrying `assert=user`, seconds after the save rather than on the next five-minute pass.

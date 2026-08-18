@@ -84,25 +84,60 @@ export interface WikiSource {
     close(): Promise<void>;
 }
 
+/**
+ * How a site signs in (ADR 0033). Four, because these are the four things a MediaWiki will accept
+ * from something that is not a browser:
+ *
+ * - `none` — anonymous. The default, and right for any wiki whose readers do not log in.
+ * - `botPassword` — `Special:BotPasswords`: a second, scoped, separately revocable credential for one
+ *   account, sent through the old `action=login`. **The only one that works on a wiki behind SSO**,
+ *   because MediaWiki checks a bot password itself rather than handing the attempt to whatever
+ *   extension owns the login form.
+ * - `password` — an ordinary account through `action=clientlogin`, for a wiki that still has local
+ *   passwords. A wiki that does not will answer with a redirect to its identity provider, which is a
+ *   thing a mirror cannot follow and is reported as such.
+ * - `oauth2` — a bearer token from an owner-only consumer, for the wikis that have the OAuth
+ *   extension. No cookie jar and no login round trip: the token is the whole of it.
+ */
+export type WikiAuthMethod = "none" | "botPassword" | "password" | "oauth2";
+
 export interface WikiSiteSettings {
     url: string;
+    auth: WikiAuthMethod;
     username: string;
     password: string;
+    /** The bearer token, for `oauth2`. Empty for every other method. */
+    token: string;
     namespace: number;
     pages: number;
 }
+
+const METHODS: readonly WikiAuthMethod[] = ["none", "botPassword", "password", "oauth2"];
 
 /** Reads a site container's `config` plus its secrets into settings, applying the defaults. */
 export function readSettings(config: Record<string, unknown>, secrets: Record<string, string>): WikiSiteSettings {
     const text = (key: string): string => (typeof config[key] === "string" ? config[key] : "");
     const number = (key: string, fallback: number): number =>
         typeof config[key] === "number" ? (config[key] as number) : fallback;
+
+    const username = text("username");
+    const password = secrets.password ?? "";
+    const declared = text("auth");
     return {
         // A trailing slash turns every request path into a double slash, which some wikis answer with
         // a redirect the fetch refuses to follow. Same line, same reason, as the chat plugin.
         url: text("url").replace(/\/+$/, ""),
-        username: text("username"),
-        password: secrets.password ?? "",
+        // A site added before the method was a question has no `auth` and must keep behaving exactly
+        // as it did: it sent `action=login` when it had both halves of a credential and nothing when
+        // it did not, which is `botPassword` and `none` under their new names.
+        auth: METHODS.includes(declared as WikiAuthMethod)
+            ? (declared as WikiAuthMethod)
+            : username && password
+              ? "botPassword"
+              : "none",
+        username,
+        password,
+        token: secrets.token ?? "",
         namespace: number("namespace", 0),
         pages: Math.min(Math.max(number("pages", 200), 1), 5000)
     };

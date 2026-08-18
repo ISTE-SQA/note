@@ -14,6 +14,12 @@ import type { PluginManifestInput } from "@note/protocol";
  * the credential is optional because a wiki that allows anonymous read needs none. What a reader
  * cannot do, a bug cannot do either.
  *
+ * **Signing in is a choice, and "no" is one of the choices** (ADR 0033). The site says *how* it
+ * authenticates and is then asked only for what that method needs; the methods that exist are the
+ * ones a wiki actually accepts from a program. A wiki behind SSO — PluggableAuth, Shibboleth, OIDC —
+ * has no password this can send, and its way in is a bot password, which is why that one is spelled
+ * out in the field's own description rather than left to be discovered.
+ *
  * **Nothing bulk-loads by itself** (ADR 0023). Adding a site fetches the page *list* — ids, titles
  * and revision ids, no text — and makes a row per page; a page is read when somebody opens it, and
  * kept up to date only from then on. A company wiki has tens of thousands of pages and this is a
@@ -47,19 +53,55 @@ export const manifest = {
             requiresConfiguration: true,
             configSchema: {
                 type: "object",
-                required: ["url"],
+                // Every credential is listed, and the dialog asks for the ones the chosen method
+                // shows (ADR 0033) — a hidden field is neither drawn nor required.
+                required: ["url", "auth", "username", "password", "token"],
                 properties: {
                     url: {
                         type: "string",
                         title: "Wiki URL",
-                        description: "For example https://wiki.example.com — the path holding api.php."
+                        description:
+                            "The wiki's address — https://wiki.example.com, or any page on it. The " +
+                            "API is found from there."
+                    },
+                    /**
+                     * How this site signs in, and therefore which of the boxes below it asks for
+                     * (ADR 0033). `none` is first and is the default, because a wiki that lets its
+                     * readers read is the common case and should cost nobody a decision.
+                     */
+                    auth: {
+                        type: "string",
+                        title: "Sign-in",
+                        enum: ["none", "botPassword", "password", "oauth2"],
+                        default: "none",
+                        "x-note-enum-labels": {
+                            none: "None — the wiki allows reading without signing in",
+                            botPassword: "Bot password",
+                            password: "Wiki account password",
+                            oauth2: "OAuth 2 access token"
+                        },
+                        description:
+                            "A wiki behind a university or company login can usually only be read " +
+                            "with a bot password: make one at Special:BotPasswords on the wiki, " +
+                            "grant it Basic rights, and paste both halves below."
                     },
                     username: {
                         type: "string",
                         title: "Username",
-                        description: "Only for a wiki that does not allow anonymous reading. Leave empty otherwise."
+                        description: "For a bot password this is the whole name it gave you — Ada@note.",
+                        "x-note-visible-when": { field: "auth", equals: ["botPassword", "password"] }
                     },
-                    password: { type: "string", title: "Password or bot password" },
+                    password: {
+                        type: "string",
+                        title: "Password",
+                        "x-note-visible-when": { field: "auth", equals: ["botPassword", "password"] }
+                    },
+                    token: {
+                        type: "string",
+                        title: "Access token",
+                        description: "From an owner-only OAuth 2 consumer on the wiki.",
+                        "x-note-visible-when": { field: "auth", equals: ["oauth2"] }
+                    },
                     namespace: {
                         type: "integer",
                         title: "Namespace to mirror",
@@ -76,7 +118,7 @@ export const manifest = {
                     }
                 }
             },
-            secrets: ["password"],
+            secrets: ["password", "token"],
             actions: [
                 {
                     id: "refresh",

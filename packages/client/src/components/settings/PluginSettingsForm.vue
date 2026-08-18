@@ -4,7 +4,7 @@ import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { Switch } from "@note/ui/switch";
-import { parseSettingsSchema, toDraft, toSettings, type FormDraft } from "@/lib/json-schema-form";
+import { parseSettingsSchema, toDraft, toSettings, visibleFields, type FormDraft } from "@/lib/json-schema-form";
 import { logger } from "@/lib/logger";
 import { api } from "@/state/auth";
 import type { JsonSchema } from "@note/protocol";
@@ -47,6 +47,8 @@ const stored = computed(() => props.values);
 const form = computed(() => parseSettingsSchema(props.schema));
 
 const draft = ref<FormDraft>(toDraft(form.value, stored.value));
+/** What is drawn right now: a field may be hidden behind another's value (`x-note-visible-when`). */
+const shown = computed(() => visibleFields(form.value, draft.value));
 const errors = ref<Record<string, string>>({});
 const saving = ref(false);
 
@@ -113,7 +115,7 @@ function reset(): void {
             This plugin declares no settings.
         </p>
 
-        <div v-for="field in form.fields" :key="field.name" class="flex flex-col gap-1.5">
+        <div v-for="field in shown" :key="field.name" class="flex flex-col gap-1.5">
             <template v-if="field.kind === 'unsupported'">
                 <div class="flex items-start gap-2 rounded-md border border-dashed px-3 py-2">
                     <TriangleAlert class="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />

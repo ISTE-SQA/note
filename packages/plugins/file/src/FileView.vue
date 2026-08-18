@@ -267,6 +267,18 @@ async function upload(file: File): Promise<void> {
  */
 const box = props.ctx.mode === "embed" || props.ctx.mode === "sidebar" ? "h-auto gap-2" : "h-full gap-3 px-6 py-4";
 
+/**
+ * Whether the picture rounds its own corners.
+ *
+ * Only in `full` mode, where it is a picture lying on a pane and the rounding is its own edge. An
+ * **embed** is drawn edge to edge inside a card the host already rounded and clipped
+ * (`.cm-note-embed` in `editor-document/style.css`), and that card carries a caption strip above the
+ * picture — so a second radius underneath the strip cut two notches out of the top corners with the
+ * card's background showing through them, while the bottom corners were rounded twice at slightly
+ * different radii. The frame belongs to whoever drew it; the preview fills it.
+ */
+const rounded = props.ctx.mode === "full" ? "rounded-lg" : "";
+
 /** "Download", "Open", "Show anyway" — a link that is a control, so it is drawn as one. */
 const action =
     "inline-flex items-center rounded-lg border border-border px-3 py-1 text-[0.8125rem] text-inherit no-underline hover:bg-accent";
@@ -325,7 +337,8 @@ const action =
             -->
             <div
                 v-else-if="pending"
-                class="mx-auto w-full rounded-lg bg-muted"
+                class="mx-auto w-full bg-muted"
+                :class="rounded"
                 :style="frame"
                 aria-busy="true"
                 data-testid="file-pending"
@@ -417,7 +430,8 @@ const action =
                 <img
                     v-if="kind === 'image' && imageUrl"
                     :class="[
-                        'mx-auto block max-h-full max-w-full rounded-lg object-contain',
+                        'mx-auto block max-h-full max-w-full object-contain',
+                        rounded,
                         ctx.mode !== 'full' && 'cursor-zoom-in'
                     ]"
                     :src="imageUrl"
@@ -434,7 +448,8 @@ const action =
                 -->
                 <div
                     v-else-if="kind === 'image'"
-                    class="mx-auto w-full rounded-lg bg-muted"
+                    class="mx-auto w-full bg-muted"
+                    :class="rounded"
                     :style="frame"
                     aria-busy="true"
                     data-testid="file-pending"

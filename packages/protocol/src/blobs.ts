@@ -65,9 +65,14 @@ export type CreateUploadRequest = z.infer<typeof createUploadRequestSchema>;
 export const uploadTicketSchema = z.object({
     blob: blobSchema,
     /**
-     * Absent when the instance already had these bytes: the reference has been recorded and there is
-     * nothing to send. Present otherwise, and always a path on this origin — the platform is the only
-     * thing that ever addresses object storage.
+     * Where to send the bytes. Always a path on this origin — the platform is the only thing that ever
+     * addresses object storage.
+     *
+     * Nullable for a case that no longer arises. A matching digest used to mean "the instance already
+     * has these, nothing to send", and the reference was recorded on the strength of the hash alone;
+     * it is now recorded on the strength of the bytes, which have to arrive and be compared before
+     * anything points at them. The field stays nullable because a client that still handles the old
+     * answer is not wrong, and narrowing a wire type buys nothing.
      */
     upload: z
         .object({

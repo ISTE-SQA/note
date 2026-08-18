@@ -261,15 +261,29 @@ describe("the two steps of an upload", () => {
         expect(row?.extractedText).toContain(`Hello from ${prefix}`);
     });
 
-    it("has nothing to upload when the instance already has the bytes", async () => {
+    it("stores one object for the same bytes in two containers, after checking they are the same bytes", async () => {
         const bytes = tinyPdf(`Deduplicated ${prefix}`);
         const first = await upload(owner.token, folderA, bytes, "application/pdf");
 
+        // A matching digest is a ticket, not an answer: the bytes are still asked for, because a
+        // digest is a claim about a file and deduplication is a statement about one.
         const second = await requestTicket(owner.token, folderB, bytes, "application/pdf");
         expect(second.statusCode).toBe(201);
         const ticket = second.json() as UploadTicket;
-        expect(ticket.upload).toBeNull();
+        expect(ticket.upload).not.toBeNull();
         expect(ticket.blob.id).toBe(first.id);
+
+        // Until they arrive, the second container has nothing.
+        expect((await blobRow(first.id))?.refcount).toBe(1);
+        const early = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${first.id}/content?containerId=${folderB}`,
+            headers: auth(owner.token)
+        });
+        expect(early.statusCode).toBe(404);
+
+        const stored = await putBytes(ticket, folderB, owner.token, bytes);
+        expect(stored.statusCode).toBe(200);
 
         // One object, two containers, and a count that says so.
         expect((await blobRow(first.id))?.refcount).toBe(2);
@@ -280,6 +294,94 @@ describe("the two steps of an upload", () => {
         });
         expect(listed.statusCode).toBe(200);
         expect((listed.json() as Blob[]).map((blob) => blob.id)).toContain(first.id);
+    });
+
+    it("refuses bytes that are not the file the digest already names", async () => {
+        const bytes = tinyPdf(`Collision ${prefix}`);
+        const first = await upload(owner.token, folderA, bytes, "application/pdf");
+
+        const ticketResponse = await requestTicket(owner.token, folderB, bytes, "application/pdf");
+        const ticket = ticketResponse.json() as UploadTicket;
+        expect(ticket.blob.id).toBe(first.id);
+
+        // The ticket was issued for one file and something else was sent. A SHA-256 collision is not
+        // something anybody has produced, and this is the check that means we would not have to care.
+        const impostor = await app.server.inject({
+            method: "PUT",
+            url: `${ticket.upload!.url}?containerId=${folderB}`,
+            headers: { ...auth(owner.token), "content-type": "application/pdf" },
+            payload: Buffer.from(tinyPdf(`Something else ${prefix}`))
+        });
+        expect(impostor.statusCode).toBe(409);
+
+        // The original is untouched, and the second container got nothing.
+        expect((await blobRow(first.id))?.refcount).toBe(1);
+        const denied = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${first.id}/content?containerId=${folderB}`,
+            headers: auth(owner.token)
+        });
+        expect(denied.statusCode).toBe(404);
+    });
+
+    it("refuses bytes for a blob this container was never issued a ticket for", async () => {
+        const bytes = tinyPdf(`Ticketless ${prefix}`);
+        const mine = await upload(owner.token, folderA, bytes, "application/pdf");
+
+        // Knowing a blob id is not a claim on it. Without this the id alone would be enough to graft
+        // somebody else's file onto a container of one's own and then read it.
+        const grafted = await app.server.inject({
+            method: "PUT",
+            url: `/api/blobs/${mine.id}/content?containerId=${folderB}`,
+            headers: { ...auth(owner.token), "content-type": "application/pdf" },
+            payload: Buffer.from(bytes)
+        });
+        expect(grafted.statusCode).toBe(404);
+
+        const denied = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${mine.id}/content?containerId=${folderB}`,
+            headers: auth(owner.token)
+        });
+        expect(denied.statusCode).toBe(404);
+    });
+
+    it("serves an uploaded page as bytes to save, never as a document to open", async () => {
+        const html = new TextEncoder().encode("<html><body><script>alert(1)</script></body></html>");
+        const blob = await upload(owner.token, folderA, html, "text/html");
+
+        const served = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${blob.id}/content?containerId=${folderA}`,
+            headers: auth(owner.token)
+        });
+        expect(served.statusCode).toBe(200);
+        // The uploader chose `text/html`; the response does not repeat it back. A page served inline
+        // from this origin is same-site with the refresh cookie, which is one fetch from an access
+        // token — so anything a browser is not trusted to render is an attachment of unknown bytes.
+        expect(served.headers["content-type"]).toBe("application/octet-stream");
+        expect(served.headers["content-disposition"]).toContain("attachment");
+        expect(served.headers["content-security-policy"]).toBe("sandbox; default-src 'none'");
+        expect(served.headers["x-content-type-options"]).toBe("nosniff");
+    });
+
+    it("still renders a picture inline, under the sandbox policy", async () => {
+        // A one-pixel PNG. What the allowlist exists to keep working.
+        const png = Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+            "base64"
+        );
+        const blob = await upload(owner.token, folderB, new Uint8Array(png), "image/png");
+
+        const served = await app.server.inject({
+            method: "GET",
+            url: `/api/blobs/${blob.id}/content?containerId=${folderB}`,
+            headers: auth(owner.token)
+        });
+        expect(served.statusCode).toBe(200);
+        expect(served.headers["content-type"]).toBe("image/png");
+        expect(served.headers["content-disposition"]).toContain("inline");
+        expect(served.headers["content-security-policy"]).toBe("sandbox; default-src 'none'");
     });
 
     it("refuses a file larger than the upload limit", async () => {

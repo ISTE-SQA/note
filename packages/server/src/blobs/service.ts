@@ -8,7 +8,7 @@ import type { Config } from "../config.js";
 import type { AclService } from "../containers/acl.js";
 import type { Database, Queryable } from "../db/index.js";
 import { blobReferences, blobs, containers, type BlobRow } from "../db/schema.js";
-import { AppError, badRequest, notFound } from "../http/errors.js";
+import { AppError, badRequest, conflict, notFound } from "../http/errors.js";
 import type { Jobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
 import { extractText } from "./extract.js";
@@ -59,7 +59,7 @@ export class BlobService {
         }, gcSweepIntervalMs).unref();
     }
 
-    /** Step one of an upload: quota and size checks, deduplication, and where to send the bytes. */
+    /** Step one of an upload: quota and size checks, and where to send the bytes. */
     async requestUpload(actor: Actor, request: CreateUploadRequest): Promise<UploadTicket> {
         await this.acl.requireActor(actor, request.containerId, "edit");
         if (request.size > this.config.MAX_UPLOAD_BYTES) {
@@ -68,28 +68,32 @@ export class BlobService {
 
         const existing = await this.byDigest(request.sha256);
 
-        // The instance already has these bytes: record the reference and there is nothing to upload.
-        // Not charged against the quota either — the object exists whether or not this container
-        // points at it, so the second person to attach the same slide deck stores nothing.
-        if (existing?.status === "ready") {
-            await this.db.transaction(async (tx) => {
-                await this.addReference(tx, existing.id, request.containerId, request.role, true);
-            });
-            this.log.debug({ blobId: existing.id, containerId: request.containerId }, "deduplicated an upload");
-            return { blob: toDto(existing), upload: null };
+        // The instance may already hold these bytes, and this is still a ticket rather than an answer.
+        // Deduplication happens in `receiveUpload`, against the bytes themselves: a digest is a claim
+        // about a file, and a claim is not possession of one. What is skipped here is the *quota* —
+        // the object exists whether or not this container comes to point at it, so the second person
+        // to attach the same slide deck is not charged for storing it a second time.
+        const deduplicating = existing?.status === "ready";
+        if (!deduplicating) {
+            await this.assertWithinQuota(actor, request.size);
         }
 
-        await this.assertWithinQuota(actor, request.size);
-
         const storageKey = BlobStorage.key(request.sha256);
-        const row = existing
-            ? // A pending row for the same digest: the previous attempt never finished, so its claim
-              // is refreshed and its grace period restarts rather than a second row being created.
-              await this.refreshPending(existing.id, request)
-            : await this.insertPending(actor, request, storageKey);
+        const row = deduplicating
+            ? existing!
+            : existing
+              ? // A pending row for the same digest: the previous attempt never finished, so its claim
+                // is refreshed and its grace period restarts rather than a second row being created.
+                await this.refreshPending(existing.id, request)
+              : await this.insertPending(actor, request, storageKey);
 
-        // Written now rather than when the bytes land, because the PUT that carries them names only
-        // the container and the role would otherwise be lost.
+        // The claim this ticket makes: which container asked, in which role. It is written now because
+        // the PUT that carries the bytes names only the container and the role would otherwise be
+        // lost — and because `receiveUpload` refuses bytes for a blob no ticket was issued for, which
+        // is what stops one account's upload from being hijacked or destroyed by another (F1).
+        //
+        // Uncounted, always. A reference only starts counting once the bytes behind it are verified,
+        // so a claim on a `ready` blob confers nothing until the uploader has proved they hold it.
         await this.db.transaction(async (tx) => {
             await this.addReference(tx, row.id, request.containerId, request.role, false);
         });
@@ -121,15 +125,48 @@ export class BlobService {
         await this.acl.requireActor(actor, containerId, "edit");
         const row = await this.row(blobId);
 
+        // The ticket. `requestUpload` wrote it, which means this container asked for these bytes and
+        // this is the role it asked for them in. Bytes for a blob no ticket was issued for are refused
+        // — otherwise knowing a blob id would be enough to attach somebody else's upload to a
+        // container of one's own, or to destroy theirs by sending something else in its place.
+        const claim = await this.claimOf(blobId, containerId);
+        if (!claim) {
+            throw notFound("No such blob");
+        }
+
         // Uploading twice is not an error: a client that retried a request whose response it never saw
-        // must not be told its upload failed. The bytes are already verified, so they are not read
-        // again — the reference is made sure of and the finished row is answered as it stands.
+        // must not be told its upload failed. Neither is uploading a file the instance already holds.
+        // Both land here, and both are answered the same way — by reading the bytes and comparing them
+        // with the ones already stored.
+        //
+        // **Compared, not hashed.** The digest brought the caller to this object; it is not evidence
+        // that they hold what is in it. Two files that share a SHA-256 are not a thing anybody has
+        // produced, and the cost of assuming they never will is that the assumption is load-bearing:
+        // it would be the whole of what stands between one account and another account's file. So the
+        // bytes are read to the end and matched against the stored object, and the reference is
+        // written only if they are the same file.
         if (row.status === "ready") {
-            body.resume();
-            await this.db.transaction(async (tx) => {
-                await this.addReference(tx, row.id, containerId, defaultRole, true);
+            const identical = await this.matchesStoredObject(row, body);
+            if (!identical) {
+                // Deliberately not destructive. The stored object belongs to whoever uploaded it and
+                // is untouched; it is this upload that is refused.
+                this.log.warn(
+                    { blobId, containerId, sha256: row.sha256 },
+                    "refused an upload whose bytes differ from the stored object of the same digest"
+                );
+                throw conflict("These bytes are not the file this digest already names");
+            }
+            const verified = await this.db.transaction(async (tx) => {
+                await this.addReference(tx, row.id, containerId, claim.role, true);
+                await this.settleRefcount(tx, row.id);
+                return (await tx.select().from(blobs).where(eq(blobs.id, row.id)).limit(1))[0]!;
             });
-            return toDto((await this.byId(row.id)) ?? row);
+            // The container has new indexable text, and on this path that is the only signal there
+            // will be: extraction ran for somebody else's container long ago, and its "reindex
+            // everyone referencing this blob" pass is over.
+            await this.jobs.enqueue("index", { containerId }, { key: containerId, delay: indexDelay });
+            this.log.debug({ blobId, containerId }, "deduplicated an upload against the stored bytes");
+            return toDto(verified);
         }
 
         const hash = createHash("sha256");
@@ -177,7 +214,7 @@ export class BlobService {
         }
 
         const verified = await this.db.transaction(async (tx) => {
-            await this.addReference(tx, blobId, containerId, defaultRole, false);
+            await this.addReference(tx, blobId, containerId, claim.role, true);
             const [updated] = await tx
                 .update(blobs)
                 .set({
@@ -225,7 +262,13 @@ export class BlobService {
         const rows = await this.db
             .select({ containerId: blobReferences.containerId })
             .from(blobReferences)
-            .where(and(eq(blobReferences.blobId, blobId), eq(blobReferences.role, "export")));
+            .where(
+                and(
+                    eq(blobReferences.blobId, blobId),
+                    eq(blobReferences.role, "export"),
+                    eq(blobReferences.verified, true)
+                )
+            );
 
         for (const row of rows) {
             // The same guard as everywhere else (CLAUDE.md §4.2), with its refusal read as an answer
@@ -249,7 +292,13 @@ export class BlobService {
             .select({ blob: blobs })
             .from(blobReferences)
             .innerJoin(blobs, eq(blobs.id, blobReferences.blobId))
-            .where(and(eq(blobReferences.containerId, containerId), eq(blobs.status, "ready")))
+            .where(
+                and(
+                    eq(blobReferences.containerId, containerId),
+                    eq(blobReferences.verified, true),
+                    eq(blobs.status, "ready")
+                )
+            )
             .orderBy(desc(blobs.createdAt));
         return rows.map((row) => toDto(row.blob));
     }
@@ -291,11 +340,21 @@ export class BlobService {
             .limit(1);
         const filename = container?.title.trim() ? container.title.trim() : row.id;
 
+        // What the browser is allowed to *do* with these bytes, which is not the same question as what
+        // they are. `contentType` is a string the uploader chose, and a response that repeats it back
+        // as `text/html`, inline, from this origin, is a page on the platform's own origin written by
+        // whoever uploaded the file — same-site with the refresh cookie, and therefore one fetch away
+        // from a fresh access token. So anything outside the list of types a browser can be trusted to
+        // render is served as bytes to save, not as a document to open.
+        const renderable = renderableInline(row.contentType);
+        const contentType = renderable ? row.contentType : "application/octet-stream";
+        const download = options.download || !renderable;
+
         const object = await this.storage.read(row.storageKey, options.range);
         return {
             body: object.body,
-            contentType: row.contentType,
-            disposition: contentDisposition(filename, options.download),
+            contentType,
+            disposition: contentDisposition(filename, download),
             status: object.contentRange ? 206 : 200,
             ...(object.contentLength !== undefined && { contentLength: object.contentLength }),
             ...(object.contentRange !== undefined && { contentRange: object.contentRange })
@@ -331,7 +390,18 @@ export class BlobService {
         const storageKey = BlobStorage.key(sha256);
         const existing = await this.byDigest(sha256);
 
-        if (existing?.status !== "ready") {
+        if (existing?.status === "ready") {
+            // The same rule the upload path keeps, on the one path that never had a browser in it: a
+            // matching digest is where the search stops, not where the trust begins. If the stored
+            // object is not these bytes, this render is not going to be filed under it.
+            if (!(await this.matchesStoredBytes(existing, bytes))) {
+                this.log.error(
+                    { blobId: existing.id, sha256 },
+                    "a stored object differs from bytes of the same digest"
+                );
+                throw new AppError("conflict", "The stored object with this digest is a different file");
+            }
+        } else {
             await this.storage.put(storageKey, bytes, contentType);
         }
 
@@ -353,7 +423,9 @@ export class BlobService {
                     set: { status: "ready", size: bytes.byteLength, contentType, updatedAt: new Date() }
                 })
                 .returning();
-            await this.addReference(tx, row!.id, options.containerId, options.role, false);
+            // Verified outright: the platform produced these bytes and has just matched them against
+            // whatever was already there. There is no ticket to promote.
+            await this.addReference(tx, row!.id, options.containerId, options.role, true);
             const [counted] = await tx
                 .update(blobs)
                 .set({ refcount: referenceCount(row!.id) })
@@ -382,15 +454,9 @@ export class BlobService {
             if (removed.length === 0) {
                 return;
             }
-            // Clamped, because a pending blob's references are deliberately uncounted (see the class
-            // comment) and dropping one of those must not take the count negative.
-            await tx
-                .update(blobs)
-                .set({
-                    refcount: sql`greatest(${blobs.refcount} - ${removed.length}, 0)`,
-                    updatedAt: new Date()
-                })
-                .where(eq(blobs.id, blobId));
+            // Recomputed rather than decremented: an unverified claim is not counted in the first
+            // place, so subtracting one for it would take the count below what the table says.
+            await this.settleRefcount(tx, blobId);
         });
     }
 
@@ -463,12 +529,70 @@ export class BlobService {
             .select({ blob: blobs })
             .from(blobs)
             .innerJoin(blobReferences, eq(blobReferences.blobId, blobs.id))
-            .where(and(eq(blobs.id, blobId), eq(blobReferences.containerId, containerId)))
+            .where(
+                and(
+                    eq(blobs.id, blobId),
+                    eq(blobReferences.containerId, containerId),
+                    // The claim an upload ticket wrote is not yet a reference. Without this the ticket
+                    // itself would be the disclosure it exists to prevent.
+                    eq(blobReferences.verified, true)
+                )
+            )
             .limit(1);
         if (!row) {
             throw notFound("No such blob");
         }
         return row.blob;
+    }
+
+    /** {@link matchesStoredObject} for bytes the platform already holds in memory. */
+    private async matchesStoredBytes(row: BlobRow, bytes: Uint8Array): Promise<boolean> {
+        const stored = await this.storage.read(row.storageKey);
+        const chunks: Buffer[] = [];
+        try {
+            for await (const chunk of stored.body) {
+                chunks.push(Buffer.from(chunk as Uint8Array));
+            }
+        } finally {
+            stored.body.destroy();
+        }
+        return Buffer.concat(chunks).equals(Buffer.from(bytes));
+    }
+
+    /** The ticket `requestUpload` wrote for this container, verified or not. */
+    private async claimOf(blobId: string, containerId: string): Promise<{ role: string } | undefined> {
+        const [row] = await this.db
+            .select({ role: blobReferences.role })
+            .from(blobReferences)
+            .where(and(eq(blobReferences.blobId, blobId), eq(blobReferences.containerId, containerId)))
+            .limit(1);
+        return row;
+    }
+
+    /**
+     * Whether an incoming upload is, byte for byte, the object already stored under this digest.
+     *
+     * Read in lockstep rather than buffered: the two streams are consumed together and the comparison
+     * stops at the first byte that differs, so a mismatched upload is refused without either file
+     * being held in memory. The stored object also bounds how much of the incoming one is read — once
+     * it ends, one more chunk decides whether the uploader was sending more than they claimed.
+     */
+    private async matchesStoredObject(row: BlobRow, body: Readable): Promise<boolean> {
+        if (row.size > 0) {
+            // A length that disagrees is a different file, and knowing that costs nothing.
+            const head = await this.storage.head(row.storageKey).catch(() => undefined);
+            if (head && head.size !== row.size) {
+                this.log.error({ blobId: row.id }, "the stored object's length disagrees with its row");
+                return false;
+            }
+        }
+        const stored = await this.storage.read(row.storageKey);
+        try {
+            return await identicalStreams(body, stored.body);
+        } finally {
+            stored.body.destroy();
+            body.destroy();
+        }
     }
 
     private async byId(blobId: string): Promise<BlobRow | undefined> {
@@ -526,38 +650,38 @@ export class BlobService {
     }
 
     /**
-     * Inserts the reference if the container does not already hold this blob in this role, and — when
-     * the bytes are verified — makes the refcount say so. Returns whether anything was added.
+     * Writes the reference, or promotes one that is already there.
+     *
+     * `verified` is the whole of the difference between a ticket and a file: a claim written when the
+     * upload was requested is `false`, and only the two paths in {@link receiveUpload} that have
+     * actually seen the bytes promote it. A verified reference is never demoted — `or` rather than an
+     * assignment — so a retried upload cannot take a container's own file away from it.
+     *
+     * The refcount is not touched here. It is recomputed from the rows by {@link settleRefcount},
+     * which is the only arithmetic that cannot drift out of step with what the table says.
      */
     private async addReference(
         tx: Queryable,
         blobId: string,
         containerId: string,
         role: string,
-        counts: boolean
-    ): Promise<boolean> {
-        const inserted = await tx
+        verified: boolean
+    ): Promise<void> {
+        await tx
             .insert(blobReferences)
-            .values({ id: uuidv7(), blobId, containerId, role })
-            .onConflictDoNothing()
-            .returning({ id: blobReferences.id });
-        if (inserted.length === 0) {
-            return false;
-        }
-        if (counts) {
-            await tx
-                .update(blobs)
-                .set({ refcount: sql`${blobs.refcount} + 1`, updatedAt: new Date() })
-                .where(eq(blobs.id, blobId));
-            // A container that has just been given bytes has new indexable text, and on the
-            // deduplicated path that is the *only* signal there will be: the extraction already ran,
-            // for somebody else's container, and its "reindex everyone referencing this blob" pass is
-            // long over. Without this, uploading a file the instance already has produces a container
-            // nobody can find — which is precisely the case a search test is least likely to cover,
-            // because the first upload of a fixture always works.
-            await this.jobs.enqueue("index", { containerId }, { key: containerId, delay: indexDelay });
-        }
-        return true;
+            .values({ id: uuidv7(), blobId, containerId, role, verified })
+            .onConflictDoUpdate({
+                target: [blobReferences.blobId, blobReferences.containerId, blobReferences.role],
+                set: { verified: sql`${blobReferences.verified} or ${verified}` }
+            });
+    }
+
+    /** Makes `refcount` say what the reference table says. Counts verified references and no others. */
+    private async settleRefcount(tx: Queryable, blobId: string): Promise<void> {
+        await tx
+            .update(blobs)
+            .set({ refcount: referenceCount(blobId), updatedAt: new Date() })
+            .where(eq(blobs.id, blobId));
     }
 
     /**
@@ -681,6 +805,44 @@ export class BlobService {
  * extended form. Written here rather than taken from a dependency because it is six lines and the
  * header is one this service is the only producer of.
  */
+/**
+ * The content types a blob may be served as, inline, for the browser to render.
+ *
+ * An allowlist rather than a denylist, because the failure mode of missing an entry is a file that
+ * downloads instead of previewing, and the failure mode of missing one the other way is script
+ * execution on the platform's origin.
+ *
+ * `image/svg+xml` is on it because an SVG is how avatars and diagrams are drawn, and an `<img>` never
+ * executes one. A direct navigation to it would, which is what the `sandbox` policy on every blob
+ * response is for — see `blobs/routes.ts`.
+ */
+const inlineRenderable = new Set([
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/avif",
+    "image/bmp",
+    "image/x-icon",
+    "image/svg+xml",
+    "video/mp4",
+    "video/webm",
+    "video/ogg",
+    "video/quicktime",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/ogg",
+    "audio/wav",
+    "audio/webm",
+    "audio/flac",
+    "application/pdf",
+    "text/plain"
+]);
+
+function renderableInline(contentType: string): boolean {
+    return inlineRenderable.has(contentType.split(";")[0]!.trim().toLowerCase());
+}
+
 function contentDisposition(filename: string, download: boolean): string {
     const ascii = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
     return (
@@ -688,9 +850,6 @@ function contentDisposition(filename: string, download: boolean): string {
         `filename*=UTF-8''${encodeURIComponent(filename)}`
     );
 }
-
-/** The role a reference gets when nobody said otherwise — a file container's own bytes. */
-const defaultRole = "content";
 
 /**
  * How long an `index` job waits before it runs. The delay is the debounce (ADR 0006), and it matches
@@ -709,8 +868,51 @@ const gcBatchSize = 500;
  * The refcount recomputed from the reference rows. Used only where a blob's status changes, never in
  * the collector's scan — that is the whole reason the column exists (ADR 0005).
  */
+/**
+ * Compares two streams byte for byte, to the end of both.
+ *
+ * Written out rather than delegated to a digest, because a digest is exactly what this exists not to
+ * trust. It holds one chunk from each side and advances by the shorter of the two, so neither file is
+ * ever fully in memory and a difference at byte zero costs one chunk of each.
+ */
+async function identicalStreams(left: Readable, right: Readable): Promise<boolean> {
+    const a = left[Symbol.asyncIterator]();
+    const b = right[Symbol.asyncIterator]();
+    let bufA = Buffer.alloc(0);
+    let bufB = Buffer.alloc(0);
+
+    for (;;) {
+        while (bufA.length === 0) {
+            const next = await a.next();
+            if (next.done) {
+                break;
+            }
+            bufA = Buffer.from(next.value as Uint8Array);
+        }
+        while (bufB.length === 0) {
+            const next = await b.next();
+            if (next.done) {
+                break;
+            }
+            bufB = Buffer.from(next.value as Uint8Array);
+        }
+        if (bufA.length === 0 || bufB.length === 0) {
+            // One of them is exhausted. Identical only if the other is too — a file that is a prefix
+            // of another file is not that file.
+            return bufA.length === 0 && bufB.length === 0;
+        }
+        const step = Math.min(bufA.length, bufB.length);
+        if (!bufA.subarray(0, step).equals(bufB.subarray(0, step))) {
+            return false;
+        }
+        bufA = bufA.subarray(step);
+        bufB = bufB.subarray(step);
+    }
+}
+
 function referenceCount(blobId: string) {
-    return sql<number>`(select count(*)::int from ${blobReferences} where ${blobReferences.blobId} = ${blobId})`;
+    return sql<number>`(select count(*)::int from ${blobReferences}
+        where ${blobReferences.blobId} = ${blobId} and ${blobReferences.verified})`;
 }
 
 export function toDto(row: BlobRow): Blob {

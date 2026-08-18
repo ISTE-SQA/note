@@ -1,0 +1,1 @@
+ALTER TABLE "blob_reference" ADD COLUMN "verified" boolean DEFAULT true NOT NULL;

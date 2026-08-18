@@ -400,6 +400,19 @@ export const blobReferences = pgTable(
             .notNull()
             .references(() => containers.id, { onDelete: "cascade" }),
         role: text("role").notNull().default("content"),
+        /**
+         * Whether the bytes behind this reference have been verified for *this* container.
+         *
+         * A reference is written when the upload ticket is issued, so the role survives the PUT that
+         * carries only a container id — but at that moment it is a claim, not a fact. Only
+         * `BlobService.receiveUpload` promotes it, and only after the bytes have been hashed (a new
+         * object) or compared byte for byte against the stored one (a digest the instance already
+         * had). Everything that reads bytes filters on this, which is what stops a ticket from being
+         * a way to reach a file the requester never possessed.
+         *
+         * Defaults true because every row that existed before this column did was a verified one.
+         */
+        verified: boolean("verified").notNull().default(true),
         createdAt
     },
     (table) => [

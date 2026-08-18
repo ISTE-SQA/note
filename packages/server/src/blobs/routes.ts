@@ -132,6 +132,14 @@ export async function registerBlobRoutes(app: FastifyInstance): Promise<void> {
                 .header("content-type", content.contentType)
                 .header("content-disposition", content.disposition)
                 .header("accept-ranges", "bytes")
+                // Bytes somebody uploaded, served from the platform's own origin. `sandbox` puts them
+                // in an opaque origin with no scripts, so the one type that has to stay renderable and
+                // can carry code — an SVG opened directly rather than through an `<img>` — cannot run
+                // any. `default-src 'none'` stops anything that does render from fetching more.
+                // The API sets no CSP of its own (helmet is registered with it off), so this is the
+                // only policy these responses will ever carry.
+                .header("content-security-policy", "sandbox; default-src 'none'")
+                .header("x-content-type-options", "nosniff")
                 .header("cache-control", "private, max-age=0, must-revalidate");
             if (content.contentLength !== undefined) {
                 reply.header("content-length", String(content.contentLength));

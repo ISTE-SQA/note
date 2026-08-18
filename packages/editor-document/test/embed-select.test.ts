@@ -124,6 +124,46 @@ describe("landing on the line beyond a card", () => {
     });
 });
 
+describe("Enter, with a card selected", () => {
+    /** The keystroke as the editor receives it — the keymap is the thing under test here. */
+    function pressEnter(view: EditorView): void {
+        view.contentDOM.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true })
+        );
+    }
+
+    it("opens a line under the card and puts the caret on it", () => {
+        const view = open(`Above\n${EMBED}\nBelow`);
+        const line = view.state.doc.line(2);
+        selectEmbed(view, line);
+        pressEnter(view);
+        expect(view.state.doc.toString()).toBe(`Above\n${EMBED}\n\nBelow`);
+        expect(view.state.selection.main.head).toBe(line.to + 1);
+        expect(selectedEmbed(view.state)).toBeNull();
+    });
+
+    /**
+     * The case the parked caret got backwards. With no line after it the caret sits at the *end of
+     * the line before*, so the default keymap opened a line above the card.
+     */
+    it("opens it under the card even when the card is the last line", () => {
+        const view = open(`Above\n${EMBED}`);
+        const line = view.state.doc.line(2);
+        selectEmbed(view, line);
+        pressEnter(view);
+        expect(view.state.doc.toString()).toBe(`Above\n${EMBED}\n`);
+        expect(view.state.selection.main.head).toBe(view.state.doc.length);
+    });
+
+    it("is the ordinary line break when no card is selected", () => {
+        const view = open(`Above\n${EMBED}\nBelow`);
+        view.dispatch({ selection: EditorSelection.cursor(5), userEvent: "select" });
+        pressEnter(view);
+        // Whatever the default keymap does with it, this file does not touch the document.
+        expect(view.state.doc.toString()).toContain(`${EMBED}\nBelow`);
+    });
+});
+
 describe("removing an embed", () => {
     it("takes the line with it, so the paragraphs around it close up", () => {
         const state = EditorState.create({ doc: `Above\n${EMBED}\nBelow`, extensions: [embedSelection()] });

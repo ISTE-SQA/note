@@ -225,6 +225,37 @@ function selectNeighbour(view: EditorView, direction: -1 | 1): boolean {
 }
 
 /**
+ * Enter, when a card is what is selected: an empty line under it, with the caret on it.
+ *
+ * Without this the keystroke reached the default keymap, which knows nothing about the selection and
+ * acted on the *parked* caret instead — and where that caret is parked depends on where the card is
+ * (see {@link park}). Below a card in the middle of a document it split the line underneath, leaving
+ * the blank line above the caret rather than under the card; below the **last** card in a document it
+ * is parked at the end of the line *before* it, so Enter opened a line above the card. One gesture,
+ * two wrong answers, neither of them the one thing "Enter on a selected block" means anywhere in this
+ * product: carry on writing after it.
+ *
+ * The line is always inserted, even when the next one is already empty. That is what Enter does to a
+ * paragraph too, and the alternative — reusing the blank line that happens to be there — makes the
+ * key do nothing at all half the time, which reads as the card having eaten it.
+ */
+function openLineAfter(view: EditorView): boolean {
+    const line = selectedEmbed(view.state);
+    if (!line || view.state.readOnly) {
+        return false;
+    }
+    view.dispatch({
+        changes: { from: line.to, insert: "\n" },
+        selection: EditorSelection.cursor(line.to + 1),
+        effects: setSelected.of(null),
+        userEvent: "input",
+        scrollIntoView: true
+    });
+    view.focus();
+    return true;
+}
+
+/**
  * Typing over a selected card replaces it, the way typing over any selection does.
  *
  * Without this the character would land wherever the caret happens to be parked — on the line below
@@ -341,6 +372,7 @@ export function embedSelection(): Extension {
                 { key: "ArrowUp", run: (view) => moveOut(view, -1) },
                 { key: "ArrowRight", run: (view) => moveOut(view, 1) },
                 { key: "ArrowDown", run: (view) => moveOut(view, 1) },
+                { key: "Enter", run: (view) => openLineAfter(view) },
                 { key: "Backspace", run: (view) => removeSelected(view) || selectNeighbour(view, -1) },
                 { key: "Delete", run: (view) => removeSelected(view) || selectNeighbour(view, 1) }
             ])

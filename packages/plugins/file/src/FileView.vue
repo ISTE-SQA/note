@@ -162,6 +162,30 @@ async function markSafe(): Promise<void> {
     }
 }
 
+/**
+ * Somebody vouched for these bytes somewhere else in the window.
+ *
+ * The row below is fetched once per blob and nothing on the sync channel would ever change it again —
+ * the flag belongs to the bytes, not to a container — so this view held whatever the answer was when
+ * it mounted. Which is one view too few, because the same file is on screen in more than one place at
+ * a time: marking a picture safe in its own pane, or through the ⋯ menu on its card, left the *card*
+ * still showing "this file has not been marked safe", and the only way to find out otherwise was to
+ * close the document and open it again.
+ *
+ * Matched on the blob and not on the container, exactly as the flag itself is: two containers sharing
+ * one upload are one judgement, and both of them should stop asking at the same moment.
+ */
+props.ctx.onDispose(
+    props.ctx.events.on("blob.safetyChanged", ({ blobId, safety }) => {
+        const current = blob.value;
+        if (current && current.id === blobId && current.safety !== safety) {
+            // A new object rather than a mutation: `blob` is a `shallowRef`, which is what makes the
+            // fetch below cheap, and a field written in place would change nothing on screen.
+            blob.value = { ...current, safety };
+        }
+    })
+);
+
 function releaseObjectUrl(): void {
     if (objectUrl.value) {
         URL.revokeObjectURL(objectUrl.value);

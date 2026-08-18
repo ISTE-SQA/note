@@ -527,7 +527,18 @@ const blobApi: BlobApi = {
     contentUrl: (blobId, containerId, options) => blobContentUrl(blobId, containerId, options),
     bytes: (blobId, containerId, options) => fetchBlobBytes(api, blobId, containerId, options),
     exportedFrom: (blobId, containerId) => blobSource(api, blobId, containerId),
-    setSafety: (blobId, containerId, safety) => setBlobSafety(api, blobId, containerId, safety)
+    /**
+     * Announced as well as performed. Nothing on the sync channel carries a blob's safety flag — it
+     * belongs to the bytes, not to a container — so every view that has already fetched the row is
+     * holding a stale answer the instant this returns, and there is usually more than one of them on
+     * screen: a picture's own pane, the card in the document that embeds it, the attachment on the
+     * message it came in on. See `ShellEventMap["blob.safetyChanged"]`.
+     */
+    async setSafety(blobId, containerId, safety) {
+        const blob = await setBlobSafety(api, blobId, containerId, safety);
+        shellEvents.emit("blob.safetyChanged", { blobId, safety: blob.safety });
+        return blob;
+    }
 };
 
 /**

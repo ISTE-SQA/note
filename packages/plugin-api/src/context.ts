@@ -460,6 +460,21 @@ export interface UiApi {
 export interface ShellEventMap {
     "container.renamed": { containerId: string; title: string };
     "container.deleted": { containerId: string };
+    /**
+     * Somebody vouched for these bytes, or took the vouching back (§3.4, {@link BlobApi.setSafety}).
+     *
+     * The flag lives on the blob row rather than on a container, so nothing in the sync channel
+     * carries it: a view that has fetched the row once holds an answer that never changes again. That
+     * is one view too few, because the *same blob* is on screen in more than one place at a time —
+     * the file's own pane, its card in the document that embeds it, the attachment strip of the
+     * message it arrived on. Marking a picture safe in one of them left every other one still
+     * refusing to draw it, with no way to tell that the answer had moved except closing the tab.
+     *
+     * So the shell says so, to every container instance in the window, the moment the platform
+     * agrees. It names the **blob** and not the container for the same reason the flag does: a
+     * judgement about bytes is a judgement everywhere those bytes appear.
+     */
+    "blob.safetyChanged": { blobId: string; safety: BlobSafety };
     "shell.themeChanged": { theme: "light" | "dark" };
     "shell.beforeUnload": Record<string, never>;
 }

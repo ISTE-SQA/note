@@ -5022,3 +5022,32 @@ be stale. Measured 8px from the button that opened it.
 reported. Rendered side by side at 64/24/15px (`scratchpad/icon.mjs`) and replaced with a filled pair
 of speech marks; `icons.ts` grew a `FILLED` set, since one filled icon among line drawings is worth
 naming rather than hiding in the path data.
+
+### …and its scrollbar is the platform's again
+
+Reported as "the popup does not seem to use the custom scrollbar", and it was one belt-and-braces rule
+doing exactly the harm this repo's own stylesheets warn about. The picker's scroller carried
+
+```css
+.chat-emoji-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+```
+
+added "to be sure" — and **Chromium ignores `::-webkit-scrollbar` styling on any element that declares
+a standard scrollbar property**, so that rule switched off the restatement at the top of `style.css`
+that was already dressing the element. The fix is to delete it: the picker sits inside
+`.chat-conversation`, which those rules already reach. A sweep of every stylesheet in the repo found no
+other unguarded declaration — the rest are all inside the `@supports not selector(::-webkit-scrollbar)`
+block, which is where they belong.
+
+**Verified at the CSS level, not by looking, because looking is impossible here.** Headless Chromium on
+this box draws no scrollbar at all: a standalone page with an explicit `::-webkit-scrollbar { width:
+10px }` reserves a zero-pixel gutter and leaves those pixels untouched, with or without
+`--disable-features=OverlayScrollbar`. Any probe built on a drawn bar would pass either way. So
+`scratchpad/emojibar.mjs` (6/6) walks the shadow root's adopted stylesheets instead and asks the two
+questions that decide it: the picker's scroller is selected by the same **9** scrollbar rules as the
+transcript beside it, and it declares no standard scrollbar width of its own. Counter-tested by putting
+the deleted declaration back at runtime — the computed `scrollbar-width` flips to `thin` while the same
+9 rules still select the element, which is the disabling condition exactly.

@@ -209,11 +209,16 @@
     background: color-mix(in oklab, var(--primary) 15%, transparent);
 }
 
-/* The picker's own scroller, dressed like every other one in this shadow root. */
-.chat-emoji-scroll {
-    scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
-}
+/*
+ * The picker's own scroller needs no rule of its own, and having one was the bug.
+ *
+ * It sits inside the conversation, so the restatement at the top of this file already dresses it —
+ * except that it used to also declare `scrollbar-width`/`scrollbar-color` here "to be sure", which is
+ * the one thing that switches the dressing *off*: Chromium ignores `::-webkit-scrollbar` on any element
+ * that sets a standard scrollbar property, so the belt-and-braces rule undid the belt and left the
+ * generic thin bar in a panel where everything else is ours. The `@supports` block above is where those
+ * properties belong, and only where the pseudo-elements are missing.
+ */
 
 /*
  * A reaction's emoji where it is *shown* — on the pill under a message, and on the button in the

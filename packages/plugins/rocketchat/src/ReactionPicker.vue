@@ -127,8 +127,10 @@ function takeFirst(): void {
 
         <!-- The one scroller in here, and it is a plain one: this is a shadow root of its own and the
              shell's ScrollArea is a Vue component in the shell's bundle, not something a plugin can
-             reach. The scrollbar rules this plugin restates (`style.css`) dress it. -->
-        <div class="chat-emoji-scroll min-h-0 flex-1 overflow-y-auto p-[0.4rem]">
+             reach. It is dressed by the restatement at the top of `style.css`, which reaches every
+             scroller under the conversation — and it carries no scrollbar rule of its own, because one
+             here would turn that restatement off (see the note beside `.chat-emoji`). -->
+        <div class="min-h-0 flex-1 overflow-y-auto p-[0.4rem]" data-slot="reaction-scroll">
             <p v-if="found === 0" class="px-1 py-3 text-[0.8125rem] text-muted-foreground">
                 Nothing matches “{{ query }}”.
             </p>

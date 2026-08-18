@@ -5094,3 +5094,63 @@ icon actually on screen while somebody is quoting never changed. It draws the fi
 redundant. Suppressing it would mean telling the embedded plugin _why_ it is being embedded, and there
 is no channel for that on purpose — a plugin is isolated from its host. It is a word, not a bar, and it
 is no longer moving anything.
+
+## Four things about embeds in a document
+
+Reported together, and they turned out to touch three different layers.
+
+**Enter on a selected card now opens the line under it.** The keystroke had no handler at all, so it
+reached the default keymap, which knows nothing about `selectedEmbedField` and acted on the caret
+`park` leaves beside the card. In the middle of a document that split the line _below_ the card and
+left the blank line above the caret; when the card was the last line the caret is parked at the _end
+of the line before it_, so Enter opened a line **above** the card. One gesture, two wrong answers.
+`embed-select.ts` takes the key at `Prec.high` now, inserts one newline at `line.to`, and lands the
+caret on it. Three unit tests, counter-tested by putting the keymap entry back the way it was — the
+two that matter fail.
+
+**The margins of the page accept a drop.** `containerDrop` was a bare `EditorView.domEventHandlers`,
+and CodeMirror registers those on `contentDOM` — which this editor caps at the measure
+(`max-width: min(--note-measure, 100% - 3rem)`) so prose stays readable. In a wide pane that leaves
+~145px of scroller down each side which is visibly the page and was not a target: `dragover` was never
+preventDefaulted, the pointer said no, and letting go did nothing, because `EditorPane` had already
+decided the middle of a pane showing a document belongs to the document. A `ViewPlugin` now listens on
+`scrollDOM` for events that did not come from inside the content. Bubble phase deliberately:
+`block-drag.ts` listens on the same element with `capture` and stops propagation while an in-page block
+drag is in the air, so a section dragged across the margin still reorders instead of embedding itself.
+Measured with `scratchpad/dragprobe.mjs` at three x positions — content, left margin, right margin —
+before (1 / 0 / 0 embeds inserted) and after (1 / 1 / 1). Note that the outer ~95px of each margin is
+still the pane's split band, by design.
+
+**An embedded picture stops rounding its own corners.** The card the shell draws around an embed is
+already `border-radius: var(--radius)` with `overflow: hidden`, and it carries the caption strip above
+the picture — so `FileView`'s own `rounded-lg` on the `<img>` cut two notches out of the top corners
+with the card's background showing through them, right under the strip, and rounded the bottom two a
+second time at a slightly different radius. The rounding is kept in `full` mode, where the picture lies
+on a pane and the edge is its own. Measured: image radius `0px` against the card's `10px`, flush with
+the card's inner edge and filling its width; `full` mode still reports `10px`.
+
+**Marking a file safe now reaches every copy of it on screen.** The safety flag lives on the blob row,
+not on a container, so nothing on the sync channel carries it and a view that had fetched the row held
+that answer for ever: vouching for a picture in its own pane left the card in the document that embeds
+it still showing "This file has not been marked safe". `ShellEventMap` grew `blob.safetyChanged`, the
+shell's `blobApi.setSafety` emits it after the platform agrees, and `FileView` matches on the **blob**
+— two containers sharing one upload are one judgement. Verified in a split with both panes live, and
+counter-tested by deleting the emit: the card stays gated. Worth knowing that the tab-switch version of
+the same test passes either way, because a pane rebuilds an instance it has pushed out of its live
+window — the split is the honest probe.
+
+**Answering "does this exist elsewhere?": no, and for a dull reason.** `blob.safety` is read in exactly
+one component in the whole client, `FileView` — a mail attachment, a chat attachment, a wiki media file
+and a folder listing are all that view in `embed` or `sidebar` mode — so the one subscription covers
+every place an unsafe file appears.
+
+**Noticed on the way, not fixed:** `ContainerTypeImpl.actions` (the frontend kind, with `run(ctx)`) is
+declared in `plugin-api` and implemented by the file plugin as `file.markSafe`, and **nothing in the
+shell renders it**. The sidebar's context menu draws the _manifest_ actions (ADR 0023), which are RPCs
+to a plugin service, and the file manifest declares none. So that action is unreachable; the reachable
+way to vouch for a file is the button in its own pane.
+
+**Pre-existing failure, unrelated:** `e2e/plugins.spec.ts › serves plugin assets from the service
+worker on a second load` fails against this dev stack, reporting two `dev.note.literature` chunks whose
+URLs double the `assets/` segment. It fails identically with the working tree stashed at `0021d9f`,
+before and after `plugins:sync`. See the note in the memory about long-running `serve-plugins.mjs`.

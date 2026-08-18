@@ -5206,3 +5206,36 @@ and every failure path against the SQA wiki itself. In the browser: the dialog s
 boxes per method, complaining only about the ones it is showing, and a bot password saved through it
 — the wiki's own access log shows the token request, the `action=login` POST, and then the listing
 carrying `assert=user`, seconds after the save rather than on the next five-minute pass.
+
+## A chat server signed in with a token mirrored nothing
+
+The `auth` setting above was the shape; this is the half of RocketChat that had never been asked to
+live without a username. Three places read `config.username` as "who this account is", and a personal
+access token leaves that box empty by design:
+
+- **The mirror skipped the account entirely.** `readServer` gated on `!settings.url || !settings.username`
+  and logged "not configured yet". What a person saw was a chat server sitting in the tree with nothing
+  under it, no rooms, no error, and a credential that was in fact perfectly good. The gate is now
+  `missingCredential(settings)` in `service/source.ts`, shared with the client's own pre-flight check
+  so the two cannot drift, and it names which half is missing in the log line.
+- **Nobody was "you".** `syncPeople` marked the self user by comparing usernames against that same
+  config field, so a token account's People folder had no `self: true` on anybody — and did not contain
+  the account holder at all.
+- **↑ never offered a correction.** `editable()` refuses when `self` is empty, and `Conversation.vue`
+  read `self` from the config box. Correct behaviour for a password account, dead for a token one.
+
+The fix is that identity comes from the session: `ChatSource.whoami()`, which costs no request —
+RocketChat returns the account's profile in the login response by both methods, so it is captured
+alongside the auth token. The mirror writes it to the server container as `selfUsername` (in
+`syncSettings`, guarded by the same "only when changed" rule the rest of that write has, because the
+service listens to what it writes), and the browser reads `selfUsername` falling back to `username`
+for a server whose mirror has not run since.
+
+**Tested by putting both bugs back.** The two new cases in `test/mirror.test.ts` — a token server that
+mirrors its rooms and messages, and one that resolves who it is — fail against the old gate and the
+old `self` lookup, and pass against the new. `test/auth.test.ts` covers the handle coming out of the
+login itself, with no second request behind it. Full suite: 1206 green.
+
+**Not yet verified in a browser against a real server.** There is no RocketChat instance with a
+personal access token in the development stack, so the dialog → mirror → ↑-correction path for a token
+account is covered by tests and by reading, not by use.

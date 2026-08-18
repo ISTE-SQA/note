@@ -142,9 +142,18 @@ async function loadPeople(owner: Container | undefined): Promise<void> {
         people.value = new Map();
     }
 }
+/**
+ * Whose messages are mine — the handle the mirror resolved from the session, not the one somebody
+ * typed into the account dialog.
+ *
+ * `username` is the fallback for a server whose mirror has not run since this was added; it is also
+ * empty for every account that signs in with a personal access token (ADR 0033), which is the reason
+ * the mirrored answer had to exist at all: without it, ↑ never offered a correction to those accounts.
+ */
 const self = computed(() => {
     const config = (server.value?.config as Record<string, unknown> | null) ?? {};
-    return typeof config.username === "string" ? config.username : "";
+    const mirrored = typeof config.selfUsername === "string" ? config.selfUsername : "";
+    return mirrored || (typeof config.username === "string" ? config.username : "");
 });
 
 /** Everything said in the room itself — a thread's replies live in the panel, not in the channel. */

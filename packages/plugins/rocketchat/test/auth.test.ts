@@ -17,7 +17,10 @@ function stubLogin(): { bodies: unknown[]; fetch: typeof fetch } {
         const url = String(input);
         if (url.endsWith("/api/v1/login")) {
             bodies.push(JSON.parse(String(init?.body)));
-            return new Response(JSON.stringify({ data: { userId: "u1", authToken: "session" } }), { status: 200 });
+            return new Response(
+                JSON.stringify({ data: { userId: "u1", authToken: "session", me: { username: "anna" } } }),
+                { status: 200 }
+            );
         }
         return new Response(JSON.stringify({ update: [] }), { status: 200 });
     }) as unknown as typeof fetch;
@@ -64,6 +67,22 @@ describe("signing in to a chat server", () => {
         const settings = readSettings({ url: "http://chat.test", auth: "token" }, {});
         await expect(new RocketChatSource(settings).listRooms()).rejects.toThrow(/personal access token/);
         expect(stub.bodies).toEqual([]);
+    });
+
+    /**
+     * Who the account is, which a token login is the only one that cannot answer from its settings —
+     * nobody types a username to sign in with a token. RocketChat returns the profile alongside the
+     * session, so the answer is already in hand and no second request is made for it.
+     */
+    it("learns the account's own handle from the login itself", async () => {
+        const stub = stubLogin();
+        vi.stubGlobal("fetch", stub.fetch);
+
+        const settings = readSettings({ url: "http://chat.test", auth: "token" }, { token: "pat-123" });
+        const source = new RocketChatSource(settings);
+        expect(await source.whoami()).toBe("anna");
+        // One login, and no `users.info` behind it: the session carried the answer.
+        expect(stub.bodies).toHaveLength(1);
     });
 
     it("keeps an account configured before the choice existed on a username and password", () => {

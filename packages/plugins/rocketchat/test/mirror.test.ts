@@ -60,7 +60,9 @@ function fakePlatform() {
             return containers.get(id)!;
         },
         async getSecrets() {
-            return { password: "secret" };
+            // Both, because which one is used is the account's `auth` setting and not the platform's
+            // business — a server holds whatever it was configured with (ADR 0033).
+            return { password: "secret", token: "pat-123" };
         },
         async createContainer(input: Record<string, unknown>) {
             return make(input);
@@ -183,6 +185,7 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
         react: async () => undefined,
         edit: async () => undefined,
         serverSettings: async () => ({ editing: { allowed: true, minutes: 5 }, siteUrl: "http://chat.example" }),
+        whoami: async () => "anna",
         markRead: async (roomId) => {
             read.push(roomId);
             for (const room of rooms) {
@@ -472,6 +475,57 @@ describe("mirroring a chat server", () => {
         platform.written.length = 0;
         await mirror.syncServer(server.id);
         expect(platform.written.filter((id) => people.has(id))).toEqual([]);
+    });
+
+    /**
+     * A server that signs in with a personal access token (ADR 0033).
+     *
+     * It has no `username` in its config — the dialog does not draw the box for this method — and the
+     * mirror used to read exactly that field to decide whether the account was configured at all. So
+     * a token account was skipped on every pass, and the thing the user saw was a chat server that sat
+     * in the tree with nothing under it and no error anywhere.
+     */
+    it("mirrors a server that signs in with a token, which has no username to check", async () => {
+        const platform = fakePlatform();
+        const server = platform.make({
+            type: "rocketchat-server",
+            parentId: null,
+            title: "Chat",
+            config: { url: "http://chat.test", auth: "token", recent: 50 }
+        });
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning", { username: "anna" })]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        expect(ofType(platform, "rocketchat-channel").map((room) => room.title)).toEqual(["general"]);
+        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toEqual(["Morning"]);
+    });
+
+    /**
+     * And it knows whose messages are its own, which is the other half of having no username: the
+     * composer's ↑ correction and the "you" beside a name are both drawn from it, and both were dead
+     * for a token account. The answer comes from the session — `whoami` — and is mirrored onto the
+     * server container, because the browser cannot ask a server on another host (D4).
+     */
+    it("mirrors who the account is, for a login that never had a username typed into it", async () => {
+        const platform = fakePlatform();
+        const server = platform.make({
+            type: "rocketchat-server",
+            parentId: null,
+            title: "Chat",
+            config: { url: "http://chat.test", auth: "token", recent: 50 }
+        });
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning", { username: "anna" })]);
+        const mirror = mirrorFor(platform, source);
+
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        expect(platform.containers.get(server.id)!.config).toMatchObject({ selfUsername: "anna" });
+        const anna = ofType(platform, "rocketchat-user").find((person) => person.title === "Anna Meier")!;
+        expect(anna.config).toMatchObject({ self: true });
     });
 
     it("titles a message with its own first line, so the tree can tell two apart", async () => {

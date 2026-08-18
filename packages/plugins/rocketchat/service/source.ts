@@ -220,6 +220,17 @@ export interface ChatSource {
      * genuinely been read, and the phone in somebody's pocket should stop saying otherwise.
      */
     markRead(roomId: string): Promise<void>;
+    /**
+     * The handle this account is signed in *as*, asked of the server rather than of the settings.
+     *
+     * It exists because half the plugin needs to know which messages are yours — the composer's ↑
+     * correction, the "you" beside your own name in People — and the account's own username is not
+     * something the settings can be relied on for: an account that signs in with a personal access
+     * token never types one (ADR 0033), and the box is not even drawn for it.
+     *
+     * Empty when the server will not say, which costs those two things and nothing else.
+     */
+    whoami(): Promise<string>;
     close(): Promise<void>;
 }
 
@@ -250,6 +261,27 @@ export interface ChatAccountSettings {
      * must not read them (§7.7).
      */
     recent: number;
+}
+
+/**
+ * What this account is missing before it can sign in, as the second half of a sentence — or nothing
+ * when it can.
+ *
+ * Here rather than in either caller because both ask the same question of the same settings, and the
+ * two used to disagree: the mirror checked for a *username*, which a token account correctly does not
+ * have, so a server configured with a personal access token was skipped on every pass with "not
+ * configured yet" and mirrored nothing at all.
+ */
+export function missingCredential(settings: ChatAccountSettings): string | undefined {
+    if (!settings.url) {
+        return "no server address is stored";
+    }
+    if (settings.auth === "token") {
+        return settings.token ? undefined : "it is set to sign in with a personal access token and none is stored";
+    }
+    return settings.username && settings.password
+        ? undefined
+        : "it is set to sign in with a password and one half of it is missing";
 }
 
 /** Reads a server container's `config` plus its secrets into settings, applying the defaults. */

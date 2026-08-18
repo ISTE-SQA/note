@@ -5,6 +5,7 @@ import { fromRocketChat } from "../src/outbound.js";
 import { embedQuotes } from "../src/quote.js";
 import {
     groupOf,
+    missingCredential,
     readSettings,
     type ChatMessage,
     type ChatRoom,
@@ -199,8 +200,9 @@ export class ChatMirror {
         const server = await this.deps.client.getContainer(serverId);
         const secrets = await this.deps.client.getSecrets(serverId);
         const settings = readSettings(configOf(server), secrets);
-        if (!settings.url || !settings.username) {
-            this.deps.logger.warn(`${server.title} is not configured yet; skipping`);
+        const missing = missingCredential(settings);
+        if (missing) {
+            this.deps.logger.warn(`${server.title} is not configured yet: ${missing}; skipping`);
             return;
         }
 
@@ -240,9 +242,13 @@ export class ChatMirror {
                 await this.syncRoom(source, room, container, settings.recent, speakers);
             }
 
+            // Asked of the session rather than read off the config: a token account has no username
+            // stored anywhere (ADR 0033), and this is what tells it which messages are its own.
+            const self = await source.whoami().catch(() => settings.username);
+
             const avatars = await this.syncAvatars(source, server, speakers);
-            await this.syncPeople(source, server, speakers, avatars);
-            await this.syncSettings(source, serverId);
+            await this.syncPeople(source, server, speakers, avatars, self);
+            await this.syncSettings(source, serverId, self);
         } finally {
             await source.close();
         }
@@ -257,10 +263,14 @@ export class ChatMirror {
      * neither: plugin code is same-origin and this server is not (D4). So both are mirrored, like
      * everything else the browser needs to know about upstream.
      *
+     * The third thing written here is **who this account is**, which is not a setting of the server
+     * but is the same kind of fact: the browser has to know whose messages are its own in order to
+     * offer the correction at all, and a token account has no username in its config to read it from.
+     *
      * Written only when something has changed, for the reason `read` gives: an update writes a
      * revision and wakes every browser watching this tree, and this runs on every pass.
      */
-    private async syncSettings(source: ChatSource, serverId: string): Promise<void> {
+    private async syncSettings(source: ChatSource, serverId: string, self: string): Promise<void> {
         let settings: { editing: { allowed: boolean; minutes: number }; siteUrl: string };
         try {
             settings = await source.serverSettings();
@@ -274,12 +284,13 @@ export class ChatMirror {
         const unchanged =
             current.allowed === settings.editing.allowed &&
             current.minutes === settings.editing.minutes &&
-            config.siteUrl === settings.siteUrl;
+            config.siteUrl === settings.siteUrl &&
+            config.selfUsername === self;
         if (unchanged) {
             return;
         }
         await this.deps.client.updateContainer(serverId, {
-            config: { ...config, editing: settings.editing, siteUrl: settings.siteUrl }
+            config: { ...config, editing: settings.editing, siteUrl: settings.siteUrl, selfUsername: self }
         });
     }
 
@@ -569,7 +580,10 @@ export class ChatMirror {
             await this.deps.client.updateContainer(container.id, { config: patch });
 
             const avatars = await this.syncAvatars(source, server, speakers);
-            await this.syncPeople(source, server, speakers, avatars);
+            // The same question as on a sync pass, and asked of the same session: reading a room is
+            // where most people first appear, so it is also where "you" is first written on one.
+            const self = await source.whoami().catch(() => settings.username);
+            await this.syncPeople(source, server, speakers, avatars, self);
             return { added, reachedStart, oldest };
         } finally {
             await source.close();
@@ -738,9 +752,9 @@ export class ChatMirror {
         source: ChatSource,
         server: Container,
         speakers: Set<string>,
-        avatars: Record<string, string>
+        avatars: Record<string, string>,
+        self: string
     ): Promise<void> {
-        const self = textAt(server, "username");
         const wanted = new Set(speakers);
         if (self) {
             wanted.add(self);

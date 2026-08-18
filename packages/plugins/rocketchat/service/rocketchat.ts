@@ -8,6 +8,7 @@ import type {
     ChatUser,
     ChatAccountSettings
 } from "./source.js";
+import { missingCredential } from "./source.js";
 
 /**
  * RocketChat's REST API, as much of it as a mirror needs (§7.7).
@@ -24,7 +25,12 @@ import type {
  */
 
 interface LoginResult {
-    data?: { userId?: string; authToken?: string };
+    /**
+     * `me` is the account that just signed in. It is read for its username alone, and it is the
+     * reason {@link RocketChatSource.whoami} costs no request: RocketChat returns the whole profile
+     * with the session, by both methods, so asking who we are afterwards would be asking twice.
+     */
+    data?: { userId?: string; authToken?: string; me?: { username?: string } };
 }
 
 interface RawSubscription {
@@ -76,7 +82,7 @@ function readStatus(status: string | undefined): ChatUser["status"] {
 }
 
 export class RocketChatSource implements ChatSource {
-    private auth: { userId: string; token: string } | undefined;
+    private auth: { userId: string; token: string; username: string } | undefined;
     /**
      * The login that is currently in flight, so concurrent first calls share one.
      *
@@ -85,7 +91,7 @@ export class RocketChatSource implements ChatSource {
      * rate-limits logins, which RocketChat does by default, that is half the budget spent on a
      * duplicate.
      */
-    private pending: Promise<{ userId: string; token: string }> | undefined;
+    private pending: Promise<{ userId: string; token: string; username: string }> | undefined;
 
     constructor(private readonly settings: ChatAccountSettings) {}
 
@@ -98,7 +104,7 @@ export class RocketChatSource implements ChatSource {
      * saves the account dialog from also asking for a user id, which nobody knows by heart — the
      * answer comes back in the login's own payload.
      */
-    private async login(): Promise<{ userId: string; token: string }> {
+    private async login(): Promise<{ userId: string; token: string; username: string }> {
         if (this.auth) {
             return this.auth;
         }
@@ -109,18 +115,17 @@ export class RocketChatSource implements ChatSource {
         return this.pending;
     }
 
-    private async authenticate(): Promise<{ userId: string; token: string }> {
+    private async authenticate(): Promise<{ userId: string; token: string; username: string }> {
+        // The same check the mirror makes before it even connects, so that the two cannot drift into
+        // disagreeing about what a configured account is.
+        const missing = missingCredential(this.settings);
+        if (missing) {
+            throw new Error(`this server cannot sign in: ${missing}`);
+        }
         const credential =
             this.settings.auth === "token"
                 ? { resume: this.settings.token }
                 : { user: this.settings.username, password: this.settings.password };
-        if (!Object.values(credential).every(Boolean)) {
-            throw new Error(
-                this.settings.auth === "token"
-                    ? "this server is set to sign in with a personal access token and none is stored"
-                    : "this server is set to sign in with a password and one half of it is missing"
-            );
-        }
         const response = await fetch(`${this.settings.url}/api/v1/login`, {
             method: "POST",
             headers: { "content-type": "application/json" },
@@ -140,7 +145,14 @@ export class RocketChatSource implements ChatSource {
         if (!result.data?.authToken || !result.data.userId) {
             throw new Error("RocketChat accepted the login and returned no token");
         }
-        this.auth = { userId: result.data.userId, token: result.data.authToken };
+        this.auth = {
+            userId: result.data.userId,
+            token: result.data.authToken,
+            // The settings' username as the fallback, which a password account always has and a token
+            // account never does — an older server that answers without `me` costs the latter the two
+            // gestures that need to know whose messages are whose, and nothing more.
+            username: result.data.me?.username ?? this.settings.username
+        };
         return this.auth;
     }
 
@@ -522,6 +534,16 @@ export class RocketChatSource implements ChatSource {
             method: "POST",
             body: JSON.stringify({ rid: roomId })
         });
+    }
+
+    /**
+     * Who this account is, from the session it already has.
+     *
+     * A login is made if there is not one yet — which is the same login every other call would have
+     * made, so on a mirror pass this is free.
+     */
+    async whoami(): Promise<string> {
+        return (await this.login()).username;
     }
 
     async close(): Promise<void> {

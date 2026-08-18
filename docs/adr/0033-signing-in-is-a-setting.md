@@ -83,6 +83,15 @@ correcting a password left `config` byte-for-byte identical and nothing happened
 which is indistinguishable from the correction not having worked. The fingerprint now includes a
 digest of the stored secrets' shape, never the values.
 
+**A method with no username costs the client its idea of "you".** RocketChat's token account never
+types a handle — the box is not drawn for it — and two things had been reading that box as the answer
+to "whose messages are mine": the mirror's decision that an account is configured at all, and the
+composer's ↑ correction. The first skipped every token account on every pass; the second silently
+offered nothing. Identity now comes from the _session_ rather than from the credential: `whoami`, which
+RocketChat answers with the login itself, mirrored onto the server container for the browser (D4). The
+rule this leaves behind is the general one — **what a plugin knows about the account it signed in as
+must come from the far end, because the credential is no longer guaranteed to spell it out.**
+
 **What this does not do.** It does not make any of these plugins able to write upstream; MediaWiki has
 no write path at all and this adds none. It does not federate identity — a credential is still per
 account container, entered by a person, held by the platform (ADR 0010) and read by one service.

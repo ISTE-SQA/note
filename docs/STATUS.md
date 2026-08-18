@@ -5239,3 +5239,60 @@ login itself, with no second request behind it. Full suite: 1206 green.
 **Not yet verified in a browser against a real server.** There is no RocketChat instance with a
 personal access token in the development stack, so the dialog → mirror → ↑-correction path for a token
 account is covered by tests and by reading, not by use.
+
+## A security review of the access-control surface
+
+A line-by-line read of every route, guard and hub, against the three things the deployment actually
+has to hold: authentication enforced on the server, everything routed through it, and accounts
+approved by an existing account. The instance is going onto a university network, where "an account"
+means anyone on campus.
+
+The architecture held. `AclService` really is the only place permission is decided, the 404-over-403
+rule is applied consistently so container ids cannot be probed, no presigned URL exists anywhere,
+and the token model, secret encryption and upload verification are all sound. Sixteen findings came
+out of it; the eleven below are fixed, each with a regression test that fails against the old code.
+
+**Bytes reachable without the guard** (`7d2a98a`). `receiveUpload` attached any blob id to any
+container the caller could edit — so an id, which travels to anyone who could read the file at the
+time, was a permanent copy that survived revocation. Deduplication trusted a digest rather than the
+bytes. And an upload declaring `text/html` came back as a page on this origin, inline, same-site with
+the refresh cookie and one fetch from an access token.
+
+**Revocation that only looked like revocation** (`5c5fb0b`). Subscriptions were revalidated against
+the container the ACL change landed on, so revoking a grant on a folder left every subscription to
+the documents inside it streaming. Writes were re-checked on every frame, which is what made it easy
+to miss.
+
+**Names disclosed by a breadcrumb** (`4d1f0fb`). Search hits were filtered and their paths were not,
+so sharing one container out of the middle of a tree handed over the name of every folder above it.
+
+**Re-parenting as a sharing decision** (`7ab74c8`). `move` needed `edit`, and moving a container
+changes who inherits it — a collaborator could carry a document into their own tree, where their own
+grantees could read it. Also: the children cursor was an existence oracle for any container id on the
+instance, and group grants were stored and enforced nowhere.
+
+**An action costing what the caller says it costs** (`06e91d3`). The RPC route read `permission` from
+the request body instead of from the manifest, so a member with `view` could invoke an action
+declared `edit` and have it forwarded over the plugin's service token.
+
+**Approval that ran one way** (`4722c41`). `disabled_at` was honoured everywhere and written nowhere:
+no account listing, no role change, no session revocation, no way to withdraw an unredeemed
+invitation. Now three admin routes and a settings pane.
+
+### Still open, deliberately
+
+- **`trustProxy: true` is unconditional**, so `request.ip` is the leftmost `X-Forwarded-For` — a value
+  the client writes. Every address-keyed limit, login included, is bypassed by varying it: 9 of 12
+  attempts blocked from one address, 0 of 60 with a forged header. Needs a hop count from
+  configuration, and `keyGenerator` reads `request.principal` at `onRequest`, before the preHandler
+  that sets it, so the per-account branch never fires either.
+- **TOTP can be verified but never enrolled.** No route writes `totp_secret`, so a password is the
+  only credential on an endpoint the whole campus can reach.
+- **No production deployment configuration exists.** `infra/` is the dev compose and nothing else: no
+  TLS, no reverse proxy, `/api/internal/render/*` unsegmented, and `frame-ancestors` unset (a `<meta>`
+  CSP cannot carry it).
+- **Deduplication still discloses that a file exists** to anyone who can compute its digest — now
+  only after they have proved they hold the bytes, which is the trade content-addressed storage makes.
+- **Plugin code runs in the page's own realm** and is refetched from the plugin's origin every boot
+  with no integrity pinning. Shadow DOM is not a security boundary; the CSP is the real control.
+- **Render tokens travel in a URL query string**, so they reach history and any access log in the path.

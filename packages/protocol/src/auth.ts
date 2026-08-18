@@ -56,6 +56,37 @@ export const userSchema = z.object({
 
 export type User = z.infer<typeof userSchema>;
 
+/**
+ * An account as an administrator sees it (Note.md D15). The ordinary {@link userSchema} is what a
+ * person sees of themselves and deliberately says nothing about whether an account is disabled —
+ * that is administrative state, and this is the one shape that carries it.
+ */
+export const adminUserSchema = userSchema.extend({
+    /** When the account was disabled, or null. A disabled account cannot log in and holds no session. */
+    disabledAt: z.iso.datetime().nullable()
+});
+
+export type AdminUser = z.infer<typeof adminUserSchema>;
+
+/**
+ * What an administrator may change about somebody else's account.
+ *
+ * There is no delete. An account owns containers, and rows that reference it — every container's
+ * `owner_id`, every grant's `created_by` — so removing one would either orphan somebody's content or
+ * cascade it away. Disabling ends the access, which is the thing that is actually urgent, and leaves
+ * the tree standing to be handed on deliberately.
+ */
+export const adminUserUpdateSchema = z
+    .object({
+        role: z.enum(userRoles).optional(),
+        disabled: z.boolean().optional()
+    })
+    .refine((value) => value.role !== undefined || value.disabled !== undefined, {
+        message: "Nothing to update"
+    });
+
+export type AdminUserUpdate = z.infer<typeof adminUserUpdateSchema>;
+
 export const loginRequestSchema = z.object({
     email: z.email(),
     password: z.string().min(1),

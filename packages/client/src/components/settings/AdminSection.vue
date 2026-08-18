@@ -7,18 +7,26 @@ import { Label } from "@note/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { Skeleton } from "@note/ui/skeleton";
 import { logger } from "@/lib/logger";
-import { api } from "@/state/auth";
-import type { Invite, UserRole } from "@note/protocol";
-import { onMounted, ref } from "vue";
+import { api, currentUser } from "@/state/auth";
+import type { AdminUser, Invite, UserRole } from "@note/protocol";
+import { computed, onMounted, ref } from "vue";
 import { toast } from "vue-sonner";
 
 /**
- * Instance administration. Accounts are invite-only (D15), so the invite list is the whole of user
- * management that exists today — there is no signup to moderate and no user table to edit yet.
+ * Instance administration: who is on this instance, and who has been asked to be.
+ *
+ * Accounts are invite-only (D15), so those are the two halves — an invitation is a credential good
+ * for creating an account, and an account is what it becomes. Both need to be revocable, because
+ * approval that cannot be withdrawn is not really a control: somebody leaves, or an account is
+ * phished, and the answer cannot be a database session.
  */
 const invites = ref<Invite[]>([]);
+const accounts = ref<AdminUser[]>([]);
 const loading = ref(false);
 const error = ref<string | undefined>(undefined);
+/** The signed-in administrator, who is not offered controls over their own account. */
+const me = computed(() => currentUser.value?.id);
+const busy = ref<string | undefined>(undefined);
 
 const email = ref("");
 const role = ref<UserRole>("member");
@@ -31,13 +39,71 @@ onMounted(load);
 async function load(): Promise<void> {
     loading.value = true;
     try {
-        invites.value = await api.listInvites();
+        const [invited, existing] = await Promise.all([api.listInvites(), api.listAccounts()]);
+        invites.value = invited;
+        accounts.value = existing;
         error.value = undefined;
     } catch (caught) {
-        logger.warn("could not list invites", caught);
+        logger.warn("could not load the administration lists", caught);
         error.value = caught instanceof Error ? caught.message : String(caught);
     } finally {
         loading.value = false;
+    }
+}
+
+/** Disables or re-enables an account. Disabling ends its sessions, so it takes effect at once. */
+async function setDisabled(account: AdminUser, disabled: boolean): Promise<void> {
+    busy.value = account.id;
+    try {
+        const updated = await api.updateAccount(account.id, { disabled });
+        accounts.value = accounts.value.map((row) => (row.id === updated.id ? updated : row));
+        toast.success(disabled ? `Disabled ${updated.email}` : `Enabled ${updated.email}`);
+    } catch (caught) {
+        logger.warn("could not change an account", caught);
+        toast.error("Could not change that account", {
+            description: caught instanceof Error ? caught.message : String(caught)
+        });
+    } finally {
+        busy.value = undefined;
+    }
+}
+
+async function setAccountRole(account: AdminUser, value: unknown): Promise<void> {
+    const next: UserRole = value === "admin" ? "admin" : "member";
+    if (next === account.role) {
+        return;
+    }
+    busy.value = account.id;
+    try {
+        const updated = await api.updateAccount(account.id, { role: next });
+        accounts.value = accounts.value.map((row) => (row.id === updated.id ? updated : row));
+        // Worth saying out loud: the role rides inside the access token, so the account is signed out.
+        toast.success(`${updated.email} is now ${next === "admin" ? "an administrator" : "a member"}`, {
+            description: "They will be signed out and asked to sign in again."
+        });
+    } catch (caught) {
+        logger.warn("could not change a role", caught);
+        toast.error("Could not change that role", {
+            description: caught instanceof Error ? caught.message : String(caught)
+        });
+    } finally {
+        busy.value = undefined;
+    }
+}
+
+async function revoke(invite: Invite): Promise<void> {
+    busy.value = invite.id;
+    try {
+        await api.revokeInvite(invite.id);
+        invites.value = invites.value.filter((row) => row.id !== invite.id);
+        toast.success(`Withdrew the invitation to ${invite.email}`);
+    } catch (caught) {
+        logger.warn("could not revoke an invite", caught);
+        toast.error("Could not withdraw that invitation", {
+            description: caught instanceof Error ? caught.message : String(caught)
+        });
+    } finally {
+        busy.value = undefined;
     }
 }
 
@@ -131,10 +197,70 @@ function status(invite: Invite): string {
                     <span class="ml-auto text-xs text-muted-foreground">
                         expires <RelativeTime :value="invite.expiresAt" />
                     </span>
+                    <!-- Only while it is still a credential. A redeemed one is an account now, and
+                         the thing to do with an account is below. -->
+                    <Button
+                        v-if="status(invite) === 'pending'"
+                        size="sm"
+                        variant="ghost"
+                        :disabled="busy === invite.id"
+                        @click="revoke(invite)"
+                    >
+                        Withdraw
+                    </Button>
                 </li>
             </ul>
         </section>
 
-        <ComingLater :milestone="5">Managing existing users and instance-wide settings</ComingLater>
+        <section class="flex flex-col gap-2">
+            <h3 class="text-sm font-medium">Accounts</h3>
+
+            <Skeleton v-if="loading && accounts.length === 0" class="h-16 w-full" />
+
+            <ul v-else class="flex flex-col gap-2">
+                <li
+                    v-for="account in accounts"
+                    :key="account.id"
+                    class="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-sm"
+                    :class="account.disabledAt && 'opacity-60'"
+                >
+                    <span class="font-medium">{{ account.displayName }}</span>
+                    <span class="text-xs text-muted-foreground">{{ account.email }}</span>
+                    <span v-if="account.disabledAt" class="text-xs text-destructive">disabled</span>
+
+                    <!-- An administrator is not offered controls over their own account: it is the one
+                         change that can leave an instance with nobody able to make the next one. -->
+                    <span v-if="account.id === me" class="ml-auto text-xs text-muted-foreground">
+                        you &middot; {{ account.role }}
+                    </span>
+                    <template v-else>
+                        <Select
+                            class="ml-auto"
+                            :model-value="account.role"
+                            :disabled="busy === account.id"
+                            @update:model-value="setAccountRole(account, $event)"
+                        >
+                            <SelectTrigger :aria-label="`Role for ${account.email}`" class="ml-auto w-36">
+                                <SelectValue placeholder="Role" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="member">Member</SelectItem>
+                                <SelectItem value="admin">Administrator</SelectItem>
+                            </SelectContent>
+                        </Select>
+                        <Button
+                            size="sm"
+                            :variant="account.disabledAt ? 'outline' : 'ghost'"
+                            :disabled="busy === account.id"
+                            @click="setDisabled(account, !account.disabledAt)"
+                        >
+                            {{ account.disabledAt ? "Enable" : "Disable" }}
+                        </Button>
+                    </template>
+                </li>
+            </ul>
+        </section>
+
+        <ComingLater :milestone="5">Instance-wide settings</ComingLater>
     </div>
 </template>

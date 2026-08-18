@@ -1,4 +1,13 @@
-import type { AuthResult, Invite, User, UserRole, UserSettings, UserSettingsUpdate } from "@note/protocol";
+import type {
+    AdminUser,
+    AdminUserUpdate,
+    AuthResult,
+    Invite,
+    User,
+    UserRole,
+    UserSettings,
+    UserSettingsUpdate
+} from "@note/protocol";
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Config } from "../config.js";
@@ -26,6 +35,10 @@ export class TotpRequiredError extends Error {
         super("TOTP code required");
         this.name = "TotpRequiredError";
     }
+}
+
+export function toAdminUserDto(row: UserRow): AdminUser {
+    return { ...toUserDto(row), disabledAt: row.disabledAt?.toISOString() ?? null };
 }
 
 export function toUserDto(row: UserRow): User {
@@ -195,6 +208,71 @@ export class AuthService {
         return toUserDto(row);
     }
 
+    // --- administration (D15) ----------------------------------------------------------------------
+
+    /**
+     * Every account, for the administrator who has to be able to answer "who is on this instance".
+     *
+     * Disabled accounts are included and say so. The whole point of this listing is the moment
+     * somebody leaves or an account is phished, and a listing that hid the ones already dealt with
+     * would be at its least useful exactly then.
+     */
+    async listAccounts(): Promise<AdminUser[]> {
+        const rows = await this.db
+            .select()
+            .from(users)
+            .orderBy(sql`lower(${users.email})`);
+        return rows.map(toAdminUserDto);
+    }
+
+    /**
+     * Disables, re-enables or changes the role of somebody else's account.
+     *
+     * Two things are refused, both about the same failure: an administrator acting on themselves. It
+     * is the only change that can leave an instance with nobody able to make the next one, and the
+     * accident it prevents — demoting yourself while tidying up the account list — is unrecoverable
+     * without a database session, which is the situation this route exists to end.
+     *
+     * Sessions are revoked whenever the answer to "what may this account do" changes. Disabling is
+     * obvious. A role change matters for a subtler reason: the role travels **inside the access
+     * token**, so a demoted administrator would keep administrative claims until the token lapsed.
+     * Ending the refresh chain makes the next request re-authenticate and the change immediate.
+     */
+    async updateAccount(actorId: string, userId: string, patch: AdminUserUpdate): Promise<AdminUser> {
+        if (actorId === userId) {
+            throw forbidden("An administrator cannot change their own role or disable their own account");
+        }
+        const [existing] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
+        if (!existing) {
+            throw notFound("No such account");
+        }
+
+        const disabledAt =
+            patch.disabled === undefined ? undefined : patch.disabled ? (existing.disabledAt ?? new Date()) : null;
+        const [updated] = await this.db
+            .update(users)
+            .set({
+                ...(patch.role !== undefined && { role: patch.role }),
+                ...(disabledAt !== undefined && { disabledAt }),
+                updatedAt: new Date()
+            })
+            .where(eq(users.id, userId))
+            .returning();
+        if (!updated) {
+            throw notFound("No such account");
+        }
+
+        const roleChanged = patch.role !== undefined && patch.role !== existing.role;
+        if (roleChanged || updated.disabledAt) {
+            await this.logoutAll(userId);
+        }
+        this.log.info(
+            { actorId, userId, role: updated.role, disabled: Boolean(updated.disabledAt) },
+            "an administrator changed an account"
+        );
+        return toAdminUserDto(updated);
+    }
+
     // --- invites ---------------------------------------------------------------------------------
 
     async createInvite(createdBy: string, email: string, role: UserRole, ttlHours: number): Promise<Invite> {
@@ -301,6 +379,25 @@ export class AuthService {
             createdAt: row.createdAt.toISOString(),
             redeemedAt: row.redeemedAt?.toISOString() ?? null
         }));
+    }
+
+    /**
+     * Withdraws an unredeemed invitation. An invitation is a bearer credential good for creating an
+     * account for up to thirty days, and until now the only way to take one back was to wait.
+     *
+     * A redeemed one is refused rather than deleted: the account already exists, the row is the record
+     * of where it came from, and what the caller actually wants in that case is to disable the account.
+     */
+    async revokeInvite(invitedBy: string, inviteId: string): Promise<void> {
+        const [invite] = await this.db.select().from(invites).where(eq(invites.id, inviteId)).limit(1);
+        if (!invite) {
+            throw notFound("No such invitation");
+        }
+        if (invite.redeemedAt) {
+            throw conflict("That invitation has already been used; disable the account instead");
+        }
+        await this.db.delete(invites).where(eq(invites.id, inviteId));
+        this.log.info({ inviteId, actorId: invitedBy, email: invite.email }, "invitation revoked");
     }
 
     // --- maintenance ------------------------------------------------------------------------------

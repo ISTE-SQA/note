@@ -1,4 +1,6 @@
 import type {
+    AdminUser,
+    AdminUserUpdate,
     AgentModelsResponse,
     ApiError,
     AuthResult,
@@ -257,6 +259,24 @@ export class ApiClient {
 
     async listInvites(): Promise<Invite[]> {
         return this.request<Invite[]>("/api/auth/invites");
+    }
+
+    /** Withdraws an invitation that has not been redeemed. */
+    async revokeInvite(inviteId: string): Promise<void> {
+        await this.request<void>(`/api/auth/invites/${encodeURIComponent(inviteId)}`, { method: "DELETE" });
+    }
+
+    // --- administering accounts (D15) ---------------------------------------------------------------
+
+    async listAccounts(): Promise<AdminUser[]> {
+        return this.request<AdminUser[]>("/api/auth/accounts");
+    }
+
+    async updateAccount(userId: string, patch: AdminUserUpdate): Promise<AdminUser> {
+        return this.request<AdminUser>(`/api/auth/accounts/${encodeURIComponent(userId)}`, {
+            method: "PATCH",
+            body: patch
+        });
     }
 
     /**

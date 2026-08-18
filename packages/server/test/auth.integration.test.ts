@@ -257,6 +257,178 @@ describe("invitations", () => {
     });
 });
 
+describe("administering accounts", () => {
+    /** Invites, redeems, and hands back the new account's id, tokens and live refresh cookie. */
+    async function inviteMember(local: string): Promise<{ id: string; email: string; token: string; refresh: string }> {
+        const { accessToken } = (await login()).json();
+        const email = `${emailPrefix}-${local}@example.test`;
+        const created = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/invites",
+            headers: { authorization: `Bearer ${accessToken}` },
+            payload: { email, role: "member", ttlHours: 24 }
+        });
+        expect(created.statusCode).toBe(201);
+        const redeemed = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/invites/redeem",
+            payload: { token: created.json().token, displayName: local, password: "another-long-password" }
+        });
+        expect(redeemed.statusCode).toBe(200);
+        const refresh = cookieFrom(redeemed);
+        expect(refresh).toBeTypeOf("string");
+        return { id: redeemed.json().user.id, email, token: redeemed.json().accessToken, refresh: refresh! };
+    }
+
+    it("disables an account, ends its sessions, and lets it back in again", async () => {
+        const member = await inviteMember("disposable");
+        const { accessToken } = (await login()).json();
+        const asAdmin = { authorization: `Bearer ${accessToken}` };
+
+        // The cookie works right up until the moment it is taken away, which is what makes the
+        // check after the disable mean something.
+        const before = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/refresh",
+            cookies: { note_refresh: member.refresh }
+        });
+        expect(before.statusCode).toBe(200);
+        const rotated = cookieFrom(before)!;
+
+        const disabled = await app.server.inject({
+            method: "PATCH",
+            url: `/api/auth/accounts/${member.id}`,
+            headers: asAdmin,
+            payload: { disabled: true }
+        });
+        expect(disabled.statusCode).toBe(200);
+        expect(disabled.json().disabledAt).not.toBeNull();
+
+        // The refresh chain is cut, so the account cannot renew what it is holding...
+        const renewed = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/refresh",
+            cookies: { note_refresh: rotated }
+        });
+        expect(renewed.statusCode).toBe(401);
+        // ...and cannot start a new one.
+        const rejected = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/login",
+            payload: { email: member.email, password: "another-long-password" }
+        });
+        expect(rejected.statusCode).toBe(403);
+
+        const restored = await app.server.inject({
+            method: "PATCH",
+            url: `/api/auth/accounts/${member.id}`,
+            headers: asAdmin,
+            payload: { disabled: false }
+        });
+        expect(restored.statusCode).toBe(200);
+        expect(restored.json().disabledAt).toBeNull();
+        const allowed = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/login",
+            payload: { email: member.email, password: "another-long-password" }
+        });
+        expect(allowed.statusCode).toBe(200);
+    });
+
+    it("changes a role and ends the sessions carrying the old one", async () => {
+        const member = await inviteMember("promotable");
+        const { accessToken } = (await login()).json();
+
+        const promoted = await app.server.inject({
+            method: "PATCH",
+            url: `/api/auth/accounts/${member.id}`,
+            headers: { authorization: `Bearer ${accessToken}` },
+            payload: { role: "admin" }
+        });
+        expect(promoted.statusCode).toBe(200);
+        expect(promoted.json().role).toBe("admin");
+
+        // The role travels inside the access token, so a session minted before the change would keep
+        // the old one until it lapsed. Ending the chain makes the next request re-authenticate.
+        const stale = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/refresh",
+            cookies: { note_refresh: member.refresh }
+        });
+        expect(stale.statusCode).toBe(401);
+    });
+
+    it("refuses an administrator acting on their own account", async () => {
+        const { accessToken } = (await login()).json();
+        for (const payload of [{ role: "member" }, { disabled: true }]) {
+            const response = await app.server.inject({
+                method: "PATCH",
+                url: `/api/auth/accounts/${adminId}`,
+                headers: { authorization: `Bearer ${accessToken}` },
+                payload
+            });
+            expect(response.statusCode).toBe(403);
+        }
+    });
+
+    it("is closed to members", async () => {
+        const member = await inviteMember("nosy");
+        for (const request of [
+            { method: "GET" as const, url: "/api/auth/accounts" },
+            { method: "PATCH" as const, url: `/api/auth/accounts/${adminId}` }
+        ]) {
+            const response = await app.server.inject({
+                ...request,
+                headers: { authorization: `Bearer ${member.token}` },
+                ...(request.method === "PATCH" && { payload: { role: "member" } })
+            });
+            expect(response.statusCode).toBe(403);
+        }
+    });
+
+    it("lists every account, disabled ones included", async () => {
+        const { accessToken } = (await login()).json();
+        const listed = await app.server.inject({
+            method: "GET",
+            url: "/api/auth/accounts",
+            headers: { authorization: `Bearer ${accessToken}` }
+        });
+        expect(listed.statusCode).toBe(200);
+        const accounts = listed.json() as { id: string; email: string; disabledAt: string | null }[];
+        expect(accounts.map((account) => account.id)).toContain(adminId);
+        expect(accounts.every((account) => "disabledAt" in account)).toBe(true);
+    });
+
+    it("withdraws an invitation that was never redeemed", async () => {
+        const { accessToken } = (await login()).json();
+        const asAdmin = { authorization: `Bearer ${accessToken}` };
+        const email = `${emailPrefix}-recalled@example.test`;
+        const created = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/invites",
+            headers: asAdmin,
+            payload: { email, role: "member", ttlHours: 24 }
+        });
+        expect(created.statusCode).toBe(201);
+        const token = created.json().token as string;
+
+        const revoked = await app.server.inject({
+            method: "DELETE",
+            url: `/api/auth/invites/${created.json().id}`,
+            headers: asAdmin
+        });
+        expect(revoked.statusCode).toBe(204);
+
+        // An invitation is a bearer credential good for thirty days. Withdrawing one has to mean it.
+        const attempted = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/invites/redeem",
+            payload: { token, displayName: "Too late", password: "another-long-password" }
+        });
+        expect(attempted.statusCode).toBe(404);
+    });
+});
+
 describe("health", () => {
     it("reports liveness and readiness", async () => {
         const live = await app.server.inject({ method: "GET", url: "/api/health" });

@@ -1,6 +1,9 @@
 import {
+    adminUserSchema,
+    adminUserUpdateSchema,
     apiErrorSchema,
     authResultSchema,
+    idSchema,
     inviteCreateRequestSchema,
     inviteRedeemRequestSchema,
     inviteSchema,
@@ -164,6 +167,39 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         async (request) => app.authService.updateSettings(request.principal!.userId, request.body)
     );
 
+    // --- administration (D15) -----------------------------------------------------------------------
+
+    /**
+     * The account list, and the two things an administrator can do to one. `requireAdmin` throughout:
+     * `role = "admin"` governs accounts, plugins and invitations, which is exactly this and no more —
+     * it still confers nothing over anybody's content (see `AclService`).
+     */
+    routes.get(
+        "/api/auth/accounts",
+        {
+            preHandler: app.requireAdmin,
+            schema: {
+                tags: ["auth"],
+                response: { 200: z.array(adminUserSchema), 403: apiErrorSchema }
+            }
+        },
+        async () => app.authService.listAccounts()
+    );
+
+    routes.patch(
+        "/api/auth/accounts/:id",
+        {
+            preHandler: app.requireAdmin,
+            schema: {
+                tags: ["auth"],
+                params: z.object({ id: idSchema }),
+                body: adminUserUpdateSchema,
+                response: { 200: adminUserSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => app.authService.updateAccount(request.principal!.userId, request.params.id, request.body)
+    );
+
     // --- invitations ------------------------------------------------------------------------------
 
     routes.post(
@@ -217,6 +253,22 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
                 sessionMeta(request)
             );
             return sendSession(app, reply, issued);
+        }
+    );
+
+    routes.delete(
+        "/api/auth/invites/:id",
+        {
+            preHandler: app.requireAdmin,
+            schema: {
+                tags: ["auth"],
+                params: z.object({ id: idSchema }),
+                response: { 204: z.null(), 403: apiErrorSchema, 404: apiErrorSchema, 409: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            await app.authService.revokeInvite(request.principal!.userId, request.params.id);
+            return reply.status(204).send(null);
         }
     );
 }

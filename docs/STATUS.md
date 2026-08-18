@@ -6,6 +6,10 @@ What actually exists, as opposed to what is planned. Update this at the end of e
 M9's MediaWiki item was taken out of order — built on a branch, now merged into `main` and running
 in the development instance. See below.
 
+**2026-08-19:** M10 was audited and rewritten. The agent's reach, the approval model and the text
+projections are redesigned in ADR 0035–0037; nothing of it is built. Read
+[`docs/agent/README.md`](agent/README.md) before touching `packages/server/src/agent`.
+
 ## Done
 
 ### Milestone 0 — skeleton
@@ -5326,3 +5330,39 @@ address _and_ a hash of the bearer credential, since `request.principal` is not 
   the RPC route leaking container existence before its ACL check, instance plugin settings readable by
   every member, no `frame-ancestors` in production, `redeemInvite` 500ing on a duplicate email, no
   storage quota by default, `probe` in the bootstrap list, and localStorage surviving sign-out.
+
+---
+
+## The agent's authority — audited, redesigned, not yet built (2026-08-19)
+
+`docs/agent/audit.md` went through every plugin and every container type against `agent/tools.ts`.
+The short version, and the reason the next session has a large block of work:
+
+- **Six tools, all platform-generic, no plugin verb reachable from any of them.** The capability
+  registry is browser code and the agent is server code, so all ten declared capabilities and eight
+  container actions are unreachable. `capability.humanOnly` and per-type `agentSchema` are declared in
+  the manifests and **read by no code at all**.
+- **No approval path exists anywhere.** `ChatStep.state` is `running | done | error`; there is no
+  state for _awaiting a person_ and no event that would carry the question.
+- **Two claims in this file are wrong against the current code and are corrected here.** The mail
+  section above says a mirrored mail body is "searchable, agent-readable and embeddable the moment it
+  lands". It is embeddable. It is neither searchable nor agent-readable: `SearchService.body` handles
+  `document`, `file` and `chat` and nothing else, and `read_container` routes every non-`document`
+  type to that index row. Mail messages, wiki pages and RocketChat messages are **title-only**, in
+  both the index and the agent, and no test covers it (`search.integration.test.ts` never indexes a
+  mirrored type). M7's "a message body is findable through search" did not ship.
+
+The design that replaces it: **ADR 0035** (four risk classes; `auto`/`ask` modes on the chat; approval
+fanned to every socket; pull-from-what-you-connected, never push), **ADR 0036** (`GET /api/containers/:id/text`
+as the one door, with `container.toText` over `/rpc` for anything the platform does not own) and
+**ADR 0037** (workflows as a typed graph over the same operation registry — proposed, so that what is
+built now for the agent is the shape a runner can reuse).
+
+`docs/agent/operations.md` is the per-container-type reference: every operation in the product, what
+it actually does, and its class. It is the acceptance criterion for `PLAN.md` M10 items 1–5 and the
+file to update when a plugin gains an action.
+
+**Start with the two-line half of M10.3.** `read_container` and `SearchService.body` both hard-code
+`type === "document"` where `DocumentProjection.text()` already keys off `crdtSchema === "document@1"`.
+One predicate makes every mirrored body readable and findable, is independent of the registry work,
+and closes the largest single gap in the audit.

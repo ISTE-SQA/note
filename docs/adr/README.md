@@ -73,3 +73,7 @@ What this makes easy, what it makes hard, and what would have to change to rever
 | [0031](0031-how-wide-is-a-percentage-in-the-text.md)                       | How wide something is belongs in the text, as a percentage                          | accepted |
 | [0032](0032-somebody-elses-quote-is-our-embed.md)                          | Somebody else's quote is our embed                                                  | accepted |
 | [0033](0033-signing-in-is-a-setting.md)                                    | Signing in is a setting, not a shape                                                | accepted |
+| [0034](0034-three-questions-about-an-outbound-url.md)                      | Three questions about an outbound URL, asked in one place                           | accepted |
+| [0035](0035-what-the-agent-may-do.md)                                      | What the agent may do, and who says so — risk classes, modes and approval           | accepted |
+| [0036](0036-a-containers-text-is-its-plugins-answer.md)                    | A container's text is its plugin's answer, fetched through the platform             | accepted |
+| [0037](0037-a-workflow-is-a-graph-over-the-same-operations.md)             | A workflow is a typed graph over the same operations the agent has                  | proposed |

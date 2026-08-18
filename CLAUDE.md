@@ -76,7 +76,12 @@ These are the ones that are easy to violate by accident:
 4. **Plugin code is same-origin and sandboxed by CSP** (`connect-src 'self'`) and mounted into a shadow
    root with adopted stylesheets. Plugins never talk to an external origin from the browser; all external
    traffic is server-side.
-5. **The agent may draft mail and chat messages but must never send them**, and has no internet search.
+5. **The agent may draft mail and chat messages but must never send them**, and has no web search.
+   Since ADR 0035 the rule is stated as **pull, never push**: it may fetch more of a system the user
+   already connected (a wiki page, another page of a room's history) and may never put anything into
+   one — no send, no react, no upstream edit, no invitation, not even marking a mail read. Every
+   operation carries a risk class and the chat carries a mode; `docs/agent/operations.md` is the list,
+   per container type, and is the file to update when a plugin gains an action.
 6. Every container type implements the full contract in `Note.md` §5 — including `toText()` — before it
    counts as done.
 

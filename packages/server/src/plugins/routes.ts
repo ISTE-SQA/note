@@ -1,5 +1,6 @@
 import {
     apiErrorSchema,
+    permissionAtLeast,
     installPluginRequestSchema,
     pluginIdentitySchema,
     pluginRpcRequestSchema,
@@ -212,14 +213,23 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
         },
         async (request) => {
             const userId = request.principal!.userId;
-            // `view` is the floor whatever the caller asked for: an action is at minimum something you
-            // may only do to a container you can see.
-            await app.aclService.require(userId, request.body.containerId, request.body.permission);
             const row = await app.containerService.row(request.body.containerId);
             const descriptor = await app.containerTypes.describeType(row.type);
             if (descriptor.pluginId !== request.params.id) {
                 throw forbidden("That container does not belong to that plugin");
             }
+            // What the action needs is the **manifest's** answer, not the caller's. The request may
+            // ask for a stricter check than the manifest declares — a plugin frontend narrowing its
+            // own call — and it may not ask for a looser one, which is what `permission` in the body
+            // used to be: a member with `view` on a mailbox could send `{action: "send",
+            // permission: "view"}` and have the platform authorise it, then forward the call over the
+            // plugin's own service token. An action the manifest does not declare gets `edit`, so a
+            // plugin that adds one without saying what it costs does not get the cheapest answer.
+            const declared = descriptor.actions.find((action) => action.id === request.body.action)?.permission;
+            const required = declared ?? "edit";
+            const asked = request.body.permission;
+            const level = permissionAtLeast(asked, required) ? asked : required;
+            await app.aclService.require(userId, request.body.containerId, level);
             const result = await registry.callBackend(request.params.id, {
                 ...request.body,
                 userId,

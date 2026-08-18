@@ -136,7 +136,11 @@ beforeAll(async () => {
                                     password: { type: "string" }
                                 }
                             },
-                            secrets: ["password"]
+                            secrets: ["password"],
+                            actions: [
+                                { id: "send", name: "Send", permission: "edit" },
+                                { id: "folder.refresh", name: "Refresh", permission: "view" }
+                            ]
                         },
                         {
                             type: "acct-message",
@@ -468,6 +472,66 @@ describe("calling a plugin service", () => {
         });
         expect(refused.statusCode).toBe(404);
         expect(lastCall).toBeUndefined();
+    });
+
+    it("costs what the manifest says it costs, not what the caller asks for", async () => {
+        const { accountId } = await makeAccount();
+        await serviceToken();
+        await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${accountId}/acl`,
+            headers: auth(owner.token),
+            payload: { grants: [{ subjectType: "user", subjectId: stranger.id, level: "view" }] }
+        });
+        lastCall = undefined;
+
+        // `send` is declared `edit`. Asking for a cheaper check does not make it a cheaper action:
+        // the platform is the only thing between a reader and the plugin's own service token.
+        const downgraded = await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${pluginId}/rpc`,
+            headers: auth(stranger.token),
+            payload: { containerId: accountId, action: "send", permission: "view" }
+        });
+        expect(downgraded.statusCode).toBe(403);
+        expect(lastCall).toBeUndefined();
+
+        // An action the manifest declares as `view` is what a reader may actually do.
+        const allowed = await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${pluginId}/rpc`,
+            headers: auth(stranger.token),
+            payload: { containerId: accountId, action: "folder.refresh", permission: "view" }
+        });
+        expect(allowed.statusCode).toBe(200);
+        expect(lastCall?.body).toMatchObject({ action: "folder.refresh" });
+
+        // An action nobody declared is not assumed to be cheap.
+        lastCall = undefined;
+        const undeclared = await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${pluginId}/rpc`,
+            headers: auth(stranger.token),
+            payload: { containerId: accountId, action: "somethingElse", permission: "view" }
+        });
+        expect(undeclared.statusCode).toBe(403);
+        expect(lastCall).toBeUndefined();
+
+        // And a caller may still ask for a *stricter* check than the manifest declares.
+        const stricter = await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${pluginId}/rpc`,
+            headers: auth(stranger.token),
+            payload: { containerId: accountId, action: "folder.refresh", permission: "admin" }
+        });
+        expect(stricter.statusCode).toBe(403);
+
+        await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${accountId}/acl`,
+            headers: auth(owner.token),
+            payload: { grants: [] }
+        });
     });
 
     it("reports a service that refuses as a failure of that service", async () => {

@@ -2,7 +2,7 @@ import { encodeEmbed, type EmbedMode } from "@note/editor-model";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, type ContainerDrag } from "@note/protocol";
 import type { Extension } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, ViewPlugin } from "@codemirror/view";
 import type { SlashCommand, SlashResult } from "./slash.js";
 import { CONTENT } from "./collab.js";
 
@@ -215,50 +215,111 @@ export interface ContainerDropOptions extends ContainerCommandOptions {
  */
 export function containerDrop(ctx: ContainerContext, options: ContainerDropOptions = {}): Extension {
     const into = options.containerId ?? ctx.containerId;
-    return EditorView.domEventHandlers({
-        dragover(event) {
-            if (event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE)) {
-                event.preventDefault();
-                // `link`, so the cursor itself changes the moment shift goes down: the browser draws
-                // a different badge for each effect, and both are in the sidebar's `effectAllowed`.
-                event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
-                return true;
-            }
+
+    /** Whether this drag is one we would take, and therefore one the pointer should offer. */
+    const offered = (event: DragEvent): boolean => {
+        if (!event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE)) {
             return false;
-        },
-        drop(event, view) {
-            const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
-            const drag = data ? decodeContainerDrag(data) : undefined;
-            const containerId = drag?.containerId;
-            if (!drag || !containerId || options.reject?.(drag)) {
-                return false;
-            }
-            event.preventDefault();
-
-            // Read now, used after the await below: the pointer is gone by the time the platform has
-            // answered, and `posAtCoords` on a stale coordinate would land the drop somewhere else.
-            const at = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
-            const requested: EmbedMode = event.shiftKey ? "link" : "embed";
-
-            void (async () => {
-                const mode = await resolveMode(ctx, into, containerId, requested);
-                const line = view.state.doc.lineAt(at);
-                // An embed is a block: it goes on a line of its own rather than into the middle of a
-                // sentence, which is also what makes the live-preview widget render full width. A
-                // reference is a word, and belongs in the sentence it was dropped into — so it takes
-                // the drop point exactly as given, with nothing but a space after it.
-                const prefix = mode === "embed" && line.text.slice(0, at - line.from).trim() !== "" ? "\n" : "";
-                const suffix = mode === "embed" ? "\n" : " ";
-                const text = `${prefix}${encodeEmbed({ containerId, mode })}${suffix}`;
-
-                view.dispatch({
-                    changes: { from: at, insert: text },
-                    selection: { anchor: at + text.length },
-                    scrollIntoView: true
-                });
-            })();
-            return true;
         }
+        event.preventDefault();
+        // `link`, so the cursor itself changes the moment shift goes down: the browser draws a
+        // different badge for each effect, and both are in the sidebar's `effectAllowed`.
+        event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+        return true;
+    };
+
+    /** Puts the dropped container where the pointer was. Answers whether the drop was taken. */
+    const accept = (event: DragEvent, view: EditorView): boolean => {
+        const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
+        const drag = data ? decodeContainerDrag(data) : undefined;
+        const containerId = drag?.containerId;
+        if (!drag || !containerId || options.reject?.(drag)) {
+            return false;
+        }
+        event.preventDefault();
+
+        // Read now, used after the await below: the pointer is gone by the time the platform has
+        // answered, and `posAtCoords` on a stale coordinate would land the drop somewhere else.
+        const at = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
+        const requested: EmbedMode = event.shiftKey ? "link" : "embed";
+
+        void (async () => {
+            const mode = await resolveMode(ctx, into, containerId, requested);
+            const line = view.state.doc.lineAt(at);
+            // An embed is a block: it goes on a line of its own rather than into the middle of a
+            // sentence, which is also what makes the live-preview widget render full width. A
+            // reference is a word, and belongs in the sentence it was dropped into — so it takes
+            // the drop point exactly as given, with nothing but a space after it.
+            const prefix = mode === "embed" && line.text.slice(0, at - line.from).trim() !== "" ? "\n" : "";
+            const suffix = mode === "embed" ? "\n" : " ";
+            const text = `${prefix}${encodeEmbed({ containerId, mode })}${suffix}`;
+
+            view.dispatch({
+                changes: { from: at, insert: text },
+                selection: { anchor: at + text.length },
+                scrollIntoView: true
+            });
+        })();
+        return true;
+    };
+
+    return [
+        EditorView.domEventHandlers({
+            dragover: (event) => offered(event),
+            drop: (event, view) => accept(event, view)
+        }),
+        marginDrop(offered, accept)
+    ];
+}
+
+/**
+ * The same drop, aimed at the **margins** — the empty column either side of the text.
+ *
+ * CodeMirror registers `domEventHandlers` on `contentDOM`, and this editor gives that element a
+ * measure (`max-width: min(--note-measure, 100% - 3rem)`, `style.css`) so prose stays readable. In a
+ * wide pane that leaves a strip of scroller down each side which is visibly *the page* and was not a
+ * drop target at all: a container dragged there got the "no" cursor, and letting go did nothing —
+ * the pane underneath had already decided the middle was the document's (`EditorPane.zoneFor`), so
+ * nothing else took it either.
+ *
+ * Aiming is not a problem, because `posAtCoords` resolves an x outside the text to the nearest
+ * position on the line at that y. The strip is simply where the line's own margin is.
+ *
+ * Registered on `scrollDOM` on the **bubble** phase, and only for events that did not come from
+ * inside the content — those are the handler above's, already dealt with, and taking them here as
+ * well would insert the embed twice. Bubbling is also what keeps this out of the way of an in-page
+ * block drag: `block-drag.ts` listens on this element with `capture` and stops propagation while one
+ * is in the air, so a section dragged across the margin still reorders rather than embedding itself.
+ */
+function marginDrop(
+    offered: (event: DragEvent) => boolean,
+    accept: (event: DragEvent, view: EditorView) => boolean
+): Extension {
+    return ViewPlugin.define((view) => {
+        const outside = (event: DragEvent): boolean => {
+            const target = event.target;
+            return !(target instanceof Node) || !view.contentDOM.contains(target);
+        };
+        const onDragOver = (event: DragEvent): void => {
+            if (outside(event)) {
+                offered(event);
+            }
+        };
+        const onDrop = (event: DragEvent): void => {
+            if (outside(event)) {
+                accept(event, view);
+            }
+        };
+
+        const dom = view.scrollDOM;
+        dom.addEventListener("dragover", onDragOver);
+        dom.addEventListener("drop", onDrop);
+        return {
+            destroy() {
+                dom.removeEventListener("dragover", onDragOver);
+                dom.removeEventListener("drop", onDrop);
+            }
+        };
     });
 }
 

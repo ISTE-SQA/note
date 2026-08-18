@@ -5,6 +5,7 @@ import type { Actor, ServicePrincipal } from "../auth/principal.js";
 import type { Database } from "../db/index.js";
 import { aclGrants, containers } from "../db/schema.js";
 import { forbidden, notFound } from "../http/errors.js";
+import type { Logger } from "../logger.js";
 import type { ContainerTypeRegistry } from "./registry.js";
 
 /**
@@ -35,7 +36,15 @@ export class AclService {
          * {@link resolveService}). Optional so that every test constructing an ACL service without one
          * keeps the *narrower* rule.
          */
-        private readonly types?: ContainerTypeRegistry
+        private readonly types?: ContainerTypeRegistry,
+        /**
+         * Used for exactly one thing: the service-access audit line in {@link requireService}. A user's
+         * reads are not logged — there are thousands of them and the ACL is what makes them safe — but
+         * a service principal has no ACL between it and every container of its declared types across
+         * every account (D9), so the record of what it actually touched is the only account anybody
+         * can give afterwards. Optional so a test can construct the guard without one.
+         */
+        private readonly log?: Logger
     ) {}
 
     /**
@@ -311,12 +320,21 @@ export class AclService {
             : false;
     }
 
-    /** The guard form of {@link resolveService}, for handlers acting on behalf of a service. */
+    /**
+     * The guard form of {@link resolveService}, for handlers acting on behalf of a service.
+     *
+     * Every success is logged. A service token is the widest credential the platform issues — it
+     * reaches every container of its declared types, belonging to everybody, and no grant stands
+     * between the two — so unlike a user's read, which the ACL itself vouches for, there is nothing
+     * else that could later say which of somebody's containers a plugin looked at. That answer has to
+     * be written down as it happens or it does not exist.
+     */
     async requireService(service: ServicePrincipal, containerId: string): Promise<PermissionLevel> {
         const level = await this.resolveService(service, containerId);
         if (!level) {
             throw notFound("No such container");
         }
+        this.log?.info({ audit: "service.access", pluginId: service.pluginId, containerId, level }, "service access");
         return level;
     }
 

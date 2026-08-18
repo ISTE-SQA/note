@@ -5279,13 +5279,35 @@ declared `edit` and have it forwarded over the plugin's service token.
 no account listing, no role change, no session revocation, no way to withdraw an unredeemed
 invitation. Now three admin routes and a settings pane.
 
+**The second review pass** (this commit). Seven findings, two of them high.
+
+- **The render token was scoped to one container in the path only.** The rule was "every uuid in the
+  path must be the scoped one", which says nothing about a route carrying ids in the _query string_
+  or none at all — so `/api/containers/contents?ids=…` returned the markdown of anything the user
+  could read and `/api/search` searched all of it, from inside the one process that executes
+  untrusted plugin code, with the token in that page's own query string. Now an allowlist: GET only,
+  its own container, and three named metadata routes.
+- **Three of the four plugin services fetched arbitrary URLs.** See ADR 0034. The mail service took
+  them from the RPC payload; MediaWiki followed a URL the remote wiki named, carrying the wiki's
+  credentials.
+- **A socket outlived every revocation.** Authenticated once in its first frame and never again, so
+  disabling an account left sync, presence, notifications and the agent running on whatever
+  connections it already held, indefinitely. Now the heartbeat enforces the token's `exp` and
+  `logoutAll` closes the sockets outright.
+- **Service tokens were permanent and unaudited** — the widest credential in the system.
+  `PLUGIN_SERVICE_TOKEN_TTL_DAYS` (0 = never, the default) and an audit line per service access.
+- **`NODE_ENV` defaults to `development`**, which is what took `Secure` off both session cookies. The
+  origin decides now, and an https origin refuses to boot in development.
+- **Rate limiting was opt-in and covered six routes.** Global now (`API_RATE_LIMIT`), with the
+  per-route overrides kept.
+- **`/api/internal/render/*`** takes an operator's address allowlist as well as the shared secret.
+
+Also fixed because it decided whether the rate-limit change was real: `trustProxy` is a hop count
+from configuration (`TRUST_PROXY_HOPS`, default 0) rather than `true`, and the limiter keys on the
+address _and_ a hash of the bearer credential, since `request.principal` is not set at `onRequest`.
+
 ### Still open, deliberately
 
-- **`trustProxy: true` is unconditional**, so `request.ip` is the leftmost `X-Forwarded-For` — a value
-  the client writes. Every address-keyed limit, login included, is bypassed by varying it: 9 of 12
-  attempts blocked from one address, 0 of 60 with a forged header. Needs a hop count from
-  configuration, and `keyGenerator` reads `request.principal` at `onRequest`, before the preHandler
-  that sets it, so the per-account branch never fires either.
 - **TOTP can be verified but never enrolled.** No route writes `totp_secret`, so a password is the
   only credential on an endpoint the whole campus can reach.
 - **No production deployment configuration exists.** `infra/` is the dev compose and nothing else: no
@@ -5296,3 +5318,11 @@ invitation. Now three admin routes and a settings pane.
 - **Plugin code runs in the page's own realm** and is refetched from the plugin's origin every boot
   with no integrity pinning. Shadow DOM is not a security boundary; the CSP is the real control.
 - **Render tokens travel in a URL query string**, so they reach history and any access log in the path.
+- **DNS rebinding is not closed** by the outbound guard (ADR 0034): the name is resolved by the check
+  and resolved again by `fetch`. Closing it needs a custom agent that dials the address already
+  checked, at every call site.
+- **The ten low-severity findings** from the review are unfixed and listed in the review artifact:
+  the render token in a query string (above), an unvalidated agent `model` that bypasses `LLM_MODELS`,
+  the RPC route leaking container existence before its ACL check, instance plugin settings readable by
+  every member, no `frame-ancestors` in production, `redeemInvite` 500ing on a duplicate email, no
+  storage quota by default, `probe` in the bootstrap list, and localStorage surviving sign-out.

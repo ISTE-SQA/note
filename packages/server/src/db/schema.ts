@@ -648,6 +648,16 @@ export const plugins = pgTable(
          */
         serviceTokenNonce: bytea("service_token_nonce"),
         serviceTokenCipher: bytea("service_token_cipher"),
+        /**
+         * When the service token stops being accepted. Null means never, which is what every token
+         * issued before `PLUGIN_SERVICE_TOKEN_TTL_DAYS` existed is, and what a deployment that leaves
+         * that setting at its default keeps getting.
+         *
+         * It is worth setting, because of how wide this credential is: a service token reaches every
+         * container of its declared types, belonging to everybody, with no ACL between it and them
+         * (D9). Nothing else in the system is both that broad and permanent.
+         */
+        serviceTokenExpiresAt: timestamp("service_token_expires_at", { withTimezone: true }),
         createdAt,
         updatedAt
     },

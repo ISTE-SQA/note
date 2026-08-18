@@ -4,6 +4,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { constantTimeEquals } from "../auth/tokens.js";
 import { badRequest, forbidden, unauthorized } from "../http/errors.js";
+import { addressAllowed } from "../http/ip-allowlist.js";
 
 const paramsSchema = z.object({ id: idSchema });
 
@@ -92,7 +93,19 @@ async function internalRenderRoutes(app: FastifyInstance): Promise<void> {
      * no ACL: it may report the outcome of a job the platform itself created, and nothing else.
      */
     const secret = app.config.RENDER_SERVICE_TOKEN;
+    const allowedAddresses = app.config.RENDER_SERVICE_ALLOWED_IPS;
     const requireRenderService = async (request: FastifyRequest) => {
+        // Where the call came from, before what it presents. These routes live on the same listener
+        // as the rest of the API, and the one below hands back a token scoped to somebody's
+        // container — so an operator who can say which network the renderer runs in should be able
+        // to, and a leaked secret is then not enough on its own. An empty list allows every address,
+        // which is the development and end-to-end case.
+        if (!addressAllowed(request.ip, allowedAddresses)) {
+            request.log.warn({ ip: request.ip }, "refused a render callback from an address outside the allowlist");
+            // The same answer a bad token gets. Whether the secret was right is not something an
+            // address that may not call at all is entitled to learn.
+            throw forbidden("Invalid render service token");
+        }
         const header = request.headers.authorization;
         const token = header?.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : "";
         if (!token) {

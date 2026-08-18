@@ -7,15 +7,32 @@ import { verifyAccessToken } from "./tokens.js";
 export const refreshCookieName = "note_refresh";
 
 /**
+ * Whether a session cookie gets the `Secure` attribute.
+ *
+ * **The origin decides, not `NODE_ENV`.** It used to be `NODE_ENV !== "development"`, and `NODE_ENV`
+ * defaults to `development` — so a deployment that forgot one environment variable served both
+ * session cookies without `Secure`, over an origin that was https, and nothing anywhere said so. The
+ * scheme of the origin the browser actually loads is the fact that matters, and it is one nobody can
+ * forget to set: it is the same value CORS and the refresh cookie's scope already come from.
+ *
+ * A plain-http origin is therefore the only thing that turns this off, which is exactly the
+ * development case it exists for. (`config.ts` separately refuses to boot in `development` with an
+ * https origin, so the two rules cannot disagree.)
+ */
+function secureCookies(config: { PUBLIC_ORIGIN: string }): boolean {
+    return config.PUBLIC_ORIGIN.startsWith("https:");
+}
+
+/**
  * The refresh cookie is scoped to `/api/auth` so it is not attached to every request in the
  * application — the only endpoints that may see it are refresh and logout. `SameSite=Strict` is
  * viable because Note has no cross-site entry points; there is no OAuth redirect landing on a POST.
  */
-export function refreshCookieOptions(config: { NODE_ENV: string; REFRESH_TOKEN_TTL: number }) {
+export function refreshCookieOptions(config: { PUBLIC_ORIGIN: string; REFRESH_TOKEN_TTL: number }) {
     return {
         httpOnly: true,
         sameSite: "strict" as const,
-        secure: config.NODE_ENV !== "development",
+        secure: secureCookies(config),
         path: "/api/auth",
         maxAge: config.REFRESH_TOKEN_TTL
     };
@@ -44,11 +61,11 @@ export function refreshCookieOptions(config: { NODE_ENV: string; REFRESH_TOKEN_T
  */
 export const mediaCookieName = "note_media";
 
-export function mediaCookieOptions(config: { NODE_ENV: string; ACCESS_TOKEN_TTL: number }) {
+export function mediaCookieOptions(config: { PUBLIC_ORIGIN: string; ACCESS_TOKEN_TTL: number }) {
     return {
         httpOnly: true,
         sameSite: "strict" as const,
-        secure: config.NODE_ENV !== "development",
+        secure: secureCookies(config),
         path: "/api/blobs",
         maxAge: config.ACCESS_TOKEN_TTL
     };
@@ -72,27 +89,48 @@ function bearerToken(request: FastifyRequest): string | undefined {
 const uuidPattern = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 /**
- * The render token's narrowing (ADR 0006), enforced for HTTP. Two rules, both deliberately blunt:
+ * The render token's narrowing (ADR 0006), enforced for HTTP.
  *
- * - **Nothing but `GET`.** The credential exists so a headless browser can read one container and
- *   photograph it. It has no business writing, and a bearer token living in a process that executes
- *   plugin code should not be one mistake away from being able to.
- * - **Every uuid in the path must be the container it names.** Not "the `:id` parameter", because
- *   that would have to be right on every route that exists today and on every route added later; the
- *   rule is over the raw path, so a route this workpackage has never seen is covered by construction.
+ * **This is an allowlist, and the reason it is one is a bug it used to have.** The rule was once
+ * "every uuid in the path must be the scoped container", which reads as though it covers every route
+ * by construction — and does, for routes that name a container in their path. It says nothing at all
+ * about the two shapes that do not: a route carrying ids in the *query string*, and a route carrying
+ * no id whatever. Both fell straight through. `GET /api/containers/contents?ids=…` returned the
+ * markdown of any container the user could read, and `GET /api/search` searched all of it. A
+ * credential minted so a headless browser could photograph one container could read the requester's
+ * entire corpus — from inside the one process in the system that executes untrusted plugin code, and
+ * with the token sitting in that page's own query string where any plugin can read it.
  *
- * The one exception is a blob, and it is an exception to *where the id is read from*, not to the rule.
- * A file container's export is its bytes, so `GET /api/blobs/<blobId>/content?containerId=<scoped>`
- * has to work — and on that route the path uuid is a blob, whose authority comes from the container
- * naming it. So the query parameter is required to be the scoped container, and `BlobService` still
- * has to find a `blob_reference` joining the two before it answers (ADR 0005). A blob the scoped
- * container does not reference is a 404 exactly as it is for anyone else.
+ * So the question is inverted. A scoped session may reach exactly three things, and everything else
+ * is refused before it reaches a handler:
+ *
+ *  1. **`GET` only.** The credential exists to read one container and photograph it. A bearer token
+ *     living in a process that runs plugin code must not be one mistake away from writing.
+ *  2. **Its own container**, by any route that names it — every uuid in the path must be the scoped
+ *     one, which is the old rule kept for what it was always right about. The blob routes are the
+ *     documented exception to *where the id is read from*: a file container's export is its bytes, so
+ *     `GET /api/blobs/<blobId>/content?containerId=<scoped>` reads the container from the query
+ *     instead, and `BlobService` still has to find a `blob_reference` joining the two (ADR 0005).
+ *  3. **Instance metadata that names no container**: the caller's own account, the plugin runtime it
+ *     has to load code from, and the container-type listing. {@link scopedMetadataRoutes} is the
+ *     whole of it, and it is a literal list rather than a pattern so that a route added later is
+ *     refused until somebody decides otherwise — which is the direction this guard should fail in.
  *
  * Note what is *not* here: the permission check. This runs before `AclService.require`, never
  * instead of it — the scope says which container the session may ask about, and the guard still says
  * whether the user may have it (CLAUDE.md §4.2).
  */
 const blobPath = /^\/api\/blobs\/[0-9a-f-]{36}(\/content)?$/i;
+
+/**
+ * The id-less GETs a scoped session may make. Every one of them answers with instance metadata or
+ * with the caller's own account — nothing about another container, and nothing about another person.
+ *
+ * The export page needs all three before it can draw anything: `/api/auth/me` is how it proves the
+ * token and learns whose session it is, `/api/plugins/runtime` is where the plugin bundle's URL comes
+ * from, and `/api/container-types` is the type descriptor for what it is about to mount.
+ */
+const scopedMetadataRoutes = new Set(["/api/auth/me", "/api/plugins/runtime", "/api/container-types"]);
 
 function enforceScope(request: FastifyRequest): void {
     const scope = request.principal?.scope;
@@ -103,20 +141,41 @@ function enforceScope(request: FastifyRequest): void {
         throw forbidden("This session may only read");
     }
     const [path = "", query = ""] = request.url.split("?", 2);
+    const scoped = scope.containerId.toLowerCase();
 
     if (blobPath.test(path)) {
         // Read from the raw query rather than `request.query`, so the rule does not depend on where
         // in the lifecycle this guard is installed or on a route having declared a schema for it.
         const containerId = new URLSearchParams(query).get("containerId") ?? "";
-        if (containerId.toLowerCase() !== scope.containerId.toLowerCase()) {
+        if (containerId.toLowerCase() !== scoped) {
             throw forbidden("This session is scoped to a single container");
         }
         return;
     }
 
-    for (const id of path.match(uuidPattern) ?? []) {
-        if (id.toLowerCase() !== scope.containerId.toLowerCase()) {
+    const ids = path.match(uuidPattern) ?? [];
+    if (ids.length === 0) {
+        // The half that used to be missing. A route that names no container is not thereby harmless:
+        // it is either metadata somebody has decided a render may have, or it is refused.
+        if (!scopedMetadataRoutes.has(path)) {
             throw forbidden("This session is scoped to a single container");
+        }
+        return;
+    }
+
+    for (const id of ids) {
+        if (id.toLowerCase() !== scoped) {
+            throw forbidden("This session is scoped to a single container");
+        }
+    }
+    // A route may name its own container in the path *and* another one in the query — `can-embed`
+    // takes `?target=`, and an embed check is a question about a container this session may not ask
+    // about. Any uuid in the query has to be the scoped one too.
+    for (const value of new URLSearchParams(query).values()) {
+        for (const id of value.match(uuidPattern) ?? []) {
+            if (id.toLowerCase() !== scoped) {
+                throw forbidden("This session is scoped to a single container");
+            }
         }
     }
 }

@@ -85,6 +85,27 @@ const configSchema = z
          */
         RENDER_SERVICE_TOKEN: z.string().default(""),
 
+        /**
+         * Addresses the render service's internal callbacks are accepted from. Comma-separated; each
+         * entry is an address or a CIDR block. Empty means "any address", which is what a development
+         * checkout and the e2e suite need.
+         *
+         * The shared secret is the credential and this is not a second one — it is a blast radius.
+         * `/api/internal/render/*` hands back a token scoped to somebody's container, and it sits on
+         * the same listener as everything else, so a leaked secret should still not be usable from
+         * outside the network the renderer runs in. Set it in production, and block `/api/internal/`
+         * at the reverse proxy as well: this is the backstop for the day that rule is edited away.
+         */
+        RENDER_SERVICE_ALLOWED_IPS: z
+            .string()
+            .default("")
+            .transform((value) =>
+                value
+                    .split(",")
+                    .map((entry) => entry.trim())
+                    .filter((entry) => entry.length > 0)
+            ),
+
         AUTH_SECRET: z.string().min(8),
         /**
          * The key container secrets are encrypted with (D3, ADR 0010) — base64, 32 bytes. Empty means
@@ -96,6 +117,30 @@ const configSchema = z
          * this separates the two lifetimes, which is what a real deployment wants.
          */
         SECRETS_KEY: z.string().default(""),
+        /**
+         * The budget every route shares, per minute, counted per account where there is one and per
+         * address otherwise. The limiter is registered globally, so this is the ceiling on anything
+         * that does not name a number of its own — search, exports, plugin RPC, blob reads.
+         *
+         * Six hundred is a busy person with several tabs open and a document full of images, several
+         * times over. It is configuration rather than a constant for the same reason the two below
+         * are: the end-to-end suite drives eight browser contexts from one address.
+         */
+        API_RATE_LIMIT: z.coerce.number().int().min(30).max(1_000_000).default(600),
+        /**
+         * How many reverse proxies sit in front of this process. `0` — the default — means none, and
+         * `request.ip` is then the address of the socket.
+         *
+         * It is a *count* rather than a boolean because that is the only form of the question with a
+         * safe answer. `trustProxy: true` takes the leftmost entry of `X-Forwarded-For`, which is a
+         * header the client writes: every address-keyed limit in the system, login included, was then
+         * bypassed by varying it, and the rate limiting looked like it was working the whole time.
+         * A count makes the platform skip exactly the hops it is actually behind and read the address
+         * that its own proxy appended, which no client can forge.
+         *
+         * Set it to the number of proxies you actually have — usually 1.
+         */
+        TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(10).default(0),
         /**
          * Login attempts per minute, counted per address **and** account. Thirty stops credential
          * stuffing (which needs thousands) without getting in the way of anything a human does — and
@@ -133,6 +178,18 @@ const configSchema = z
             .int()
             .min(3600)
             .default(30 * 24 * 3600),
+
+        /**
+         * How long a plugin service token stays valid, in days. `0` — the default — means it never
+         * lapses, which is what a development checkout and every deployment before this setting
+         * existed rely on.
+         *
+         * It is worth setting. A service token is the widest credential in the system: it reaches
+         * every container of its declared types, belonging to everybody, without an ACL (D9,
+         * ADR 0010). A credential that broad should not also be a permanent one. Re-issuing is one
+         * admin request and one restart of the service.
+         */
+        PLUGIN_SERVICE_TOKEN_TTL_DAYS: z.coerce.number().int().min(0).max(3650).default(0),
 
         SEED_ADMIN_EMAIL: z.string().default("admin@note.local"),
         SEED_ADMIN_PASSWORD: z.string().default(""),
@@ -179,6 +236,20 @@ const configSchema = z
             )
     })
     .superRefine((value, ctx) => {
+        // `NODE_ENV` defaults to `development`, which is right for a checkout and catastrophic for a
+        // deployment that forgets to set it: development is what takes `Secure` off the session
+        // cookies and what lets the signing key in the repository through the two checks below. So
+        // the origin decides. An instance serving an `https:` origin is a deployment whatever its
+        // environment variable says, and it does not get development's defaults.
+        if (value.NODE_ENV === "development" && value.PUBLIC_ORIGIN.startsWith("https:")) {
+            ctx.addIssue({
+                code: "custom",
+                path: ["NODE_ENV"],
+                message:
+                    "PUBLIC_ORIGIN is https, so this is a deployment: set NODE_ENV=production " +
+                    "(development turns off Secure cookies and permits the default AUTH_SECRET)"
+            });
+        }
         if (value.NODE_ENV !== "development" && value.AUTH_SECRET === "dev-insecure-change-me") {
             ctx.addIssue({
                 code: "custom",

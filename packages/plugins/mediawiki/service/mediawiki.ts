@@ -1,3 +1,4 @@
+import { assertAllowedHost, assertSameOrigin } from "@note/plugin-sdk-server";
 import {
     MAX_SCAN,
     type WikiFileInfo,
@@ -154,6 +155,16 @@ function looksLikeApi(data: unknown): boolean {
  */
 const resolvedEndpoints = new Map<string, string>();
 
+/**
+ * `MEDIAWIKI_ALLOWED_HOSTS` — the wikis this instance may reach, comma-separated, a leading `.`
+ * meaning "and its subdomains". Empty allows any host, which is the default and what a development
+ * checkout needs. See {@link assertAllowedHost} for why this is a list rather than an address rule.
+ */
+const allowedHosts = (process.env.MEDIAWIKI_ALLOWED_HOSTS ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+
 /** MediaWiki asks callers to say who they are, and a wiki that rate-limits by agent counts on it. */
 const USER_AGENT = "Note/0.1 (mirror; +https://github.com/note)";
 
@@ -198,6 +209,12 @@ export class MediaWikiSource implements WikiSource {
             this.endpointUrl = remembered;
             return remembered;
         }
+
+        // The wiki's address comes from a container's configuration, which means any approved account
+        // chose it. Mirroring an *internal* wiki is the normal case, so refusing private addresses
+        // here would refuse the feature — the operator's allowlist is the control that fits, and an
+        // empty one keeps every existing deployment working exactly as it did.
+        assertAllowedHost(this.settings.url, allowedHosts);
 
         const candidates = apiCandidates(this.settings.url);
         if (candidates.length === 0) {
@@ -626,6 +643,14 @@ export class MediaWikiSource implements WikiSource {
         if (this.cookies) {
             headers.cookie = this.cookies;
         }
+        // **`file.url` came out of the wiki's API, not out of our configuration**, and this request
+        // carries the wiki's credentials. A wiki that named `http://169.254.169.254/…` — because it is
+        // hostile, or because somebody pointed a mirror at a server they control — would have this
+        // service fetch it *and hand over the authorisation header on the way*. So the address is held
+        // to the origin the endpoint was actually discovered at: a file lives on the wiki it belongs
+        // to, and anywhere else is not a file.
+        assertSameOrigin(file.url, await this.endpoint());
+
         // Not `this.call`: a file is bytes on the wiki's own file path, not a JSON API answer.
         const response = await fetch(file.url, { headers });
         if (!response.ok) {

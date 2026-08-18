@@ -316,7 +316,13 @@ export const pluginServiceTokenSchema = z.object({
     pluginId: z.string(),
     /** Shown exactly once. Only its hash is stored. */
     token: z.string(),
-    issuedAt: z.iso.datetime()
+    issuedAt: z.iso.datetime(),
+    /**
+     * When it lapses, or null for a token that never does (`PLUGIN_SERVICE_TOKEN_TTL_DAYS`). Returned
+     * so that whoever is pasting this into a service's environment can see, at the one moment they
+     * hold it, whether it is a credential with an end.
+     */
+    expiresAt: z.iso.datetime().nullable().default(null)
 });
 
 export type PluginServiceToken = z.infer<typeof pluginServiceTokenSchema>;

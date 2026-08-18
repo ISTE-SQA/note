@@ -39,5 +39,13 @@ export {
     type WebSocketLike
 } from "./events.js";
 export { silentLogger, type Logger } from "./logger.js";
+export {
+    assertAllowedHost,
+    assertPublicUrl,
+    assertSameOrigin,
+    isPrivateAddress,
+    safePublicFetch,
+    type SafeFetchOptions
+} from "./outbound.js";
 export { serveRpc, type RpcHandler, type RpcServer, type RpcServerOptions } from "./rpc.js";
 export { definePluginService, type PluginService, type PluginServiceOptions } from "./service.js";

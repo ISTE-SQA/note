@@ -54,6 +54,17 @@ export function toUserDto(row: UserRow): User {
 }
 
 export class AuthService {
+    /**
+     * Set by the app to the connection registry's `closeUser`. A callback rather than an injected
+     * registry, for the same reason `ContainerService.onChange` is one: this service stays usable in
+     * a test with no WebSocket anywhere in sight.
+     *
+     * It fires whenever every session of an account is revoked at once — an administrator disabling
+     * it or changing its role. Revoking the refresh family ends the account's *next* request; this
+     * ends the ones already in flight on an open socket.
+     */
+    onSessionsRevoked: ((userId: string, reason: string) => void) | undefined;
+
     constructor(
         private readonly db: Database,
         private readonly config: Config,
@@ -163,11 +174,16 @@ export class AuthService {
         }
     }
 
-    async logoutAll(userId: string): Promise<void> {
+    async logoutAll(userId: string, reason = "Session revoked"): Promise<void> {
         await this.db
             .update(sessions)
             .set({ revokedAt: new Date() })
             .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
+        // The sockets too. A refresh family is what the *next* request presents; a socket presented
+        // its credential once, when it opened, and would otherwise keep reading until the access
+        // token behind it lapsed — which for a disabled account is the whole of what disabling was
+        // meant to stop.
+        this.onSessionsRevoked?.(userId, reason);
     }
 
     async findUser(userId: string): Promise<User | undefined> {
@@ -264,7 +280,7 @@ export class AuthService {
 
         const roleChanged = patch.role !== undefined && patch.role !== existing.role;
         if (roleChanged || updated.disabledAt) {
-            await this.logoutAll(userId);
+            await this.logoutAll(userId, updated.disabledAt ? "This account is disabled" : "This account has changed");
         }
         this.log.info(
             { actorId, userId, role: updated.role, disabled: Boolean(updated.disabledAt) },

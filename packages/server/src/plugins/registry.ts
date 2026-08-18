@@ -65,7 +65,12 @@ export class PluginRegistry {
          * only the outbound direction is unavailable, which is the failure a deployment with no key
          * configured should have.
          */
-        private readonly box?: SecretBox
+        private readonly box?: SecretBox,
+        /**
+         * `PLUGIN_SERVICE_TOKEN_TTL_DAYS`. Zero — the default — mints tokens that never lapse, which
+         * is what every deployment predating the setting has and what a development checkout wants.
+         */
+        private readonly serviceTokenTtlDays: number = 0
     ) {}
 
     // --- reads ---------------------------------------------------------------------------------------
@@ -289,19 +294,27 @@ export class PluginRegistry {
         await this.row(id);
         const token = `${serviceTokenPrefix}${generateOpaqueToken()}`;
         const sealed = this.box?.seal(`plugin:${id}`, token);
+        const expiresAt =
+            this.serviceTokenTtlDays > 0 ? new Date(Date.now() + this.serviceTokenTtlDays * 24 * 3600_000) : null;
         const [row] = await this.db
             .update(plugins)
             .set({
                 serviceTokenHash: hashOpaqueToken(token),
                 serviceTokenNonce: sealed?.nonce ?? null,
                 serviceTokenCipher: sealed?.ciphertext ?? null,
+                serviceTokenExpiresAt: expiresAt,
                 updatedAt: new Date()
             })
             .where(eq(plugins.id, id))
             .returning();
 
-        this.log.info({ pluginId: id }, "issued a plugin service token");
-        return { pluginId: row!.id, token, issuedAt: row!.updatedAt.toISOString() };
+        this.log.info({ pluginId: id, expiresAt }, "issued a plugin service token");
+        return {
+            pluginId: row!.id,
+            token,
+            issuedAt: row!.updatedAt.toISOString(),
+            expiresAt: expiresAt?.toISOString() ?? null
+        };
     }
 
     /**
@@ -318,6 +331,13 @@ export class PluginRegistry {
             .where(eq(plugins.serviceTokenHash, hashOpaqueToken(token)))
             .limit(1);
         if (!row || !row.enabled) {
+            return undefined;
+        }
+        if (row.serviceTokenExpiresAt && row.serviceTokenExpiresAt.getTime() <= Date.now()) {
+            // Logged rather than silent: a service whose token lapsed fails every call at once, and
+            // "it stopped working overnight" should be answerable from this line rather than from a
+            // bisect. Re-issuing is one admin request.
+            this.log.warn({ pluginId: row.id }, "refused an expired plugin service token");
             return undefined;
         }
         const manifest = manifestOf(row);

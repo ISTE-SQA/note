@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
@@ -64,9 +65,13 @@ export interface BuildOptions {
 export async function buildApp(config: Config, options: BuildOptions = {}): Promise<App> {
     const server = fastify({
         logger: loggerOptions(config),
-        // Behind the reverse proxy in production; in development the value is the loopback address
-        // either way, so trusting the header costs nothing and keeps rate limiting honest.
-        trustProxy: true,
+        // **A hop count, not `true`.** `trustProxy: true` makes `request.ip` the leftmost entry of
+        // `X-Forwarded-For`, and that is a header the client writes — so every address-keyed limit
+        // here, login included, was one forged header away from being unlimited, while looking from
+        // the outside exactly like a limit that worked. A count skips the proxies this deployment
+        // actually has and reads the address the last of them appended. Zero, the default, means
+        // there is no proxy and the socket's own address is the answer.
+        trustProxy: config.TRUST_PROXY_HOPS,
         bodyLimit: 1024 * 1024,
         logController: new LogController({
             // Health probes fire every few seconds forever; logging them buries everything else.
@@ -84,7 +89,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
 
     const crdt = new CrdtService(db, server.log);
     const containerTypes = new ContainerTypeRegistry(db, server.log);
-    const acl = new AclService(db, containerTypes);
+    const acl = new AclService(db, containerTypes, server.log);
     const secretStore = new SecretStore(db, config);
     const containerService = new ContainerService(db, acl, containerTypes, server.log, secretStore);
     // What a copied container's content is: the source's documents, exported whole and imported into
@@ -99,7 +104,13 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         }
     });
     const documentProjection = new DocumentProjection(db, crdt, acl, containerService, containerTypes, server.log);
-    const pluginRegistry = new PluginRegistry(db, server.log, fetch, new SecretBox(config));
+    const pluginRegistry = new PluginRegistry(
+        db,
+        server.log,
+        fetch,
+        new SecretBox(config),
+        config.PLUGIN_SERVICE_TOKEN_TTL_DAYS
+    );
     const jobs: Jobs = await BullJobs.connect(config, server.log);
     const storage = new BlobStorage(config, server.log);
     const blobService = new BlobService(db, storage, acl, jobs, config, server.log);
@@ -152,12 +163,34 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     });
 
     await server.register(rateLimit, {
-        global: false,
-        max: 300,
+        // **Global**, and it was not always. `global: false` meant the limiter applied only to routes
+        // that opted in, which was six of them: login, refresh, invite redemption, plugin assets,
+        // view-group updates and notification emit. Everything else — search, exports, plugin RPC,
+        // blob downloads, batch content reads — had no ceiling at all, which is a fine arrangement
+        // for a laptop and the wrong one for an endpoint a whole university can reach. A budget
+        // every route shares is the honest default; the ones that need a different number say so
+        // per route, and still do.
+        global: true,
+        max: config.API_RATE_LIMIT,
         timeWindow: "1 minute",
         // Rate limits are per account where we know it, per address otherwise. Without this an
         // office behind one NAT shares a single bucket.
-        keyGenerator: (request) => request.principal?.userId ?? request.ip
+        // Address **and** credential, rather than either alone.
+        //
+        // `request.principal` is set by a preHandler and this runs at `onRequest`, so keying on the
+        // user id alone silently never fired — every authenticated request shared one address bucket,
+        // and one office behind one NAT was one bucket for everybody in it. Hashing the bearer token
+        // gives a stable per-session key this early, without verifying anything; folding the address
+        // in as well means a caller cannot escape their own bucket by inventing tokens, because the
+        // address half does not move.
+        keyGenerator: (request) => {
+            const header = request.headers.authorization;
+            const credential = header?.startsWith("Bearer ") ? createHash("sha256").update(header).digest("hex") : "";
+            return credential ? `${request.ip}:${credential}` : request.ip;
+        },
+        // The probes are how the orchestrator decides whether to restart this process. Rate-limiting
+        // them would turn a busy minute into a restart loop.
+        allowList: (request) => request.url.startsWith("/api/health")
     });
 
     await server.register(websocket, {
@@ -196,6 +229,15 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         log: server.log
     });
     const agent = new AgentHub(connections, agentRuntime, server.log);
+
+    // Revoking every session of an account closes its open sockets too (see `AuthService`). Wired
+    // here because this is where the registry and the service meet; neither knows about the other.
+    authService.onSessionsRevoked = (userId, reason) => {
+        const closed = connections.closeUser(userId, reason);
+        if (closed > 0) {
+            server.log.info({ userId, closed, reason }, "closed open sockets for a revoked account");
+        }
+    };
 
     crdt.start();
     sync.start();

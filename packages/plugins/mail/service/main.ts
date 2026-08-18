@@ -1,4 +1,4 @@
-import { definePluginService, serveRpc, type Logger } from "@note/plugin-sdk-server";
+import { definePluginService, safePublicFetch, serveRpc, type Logger } from "@note/plugin-sdk-server";
 import type { Container, PluginRpcEnvelope } from "@note/protocol";
 import { ImapMailProvider } from "./imap.js";
 import { searchContacts } from "./contacts.js";
@@ -153,6 +153,50 @@ logger.info(`mirroring ${identity.containerTypes.join(", ")}`);
 
 function configOf(container: Container): Record<string, unknown> {
     return (container.config as Record<string, unknown> | null) ?? {};
+}
+
+/**
+ * The remote image addresses a message's own HTML actually contains.
+ *
+ * This is the allowlist `loadImages` intersects a request against, and the reason it is read from the
+ * stored blob rather than taken from the caller is spelled out there: the request payload is the
+ * browser's, and a plugin service that fetches whatever it is handed is an SSRF.
+ *
+ * Matched with a regular expression rather than parsed. That is deliberate and it is safe *because of
+ * what this set is used for*: it only ever narrows. A pattern that misses an address means one image
+ * does not load — a cosmetic failure the reader can see — where a parser bug in the other direction
+ * would mean fetching something the sender never wrote. There is no DOM in this process to parse it
+ * with anyway, and a dependency for one regex would be a dependency in an SSRF guard's path.
+ *
+ * A message with no stored HTML has no remote images: a plain-text mail cannot carry one.
+ */
+async function remoteImagesOf(container: Container): Promise<Set<string>> {
+    const htmlBlobId = configOf(container).htmlBlobId;
+    if (typeof htmlBlobId !== "string" || htmlBlobId.length === 0) {
+        return new Set();
+    }
+    let html: string;
+    try {
+        html = new TextDecoder().decode(await service.client.readBlob(htmlBlobId, container.id));
+    } catch (error) {
+        logger.warn(`could not read the stored html of ${container.id}`, error);
+        return new Set();
+    }
+
+    const found = new Set<string>();
+    // `src` on an `<img>`, in either quoting style. `srcset` is not read: the sanitiser in the browser
+    // does not honour it either, so an address that only appears there is one nothing would draw.
+    const pattern = /<img\b[^>]*?\bsrc\s*=\s*("([^"]*)"|'([^']*)')/gi;
+    for (const match of html.matchAll(pattern)) {
+        const raw = (match[2] ?? match[3] ?? "").trim();
+        // The same normalisation the browser-side sanitiser applies, so the two sets are keyed alike:
+        // a protocol-relative address is https, and anything else remote is already absolute.
+        const url = raw.startsWith("//") ? `https:${raw}` : raw;
+        if (/^https?:\/\//i.test(url)) {
+            found.add(url);
+        }
+    }
+    return found;
 }
 
 /**
@@ -379,9 +423,32 @@ const rpc = serveRpc({
             if (container.type !== "mail-message") {
                 throw new Error("loadImages must be called on a mail message");
             }
+
+            // **The message decides which addresses exist; the request only chooses among them.**
+            //
+            // This used to take `payload.urls` at its word, and `payload` is whatever the browser
+            // sent — the platform types it `unknown` and forwards it verbatim, because what a
+            // plugin's arguments mean is the plugin's business. So "load this mail's images" was in
+            // fact "make the mail service, which runs inside the deployment's network, issue a GET to
+            // any address you name". That is an SSRF with a plugin service as the deputy, available
+            // to any approved account with a mailbox of its own.
+            //
+            // So the candidate set is read back out of the message's own stored HTML, and the
+            // requested list is intersected with it rather than trusted. An address the sender never
+            // wrote is not an address this will fetch, whatever the caller says.
+            const declared = await remoteImagesOf(container);
+            const asked = (payload.urls ?? []).filter((url) => /^https?:\/\//i.test(url));
             // Bounded on purpose: a mail with two hundred tracking pixels must not become two hundred
             // outbound requests because somebody clicked once.
-            const urls = (payload.urls ?? []).filter((url) => /^https?:\/\//i.test(url)).slice(0, MAX_IMAGES);
+            const urls = (asked.length > 0 ? asked.filter((url) => declared.has(url)) : [...declared]).slice(
+                0,
+                MAX_IMAGES
+            );
+            if (asked.length > urls.length) {
+                logger.warn(
+                    `ignored ${asked.length - urls.length} image address(es) that ${container.id} does not contain`
+                );
+            }
             const images: { url: string; blobId: string; containerId: string }[] = [];
 
             // What this message already has. A second reading of the same mail must not be a second
@@ -402,8 +469,11 @@ const rpc = serveRpc({
                     continue;
                 }
                 try {
-                    const response = await fetch(url, {
-                        redirect: "follow",
+                    // `safePublicFetch`, not `fetch`: a public address only, checked against what the
+                    // hostname *resolves to* rather than how it is spelled, and re-checked on every
+                    // redirect hop — a public host answering `302 http://169.254.169.254/` is
+                    // otherwise all it takes to undo the check on the first one.
+                    const response = await safePublicFetch(url, {
                         // Nothing that identifies the reader. A mail client that sends its user agent
                         // and a referrer here has told the sender most of what the pixel was for.
                         headers: { accept: "image/*" },

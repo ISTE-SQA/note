@@ -9,6 +9,20 @@ import type {
     ChatAccountSettings
 } from "./source.js";
 import { missingCredential } from "./source.js";
+import { assertAllowedHost } from "@note/plugin-sdk-server";
+
+/**
+ * `ROCKETCHAT_ALLOWED_HOSTS` — the chat servers this instance may reach, comma-separated, a leading
+ * `.` meaning "and its subdomains". Empty allows any host, which is the default.
+ *
+ * The address comes from a container's configuration, so any approved account chooses it, and an
+ * internal RocketChat is a perfectly ordinary thing to mirror — which is why this is an operator's
+ * allowlist rather than a rule about private addresses. See `assertAllowedHost`.
+ */
+const allowedHosts = (process.env.ROCKETCHAT_ALLOWED_HOSTS ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
 
 /**
  * RocketChat's REST API, as much of it as a mirror needs (§7.7).
@@ -126,6 +140,9 @@ export class RocketChatSource implements ChatSource {
             this.settings.auth === "token"
                 ? { resume: this.settings.token }
                 : { user: this.settings.username, password: this.settings.password };
+        // Before the credential goes anywhere: this request carries a username and password, or a
+        // personal access token, to whatever address the container names.
+        assertAllowedHost(this.settings.url, allowedHosts);
         const response = await fetch(`${this.settings.url}/api/v1/login`, {
             method: "POST",
             headers: { "content-type": "application/json" },

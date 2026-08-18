@@ -84,6 +84,24 @@ export class ConnectionRegistry {
         return [...(this.byUser.get(userId) ?? [])];
     }
 
+    /**
+     * Closes every socket belonging to one account, immediately.
+     *
+     * Called when the answer to "may this account do anything at all" changes — an administrator
+     * disabling it, or every session being revoked. A socket authenticates once and then lives for as
+     * long as the tab is open, so without this the revocation reached every request the account could
+     * make *except* the ones it was already making: sync, presence, notifications and the agent all
+     * carried on over the open connection. The expiry check in the gateway's heartbeat bounds that to
+     * one access-token lifetime on its own; this is what makes it immediate.
+     */
+    closeUser(userId: string, reason: string): number {
+        const open = this.forUser(userId);
+        for (const connection of open) {
+            connection.close(wsCloseCodes.unauthorized, reason);
+        }
+        return open.length;
+    }
+
     /** **User connections only.** Service sockets are reached through {@link services}. */
     all(): readonly Connection[] {
         return [...this.byUser.values()].flatMap((set) => [...set]);
@@ -138,6 +156,17 @@ export async function registerWebSocketGateway(
         }, handshakeTimeoutMs);
 
         const heartbeat = setInterval(() => {
+            // The credential's own lifetime, enforced on the one connection that outlives the request
+            // it was authenticated by. The client refreshes well before this and says so with a
+            // `reauth` frame; a client that does not is a client whose token has lapsed, and an
+            // account disabled ten minutes ago must not still be reading over a socket it opened
+            // yesterday. This is the bound — `ConnectionRegistry.closeUser` is the immediate case.
+            const expiresAt = connection?.principal.expiresAt ?? 0;
+            if (connection && expiresAt > 0 && Date.now() >= expiresAt) {
+                log.debug({ userId: connection.principal.userId }, "closing socket: access token expired");
+                connection.close(wsCloseCodes.unauthorized, "Access token expired");
+                return;
+            }
             if (!alive) {
                 log.debug({ userId: connection?.principal.userId }, "closing socket: heartbeat missed");
                 socket.terminate();

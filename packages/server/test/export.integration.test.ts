@@ -442,4 +442,95 @@ describe("the render token", () => {
         });
         expect(laundered.statusCode).toBe(404);
     });
+
+    /**
+     * The half of the scope that used to be missing, and the reason it is now an allowlist.
+     *
+     * The old rule was "every uuid in the path must be the scoped container". Nothing in it applied to
+     * a route that carries its ids in the *query string*, or to one that carries no id at all — so a
+     * render token could ask `/api/containers/contents?ids=…` for the markdown of anything its user
+     * could read, and `/api/search` for all of it. The credential sits in the query string of a page
+     * whose whole job is to run plugin code, so "any plugin loaded during an export" is who could do
+     * that.
+     */
+    it("cannot read another container through a route that names ids in the query", async () => {
+        const containerId = await newContainer("Scoped");
+        const sibling = await newContainer("Somebody else's business");
+        const job = (await requestExport(containerId, owner.token)).json();
+        const { token } = await collect(job.id);
+
+        // The owner's own session reads both, which is what makes this a scope test and not an ACL one.
+        const permitted = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/contents?ids=${sibling}`,
+            headers: auth(owner.token)
+        });
+        expect(permitted.statusCode).toBe(200);
+
+        const scoped = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/contents?ids=${sibling}`,
+            headers: auth(token)
+        });
+        expect(scoped.statusCode).toBe(403);
+
+        // Naming its *own* container is refused too, and deliberately: the route takes a list, so
+        // permitting it would mean re-implementing the scope inside the handler.
+        const evenItsOwn = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/contents?ids=${containerId}`,
+            headers: auth(token)
+        });
+        expect(evenItsOwn.statusCode).toBe(403);
+    });
+
+    it("cannot search, list roots, or reach anything else that names no container", async () => {
+        const containerId = await newContainer("Scoped");
+        const job = (await requestExport(containerId, owner.token)).json();
+        const { token } = await collect(job.id);
+
+        for (const url of [
+            "/api/search?q=anything",
+            "/api/containers/roots",
+            "/api/chats",
+            "/api/notifications",
+            "/api/view-groups",
+            "/api/agent/models"
+        ]) {
+            const response = await app.server.inject({ method: "GET", url, headers: auth(token) });
+            expect(response.statusCode, url).toBe(403);
+        }
+    });
+
+    /**
+     * The three id-less routes it *may* have, because the export page cannot draw anything without
+     * them: who the session is, where the plugin's code lives, and what the type it is mounting is.
+     * All three answer with instance metadata or the caller's own account — nothing about a container
+     * and nothing about another person.
+     */
+    it("still reaches the metadata an export needs", async () => {
+        const containerId = await newContainer("Scoped");
+        const job = (await requestExport(containerId, owner.token)).json();
+        const { token } = await collect(job.id);
+
+        for (const url of ["/api/auth/me", "/api/plugins/runtime", "/api/container-types"]) {
+            const response = await app.server.inject({ method: "GET", url, headers: auth(token) });
+            expect(response.statusCode, url).toBe(200);
+        }
+    });
+
+    /** A route may name its own container in the path and somebody else's in the query. */
+    it("cannot ask about another container through a query parameter", async () => {
+        const containerId = await newContainer("Scoped");
+        const sibling = await newContainer("The target");
+        const job = (await requestExport(containerId, owner.token)).json();
+        const { token } = await collect(job.id);
+
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${containerId}/can-embed?target=${sibling}`,
+            headers: auth(token)
+        });
+        expect(response.statusCode).toBe(403);
+    });
 });

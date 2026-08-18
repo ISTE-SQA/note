@@ -19,7 +19,12 @@ const claims = { userId: "019ff000-0000-7000-8000-000000000001", role: "member" 
 describe("access tokens", () => {
     it("round-trips its claims", async () => {
         const token = await signAccessToken(config, claims);
-        await expect(verifyAccessToken(config, token)).resolves.toEqual(claims);
+        // `expiresAt` is not a claim that goes in — it is `exp`, read back out, because the WebSocket
+        // gateway holds a credential open and needs its own clock to enforce.
+        await expect(verifyAccessToken(config, token)).resolves.toEqual({
+            ...claims,
+            expiresAt: expect.any(Number)
+        });
     });
 
     it("rejects a token signed with a different secret", async () => {
@@ -39,7 +44,10 @@ describe("access tokens", () => {
     it("rejects an expired token", async () => {
         const token = await signAccessToken({ ...config, ACCESS_TOKEN_TTL: 60 }, claims);
         // The token is valid right now; only the passage of time may invalidate it.
-        await expect(verifyAccessToken(config, token)).resolves.toEqual(claims);
+        await expect(verifyAccessToken(config, token)).resolves.toEqual({
+            ...claims,
+            expiresAt: expect.any(Number)
+        });
 
         vi.useFakeTimers();
         try {

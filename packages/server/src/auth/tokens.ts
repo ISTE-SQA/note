@@ -39,6 +39,16 @@ export interface AccessTokenClaims {
      * is what makes an ordinary session unrestricted, so nothing may default it to a value.
      */
     scope?: { containerId: string };
+    /**
+     * When the token stops being valid, in epoch milliseconds.
+     *
+     * HTTP never needs this — `jwtVerify` has already refused an expired token by the time a handler
+     * runs. The WebSocket does, and that is the whole reason it is carried out of here: a socket is
+     * authenticated once, in its first frame, and then lives for as long as the tab is open. Without
+     * an expiry to hold it to, "the access token's lifetime is the revocation window" is true of
+     * every request in the system except the one that stays open.
+     */
+    expiresAt: number;
 }
 
 export interface RenderTokenClaims {
@@ -62,7 +72,14 @@ function signingKey(config: Config): Uint8Array {
     return cachedKey.key;
 }
 
-export async function signAccessToken(config: Config, claims: AccessTokenClaims): Promise<string> {
+/**
+ * What signing an access token needs, which is strictly less than what verifying one produces:
+ * `expiresAt` is derived from `ACCESS_TOKEN_TTL` at signing time and only becomes a *claim* on the
+ * way back out.
+ */
+export type AccessTokenInput = Omit<AccessTokenClaims, "expiresAt">;
+
+export async function signAccessToken(config: Config, claims: AccessTokenInput): Promise<string> {
     return new SignJWT({ role: claims.role, fam: claims.familyId })
         .setProtectedHeader({ alg: "HS256", typ: "JWT" })
         .setSubject(claims.userId)
@@ -113,6 +130,11 @@ export async function verifyAccessToken(config: Config, token: string): Promise<
         throw unauthorized("Malformed access token");
     }
 
+    // `jwtVerify` has already refused anything past its expiry, so `exp` is in the future here. It is
+    // carried on the principal for the one caller that authenticates once and then keeps the
+    // credential: the WebSocket gateway.
+    const expiresAt = typeof payload.exp === "number" ? payload.exp * 1000 : 0;
+
     const audiences = typeof payload.aud === "string" ? [payload.aud] : (payload.aud ?? []);
     if (audiences.includes(renderAudience)) {
         // A render token with no container claim would be an unrestricted session with a different
@@ -120,9 +142,9 @@ export async function verifyAccessToken(config: Config, token: string): Promise<
         if (typeof payload.cid !== "string") {
             throw unauthorized("Malformed render token");
         }
-        return { userId, role, familyId, scope: { containerId: payload.cid } };
+        return { userId, role, familyId, expiresAt, scope: { containerId: payload.cid } };
     }
-    return { userId, role, familyId };
+    return { userId, role, familyId, expiresAt };
 }
 
 /** 32 bytes of CSPRNG output, base64url. Never stored; only its hash is. */

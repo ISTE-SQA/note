@@ -1,5 +1,4 @@
-import { lookup as lookupDns } from "node:dns/promises";
-import { isIP } from "node:net";
+import { assertPublicUrl, isPrivateAddress } from "@note/plugin-sdk-server";
 
 /**
  * Turning "something a person pasted" into a BibTeX entry (`Note.md` §7.10).
@@ -487,64 +486,15 @@ function bibtex(type: string, key: string, fields: [string, string][]): string {
  * the textbook shape of an SSRF: without this, "import from URL" is a way to ask the server to GET
  * `http://169.254.169.254/latest/meta-data/` or a colleague's admin panel and hand back the body.
  *
- * The hostname is resolved here rather than pattern-matched, because `http://127.0.0.1.nip.io/` and a
- * DNS name pointing at 10.x are not textually private. This does not close the redirect hole on its
- * own — `fetch` follows redirects itself and a public host may redirect to a private one — so it is
- * paired with a redirect-following fetch only for the *fixed* sources above; a user-supplied URL is
- * checked here and every hop is re-checked by {@link followSafely}.
+ * The implementation moved to `@note/plugin-sdk-server` once it turned out that three other services
+ * needed it and did not have it — the mail service was fetching a mail's remote images with no check
+ * at all. The names stay here because this module's callers and tests are written against them, and
+ * because the reason a *literature* import needs the guard is worth reading next to the import code.
  */
-export async function assertFetchable(url: string): Promise<void> {
-    let parsed: URL;
-    try {
-        parsed = new URL(url);
-    } catch {
-        throw new Error("That is not a URL this can fetch");
-    }
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-        throw new Error("Only http and https addresses can be imported");
-    }
-    const addresses = isIP(parsed.hostname)
-        ? [{ address: parsed.hostname }]
-        : await lookupDns(parsed.hostname, { all: true }).catch(() => {
-              throw new Error(`${parsed.hostname} could not be resolved`);
-          });
-    for (const { address } of addresses) {
-        if (isPrivate(address)) {
-            throw new Error(`${parsed.hostname} resolves to a private address, which this will not fetch`);
-        }
-    }
-}
+export const assertFetchable = assertPublicUrl as (url: string) => Promise<unknown>;
 
 /** RFC 1918 and friends, plus IPv6's equivalents. */
-export function isPrivate(address: string): boolean {
-    if (isIP(address) === 6) {
-        const value = address.toLowerCase();
-        return (
-            value === "::1" ||
-            value === "::" ||
-            value.startsWith("fc") ||
-            value.startsWith("fd") ||
-            value.startsWith("fe80") ||
-            value.startsWith("::ffff:")
-        );
-    }
-    const parts = address.split(".").map(Number);
-    if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
-        return true;
-    }
-    const [a, b] = parts;
-    return (
-        a === 0 ||
-        a === 10 ||
-        a === 127 ||
-        (a === 100 && b >= 64 && b <= 127) ||
-        (a === 169 && b === 254) ||
-        (a === 172 && b >= 16 && b <= 31) ||
-        (a === 192 && b === 168) ||
-        (a === 198 && (b === 18 || b === 19)) ||
-        a >= 224
-    );
-}
+export const isPrivate = isPrivateAddress;
 
 /**
  * `fetch`, following redirects by hand so that every hop is checked.

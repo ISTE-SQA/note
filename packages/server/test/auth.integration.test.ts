@@ -335,6 +335,49 @@ describe("administering accounts", () => {
         expect(allowed.statusCode).toBe(200);
     });
 
+    /**
+     * The half of "disabled" that used to be missing.
+     *
+     * A socket authenticates once, in its first frame, and then lives for as long as the tab is open.
+     * Revoking the refresh family ends the account's *next* request and said nothing about the ones it
+     * was already making, so sync, presence, notifications and the agent carried on over the open
+     * connection — indefinitely, because the heartbeat keeps it alive. Disabling an account has to
+     * reach the connections it already holds.
+     */
+    it("closes the sockets an account already holds when it is disabled", async () => {
+        const member = await inviteMember("still-connected");
+        const { accessToken } = (await login()).json();
+        const asAdmin = { authorization: `Bearer ${accessToken}` };
+
+        const closed: { code: number; reason: string }[] = [];
+        const socket = {
+            socket: {} as never,
+            clientId: "test-client",
+            displayName: "Still Connected",
+            principal: { userId: member.id, role: "member" as const, familyId: "fam", expiresAt: Date.now() + 60_000 },
+            subscriptions: new Set<string>(),
+            send: () => {},
+            sendRaw: () => {},
+            sendBinary: () => {},
+            close: (code: number, reason: string) => closed.push({ code, reason })
+        };
+        app.connections.add(socket);
+
+        try {
+            const disabled = await app.server.inject({
+                method: "PATCH",
+                url: `/api/auth/accounts/${member.id}`,
+                headers: asAdmin,
+                payload: { disabled: true }
+            });
+            expect(disabled.statusCode).toBe(200);
+            expect(closed).toHaveLength(1);
+            expect(closed[0]!.reason).toMatch(/disabled/i);
+        } finally {
+            app.connections.remove(socket);
+        }
+    });
+
     it("changes a role and ends the sessions carrying the old one", async () => {
         const member = await inviteMember("promotable");
         const { accessToken } = (await login()).json();

@@ -16,6 +16,12 @@ export interface AuthPrincipal {
      * guard is reached. Absent on every ordinary session, which is what makes those unrestricted.
      */
     scope?: { containerId: string };
+    /**
+     * When this credential lapses, in epoch milliseconds. Enforced by `jwtVerify` on every HTTP
+     * request; enforced by the WebSocket gateway's own clock on a socket, which is authenticated once
+     * and then held open (see {@link AccessTokenClaims.expiresAt}).
+     */
+    expiresAt: number;
 }
 
 /**

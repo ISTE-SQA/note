@@ -286,13 +286,32 @@ export async function registerWebSocketGateway(
                 }
 
                 switch (message.type) {
-                    case "reauth":
+                    case "reauth": {
+                        // A refreshed token for the same account, and nothing else. The registry files
+                        // a connection under the user it said hello as, so letting the principal
+                        // become a different person leaves the socket in the wrong bucket — receiving
+                        // the first account's notifications while authenticated as the second — and
+                        // leaks the entry when it closes. Switching account is a new connection.
+                        let refreshed: AuthPrincipal;
                         try {
-                            connection.principal = await verifyAccessToken(app.config, message.accessToken);
+                            refreshed = await verifyAccessToken(app.config, message.accessToken);
                         } catch {
                             fail(wsCloseCodes.unauthorized, "Invalid access token");
+                            return;
                         }
+                        if (refreshed.userId !== connection.principal.userId) {
+                            fail(wsCloseCodes.unauthorized, "This socket belongs to another account");
+                            return;
+                        }
+                        // Every subscription was authorised against the credential being replaced, and
+                        // a render token narrows what this session may address. Re-subscribing is one
+                        // frame; keeping a subscription the new credential never asked for is not.
+                        if (refreshed.scope?.containerId !== connection.principal.scope?.containerId) {
+                            sync.detach(connection);
+                        }
+                        connection.principal = refreshed;
                         return;
+                    }
                     case "ping":
                         connection.send({ channel: "system", type: "pong" });
                         return;

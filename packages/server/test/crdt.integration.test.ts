@@ -338,6 +338,116 @@ describe("live synchronisation", () => {
         }
     });
 
+    it("closes a subscription when the grant it was inheriting is revoked further up", async () => {
+        // The shape that matters: the grant is on the folder, the subscription is on the document
+        // inside it. Revalidating only the container the change landed on left this open, and a live
+        // subscription is a feed of every edit — so revocation meant nothing until the tab was closed.
+        const collaboratorId = uuidv7();
+        const collaboratorEmail = `${prefix}-collab@example.test`;
+        await db.insert(users).values({
+            id: collaboratorId,
+            email: collaboratorEmail,
+            displayName: "Collaborator",
+            role: "member",
+            passwordHash: await hashPassword(password)
+        });
+        await db.insert(identities).values({
+            id: uuidv7(),
+            userId: collaboratorId,
+            provider: "local",
+            subject: collaboratorId
+        });
+        const collaboratorLogin = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/login",
+            payload: { email: collaboratorEmail, password }
+        });
+
+        const folder = await app.server.containerService.create(user.id, {
+            type: "directory",
+            parentId: rootId,
+            title: "Shared folder",
+            icon: null,
+            config: null
+        });
+        const document = await app.server.containerService.create(user.id, {
+            type: "directory",
+            parentId: folder.id,
+            title: "Nested document",
+            icon: null,
+            config: null
+        });
+        const granted = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${folder.id}/acl`,
+            headers: { authorization: `Bearer ${user.token}` },
+            payload: { grants: [{ subjectType: "user", subjectId: collaboratorId, level: "edit" }] }
+        });
+        expect(granted.statusCode).toBe(204);
+
+        const collaborator = await connect(collaboratorLogin.json().accessToken as string);
+        try {
+            collaborator.socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId: document.id }));
+            await collaborator.waitFor(
+                (frame) => frame.type === "subscribed" && frame.containerId === document.id,
+                "subscribed"
+            );
+
+            const revoked = await app.server.inject({
+                method: "PUT",
+                url: `/api/containers/${folder.id}/acl`,
+                headers: { authorization: `Bearer ${user.token}` },
+                payload: { grants: [] }
+            });
+            expect(revoked.statusCode).toBe(204);
+
+            const closed = await collaborator.waitFor(
+                (frame) => frame.type === "unsubscribed" && frame.containerId === document.id,
+                "the revoked subscription closing"
+            );
+            expect(closed.reason).toBe("forbidden");
+        } finally {
+            collaborator.close();
+        }
+    });
+
+    it("refuses to re-authenticate a socket as a different account", async () => {
+        // The registry files a connection under the account that said hello. Letting the principal
+        // become somebody else leaves it in the first account's bucket, receiving that account's
+        // notifications while authenticated as the second.
+        const otherId = uuidv7();
+        const otherEmail = `${prefix}-swap@example.test`;
+        await db.insert(users).values({
+            id: otherId,
+            email: otherEmail,
+            displayName: "Another account",
+            role: "member",
+            passwordHash: await hashPassword(password)
+        });
+        await db.insert(identities).values({ id: uuidv7(), userId: otherId, provider: "local", subject: otherId });
+        const otherLogin = await app.server.inject({
+            method: "POST",
+            url: "/api/auth/login",
+            payload: { email: otherEmail, password }
+        });
+
+        const client = await connect();
+        try {
+            client.socket.send(
+                JSON.stringify({
+                    channel: "system",
+                    type: "reauth",
+                    accessToken: otherLogin.json().accessToken as string
+                })
+            );
+            await client.waitFor((frame) => frame.type === "error", "the refusal");
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            expect(client.socket.readyState).not.toBe(1);
+        } finally {
+            client.close();
+        }
+    });
+
     it("rejects an update for a container that was never subscribed to", async () => {
         const containerId = await newContainer("Unsubscribed");
         const client = await connect();

@@ -472,6 +472,69 @@ export class AclService {
     }
 
     /**
+     * The container whose grants govern this one: the topmost ancestor still reached by inheritance.
+     *
+     * It is `resolve`'s own walk, stopping where that one stops, but answering *where* the authority
+     * comes from rather than what it amounts to. Two containers with the same ACL root are governed by
+     * exactly the same grants, which is the question {@link ContainerService.move} needs answered
+     * before it decides whether moving one of them is a change to who can see it.
+     */
+    async aclRootOf(containerId: string): Promise<string> {
+        const rows = await this.db.execute<{ id: string }>(sql`
+            with recursive chain as (
+                select c.id, c.parent_id, c.inherit_acl, 0 as depth
+                from ${containers} c
+                where c.id = ${containerId}
+                union all
+                select parent.id, parent.parent_id, parent.inherit_acl, chain.depth + 1
+                from ${containers} parent
+                join chain on parent.id = chain.parent_id
+                where chain.inherit_acl
+            )
+            select id from chain order by depth desc limit 1
+        `);
+        return rows[0]?.id ?? containerId;
+    }
+
+    /**
+     * Which of `candidates` are `containerId` itself or live somewhere beneath it.
+     *
+     * Asked by the sync hub when a grant changes, and asked from the bottom rather than the top for a
+     * reason: the answer is needed about the handful of containers this instance currently has open
+     * on a socket, not about the subtree, which for somebody's home directory is the whole account.
+     * So each candidate walks *up* — bounded by the depth of the tree — instead of the change walking
+     * down through everything it could possibly touch.
+     *
+     * The changed container is its own descendant here, because it needs revalidating too.
+     */
+    async subtreeMembers(containerId: string, candidates: readonly string[]): Promise<Set<string>> {
+        const members = new Set<string>();
+        if (candidates.length === 0) {
+            return members;
+        }
+        const list = sql.join(
+            [...new Set(candidates)].map((id) => sql`${id}::uuid`),
+            sql`, `
+        );
+        const rows = await this.db.execute<{ origin: string }>(sql`
+            with recursive up as (
+                select c.id as origin, c.id, c.parent_id
+                from ${containers} c
+                where c.id in (${list})
+                union all
+                select up.origin, parent.id, parent.parent_id
+                from ${containers} parent
+                join up on parent.id = up.parent_id
+            )
+            select distinct origin from up where id = ${containerId}
+        `);
+        for (const row of rows) {
+            members.add(row.origin);
+        }
+        return members;
+    }
+
+    /**
      * Filters a list of container ids down to those the user may read. Used by search and by the tree.
      *
      * One query for the whole candidate set, not one per id. It is {@link resolve}'s recursion with an

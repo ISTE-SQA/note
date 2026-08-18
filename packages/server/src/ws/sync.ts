@@ -88,6 +88,12 @@ export class SyncHub {
                         header.change === "created" && typeof parentId === "string" ? parentId : containerId;
                     void this.sendToPermitted(subject, header);
                     void this.sendToServices(containerId, header);
+                    // And the same revocation. A grant revoked on one instance has to close the
+                    // subscriptions held by every other one, or the guard is only as good as which
+                    // process the revoked reader's socket happens to be attached to.
+                    if (header.change === "aclChanged" || header.change === "moved") {
+                        void this.revalidateSubtree(containerId);
+                    }
                     return;
                 }
                 default:
@@ -309,8 +315,11 @@ export class SyncHub {
         await this.sendToServices(event.containerId, frame);
         this.bus.publish(topics.container, frame);
 
-        if (event.change === "aclChanged" || event.change === "deleted") {
-            await this.revalidate(event.containerId, event.change === "deleted" ? "deleted" : "forbidden");
+        // Deletion is deliberately absent: the trash belongs to whoever could read what is in it, so
+        // nobody's permission changed. A grant change and a move both do change it, and both change it
+        // for the whole subtree — see {@link revalidateSubtree}.
+        if (event.change === "aclChanged" || event.change === "moved") {
+            await this.revalidateSubtree(event.containerId);
         }
     }
 
@@ -384,11 +393,33 @@ export class SyncHub {
         }
     }
 
-    private async revalidate(containerId: string, reason: "forbidden" | "deleted"): Promise<void> {
+    /**
+     * Re-runs the guard for every open subscription the change could have touched — the container
+     * itself **and everything beneath it**.
+     *
+     * The subtree is the whole point. Permission is inherited, so the usual way to lose access to a
+     * document is to lose a grant on a folder three levels above it; revalidating only the container
+     * the change landed on left those subscriptions open, and a subscription is a live feed of the
+     * document's edits. Writes were never affected — `update` re-runs the guard on every frame — so
+     * what stayed open was a reader, indefinitely, for as long as the tab was.
+     *
+     * Asked about the subscriptions this instance actually holds rather than about the subtree, which
+     * is why {@link AclService.subtreeMembers} walks upward. An instance with nothing open does no
+     * work at all.
+     */
+    private async revalidateSubtree(containerId: string): Promise<void> {
+        const open = [...this.subscribers.keys()];
+        if (open.length === 0) {
+            return;
+        }
+        const affected = await this.acl.subtreeMembers(containerId, open);
+        for (const id of affected) {
+            await this.revalidate(id);
+        }
+    }
+
+    private async revalidate(containerId: string): Promise<void> {
         for (const connection of [...(this.subscribers.get(containerId) ?? [])]) {
-            if (reason === "deleted") {
-                continue;
-            }
             const permission = await this.acl.resolve(connection.principal.userId, containerId);
             if (!permission) {
                 this.remove(containerId, connection);

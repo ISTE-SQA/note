@@ -66,9 +66,18 @@ onMounted(async () => {
                 <span class="font-semibold">{{ speakerName(info) }}</span>
                 <span v-if="info.username" class="text-[0.75rem] text-muted-foreground">&#64;{{ info.username }}</span>
                 <span class="text-[0.75rem] text-muted-foreground tabular-nums">{{ fullLabel(info.at) }}</span>
+                <!--
+                    No top margin, unlike the same button under a transcript row, and that is the
+                    whole of a real report: "the profile picture alignment is a bit different in the
+                    embed". This line is `items-baseline`, so a taller item in it drags the shared
+                    baseline down and takes the speaker's name with it — the name sat 4.6px *below*
+                    the top of the face here against 0.8px *above* it in an ordinary row, which is
+                    the same face in a different place beside the same words. The button is level
+                    with the text it sits in; a margin belongs on a control that is on its own line.
+                -->
                 <button
                     v-if="room"
-                    class="inline-flex cursor-pointer items-center gap-[0.3rem] rounded-md border-0 bg-none mt-[0.3rem] px-[0.4rem] py-[0.1rem] text-[0.8125rem] text-primary hover:bg-accent"
+                    class="inline-flex cursor-pointer items-center gap-[0.3rem] rounded-md border-0 bg-none px-[0.4rem] py-[0.1rem] text-[0.8125rem] text-primary hover:bg-accent"
                     type="button"
                     :data-tip="`Open ${room.title}`"
                     @click="ctx.ui.open(room!.id)"
@@ -76,7 +85,15 @@ onMounted(async () => {
                     in {{ room.title }}
                 </button>
             </p>
-            <MessageBody :ctx="ctx" :container="ctx.container.value" :body="body" :has-file="info.hasFile" />
+            <!-- A quote inside a quote: there is no transcript here to scroll, so the way to it is
+                 the shell's one door. -->
+            <MessageBody
+                :ctx="ctx"
+                :container="ctx.container.value"
+                :body="body"
+                :has-file="info.hasFile"
+                @jump="ctx.ui.open($event)"
+            />
             <ul v-if="info.reactions.length > 0" class="mt-[0.3rem] flex list-none flex-wrap gap-[0.3rem] p-0">
                 <li v-for="reaction in info.reactions" :key="reaction.emoji">
                     <span

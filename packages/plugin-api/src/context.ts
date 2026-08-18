@@ -353,6 +353,23 @@ export interface UiApi {
              */
             chrome?: "card" | "none";
             /**
+             * Whether the card carries its caption strip — the icon, the title, the type and the path.
+             * On by default, and only worth turning off with the card left on.
+             *
+             * The two are not the same request, which is why this is not a third value of `chrome`.
+             * The card is a *frame*: it says where the embedded thing begins and ends, and a quoted
+             * message needs one as much as any other embed. The caption is a *label*, and a label is
+             * only worth its line when the reader could not otherwise tell what they are looking at.
+             *
+             * A chat quoting a message from the same room is the case where they could: the title of
+             * a message container is its own text, so the strip repeated the first line of the quote
+             * and then named the room the reader is sitting in. Thirty-one pixels to say nothing —
+             * and, worse, the only thing on the card that could be clicked, so the box itself was
+             * inert. A host that turns this off is taking on both jobs: saying what the embed is, and
+             * offering the way in.
+             */
+            caption?: boolean;
+            /**
              * Mount it as a reading surface: no edit controls, whatever the user's permission on the
              * container itself.
              *

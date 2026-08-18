@@ -1026,6 +1026,10 @@ const ui: UiApi = {
             containerId,
             mode: options?.mode ?? "embed",
             chrome,
+            // Not an attribute like `chrome` beside it: the frame is drawn by the host *around* this
+            // element and needs to be visible from out there, while the caption is drawn inside the
+            // shadow root by the component itself and nothing outside has any business styling it.
+            caption: options?.caption !== false,
             readonly,
             viewKey
         });

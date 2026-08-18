@@ -48,6 +48,11 @@ const props = defineProps<{
      */
     correcting?: boolean;
     /**
+     * Just arrived at, by clicking a quote of this message. Lit for a moment and then not: it answers
+     * "which one did I land on", which is a question that stops being asked the instant it is seen.
+     */
+    flash?: boolean;
+    /**
      * Whether the server would still take a correction to this one — decided by the conversation,
      * which holds the policy and a clock that ticks (`Conversation.vue`). It only governs whether the
      * pencil is *offered*; the server checks again, and its clock is the one that counts.
@@ -60,6 +65,8 @@ const emit = defineEmits<{
     shown: [];
     /** Quote this message: it goes into the box below as an embed of itself (`quote.ts`). */
     quote: [Container];
+    /** A quote drawn inside this message was clicked: take the reader to what it quotes. */
+    jump: [containerId: string];
     /** Correct this message: the box below takes it over. */
     edit: [Container];
     /**
@@ -170,9 +177,11 @@ async function react(emoji: string, on: boolean): Promise<void> {
     <article
         class="group/message relative flex gap-[0.65rem] rounded-md px-[0.35rem] py-[0.12rem] hover:bg-[color-mix(in_oklab,var(--accent)_45%,transparent)] data-[active]:bg-secondary data-[correcting]:bg-[color-mix(in_oklab,var(--primary)_22%,var(--background))]"
         data-slot="chat-message"
+        :data-container-id="container.id"
         :data-run="run || undefined"
         :data-active="active || undefined"
         :data-correcting="correcting || undefined"
+        :data-flash="flash || undefined"
         draggable="true"
         @dragstart="startChatDrag($event, container.id, container.title)"
         @contextmenu.prevent="emit('menu', { x: $event.clientX, y: $event.clientY })"
@@ -220,19 +229,20 @@ async function react(emoji: string, on: boolean): Promise<void> {
                 aria-label="Quote this message"
                 @click="emit('quote', container)"
             >
-                <svg
-                    viewBox="0 0 24 24"
-                    width="15"
-                    height="15"
-                    aria-hidden="true"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.8"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                >
-                    <path d="M10 11H6.5A2.5 2.5 0 0 1 4 8.5v-.5A3 3 0 0 1 7 5M10 11v2a5 5 0 0 1-5 5" />
-                    <path d="M20 11h-3.5A2.5 2.5 0 0 1 14 8.5v-.5a3 3 0 0 1 3-3M20 11v2a5 5 0 0 1-5 5" />
+                <!--
+                    The same filled quotation marks the right-click menu draws (`icons.ts`), and for
+                    the same reason: lucide's `quote` is two open hooks, and at fifteen pixels among
+                    other icons they read as "55" — which is how they were reported. Only the menu was
+                    changed at the time; this bar kept its own copy of the old shape, which is the one
+                    that is actually on screen while somebody is quoting.
+                -->
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor">
+                    <path
+                        d="M6.5 6C4.6 6 3 7.6 3 9.5S4.6 13 6.5 13H7c0 2.2-1.3 3.6-3 4.2l.7 1.7C7.4 18 10 15.4 10 11V9.5C10 7.6 8.4 6 6.5 6Z"
+                    />
+                    <path
+                        d="M17.5 6C15.6 6 14 7.6 14 9.5S15.6 13 17.5 13h.5c0 2.2-1.3 3.6-3 4.2l.7 1.7c2.7-.9 5.3-3.5 5.3-7.9V9.5C21 7.6 19.4 6 17.5 6Z"
+                    />
                 </svg>
             </button>
             <button
@@ -374,6 +384,7 @@ async function react(emoji: string, on: boolean): Promise<void> {
                 :body="body"
                 :has-file="info.hasFile"
                 @shown="emit('shown')"
+                @jump="emit('jump', $event)"
             />
 
             <ul v-if="info.reactions.length > 0" class="mt-[0.3rem] flex list-none flex-wrap gap-[0.3rem] p-0">

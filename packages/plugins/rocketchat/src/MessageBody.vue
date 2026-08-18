@@ -29,8 +29,18 @@ const props = defineProps<{
     hasFile: boolean;
 }>();
 
-/** Fired when a picture has finished loading and the message is therefore its final height. */
-const emit = defineEmits<{ shown: [] }>();
+const emit = defineEmits<{
+    /** A picture has finished loading and the message is therefore its final height. */
+    shown: [];
+    /**
+     * The quoted message below was clicked, and the reader wants to be taken to it.
+     *
+     * Handled by whoever put this body on screen rather than here, because "take me there" means
+     * different things in the two places a message is drawn: in a transcript it is a scroll to a row
+     * that is already loaded, and in a single-message view there is no transcript to scroll.
+     */
+    jump: [containerId: string];
+}>();
 
 interface Attachment {
     container: Container;
@@ -106,8 +116,87 @@ function isInvitation(file: Attachment): boolean {
 
 const hasText = computed(() => props.body.trim().length > 0);
 
-const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
-    props.ctx.ui.embed(containerId, element, options);
+/**
+ * Is this embed a quote of a message from **this same conversation**?
+ *
+ * The one question that decides how a quote is drawn (ADR 0032). Every message the mirror writes is a
+ * child of its room, so "the same chat" is one comparison of parents — and the answer being no is the
+ * ordinary case, not a failure: a message may quote a document, a drawing, or a message from another
+ * room, and every one of those still wants the shell's caption naming where it came from.
+ */
+async function quotesThisRoom(containerId: string): Promise<boolean> {
+    if (!props.container.parentId) {
+        return false;
+    }
+    const target = await props.ctx.containers.get(containerId).catch(() => undefined);
+    return target?.type === "rocketchat-message" && target.parentId === props.container.parentId;
+}
+
+/**
+ * Whether a click landed on something *inside* the quoted message rather than on the quote itself.
+ *
+ * The embed is a shadow host, so a click on a picture or a reaction three roots down arrives here
+ * retargeted onto the host and is indistinguishable from a click on the card — unless the composed
+ * path is read, which is the one view of the event that still has the real target in it. Without this
+ * check, opening a screenshot somebody quoted would scroll the transcript away from it instead.
+ */
+function fromInsideTheQuote(event: Event, host: HTMLElement): boolean {
+    for (const step of event.composedPath()) {
+        if (step === host) {
+            return false;
+        }
+        if (step instanceof HTMLElement && step.matches("a, button, input, select, textarea, [role='button']")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Mounting one embed, and — for a quote of a message from this room — making the card the way back.
+ *
+ * The listeners are attached to the element the renderer handed over, which is the only part of an
+ * embed a host owns: everything below it is in a shadow root of its own and is deliberately out of
+ * reach. So the click lives here, and the disposer takes it away again with the mount.
+ */
+async function embed(
+    containerId: string,
+    element: HTMLElement,
+    options?: { mode?: RenderMode; readonly?: boolean }
+): Promise<() => void> {
+    if (!(await quotesThisRoom(containerId))) {
+        return props.ctx.ui.embed(containerId, element, options);
+    }
+
+    const go = (event: Event): void => {
+        if (fromInsideTheQuote(event, element)) {
+            return;
+        }
+        event.preventDefault();
+        emit("jump", containerId);
+    };
+    const byKey = (event: KeyboardEvent): void => {
+        if (event.key === "Enter" || event.key === " ") {
+            go(event);
+        }
+    };
+    // The id it quotes, not a bare flag: the stylesheet only needs the attribute to exist, and saying
+    // *what* is quoted costs nothing and makes the card legible from outside — to a probe, and to
+    // anybody reading the DOM to work out why a click went where it did.
+    element.dataset.chatQuote = containerId;
+    element.setAttribute("role", "button");
+    element.setAttribute("aria-label", "Go to the quoted message");
+    element.tabIndex = 0;
+    element.addEventListener("click", go);
+    element.addEventListener("keydown", byKey);
+
+    const dispose = await props.ctx.ui.embed(containerId, element, { ...options, caption: false });
+    return () => {
+        element.removeEventListener("click", go);
+        element.removeEventListener("keydown", byKey);
+        dispose();
+    };
+}
 
 /**
  * Opening a picture — and, beside it, every other picture **in the room**.

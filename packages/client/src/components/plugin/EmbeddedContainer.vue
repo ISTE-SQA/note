@@ -29,11 +29,24 @@ import { computed, onMounted, ref } from "vue";
  * here" is only useful if the reader can tell *which* document and go to it — two containers called
  * "Notes" are indistinguishable without the path. A contained one gets nothing at all: labelling a
  * table "Table, in this document" is a caption that says what the reader can already see.
+ *
+ * The `caption` prop is the third case: a referenced container whose *host* can say it better. A chat
+ * quoting a message from its own room is one — the title of a message is its own first line, so the
+ * strip said the quote twice and then named the room the reader is sitting in. The card stays,
+ * because the frame is still doing its job; the strip goes, and the host takes over the way in.
  */
 const props = defineProps<{
     containerId: string;
     mode: RenderMode;
     chrome?: "card" | "none";
+    /**
+     * Whether the caption strip is drawn at all, when there is a card to draw it in (`UiApi.embed`).
+     *
+     * A host says no when it can label the embed better than this can — a chat quoting a message from
+     * its own room, where the title *is* the first line of the quote and the path is the room the
+     * reader is in. The card stays; it is the strip that goes.
+     */
+    caption?: boolean;
     readonly?: boolean;
     /** This embed's view key, handed down by `UiApi.embed` so `ctx.view` is scoped to the tab. */
     viewKey?: string;
@@ -59,7 +72,12 @@ const location = computed(() =>
 );
 
 const captioned = computed(
-    () => props.chrome !== "none" && props.mode !== "reference" && state.value === "ready" && !!container.value
+    () =>
+        props.caption !== false &&
+        props.chrome !== "none" &&
+        props.mode !== "reference" &&
+        state.value === "ready" &&
+        !!container.value
 );
 
 /**
@@ -85,7 +103,7 @@ onMounted(async () => {
     if (isReference.value) {
         ensureIcons();
     }
-    if (props.chrome !== "none") {
+    if (props.chrome !== "none" && props.caption !== false) {
         ensureIcons();
         // Deliberately not awaited before the body is shown. The path is a caption; making the
         // embedded container wait for a chain of fetches to render would trade the thing the reader

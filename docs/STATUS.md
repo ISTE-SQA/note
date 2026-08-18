@@ -5051,3 +5051,46 @@ questions that decide it: the picker's scroller is selected by the same **9** sc
 transcript beside it, and it declares no standard scrollbar width of its own. Counter-tested by putting
 the deleted declaration back at runtime — the computed `scrollbar-width` flips to `thin` while the same
 9 rules still select the element, which is the disabling condition exactly.
+
+## A quote of this room is a box you can press
+
+Three reports about the quoting UI, and one of them was a miss from the session before.
+
+**The caption strip is gone from a quote of the same room.** The shell draws a strip above a referenced
+embed — icon, title, type, path — and for a message quoted in its own room that strip said the quote's
+own first line (a message container's title _is_ its text), then the word "message", then the name of
+the room the reader is sitting in. Thirty-one pixels of saying nothing three times. `UiApi.embed` grew
+a `caption` option for it, deliberately _not_ a third value of `chrome`: the card is a frame and a
+quote wants one as much as any embed, while the caption is a label and only earns its line when the
+reader could not otherwise tell what they are looking at.
+
+**Which left the card with nothing to press, because the strip was the only thing on it that opened
+anything.** So the box itself is the way back now, as it is in RocketChat's own client: click it and
+the transcript scrolls to the message, centred, lit for 1.6s so the eye can find which row it landed
+on. The listener is attached by `MessageBody` to the element the renderer handed it — the only part of
+an embed a host owns, everything below being a shadow root of its own — and a click on a control
+_inside_ the quote is told apart by reading `composedPath()`, because a click three roots down arrives
+retargeted onto the host and is otherwise indistinguishable from a click on the card. Without that,
+opening a screenshot somebody quoted would scroll the transcript away from it. A quoted message that is
+no longer among the loaded rows falls back to the shell's one door and opens as a tab.
+
+The rule is "a message from **this** room", not "a message": every other embed keeps its caption, which
+is the counter-test `scratchpad/quoteui.mjs` (14/14) runs in the same room — a message carrying an
+exported drawing embeds a container too, and those three cards still have their strip.
+
+**The avatar alignment was real.** Reported as "maybe I'm crazy, but I have the feeling the profile
+picture alignment is a bit different in the embed", and it was, by 5.4px: the speaker's name sat 0.8px
+_above_ the top of the face in an ordinary row and 4.6px _below_ it in the embedded copy. The cause was
+the `in <room>` button in `MessageView`'s header, which carried a top margin copied from the thread
+button that sits on its own line — on an `items-baseline` row a taller item drags the shared baseline
+down and takes the name with it. Margin removed; measured at −0.8px and −0.2px afterwards.
+
+**And the quote icon in the hover bar was still the old one.** The previous session replaced lucide's
+`quote` — two open hooks, which at 15px read as "55" — in `icons.ts`, which is what the right-click
+menu draws from. The hover action bar has its own inline copy of the shape and kept the hooks, so the
+icon actually on screen while somebody is quoting never changed. It draws the filled marks now.
+
+**Not done:** the `in Nik` link inside a quote of the room called Nik is still there, and is still
+redundant. Suppressing it would mean telling the embedded plugin _why_ it is being embedded, and there
+is no channel for that on purpose — a plugin is isolated from its host. It is a word, not a bar, and it
+is no longer moving anything.

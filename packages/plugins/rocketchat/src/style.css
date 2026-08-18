@@ -241,3 +241,69 @@
     font-size: 0.75rem;
     color: var(--muted-foreground);
 }
+
+/*
+ * A quote of a message from **this same room** — the card, and the way back to what it quotes.
+ *
+ * The shell still draws the frame; what it no longer draws is the caption strip, because in this one
+ * case the strip said the quote's own first line, then the word "message", then the name of the room
+ * the reader is already in (`MessageBody` passes `caption: false`). That left the card with nothing
+ * clickable on it, since the strip *was* the way in — so the whole box is the target now, which is
+ * also what RocketChat's own client does with a quote.
+ *
+ * Styled from out here rather than inside: the element wearing this attribute is the embed's shadow
+ * *host*, which belongs to this plugin. Everything below it is a root of its own and is none of our
+ * business, which is exactly why the click had to be attached out here too.
+ */
+/*
+ * Two elements, because an embed is two elements: the renderer's `.note-embed`, which is the card and
+ * carries the border, and the `.note-embed-host` inside it that the shell mounted into and that this
+ * plugin marked. The pointer belongs on the thing under the pointer and the hover on the thing with
+ * the border, so the card is reached by what it contains rather than by being marked a second time.
+ */
+[data-chat-quote] {
+    cursor: pointer;
+}
+
+.note-embed:has(> [data-chat-quote]) {
+    cursor: pointer;
+    transition: border-color 120ms ease;
+}
+
+.note-embed:has(> [data-chat-quote]):hover {
+    border-color: color-mix(in oklab, var(--primary) 55%, var(--border));
+}
+
+.note-embed:has(> [data-chat-quote]:focus-visible) {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+/*
+ * Landing on a message, after clicking a quote of it.
+ *
+ * A scroll on its own answers "where" and not "which": the pane moves, and the reader is left looking
+ * at a screenful of rows with no sign of the one they asked for. This is the same wash the correction
+ * highlight uses, faded out over a second and a half — long enough to find, short enough that nobody
+ * has to dismiss it.
+ */
+@keyframes chat-landed {
+    from {
+        background-color: color-mix(in oklab, var(--primary) 30%, transparent);
+    }
+    to {
+        background-color: transparent;
+    }
+}
+
+[data-slot="chat-message"][data-flash] {
+    animation: chat-landed 1.6s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    /* The wash still happens — it is the answer to "which one" — it simply does not fade. */
+    [data-slot="chat-message"][data-flash] {
+        animation-duration: 1.6s;
+        animation-timing-function: step-end;
+    }
+}

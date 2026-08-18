@@ -274,6 +274,40 @@ async function quote(container: Container, where: "room" | "thread"): Promise<vo
     await box?.accept(container.id, "embed");
 }
 
+/** The message a jump has just landed on, lit for a moment so the eye can find it. */
+const landedOn = ref("");
+let landingLight: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Going to the message a quote quotes — what clicking the quote card does (`MessageBody`).
+ *
+ * A scroll rather than a tab, whenever the message is one of the rows already on the reel, because a
+ * quote of something said in this room a minute ago is a pointer *within the conversation* and
+ * opening it elsewhere loses the thing the reader was doing. The row is found in the DOM rather than
+ * in `transcript`, which is the same question asked of the thing that actually has a position, and it
+ * answers "and is it drawn right now" at the same time — a message paged out of the top is in neither.
+ *
+ * When it is not there, the shell's one door: the message opens as its own tab, which is what a link
+ * to something out of reach has always done here.
+ */
+function jumpTo(containerId: string): void {
+    const row = view.value?.querySelector<HTMLElement>(`[data-container-id="${CSS.escape(containerId)}"]`);
+    if (!row) {
+        props.ctx.ui.open(containerId);
+        return;
+    }
+    // Centred, not merely "into view": a quoted message scrolled to the very bottom edge of the pane
+    // arrives with nothing above it and reads as the end of the room rather than as an answer.
+    row.scrollIntoView({ block: "center", behavior: "smooth" });
+    landedOn.value = containerId;
+    clearTimeout(landingLight);
+    landingLight = setTimeout(() => {
+        landedOn.value = "";
+    }, 1600);
+}
+
+onBeforeUnmount(() => clearTimeout(landingLight));
+
 /**
  * Every mirrored message in the room, in the order it was said.
  *
@@ -987,12 +1021,14 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                                 :self="self"
                                 :active="entry.container.id === threadOf"
                                 :correcting="entry.container.id === correctingId"
+                                :flash="entry.container.id === landedOn"
                                 :can-edit="canEdit(entry)"
                                 @person="card = $event"
                                 @open-thread="openThread"
                                 @shown="stickToBottom()"
                                 @menu="openMessageMenu(entry, $event, 'room')"
                                 @quote="quote($event, 'room')"
+                                @jump="jumpTo"
                                 @edit="composer?.startCorrection($event.id)"
                             />
                         </template>
@@ -1065,10 +1101,12 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                         :server-id="server?.id ?? ''"
                         :self="self"
                         :correcting="threadParent.container.id === correctingId"
+                        :flash="threadParent.container.id === landedOn"
                         :can-edit="canEdit({ ...threadParent, run: false, day: '' })"
                         @person="card = $event"
                         @menu="openMessageMenu({ ...threadParent, run: false, day: '' }, $event, 'thread')"
                         @quote="quote($event, 'thread')"
+                        @jump="jumpTo"
                         @edit="threadComposer?.startCorrection($event.id)"
                     />
                     <p class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground">
@@ -1087,10 +1125,12 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
                         :server-id="server?.id ?? ''"
                         :self="self"
                         :correcting="reply.container.id === correctingId"
+                        :flash="reply.container.id === landedOn"
                         :can-edit="canEdit(reply)"
                         @person="card = $event"
                         @menu="openMessageMenu(reply, $event, 'thread')"
                         @quote="quote($event, 'thread')"
+                        @jump="jumpTo"
                         @edit="threadComposer?.startCorrection($event.id)"
                     />
                 </div>

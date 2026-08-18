@@ -247,7 +247,7 @@ export class SearchService {
             return { hits: [], hasMore };
         }
 
-        const [rows, paths] = await Promise.all([this.hitRows(words, pageIds), this.paths(pageIds)]);
+        const [rows, paths] = await Promise.all([this.hitRows(words, pageIds), this.paths(userId, pageIds)]);
         const byId = new Map(rows.map((row) => [row.container_id, row]));
 
         // Rebuilt in the scan's order: the detail query has no reason to preserve the ranking, and
@@ -495,8 +495,18 @@ export class SearchService {
     /**
      * The ancestor chain of every hit on the page, root first, in one query. The hit itself is not in
      * its own path: the UI already has the title, and what it is missing is where the thing lives.
+     *
+     * **Trimmed to what the searcher may read.** A hit is frequently a container shared out of the
+     * middle of somebody else's tree — that is what the sharing dialog is for — and the folders above
+     * it were not shared with anybody. Their names are often the most telling thing in the system, so
+     * the chain is cut at the highest ancestor this user can actually open and the rest is not sent.
+     *
+     * The cut is a suffix rather than a filter because permission is inherited downwards: if a chain
+     * is readable at some level it is readable at every level below, so the readable part of a path is
+     * always the end of it nearest the hit. Walking up until the first refusal is therefore the whole
+     * rule, and a breadcrumb that starts partway down is the honest picture of what this reader knows.
      */
-    private async paths(ids: readonly string[]): Promise<Map<string, { id: string; title: string }[]>> {
+    private async paths(userId: string, ids: readonly string[]): Promise<Map<string, { id: string; title: string }[]>> {
         const idList = sql.join(
             ids.map((id) => sql`${id}::uuid`),
             sql`, `
@@ -519,6 +529,18 @@ export class SearchService {
             const path = paths.get(row.origin) ?? [];
             path.push({ id: row.id, title: row.title });
             paths.set(row.origin, path);
+        }
+
+        // One walk for every ancestor of every hit on the page, through the same guard everything
+        // else reads through.
+        const ancestors = [...new Set([...paths.values()].flat().map((entry) => entry.id))];
+        const readable = await this.acl.filterReadable(userId, ancestors);
+        for (const [origin, path] of paths) {
+            let cut = path.length;
+            while (cut > 0 && readable.has(path[cut - 1]!.id)) {
+                cut -= 1;
+            }
+            paths.set(origin, path.slice(cut));
         }
         return paths;
     }

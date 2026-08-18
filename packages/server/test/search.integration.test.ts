@@ -419,3 +419,52 @@ describe("snippets", () => {
         expect(snippet).toContain("<mark>");
     });
 });
+
+describe("breadcrumbs", () => {
+    it("names only the ancestors the searcher can open", async () => {
+        // The ordinary shape of sharing: one container out of the middle of somebody's tree. The
+        // folders above it were never shared, and a folder's name is frequently the most telling
+        // thing about what is in it.
+        const outer = await newContainer("directory", `Outer${prefix}`);
+        const inner = await newContainer("directory", `Inner${prefix}`, outer);
+        const shared = await newContainer("document", `Shared${prefix}`, inner);
+        await acl.replaceGrants(shared, owner.id, [{ subjectType: "user", subjectId: stranger.id, level: "view" }]);
+        await app.server.searchService.index(shared);
+
+        // The owner sees where it lives, all the way up.
+        const mine = await search(owner.token, `q=Shared${prefix}`);
+        const ownerHit = mine.hits.find((hit) => hit.containerId === shared);
+        expect(ownerHit?.path.map((entry) => entry.title)).toEqual(["Home", `Outer${prefix}`, `Inner${prefix}`]);
+
+        // The stranger finds the same container and is told nothing about the way to it.
+        const theirs = await search(stranger.token, `q=Shared${prefix}`);
+        const strangerHit = theirs.hits.find((hit) => hit.containerId === shared);
+        expect(strangerHit).toBeDefined();
+        expect(strangerHit!.path).toEqual([]);
+
+        // And the ancestors really are closed to them, which is what makes the breadcrumb a leak.
+        const probe = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${inner}`,
+            headers: auth(stranger.token)
+        });
+        expect(probe.statusCode).toBe(404);
+
+        await acl.replaceGrants(shared, owner.id, []);
+    });
+
+    it("keeps the part of the path that is readable when a folder is shared", async () => {
+        const outer = await newContainer("directory", `Outward${prefix}`);
+        const inner = await newContainer("directory", `Inward${prefix}`, outer);
+        const leaf = await newContainer("document", `Leaf${prefix}`, inner);
+        // Shared at the middle: the stranger can see `inner` and everything below it, not `outer`.
+        await acl.replaceGrants(inner, owner.id, [{ subjectType: "user", subjectId: stranger.id, level: "view" }]);
+        await app.server.searchService.index(leaf);
+
+        const theirs = await search(stranger.token, `q=Leaf${prefix}`);
+        const hit = theirs.hits.find((entry) => entry.containerId === leaf);
+        expect(hit?.path.map((entry) => entry.title)).toEqual([`Inward${prefix}`]);
+
+        await acl.replaceGrants(inner, owner.id, []);
+    });
+});

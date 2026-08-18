@@ -37,6 +37,11 @@ afterEach(() => {
     view = undefined;
 });
 
+/** A keystroke as the editor receives it, for the tests whose subject is the keymap. */
+function press(view: EditorView, key: string, keyCode: number): void {
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key, keyCode, bubbles: true, cancelable: true }));
+}
+
 describe("what counts as a block embed", () => {
     const doc = EditorState.create({ doc: `${EMBED}\n${REFERENCE}\nsee ${EMBED} here\n\n` }).doc;
 
@@ -125,12 +130,7 @@ describe("landing on the line beyond a card", () => {
 });
 
 describe("Enter, with a card selected", () => {
-    /** The keystroke as the editor receives it — the keymap is the thing under test here. */
-    function pressEnter(view: EditorView): void {
-        view.contentDOM.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true })
-        );
-    }
+    const pressEnter = (view: EditorView): void => press(view, "Enter", 13);
 
     it("opens a line under the card and puts the caret on it", () => {
         const view = open(`Above\n${EMBED}\nBelow`);
@@ -161,6 +161,67 @@ describe("Enter, with a card selected", () => {
         pressEnter(view);
         // Whatever the default keymap does with it, this file does not touch the document.
         expect(view.state.doc.toString()).toContain(`${EMBED}\nBelow`);
+    });
+});
+
+describe("Backspace and Delete on a blank line beside a card", () => {
+    const backspace = (view: EditorView): void => press(view, "Backspace", 8);
+    const del = (view: EditorView): void => press(view, "Delete", 46);
+
+    /** Where the caret is put, given a document and a line number. */
+    function caretOn(doc: string, number: number): EditorView {
+        const view = open(doc);
+        view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(number).from), userEvent: "select" });
+        return view;
+    }
+
+    it("takes the row and selects the card above it", () => {
+        const view = caretOn(`Above\n${EMBED}\n\nBelow`, 3);
+        backspace(view);
+        expect(view.state.doc.toString()).toBe(`Above\n${EMBED}\nBelow`);
+        expect(selectedEmbed(view.state)?.number).toBe(2);
+    });
+
+    it("takes the row and selects the card below it", () => {
+        const view = caretOn(`Above\n\n${EMBED}\nBelow`, 2);
+        del(view);
+        expect(view.state.doc.toString()).toBe(`Above\n${EMBED}\nBelow`);
+        expect(selectedEmbed(view.state)?.number).toBe(2);
+    });
+
+    it("leaves the caret where the card's selection parks it", () => {
+        const view = caretOn(`Above\n\n${EMBED}\nBelow`, 2);
+        del(view);
+        expect(view.state.selection.main.head).toBe(view.state.doc.line(3).from);
+    });
+
+    it("goes the way the key points when there is a card on both sides", () => {
+        const view = caretOn(`${EMBED}\n\n${EMBED}`, 2);
+        backspace(view);
+        expect(view.state.doc.toString()).toBe(`${EMBED}\n${EMBED}`);
+        expect(selectedEmbed(view.state)?.number).toBe(1);
+
+        const forwards = caretOn(`${EMBED}\n\n${EMBED}`, 2);
+        del(forwards);
+        expect(forwards.state.doc.toString()).toBe(`${EMBED}\n${EMBED}`);
+        expect(selectedEmbed(forwards.state)?.number).toBe(2);
+    });
+
+    /**
+     * The two-step is what the blank line was getting in the way of, not something it replaced: on a
+     * line with writing on it the first press still only selects.
+     */
+    it("still only selects when the line has something on it", () => {
+        const view = caretOn(`${EMBED}\nBelow`, 2);
+        backspace(view);
+        expect(view.state.doc.toString()).toBe(`${EMBED}\nBelow`);
+        expect(selectedEmbed(view.state)?.number).toBe(1);
+    });
+
+    it("is the ordinary deletion when the blank line has no card next to it", () => {
+        const view = caretOn("Above\n\nBelow", 2);
+        backspace(view);
+        expect(selectedEmbed(view.state)).toBeNull();
     });
 });
 

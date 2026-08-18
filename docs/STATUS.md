@@ -5154,3 +5154,22 @@ way to vouch for a file is the button in its own pane.
 worker on a second load` fails against this dev stack, reporting two `dev.note.literature` chunks whose
 URLs double the `assets/` segment. It fails identically with the working tree stashed at `0021d9f`,
 before and after `plugins:sync`. See the note in the memory about long-running `serve-plugins.mjs`.
+
+## The blank line beside a card
+
+A key that plainly meant something did nothing. Backspace and Delete select a neighbouring card
+instead of removing it on the first press — the two-step exists so that a table with a page of content
+in it cannot vanish under a held key — but the caret is very often on a **blank** line beside the card,
+because that is what Enter after a card leaves and what dropping a container into a paragraph leaves.
+There the first press had something obvious to do, and refused: the empty row stayed, the press looked
+like nothing had happened, and the second press looked like nothing again because by then the card was
+already selected. The row was still there afterwards, too.
+
+`selectNeighbour` now hands a blank line to `closeBlankLine`, which takes the newline on the side the
+key points at and selects the card in the **same transaction** — so it is one undo, and the offer the
+next press makes is the same one as everywhere else here: now the card. The promise that a destructive
+key never removes a container on its first press is intact, because what the first press removed was an
+empty line. Six tests, and the browser measured both directions: `Above / [CARD] / "" / Below` with the
+caret on the blank line becomes `Above / [CARD selected] / Below` for Backspace, and the mirror of it
+for Delete. Counter-tested by taking the branch out and rebuilding — the blank line survives both keys,
+which is the reported bug.

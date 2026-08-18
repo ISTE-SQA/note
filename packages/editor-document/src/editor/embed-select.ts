@@ -206,6 +206,19 @@ function removeSelected(view: EditorView): boolean {
  * it. Deleting on the first press is what the editor did before, and it is a lot of consequence for a
  * key people hold down: a table with a page of content in it disappeared from the document because
  * the caret was one line further left than it looked.
+ *
+ * ## The blank line in between
+ *
+ * A line with nothing on it is the exception, and it is the line people are usually standing on: Enter
+ * after a card leaves one, and so does dropping a container into a paragraph. There the two-step read
+ * as a key that does not work. Backspace has something obvious to do — take this empty row — and
+ * selecting the card instead meant the row stayed, the press looked like nothing had happened, and it
+ * looked like nothing again on the second press, because by then the card was already selected.
+ *
+ * So the row goes *and* the card is selected, in one transaction: the key does the thing it plainly
+ * meant, and lands on the same offer as everywhere else here — the next press takes the card. The
+ * promise that a destructive key never removes a container on its first press is intact, because the
+ * first press removed a blank line.
  */
 function selectNeighbour(view: EditorView, direction: -1 | 1): boolean {
     const range = view.state.selection.main;
@@ -220,7 +233,40 @@ function selectNeighbour(view: EditorView, direction: -1 | 1): boolean {
     if (!neighbour) {
         return false;
     }
+    if (line.length === 0) {
+        return closeBlankLine(view, line, neighbour, direction);
+    }
     selectEmbed(view, neighbour);
+    return true;
+}
+
+/**
+ * Takes the blank line the caret is on, and selects the card it was sitting against.
+ *
+ * One transaction, so it is one undo: a user who did not mean it gets their empty line back with the
+ * card unselected, rather than having to press it twice and wonder which half came back.
+ */
+function closeBlankLine(view: EditorView, line: Line, neighbour: Line, direction: -1 | 1): boolean {
+    // The newline on the side the key points at — the one joining this row to the card. Deleting the
+    // other one would close the gap on the far side and move the caret away from what it is about to
+    // select.
+    const changes = direction === -1 ? { from: line.from - 1, to: line.from } : { from: line.to, to: line.to + 1 };
+    const next = view.state.update({ changes, userEvent: "delete" });
+    // Forwards, because Delete removes the newline the card's line begins after: its start sits on the
+    // deleted range's edge and has to come along with it. (Backspace deletes below the card's line,
+    // which does not move.)
+    const card = blockEmbedLine(next.state.doc, next.changes.mapPos(neighbour.from, 1));
+    if (!card) {
+        return false;
+    }
+    view.dispatch({
+        changes,
+        selection: EditorSelection.cursor(park(next.state, card)),
+        effects: setSelected.of(card.from),
+        userEvent: "delete",
+        scrollIntoView: true
+    });
+    view.focus();
     return true;
 }
 

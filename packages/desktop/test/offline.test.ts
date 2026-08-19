@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { LocalOrigin, launchHeader, offlineHeader, type RunningOrigin } from "../src/origin.js";
 import { Session } from "../src/session.js";
@@ -175,6 +175,28 @@ describe("what the copy costs", () => {
         expect(before.rows).toBe(3);
 
         store.enforce({ mode: "recent", limitBytes: Math.floor(before.bytes / 2) });
+
+        disconnect();
+        expect((await ask("/api/containers/a")).status).toBe(200);
+        expect((await ask("/api/containers/b")).status).toBe(503);
+    });
+
+    it("evicts by use even when the clock does not move", async () => {
+        // The real race, made certain: three responses served inside one millisecond is ordinary, and
+        // a store that orders eviction by the wall clock cannot tell them apart when it happens. With
+        // the clock stopped it happens every time.
+        const frozen = vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+        try {
+            for (const id of ["a", "b", "c"]) {
+                await ask(`/api/containers/${id}`);
+            }
+            await ask("/api/containers/a");
+            const before = store.size();
+
+            store.enforce({ mode: "recent", limitBytes: Math.floor(before.bytes / 2) });
+        } finally {
+            frozen.mockRestore();
+        }
 
         disconnect();
         expect((await ask("/api/containers/a")).status).toBe(200);

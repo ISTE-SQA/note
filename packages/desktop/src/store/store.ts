@@ -69,6 +69,8 @@ create table if not exists meta (key text primary key, value text not null) stri
 
 export class LocalStore {
     private readonly db: DatabaseSync;
+    /** The last number handed out by {@link LocalStore.stamp}. */
+    private lastUse = 0;
 
     constructor(
         file: string,
@@ -90,6 +92,21 @@ export class LocalStore {
     }
 
     /**
+     * The time, but never twice.
+     *
+     * `used_at` orders the eviction, so it is a *sequence* of uses that happens to be measured in
+     * milliseconds — and a millisecond is long enough to serve several responses. Two rows stamped
+     * with the same number are two rows the eviction cannot tell apart, and it then drops whichever
+     * SQLite happens to return first: the page somebody is reading rather than the one they closed
+     * an hour ago. Stepping forward when the clock has not is what makes least-recently-used mean
+     * least recently used.
+     */
+    private stamp(): number {
+        this.lastUse = Math.max(Date.now(), this.lastUse + 1);
+        return this.lastUse;
+    }
+
+    /**
      * What was answered for this path, if anything, and marks it used — which is what makes eviction
      * least-recently-*used* rather than least-recently-written. A row that will not open is deleted
      * and reported as a miss; see `Sealer.open`.
@@ -103,7 +120,7 @@ export class LocalStore {
         }
         try {
             const body = this.sealer.open(Buffer.from(row.body));
-            this.db.prepare("update response set used_at = ? where path = ?").run(Date.now(), path);
+            this.db.prepare("update response set used_at = ? where path = ?").run(this.stamp(), path);
             return {
                 status: row.status,
                 contentType: this.sealer.openText(Buffer.from(row.content_type, "base64")),
@@ -119,7 +136,7 @@ export class LocalStore {
 
     put(path: string, response: { status: number; contentType: string; body: Buffer }): void {
         const sealed = this.sealer.seal(response.body);
-        const now = Date.now();
+        const now = this.stamp();
         this.db
             .prepare(
                 `insert into response (path, status, content_type, body, bytes, fetched_at, used_at)

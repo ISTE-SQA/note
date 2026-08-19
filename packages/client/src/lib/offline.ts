@@ -52,6 +52,17 @@ interface Bridge {
         count?: { waiting: number; failed: number };
     }>;
     onOutboxChanged?: (listener: () => void) => () => void;
+    survival?: (command: { action: string; rootId?: string }) => Promise<SurvivalAnswer>;
+}
+
+/** What {@link runSurvival} answers with: one of these fields, depending on what was asked. */
+export interface SurvivalAnswer {
+    ok: boolean;
+    message?: string;
+    cancelled?: boolean;
+    snapshot?: { directory: string; containers: number; documents: number; bytes: number };
+    check?: { checked: number; unreadable: string[]; documents: number; brokenDocuments: string[] };
+    restore?: { created: number; skipped: number; failed: { id: string; reason: string }[]; damaged: string[] };
 }
 
 const bridge = (): Bridge | undefined => (globalThis as { note?: Bridge }).note;
@@ -123,6 +134,25 @@ export async function loadOutbox(command?: { action: string; id?: string }): Pro
 export function watchOutbox(): () => void {
     void loadOutbox();
     return bridge()?.onOutboxChanged?.(() => void loadOutbox()) ?? (() => {});
+}
+
+/**
+ * Writing the copy out, checking it, or restoring it into a fresh installation (ADR 0045).
+ *
+ * The directory is chosen by the operating system, not named here: a page that could name a
+ * filesystem path could write anywhere the app can.
+ */
+export async function runSurvival(command: { action: string; rootId?: string }): Promise<SurvivalAnswer> {
+    const survival = bridge()?.survival;
+    if (!survival) {
+        return { ok: false, message: "This is only available in the desktop app." };
+    }
+    try {
+        return await survival(command);
+    } catch (error) {
+        logger.warn("the desktop app could not do that", error);
+        return { ok: false, message: "The desktop app did not answer." };
+    }
 }
 
 const units = ["B", "kB", "MB", "GB", "TB"];

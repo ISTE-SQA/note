@@ -166,6 +166,20 @@ export const containerSchema = z.object({
 export type Container = z.infer<typeof containerSchema>;
 
 export const createContainerRequestSchema = z.object({
+    /**
+     * The id to give it, when the caller already has one.
+     *
+     * Two callers do, and both are the desktop app (ADR 0045). A container made while disconnected
+     * has an id the moment it is made, because the tree document and every embed referring to it are
+     * written with it; and a **restore** into a fresh installation has to preserve ids, because every
+     * embed, reference and link in this product *is* an id — a restore that renumbered would come
+     * back as a tree full of broken cards.
+     *
+     * Left out by everything else. The platform's own `uuidv7()` is what you get, and it is what you
+     * want: a client-chosen id is a client choosing where a row sorts in every index that leads with
+     * it, which is not a decision a browser should be making for a database.
+     */
+    id: idSchema.optional(),
     type: z.string().min(1).max(120),
     parentId: idSchema.nullable(),
     title: z.string().max(1000).default(""),

@@ -295,7 +295,19 @@ export class ContainerService {
         // — which is returned with the container to anyone who may see it — has never held one.
         const { config, secrets } = splitSecrets(request.config, descriptor.secrets);
 
-        const id = uuidv7();
+        // The caller's id when there is one, and ours otherwise (ADR 0045). Checked rather than left
+        // to the primary key so the answer is a conflict a caller can act on, not a 500.
+        const id = request.id ?? uuidv7();
+        if (request.id) {
+            const [existing] = await this.db
+                .select({ id: containers.id })
+                .from(containers)
+                .where(eq(containers.id, request.id))
+                .limit(1);
+            if (existing) {
+                throw conflict("A container with that id already exists");
+            }
+        }
         const [created] = await this.db
             .insert(containers)
             .values({

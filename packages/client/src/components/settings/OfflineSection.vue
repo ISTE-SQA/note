@@ -10,10 +10,13 @@ import {
     offlineState,
     outboxCount,
     outboxItems,
+    runSurvival,
     setOfflinePolicy,
     watchOutbox,
     type OfflinePolicy
 } from "@/lib/offline";
+import { roots } from "@/state/containers";
+import { requestConfirmation } from "@/state/confirm";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 
 /**
@@ -54,6 +57,52 @@ async function chooseRecent(): Promise<void> {
     const gigabytes = Number.isFinite(limitGb.value) && limitGb.value > 0 ? limitGb.value : 2;
     limitGb.value = gigabytes;
     await choose({ mode: "recent", limitBytes: Math.round(gigabytes * 1e9) });
+}
+
+const survivalNote = ref<string | undefined>(undefined);
+const survivalBusy = ref(false);
+
+async function survival(action: string): Promise<void> {
+    survivalBusy.value = true;
+    survivalNote.value = undefined;
+    try {
+        const answer = await runSurvival({ action, ...(action === "restore" && { rootId: roots.value[0]?.id }) });
+        if (answer.cancelled) {
+            return;
+        }
+        if (!answer.ok) {
+            survivalNote.value = answer.message ?? "That did not work.";
+            return;
+        }
+        if (answer.snapshot) {
+            survivalNote.value = `Wrote ${answer.snapshot.containers} containers and ${answer.snapshot.documents} documents to ${answer.snapshot.directory}.`;
+        } else if (answer.check) {
+            const { checked, unreadable, documents, brokenDocuments } = answer.check;
+            survivalNote.value =
+                unreadable.length + brokenDocuments.length === 0
+                    ? `Read back all ${checked} items and ${documents} documents. Nothing is damaged.`
+                    : `${unreadable.length} items and ${brokenDocuments.length} documents could not be read.`;
+        } else if (answer.restore) {
+            const { created, skipped, failed, damaged } = answer.restore;
+            survivalNote.value = `Restored ${created} containers (${skipped} were already there). ${failed.length} failed, ${damaged.length} files in the snapshot were damaged.`;
+        }
+    } finally {
+        survivalBusy.value = false;
+    }
+}
+
+async function restoreIntoServer(): Promise<void> {
+    // Asked because it is a push into whatever server this app is currently pointed at, and the
+    // person doing it has usually just changed that address — which is exactly when a mistake is
+    // easiest and hardest to undo.
+    const agreed = await requestConfirmation("Restore into this server?", {
+        description:
+            "Everything in a snapshot you choose is pushed into the server this app is signed in to, keeping the ids it had. Containers that already exist are left alone.",
+        confirmLabel: "Restore"
+    });
+    if (agreed) {
+        await survival("restore");
+    }
 }
 
 /** Local time, because "when did I write this" is a question about where the person was. */
@@ -189,6 +238,52 @@ const options = [
         <p v-else-if="outboxCount.waiting === 0" class="text-xs text-muted-foreground" data-testid="outbox-empty">
             Nothing is waiting to be sent.
         </p>
+
+        <!--
+            The two things the copy is actually for (ADR 0045): a server that is down for days, which
+            needs nothing but the copy working, and a server that is not coming back, which needs
+            these.
+        -->
+        <div class="flex flex-col gap-2 border-t pt-4">
+            <h3 class="text-sm font-semibold">If the server does not come back</h3>
+            <p class="text-xs text-muted-foreground">
+                A snapshot writes everything here into a folder — the documents as their exact bytes and again as plain
+                text, so what is in them outlives this software. It can be pushed into a fresh installation later, with
+                the ids it had.
+            </p>
+            <div class="flex flex-wrap gap-2">
+                <Button
+                    variant="secondary"
+                    size="sm"
+                    :disabled="survivalBusy"
+                    data-testid="offline-snapshot"
+                    @click="survival('snapshot')"
+                >
+                    Write a snapshot
+                </Button>
+                <Button
+                    variant="secondary"
+                    size="sm"
+                    :disabled="survivalBusy"
+                    data-testid="offline-check"
+                    @click="survival('check')"
+                >
+                    Check this copy
+                </Button>
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    :disabled="survivalBusy"
+                    data-testid="offline-restore"
+                    @click="restoreIntoServer"
+                >
+                    Restore into this server…
+                </Button>
+            </div>
+            <p v-if="survivalNote" class="text-xs text-muted-foreground" data-testid="offline-survival-note">
+                {{ survivalNote }}
+            </p>
+        </div>
 
         <!--
             Said here rather than left to be discovered: a copy is not a trash can. The setting is for

@@ -852,6 +852,65 @@ describe("the children cursor", () => {
     });
 });
 
+/**
+ * A container id the caller chose (ADR 0045).
+ *
+ * Two callers need one and both are the desktop app: a container made while disconnected has an id
+ * the moment it is made — the tree document and every embed pointing at it are written with it — and
+ * a restore into a fresh installation has to preserve ids, because every embed and reference in this
+ * product *is* an id.
+ */
+describe("creating with an id of your own", () => {
+    it("uses the id it was given", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const chosen = uuidv7();
+
+        const created = await service.create(owner.id, {
+            id: chosen,
+            type: "directory",
+            parentId: root.id,
+            title: "Restored",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+
+        expect(created.id).toBe(chosen);
+        expect((await service.get(owner.id, chosen)).title).toBe("Restored");
+    });
+
+    it("refuses one that is already taken, rather than failing on the key", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const chosen = uuidv7();
+        const make = () =>
+            service.create(owner.id, {
+                id: chosen,
+                type: "directory",
+                parentId: root.id,
+                title: "Twice",
+                icon: null,
+                config: null,
+                linkTo: null
+            });
+
+        await make();
+        await expect(make()).rejects.toMatchObject({ code: "conflict" });
+    });
+
+    it("still generates one when it is not given", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const created = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Ordinary",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        expect(created.id).toMatch(/^[0-9a-f-]{36}$/);
+    });
+});
+
 describe("sharing", () => {
     it("refuses to record a grant to a subject no resolver understands", async () => {
         const root = await service.ensureUserRoot(owner.id);

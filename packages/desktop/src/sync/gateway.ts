@@ -337,6 +337,17 @@ export class SyncGateway {
         this.toWindows(encodeBinaryFrame({ channel: "sync", type: "update", containerId, kind }, frame.payload), true);
     }
 
+    /**
+     * Starts keeping a document in step with the server without any window asking for it.
+     *
+     * For the restore (ADR 0045): the rows are up, and every document this machine holds has to
+     * follow. Subscribing is all it takes — the server answers with its version vector and the
+     * reconcile sends it everything it is missing, which for a fresh instance is the whole document.
+     */
+    adopt(containerId: string, kind: DocKind = "content"): void {
+        this.subscribeUpstream(containerId, kind);
+    }
+
     private subscribeUpstream(containerId: string, kind: DocKind): void {
         const key = docKey(containerId, kind);
         if (this.upstreamSubscriptions.has(key)) {

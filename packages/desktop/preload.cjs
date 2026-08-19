@@ -51,6 +51,15 @@ contextBridge.exposeInMainWorld("note", {
         return () => ipcRenderer.off("note:outbox-changed", wrapped);
     },
 
+    /**
+     * Writing the copy out, checking it, and restoring it into a fresh installation (ADR 0045).
+     *
+     * `{action:"snapshot"}` and `{action:"restore", rootId}` ask the operating system for a directory
+     * — the page never names a path, because a page that could name one could write anywhere this
+     * process can. `{action:"check"}` reads everything back and reports what it could not.
+     */
+    survival: (command) => ipcRenderer.invoke("note:survival", command),
+
     /** What the app knows about itself — versions, the server it talks to, whether it is outdated. */
     info: () => ipcRenderer.invoke("note:info"),
 

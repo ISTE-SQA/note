@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, safeStorage } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, safeStorage } from "electron";
 import { join } from "node:path";
 import { createLogger } from "./logger.js";
 import { LocalOrigin, type RunningOrigin } from "./origin.js";
@@ -8,6 +8,8 @@ import { loadKey } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
 import { Outbox } from "./store/outbox.js";
 import { LocalSearch } from "./store/search.js";
+import { Snapshots } from "./store/snapshot.js";
+import { restore } from "./sync/restore.js";
 import { Courier } from "./sync/courier.js";
 import { LocalDocuments } from "./sync/documents.js";
 import { SyncGateway } from "./sync/gateway.js";
@@ -62,6 +64,7 @@ let gateway: SyncGateway | undefined;
 let documents: LocalDocuments | undefined;
 let outbox: Outbox | undefined;
 let search: LocalSearch | undefined;
+let snapshots: Snapshots | undefined;
 let courier: Courier | undefined;
 let enforcing: ReturnType<typeof setInterval> | undefined;
 
@@ -93,6 +96,7 @@ async function start(): Promise<void> {
     if (store && sealer) {
         documents = new LocalDocuments(store, log);
         search = new LocalSearch(store, documents, log);
+        snapshots = new Snapshots(store, documents, session, log);
         gateway = new SyncGateway({ session, documents, log });
         outbox = new Outbox(join(app.getPath("userData"), "local", "outbox.sqlite"), sealer, log);
         courier = new Courier({
@@ -211,6 +215,69 @@ function registerHandlers(): void {
             await window.loadURL(running.url);
         }
         return { ok: true };
+    });
+
+    /**
+     * Writing the copy out, reading it back, and pushing it into a fresh installation (ADR 0045).
+     *
+     * All three ask the operating system for a directory rather than taking a path from the page: a
+     * renderer that could name a filesystem path is a renderer that can write anywhere this process
+     * can, and the shell has no business knowing where anything is.
+     */
+    ipcMain.handle("note:survival", async (_event, command: unknown) => {
+        if (!snapshots || !store) {
+            return { ok: false, message: "This machine keeps no copy to work with." };
+        }
+        const request = (command ?? {}) as { action?: string; rootId?: string };
+
+        if (request.action === "check") {
+            return { ok: true, check: snapshots.check() };
+        }
+
+        if (request.action === "snapshot") {
+            const chosen = await dialog.showOpenDialog({
+                title: "Where should the snapshot go?",
+                properties: ["openDirectory", "createDirectory"],
+                buttonLabel: "Write it here"
+            });
+            if (chosen.canceled || !chosen.filePaths[0]) {
+                return { ok: true, cancelled: true };
+            }
+            const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+            return { ok: true, snapshot: snapshots.write(join(chosen.filePaths[0], `note-snapshot-${stamp}`)) };
+        }
+
+        if (request.action === "restore") {
+            const chosen = await dialog.showOpenDialog({
+                title: "Which snapshot should be restored?",
+                properties: ["openDirectory"],
+                buttonLabel: "Restore this"
+            });
+            if (chosen.canceled || !chosen.filePaths[0]) {
+                return { ok: true, cancelled: true };
+            }
+            const token = gateway?.token;
+            const server = session?.serverUrl();
+            if (!token || !server || !request.rootId) {
+                // The shell knows which root it is signed into; this process does not, and guessing
+                // would put somebody's whole instance in the wrong place.
+                return { ok: false, message: "Sign in to the server you are restoring into first." };
+            }
+            const read = Snapshots.read(chosen.filePaths[0]);
+            const progress = await restore({
+                serverUrl: server,
+                token,
+                containers: read.containers,
+                rootId: request.rootId,
+                log,
+                // Every container that now exists gets its document pushed by the ordinary peer
+                // machinery: subscribe, be told what the server has, send the difference (ADR 0042).
+                onRestored: (containerId) => gateway?.adopt(containerId)
+            });
+            return { ok: true, restore: { ...progress, damaged: read.damaged } };
+        }
+
+        return { ok: false, message: "Unknown request." };
     });
 
     ipcMain.handle("note:outbox", async (_event, command: unknown) => {

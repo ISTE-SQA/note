@@ -83,3 +83,4 @@ Nothing outstanding.
 | [0042](0042-the-peer-in-the-middle.md)                                     | The desktop app is a peer in the middle                                             | accepted   |
 | [0043](0043-an-unsendable-message-waits.md)                                | An unsendable message waits, and goes exactly once                                  | accepted   |
 | [0044](0044-offline-search-is-over-what-you-have.md)                       | Offline search is over what this machine has                                        | accepted   |
+| [0045](0045-a-copy-you-can-live-on.md)                                     | A copy you can live on                                                              | accepted   |

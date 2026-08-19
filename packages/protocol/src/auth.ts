@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { agentModes } from "./agent.js";
 import { idSchema } from "./ids.js";
 
 /**
@@ -31,7 +32,16 @@ export const userSettingsSchema = z.object({
      * than in the plugin's manifest because a manifest is replaced wholesale on every upgrade, and
      * because the shell — not the plugin — is what draws these.
      */
-    typeIcons: z.record(z.string(), z.string().max(120)).optional()
+    typeIcons: z.record(z.string(), z.string().max(120)).optional(),
+    /**
+     * What a new conversation's mode is, and what an existing one falls back to (ADR 0035).
+     *
+     * `ask` when unset, deliberately. Auto mode is a real grant — the assistant can rename, move,
+     * copy and fill containers without a word — and a default that hands it out is a default nobody
+     * chose. Per chat is where the setting lives; this is only where a chat that has not been told
+     * looks.
+     */
+    defaultAgentMode: z.enum(agentModes).optional()
 });
 
 export type UserSettings = z.infer<typeof userSettingsSchema>;

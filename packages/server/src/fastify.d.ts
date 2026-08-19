@@ -8,6 +8,7 @@ import type { BlobStorage } from "./blobs/storage.js";
 import type { Config } from "./config.js";
 import type { AclService } from "./containers/acl.js";
 import type { DocumentProjection } from "./containers/projection.js";
+import type { ApprovalService } from "./agent/approvals.js";
 import type { TextProjectionService } from "./containers/text.js";
 import type { ContainerTypeRegistry } from "./containers/registry.js";
 import type { ContentWriter } from "./containers/content.js";
@@ -37,6 +38,7 @@ declare module "fastify" {
         secrets: SecretStore;
         documentProjection: DocumentProjection;
         textProjection: TextProjectionService;
+        approvals: ApprovalService;
         pluginRegistry: PluginRegistry;
         jobs: Jobs;
         blobStorage: BlobStorage;

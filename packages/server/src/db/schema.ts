@@ -674,6 +674,16 @@ export type PluginRow = typeof plugins.$inferSelect;
 // --- the agent's chats -------------------------------------------------------------------------------
 
 export const chatRole = pgEnum("chat_role", ["user", "agent"]);
+/**
+ * How much a chat's turns may do without stopping to ask (ADR 0035).
+ *
+ * On the **chat** rather than on the user or on the turn. Not the user, because the same person wants
+ * `auto` while the assistant is drafting in a scratch folder and `ask` while it is loose in a shared
+ * tree — and those are two conversations, not two accounts. Not the turn, because a setting that
+ * resets every message is a setting nobody can rely on, and because reopening a conversation should
+ * show what it was running under.
+ */
+export const agentMode = pgEnum("agent_mode", ["auto", "ask"]);
 export const chatNodeStatus = pgEnum("chat_node_status", ["done", "error", "aborted"]);
 
 /**
@@ -693,6 +703,13 @@ export const chats = pgTable("chat", {
     activeChildId: uuid("active_child_id"),
     /** The model the next turn uses. Null means the instance default. */
     model: text("model"),
+    /**
+     * Null means "whatever the user's default is at the time" (`UserSettings.defaultAgentMode`),
+     * rather than a copy of it taken when the chat was made. A chat created before somebody changed
+     * their mind about auto mode should follow the change, and a chat where they set it explicitly
+     * should not — which is exactly the difference between null and a value.
+     */
+    mode: agentMode("mode"),
     /** Set on a fork: the chat it was taken from, and the node it was taken at. */
     forkOfContainerId: uuid("fork_of_container_id").references(() => containers.id, { onDelete: "set null" }),
     forkAtNodeId: uuid("fork_at_node_id"),
@@ -759,7 +776,36 @@ export const chatMessages = pgTable(
     ]
 );
 
+/**
+ * "Approve, and stop asking about this in this conversation" (ADR 0035).
+ *
+ * Keyed by chat and operation, and written **only for `write`**. A `confirm` operation has no such
+ * button — that is the whole difference between the two classes, and a grant that could reach one
+ * would erase it in a click.
+ *
+ * Per chat because a conversation is the unit a person is paying attention to: they are watching this
+ * one, they have seen three of these go past, and they are saying "yes, for this". A grant that
+ * outlived the chat would be a preference nobody remembers setting, found later by its consequences.
+ */
+export const agentGrants = pgTable(
+    "agent_grant",
+    {
+        chatId: uuid("chat_id")
+            .notNull()
+            .references(() => chats.containerId, { onDelete: "cascade" }),
+        /** The operation's name, as the registry knows it — `move_container`, `run_action`. */
+        tool: text("tool").notNull(),
+        /** Who said so. A chat can be shared, and "who stopped the asking" is worth being able to answer. */
+        grantedBy: uuid("granted_by")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        createdAt
+    },
+    (table) => [primaryKey({ name: "agent_grant_pk", columns: [table.chatId, table.tool] })]
+);
+
 export type ChatRow = typeof chats.$inferSelect;
+export type AgentGrantRow = typeof agentGrants.$inferSelect;
 export type ChatMessageRow = typeof chatMessages.$inferSelect;
 
 export type ContainerRow = typeof containers.$inferSelect;

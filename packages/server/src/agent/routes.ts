@@ -1,6 +1,7 @@
 import {
     agentModelsResponseSchema,
     apiErrorSchema,
+    approvalRequestSchema,
     chatSchema,
     chatSummarySchema,
     chatTranscriptSchema,
@@ -42,6 +43,29 @@ export async function registerAgentRoutes(app: FastifyInstance): Promise<void> {
             }
         },
         async () => ({ provider: app.llmProvider.name, models: await app.llmProvider.models() })
+    );
+
+    /**
+     * What the assistant is waiting to be told, for this person, right now.
+     *
+     * A reconnecting client needs it: an approval is pushed over the socket, and a window that was
+     * opened — or reloaded, or unsuspended — after the push has no way to learn about a turn that is
+     * blocked on it. Without this the symptom is a conversation that appears to have stopped, with
+     * the answer sitting in another tab.
+     *
+     * By **user**, not by chat, for the same reason the service is (ADR 0037 item 6): a workflow's
+     * approval has no chat to be listed under and still has to be findable.
+     */
+    routes.get(
+        "/api/agent/approvals",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["agent"],
+                response: { 200: z.array(approvalRequestSchema), 401: apiErrorSchema }
+            }
+        },
+        async (request) => app.approvals.outstanding(request.principal!.userId)
     );
 
     routes.get(

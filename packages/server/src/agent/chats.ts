@@ -1,6 +1,7 @@
 import {
     chatNodeSchema,
     chatStepSchema,
+    type AgentMode,
     type Chat,
     type ChatNode,
     type ChatStep,
@@ -15,7 +16,7 @@ import type { AuthService } from "../auth/service.js";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerService } from "../containers/service.js";
 import type { Database } from "../db/index.js";
-import { chatMessages, chats, containers, type ChatMessageRow } from "../db/schema.js";
+import { chatMessages, chats, containers, users, type ChatMessageRow } from "../db/schema.js";
 import { badRequest, conflict, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 
@@ -205,7 +206,11 @@ export class ChatService {
         const chat = await this.ensure(userId, containerId);
         const [row] = await this.db
             .update(chats)
-            .set({ ...(patch.model !== undefined && { model: patch.model }), updatedAt: new Date() })
+            .set({
+                ...(patch.model !== undefined && { model: patch.model }),
+                ...(patch.mode !== undefined && { mode: patch.mode }),
+                updatedAt: new Date()
+            })
             .where(eq(chats.containerId, containerId))
             .returning();
         return this.toDto(row!, chat.title);
@@ -435,11 +440,50 @@ export class ChatService {
             containerId: row.containerId,
             title,
             model: row.model,
+            mode: row.mode,
+            effectiveMode: await this.modeOf(row),
             activeChildId: row.activeChildId,
             forkOf: await this.forkOrigin(row),
             createdAt: row.createdAt.toISOString(),
             updatedAt: row.updatedAt.toISOString()
         };
+    }
+
+    /**
+     * What this chat's mode actually is (ADR 0035).
+     *
+     * The chat's own answer, or the owner's default, or `ask`. Resolved rather than copied at
+     * creation on purpose: somebody who decides they want auto mode from now on means the
+     * conversations they have not made a decision about, and a copy taken at creation would make that
+     * setting apply to nothing they already have open.
+     *
+     * The **owner's** default and not the reader's: a shared chat has one mode, and which it is
+     * cannot depend on who happens to have it open.
+     */
+    async modeOf(row: typeof chats.$inferSelect): Promise<AgentMode> {
+        if (row.mode) {
+            return row.mode;
+        }
+        const [container] = await this.db
+            .select({ ownerId: containers.ownerId })
+            .from(containers)
+            .where(eq(containers.id, row.containerId))
+            .limit(1);
+        if (!container) {
+            return "ask";
+        }
+        const [user] = await this.db
+            .select({ settings: users.settings })
+            .from(users)
+            .where(eq(users.id, container.ownerId))
+            .limit(1);
+        return user?.settings?.defaultAgentMode ?? "ask";
+    }
+
+    /** The mode of a chat by id, for a caller holding no row — the turn runtime. */
+    async mode(containerId: string): Promise<AgentMode> {
+        const [row] = await this.db.select().from(chats).where(eq(chats.containerId, containerId)).limit(1);
+        return row ? this.modeOf(row) : "ask";
     }
 
     /**

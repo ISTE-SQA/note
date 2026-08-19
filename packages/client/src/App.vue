@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ApprovalDialog from "@/components/agent/ApprovalDialog.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import ConfigureContainerDialog from "@/components/ConfigureContainerDialog.vue";
 import ContainerPickerDialog from "@/components/ContainerPickerDialog.vue";
@@ -51,6 +52,9 @@ onBeforeUnmount(() => {
         <RouterView />
         <Toaster :theme="theme" rich-colors />
         <ConfirmDialog />
+        <!-- In the shell, not in the chat panel: an approval is addressed to the person, and the turn
+             behind it is blocked wherever they happen to be looking (ADR 0035, ADR 0037). -->
+        <ApprovalDialog />
         <ContainerPickerDialog />
         <ConfigureContainerDialog />
         <!-- The tooltip a plugin asks for. It is not reka's, because what it labels is inside a shadow

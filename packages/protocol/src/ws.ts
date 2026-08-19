@@ -1,9 +1,12 @@
 import { z } from "zod";
 import {
     clientAgentAbortSchema,
+    clientAgentApproveSchema,
     clientAgentFinalizeSchema,
     clientAgentSendSchema,
-    serverAgentEventSchema
+    serverAgentEventSchema,
+    serverApprovalAnsweredSchema,
+    serverApprovalRequestedSchema
 } from "./agent.js";
 import { idSchema } from "./ids.js";
 import { notificationEventSchema, notificationsReadEventSchema } from "./notifications.js";
@@ -94,7 +97,8 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     presenceUpdateSchema,
     clientAgentSendSchema,
     clientAgentAbortSchema,
-    clientAgentFinalizeSchema
+    clientAgentFinalizeSchema,
+    clientAgentApproveSchema
 ]);
 
 export const serverMessageSchema = z.discriminatedUnion("type", [
@@ -112,7 +116,9 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
     pluginChangedSchema,
     notificationEventSchema,
     notificationsReadEventSchema,
-    serverAgentEventSchema
+    serverAgentEventSchema,
+    serverApprovalRequestedSchema,
+    serverApprovalAnsweredSchema
 ]);
 
 export type ClientMessage = z.infer<typeof clientMessageSchema>;

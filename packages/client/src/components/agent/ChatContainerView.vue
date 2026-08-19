@@ -33,7 +33,7 @@ const props = defineProps<{
 
 <template>
     <div class="relative flex h-full min-h-0 flex-col bg-background" data-testid="chat-container">
-        <ChatToolbar v-if="mode !== 'embed'" />
+        <ChatToolbar v-if="mode !== 'embed'" :chat-id="containerId" />
         <ChatView
             :chat-id="containerId"
             :readonly="mode === 'embed'"

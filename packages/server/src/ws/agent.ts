@@ -1,4 +1,5 @@
-import type { AgentEvent, ClientAgentSend } from "@note/protocol";
+import type { AgentEvent, ApprovalAnswer, ApprovalRequest, ClientAgentApprove, ClientAgentSend } from "@note/protocol";
+import type { ApprovalService } from "../agent/approvals.js";
 import type { AgentRuntime } from "../agent/runtime.js";
 import { AppError } from "../http/errors.js";
 import type { Logger } from "../logger.js";
@@ -27,8 +28,14 @@ export class AgentHub {
     constructor(
         private readonly registry: ConnectionRegistry,
         private readonly runtime: AgentRuntime,
+        private readonly approvals: ApprovalService,
         private readonly log: Logger
-    ) {}
+    ) {
+        // The service knows nothing about sockets and the hub knows nothing about waiting; they meet
+        // here, which is the same wiring every other cross-cutting announcement in this server uses.
+        approvals.onRequested = (userId, request) => this.announce(userId, request);
+        approvals.onAnswered = (userId, requestId, outcome) => this.settled(userId, requestId, outcome);
+    }
 
     async send(connection: Connection, message: ClientAgentSend): Promise<void> {
         const userId = connection.principal.userId;
@@ -78,6 +85,24 @@ export class AgentHub {
         }
     }
 
+    /**
+     * An answer, from whichever window the person is in. The service checks that the request belongs
+     * to them and that nobody has answered it already; a second window arriving late is the ordinary
+     * case, not an error, so nothing is reported back.
+     */
+    async approve(connection: Connection, message: ClientAgentApprove): Promise<void> {
+        if (connection.principal.scope) {
+            // A render token photographs one container. Answering an approval is a decision.
+            return;
+        }
+        await this.approvals.answer(connection.principal.userId, message.requestId, message.answer);
+    }
+
+    /** What a client that reconnected into a blocked turn has to be told before it can render it. */
+    outstanding(userId: string): ApprovalRequest[] {
+        return this.approvals.outstanding(userId);
+    }
+
     abort(connection: Connection): void {
         this.running.get(connection.principal.userId)?.controller.abort();
     }
@@ -98,6 +123,21 @@ export class AgentHub {
             return;
         }
         this.running.get(userId)?.controller.abort();
+        // The turn is going; anything it was waiting on has nobody left to answer it, and a promise
+        // nobody will resolve is a leak that holds a database connection open behind it.
+        this.approvals.abandon(userId);
+    }
+
+    private announce(userId: string, request: ApprovalRequest): void {
+        for (const connection of this.registry.forUser(userId)) {
+            connection.sendRaw({ channel: "agent", type: "approvalRequested", request });
+        }
+    }
+
+    private settled(userId: string, requestId: string, outcome: ApprovalAnswer | "expired"): void {
+        for (const connection of this.registry.forUser(userId)) {
+            connection.sendRaw({ channel: "agent", type: "approvalAnswered", requestId, outcome });
+        }
     }
 
     private broadcast(userId: string, chatId: string, nodeId: string, event: AgentEvent): void {

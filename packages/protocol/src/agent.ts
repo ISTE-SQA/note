@@ -22,6 +22,21 @@ export const chatRoles = ["user", "agent"] as const;
 export type ChatRole = (typeof chatRoles)[number];
 
 /**
+ * How much a conversation's turns may do without stopping to ask (ADR 0035).
+ *
+ * |          | `read` | `write` | `confirm` | `never`     |
+ * | -------- | ------ | ------- | --------- | ----------- |
+ * | **auto** | runs   | runs    | asks      | not offered |
+ * | **ask**  | runs   | asks    | asks      | not offered |
+ *
+ * `ask` is the default, and the switch says what it means rather than being a checkbox called
+ * "auto": auto mode is a real grant — the assistant can rename, move, copy and fill containers
+ * without a word — and the two rows above are the whole of the difference.
+ */
+export const agentModes = ["auto", "ask"] as const;
+export type AgentMode = (typeof agentModes)[number];
+
+/**
  * One row of the visible timeline above an answer.
  *
  * Stored with the node rather than derived, because it is a *record of what happened* — which tools
@@ -50,7 +65,12 @@ export const chatStepSchema = z.discriminatedUnion("kind", [
          * rather than in a source file. Absent on steps from before classes existed.
          */
         risk: riskSchema.optional(),
-        state: z.enum(["running", "done", "error"]).default("done"),
+        /**
+         * `awaiting` is a call that has stopped on a person and has not been answered yet. It is a
+         * state of the *step* rather than of the turn because that is where it is visible: the
+         * timeline shows what is happening, and "waiting for you" is what is happening.
+         */
+        state: z.enum(["running", "awaiting", "done", "error"]).default("done"),
         /** One line: "4 results", "created “Q3 summary”". What the collapsed row says. */
         summary: z.string().max(2000).default(""),
         /** The tool's own output, verbatim, for the expanded row. */
@@ -99,6 +119,10 @@ export const chatSchema = z.object({
     title: z.string(),
     /** The model the next turn will use unless the composer overrides it. */
     model: z.string().max(200).nullable(),
+    /** The chat's own mode, or null to follow `UserSettings.defaultAgentMode`. */
+    mode: z.enum(agentModes).nullable(),
+    /** What that resolves to right now, so the UI does not have to know the fallback rule. */
+    effectiveMode: z.enum(agentModes),
     /** The root of the active path. Null until the first turn. */
     activeChildId: idSchema.nullable(),
     forkOf: chatForkOriginSchema.nullable(),
@@ -152,7 +176,11 @@ export const forkChatRequestSchema = z.object({
 export type ForkChatRequest = z.infer<typeof forkChatRequestSchema>;
 
 export const updateChatRequestSchema = z
-    .object({ model: z.string().max(200).nullable().optional() })
+    .object({
+        model: z.string().max(200).nullable().optional(),
+        /** Null clears it, so the chat follows the user's default again rather than freezing a copy. */
+        mode: z.enum(agentModes).nullable().optional()
+    })
     .refine((value) => Object.keys(value).length > 0, { message: "Nothing to update" });
 
 export type UpdateChatRequest = z.infer<typeof updateChatRequestSchema>;
@@ -219,6 +247,81 @@ export const clientAgentFinalizeSchema = z.object({
     channel: z.literal("agent"),
     type: z.literal("agentFinalize"),
     chatId: idSchema
+});
+
+/**
+ * A call that has stopped on a person (ADR 0035).
+ *
+ * **Addressed to the user, not to the chat**, and that is the one decision here that would have been
+ * expensive to undo. ADR 0037's workflows have no composer to ask in — a graph running on a timer at
+ * three in the morning still has to be able to stop and wait for somebody — so `chatId` is nullable
+ * and everything about answering one is keyed by the request id and the person, never by where it
+ * came from. Building it chat-shaped and generalising later would have meant rewriting the client
+ * half as well as the server half.
+ */
+export const approvalRequestSchema = z.object({
+    id: idSchema,
+    /** The conversation it arose in, or null: a workflow node has no conversation. */
+    chatId: idSchema.nullable(),
+    /** The operation, as the registry names it. What a sticky grant is keyed by. */
+    tool: z.string().min(1).max(120),
+    /** Its class for *this* call — `confirm` may be an escalation of a `write`, and it shows as one. */
+    risk: riskSchema,
+    /**
+     * The sentence the person is answering, written by the operation itself.
+     *
+     * "Move “Q3 notes” into “Archive”" is a question somebody can answer; "run move_container" is
+     * not, and neither is a JSON blob. The arguments travel too, for anyone who wants to look.
+     */
+    question: z.string().max(2000),
+    args: z.record(z.string(), z.unknown()).default({}),
+    /**
+     * Whether "and stop asking about this here" is offered. `write` only — a `confirm` operation has
+     * no such button, and that is the entire difference between the two classes.
+     */
+    stickable: z.boolean(),
+    /** When it lapses unanswered, and is refused. A turn that hangs forever is worse than a no. */
+    expiresAt: z.iso.datetime()
+});
+
+export type ApprovalRequest = z.infer<typeof approvalRequestSchema>;
+
+export const approvalAnswers = ["approve", "approveAlways", "reject"] as const;
+export type ApprovalAnswer = (typeof approvalAnswers)[number];
+
+/** Answering one. Sent from whichever window the person happens to be in; the first answer wins. */
+export const clientAgentApproveSchema = z.object({
+    channel: z.literal("agent"),
+    type: z.literal("agentApprove"),
+    requestId: idSchema,
+    answer: z.enum(approvalAnswers)
+});
+
+export type ClientAgentApprove = z.infer<typeof clientAgentApproveSchema>;
+
+/**
+ * A pending approval, pushed to **every** socket of the user.
+ *
+ * Every socket, because a person with two windows open must be able to answer in the one they are
+ * looking at — and because the turn is blocked, so a request that only reached the window that
+ * started it would look like a hang to everybody else.
+ */
+export const serverApprovalRequestedSchema = z.object({
+    channel: z.literal("agent"),
+    type: z.literal("approvalRequested"),
+    request: approvalRequestSchema
+});
+
+/**
+ * It has been answered, or it lapsed. Also fanned out, so the other windows take the dialog down
+ * rather than showing a question that has already been settled.
+ */
+export const serverApprovalAnsweredSchema = z.object({
+    channel: z.literal("agent"),
+    type: z.literal("approvalAnswered"),
+    requestId: idSchema,
+    /** `expired` is not one of the answers: nobody chose it. */
+    outcome: z.enum([...approvalAnswers, "expired"])
 });
 
 export const agentEventSchema = z.discriminatedUnion("kind", [

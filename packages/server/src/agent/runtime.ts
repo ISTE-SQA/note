@@ -1,8 +1,9 @@
-import type { AgentEvent, ChatNode, ChatStep } from "@note/protocol";
+import type { AgentEvent, AgentMode, ChatNode, ChatStep } from "@note/protocol";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerService } from "../containers/service.js";
 import type { Logger } from "../logger.js";
 import type { SearchService } from "../search/service.js";
+import type { ApprovalService } from "./approvals.js";
 import type { ChatService } from "./chats.js";
 import { buildMessages, contextBlock, finishingInstruction, rootsBlock } from "./prompt.js";
 import type { OperationRegistry } from "./operations/index.js";
@@ -73,6 +74,7 @@ export interface RuntimeDeps extends OperationDeps {
     acl: AclService;
     containers: ContainerService;
     chats: ChatService;
+    approvals: ApprovalService;
     search: SearchService;
     provider: LlmProvider;
     log: Logger;
@@ -135,6 +137,7 @@ export class AgentRuntime {
             own: new Set<string>(),
             pulls: new PullBudget(pullBudget)
         };
+        const mode = await this.deps.chats.mode(request.chatId);
 
         const path = await this.deps.chats.activePath(request.chatId);
         const [roots, context] = await Promise.all([
@@ -213,7 +216,7 @@ export class AgentRuntime {
             // that follow are answers to a question the model never sees itself having asked.
             messages.push({ role: "assistant", content: text, toolCalls: calls });
             for (const call of calls) {
-                const result = await this.callTool(registry, ctx, call, emit, steps);
+                const result = await this.callTool(registry, ctx, request.chatId, mode, call, emit, steps);
                 messages.push({ role: "tool", toolCallId: call.id, content: result });
             }
         }
@@ -231,6 +234,8 @@ export class AgentRuntime {
     private async callTool(
         registry: OperationRegistry,
         ctx: OperationContext,
+        chatId: string,
+        mode: AgentMode,
         call: LlmToolCall,
         emit: TurnSink,
         steps: ChatStep[]
@@ -294,6 +299,44 @@ export class AgentRuntime {
                     "Say what you would have done and let the user do it.",
                 seconds: seconds(started)
             });
+        }
+
+        /**
+         * The gate (ADR 0035). Four classes, two modes, and one table:
+         *
+         * |          | `read` | `write` | `confirm` |
+         * | -------- | ------ | ------- | --------- |
+         * | **auto** | runs   | runs    | asks      |
+         * | **ask**  | runs   | asks    | asks      |
+         *
+         * A refusal is an **outcome**, not a throw. The model asked for something the user said no
+         * to, and the useful thing is to tell it so and let it do something else; ending the turn
+         * would stop the conversation at the one moment the person is present and engaged.
+         */
+        const asks = risk === "confirm" || (risk === "write" && mode === "ask");
+        if (asks && !(await this.deps.approvals.granted(chatId, call.name))) {
+            const question = (await operation.describe?.(ctx, args)) ?? `Run ${call.name}`;
+            // The step goes to `awaiting` first, so every window shows what the turn is waiting on
+            // even before the dialog is drawn — and so a window that joins late sees it too.
+            emit({ kind: "tool", step: { ...running, risk, state: "awaiting", summary: question } });
+            const answer = await this.deps.approvals.ask({
+                userId: ctx.userId,
+                chatId,
+                tool: call.name,
+                risk,
+                question,
+                args
+            });
+            if (!answer.approved) {
+                return finish({
+                    ...running,
+                    risk,
+                    state: "error",
+                    summary: "declined",
+                    detail: answer.reason,
+                    seconds: seconds(started)
+                });
+            }
         }
 
         try {

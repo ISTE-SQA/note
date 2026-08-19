@@ -36,6 +36,20 @@ const logger: Logger = {
  */
 const locale = process.env.CALENDAR_LOCALE ?? "en-GB";
 
+/**
+ * Which zone those dates are written in.
+ *
+ * Set on the process rather than threaded through `formatWhen`, because that function is shared with
+ * the three calendar views and there it is right to use the *reader's* zone — a browser knows whose
+ * screen it is drawing on. A service does not: it formats for whoever reads the projection later,
+ * possibly a language model summarising next week, and "whatever zone this container happens to run
+ * in" is a worse answer than a stated one. An event at 09:00 UTC read as 11:00 is the exact failure
+ * this projection exists to prevent.
+ */
+if (process.env.CALENDAR_TIMEZONE) {
+    process.env.TZ = process.env.CALENDAR_TIMEZONE;
+}
+
 /** How many entries a calendar's own projection lists before it says there are more. */
 const maxEntries = 60;
 

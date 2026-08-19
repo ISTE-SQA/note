@@ -362,6 +362,9 @@ export async function registerWebSocketGateway(
                     case "agentAbort":
                         agent.abort(connection);
                         return;
+                    case "agentApprove":
+                        await agent.approve(connection, message);
+                        break;
                     case "agentFinalize":
                         agent.finalize(connection);
                         return;

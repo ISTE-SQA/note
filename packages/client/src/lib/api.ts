@@ -3,6 +3,7 @@ import type {
     AdminUserUpdate,
     AgentModelsResponse,
     ApiError,
+    ApprovalRequest,
     AuthResult,
     Chat,
     ChatSummary,
@@ -617,6 +618,16 @@ export class ApiClient {
     }
 
     /** The user's own chats, most recently used first — the panel's "recent" menu. */
+    /**
+     * What the assistant is waiting to be told, for this person (ADR 0035).
+     *
+     * By user rather than by chat, which is why it does not sit under `/api/chats/:id`: a workflow's
+     * approval has no conversation to be listed under and still has to be answerable (ADR 0037).
+     */
+    async pendingApprovals(): Promise<ApprovalRequest[]> {
+        return this.request<ApprovalRequest[]>("/api/agent/approvals");
+    }
+
     async listChats(): Promise<ChatSummary[]> {
         return this.request<ChatSummary[]>("/api/chats");
     }

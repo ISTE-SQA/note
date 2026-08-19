@@ -13,9 +13,19 @@ import {
     setTabContainer
 } from "@/state/layout";
 import { paneAreaWidth } from "@/state/shell";
-import type { AgentEvent, AgentModel, Chat, ChatNode, ChatStep, ChatSummary } from "@note/protocol";
+import type {
+    AgentEvent,
+    AgentMode,
+    AgentModel,
+    ApprovalAnswer,
+    ApprovalRequest,
+    Chat,
+    ChatNode,
+    ChatStep,
+    ChatSummary
+} from "@note/protocol";
 import { useLocalStorage, type RemovableRef } from "@vueuse/core";
-import { computed, nextTick, ref, shallowRef, triggerRef, type ComputedRef, type Ref } from "vue";
+import { computed, nextTick, ref, shallowRef, triggerRef, watch, type ComputedRef, type Ref } from "vue";
 import { toast } from "vue-sonner";
 
 /**
@@ -79,6 +89,8 @@ export interface ChatSession {
     /** "Answer now" — finish from what has been gathered. */
     finalize(): void;
     setModel(model: string | null): Promise<void>;
+    /** `auto`, `ask`, or null to follow the user's own default from now on (ADR 0035). */
+    setMode(mode: AgentMode | null): Promise<void>;
     /** Seeds a chat that was just created, so a new conversation renders without a round trip. */
     adopt(chat: Chat): void;
     handle(nodeId: string, event: AgentEvent): void;
@@ -337,6 +349,24 @@ function createChatSession(chatId: string): ChatSession {
     }
 
     /**
+     * The mode is written to the chat rather than held here, because it is a fact about the
+     * conversation and every window of it has to agree — including one that was open before the
+     * change. Optimistic, like the model, and rolled back the same way.
+     */
+    async function setMode(mode: AgentMode | null): Promise<void> {
+        const previous = chat.value;
+        if (previous) {
+            chat.value = { ...previous, mode, effectiveMode: mode ?? previous.effectiveMode };
+        }
+        try {
+            chat.value = await api.updateChat(chatId, { mode });
+        } catch (error) {
+            chat.value = previous;
+            report("Could not change the mode", error);
+        }
+    }
+
+    /**
      * One event of the running turn. Every window of the same user receives these, including windows
      * that did not start the turn — which is why an `accepted` event can arrive for a turn this
      * session knows nothing about, and is treated as a perfectly ordinary message to adopt.
@@ -417,6 +447,7 @@ function createChatSession(chatId: string): ChatSession {
         abort,
         finalize,
         setModel,
+        setMode,
         adopt(seeded: Chat): void {
             chat.value = seeded;
             loaded = true;
@@ -697,10 +728,78 @@ export const defaultModel: ComputedRef<string | undefined> = computed(
     () => agentModels.value.find((model) => model.isDefault)?.id ?? agentModels.value[0]?.id
 );
 
+/**
+ * Everything the assistant is waiting to be told (ADR 0035).
+ *
+ * A list rather than one, and **not keyed by chat**: an approval belongs to the *person*, which is
+ * what makes the same mechanism work for a workflow that has no conversation to ask in (ADR 0037).
+ * The dialog shows the oldest one and the rest queue behind it, because two questions on screen at
+ * once is two questions nobody reads.
+ *
+ * Held here rather than in a session, so a request that arrives while the panel is closed is not
+ * lost — the turn behind it is blocked either way, and a question nobody can see is how a blocked
+ * turn becomes "the agent stopped".
+ */
+export const pendingApprovals: Ref<ApprovalRequest[]> = ref([]);
+
+/** The one being asked. The rest wait; a queue of dialogs is a queue nobody answers carefully. */
+export const currentApproval: ComputedRef<ApprovalRequest | undefined> = computed(() => pendingApprovals.value[0]);
+
+export function answerApproval(requestId: string, answer: ApprovalAnswer): void {
+    // Removed optimistically. The server confirms with `approvalAnswered`, and a second window that
+    // answered first sends the same frame — which is why the service ignores an id it has settled
+    // rather than reporting it as an error.
+    pendingApprovals.value = pendingApprovals.value.filter((request) => request.id !== requestId);
+    connection.send({ channel: "agent", type: "agentApprove", requestId, answer });
+}
+
+/**
+ * What is outstanding, from the server.
+ *
+ * Called on connect, because an approval is pushed over the socket and a window that was opened,
+ * reloaded or unsuspended after the push has no other way to learn that a turn is blocked on it. The
+ * symptom otherwise is a conversation that appears to have stopped, with the answer in another tab.
+ */
+export async function refreshApprovals(): Promise<void> {
+    try {
+        pendingApprovals.value = await api.pendingApprovals();
+    } catch (error) {
+        logger.debug("could not load pending approvals", error);
+    }
+}
+
 // --- the one socket listener -------------------------------------------------------------------------
 
+/**
+ * A socket that has just come up may be joining a turn that is already blocked on a question.
+ *
+ * Watched rather than called once at startup, because the interesting case is the *reconnect*: a
+ * laptop that slept through the request, a tab restored an hour later, a second window opened after
+ * the fact. The push only reaches sockets that were listening when it happened; this closes the gap.
+ */
+watch(connection.state, (state) => {
+    if (state === "open" && authStatus.value === "authenticated") {
+        void refreshApprovals();
+    }
+});
+
 connection.on((message) => {
-    if (message.channel !== "agent" || message.type !== "agentEvent") {
+    if (message.channel !== "agent") {
+        return;
+    }
+    if (message.type === "approvalRequested") {
+        // Appended rather than replacing: a turn can stop twice, and a second window is watching the
+        // same queue. Ids are unique, so a duplicate push (a reconnect racing the fetch) is dropped.
+        if (!pendingApprovals.value.some((request) => request.id === message.request.id)) {
+            pendingApprovals.value = [...pendingApprovals.value, message.request];
+        }
+        return;
+    }
+    if (message.type === "approvalAnswered") {
+        pendingApprovals.value = pendingApprovals.value.filter((request) => request.id !== message.requestId);
+        return;
+    }
+    if (message.type !== "agentEvent") {
         return;
     }
     // Only for chats somebody is looking at: a turn started in another window of the same account

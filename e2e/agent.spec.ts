@@ -309,6 +309,56 @@ test.describe("the agent", () => {
         });
     });
 
+    /**
+     * ADR 0035's whole point, from the outside: a call that would change something stops, a person is
+     * asked, and what they answer is what happens.
+     *
+     * Both answers are exercised in one test rather than two, because the *second* half is the one
+     * that is easy to get wrong — a dialog that refuses correctly but leaves the turn hung, or one
+     * whose "no" is recorded after the primitive has already closed it and answered "yes" (which is
+     * exactly what `ConfirmDialog.vue` cost a day to find).
+     */
+    test("asks before it changes anything, and does what it is told", async ({ page }) => {
+        test.skip(provider !== "mock", `the server is running ${provider}, not the mock provider`);
+        await resetLayout(admin);
+        await signIn(page);
+        await openAgent(page);
+
+        const refused = `Refused ${Date.now()}`;
+        await composer(page).click();
+        await page.keyboard.type(`create ${refused}`);
+        await page.keyboard.press("Enter");
+
+        // The dialog names the container, not the operation. "Run create_container" is not a question
+        // anybody can answer.
+        const dialog = page.getByTestId("agent-approval");
+        await expect(dialog).toBeVisible({ timeout: 30_000 });
+        await expect(dialog).toContainText(refused);
+        // Creating is a `write`, and `write` is the one class where this is offered at all.
+        await expect(page.getByTestId("agent-approval-always")).toBeVisible();
+
+        await page.getByTestId("agent-approval-reject").click();
+        await expect(dialog).toHaveCount(0);
+        // The turn *settles* after a refusal rather than hanging or failing: a declined call is an
+        // outcome the model reads and carries on from.
+        await expect(panel(page).getByTestId("agent-stop")).toHaveCount(0, { timeout: 30_000 });
+        await expect(panel(page).getByTestId("agent-tool-step").last()).toContainText("declined");
+
+        const made = `Approved ${Date.now()}`;
+        await composer(page).click();
+        await page.keyboard.type(`create ${made}`);
+        await page.keyboard.press("Enter");
+        await expect(dialog).toBeVisible({ timeout: 30_000 });
+        await page.getByTestId("agent-approval-approve").click();
+        await expect(dialog).toHaveCount(0);
+        await expect(panel(page).getByTestId("agent-stop")).toHaveCount(0, { timeout: 30_000 });
+
+        // And the thing that was approved actually happened, which is the assertion the dialog itself
+        // cannot make: the sidebar is a different view of the same tree.
+        await expect(page.getByRole("treeitem", { name: made, exact: true })).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByRole("treeitem", { name: refused, exact: true })).toHaveCount(0);
+    });
+
     test("opens as a tab from its floating button, and closes like any other tab", async ({ page }) => {
         await resetLayout(admin);
         await signIn(page);

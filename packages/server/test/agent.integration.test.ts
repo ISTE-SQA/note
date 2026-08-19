@@ -15,7 +15,8 @@ import { CrdtService } from "../src/crdt/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
 import { aclGrants, containers as containerRows, identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
-import type { AgentEvent } from "@note/protocol";
+import type { AgentEvent, ApprovalRequest, ChatStep } from "@note/protocol";
+import type { LlmProvider } from "../src/agent/provider.js";
 
 /**
  * The agent against a real Postgres (Note.md §8.1, ADR 0009).
@@ -138,6 +139,7 @@ beforeAll(async () => {
         search: app.server.searchService,
         text: app.server.textProjection,
         plugins: app.server.pluginRegistry,
+        approvals: app.server.approvals,
         // The hub only fans out; nothing in these tests is watching a socket.
         sync: { publishServerUpdate: () => {} } as never,
         chats,
@@ -579,6 +581,197 @@ describe("changing the tree", () => {
         await expect(
             invoke.run(asUser(owner.id), { containerId: root.id, capability: "contacts.sendInvitation" })
         ).rejects.toThrow(/No capability called/);
+    });
+});
+
+/**
+ * Stopping on a person (ADR 0035, PLAN M10.2).
+ *
+ * The gate is a table — four classes, two modes — and what these check is that it is *the same* table
+ * from both ends: that `ask` mode stops a `write`, that `auto` mode does not, that `confirm` stops
+ * both, and that the one difference between the last two classes ("stop asking") is offered to
+ * exactly one of them.
+ *
+ * A scripted provider rather than the mock, because the mock only ever searches: what is under test
+ * needs a turn that reaches for something that changes the tree, on demand.
+ */
+describe("stopping on a person", () => {
+    /** A provider that calls one operation, then answers from whatever came back. */
+    class ScriptedProvider implements LlmProvider {
+        readonly name = "mock" as const;
+        constructor(
+            private readonly tool: string,
+            private readonly args: Record<string, unknown>
+        ) {}
+        defaultModel(): string {
+            return "mock";
+        }
+        async models() {
+            return [{ id: "mock", label: "Mock", isDefault: true }];
+        }
+        async *stream(request: { messages: { role: string; content: string }[]; tools: { name: string }[] }) {
+            const done = request.messages.some((message) => message.role === "tool");
+            if (!done && request.tools.length > 0) {
+                yield {
+                    type: "toolCalls" as const,
+                    calls: [{ id: "call_1", name: this.tool, arguments: JSON.stringify(this.args) }]
+                };
+                return;
+            }
+            yield { type: "text" as const, delta: "done" };
+        }
+    }
+
+    async function runWith(
+        provider: LlmProvider,
+        chatId: string,
+        onRequest?: (request: ApprovalRequest) => void | Promise<void>
+    ): Promise<ChatStep[]> {
+        const scripted = new AgentRuntime({
+            db,
+            acl: app.server.aclService,
+            containers,
+            types: app.server.containerTypes,
+            projection: app.server.documentProjection,
+            crdt: new CrdtService(db, app.server.log),
+            search: app.server.searchService,
+            text: app.server.textProjection,
+            plugins: app.server.pluginRegistry,
+            approvals: app.server.approvals,
+            content: app.server.contentWriter,
+            chats,
+            provider,
+            log: app.server.log
+        });
+        const steps: ChatStep[] = [];
+        // The answer has to come from outside the turn, because the turn is blocked waiting for it.
+        // That is the whole shape of this feature and the reason it is awkward to test.
+        app.server.approvals.onRequested = (_userId, request) => {
+            void Promise.resolve(onRequest?.(request));
+        };
+        const events: AgentEvent[] = [];
+        await scripted.run(
+            {
+                userId: owner.id,
+                chatId,
+                userNodeId: uuidv7(),
+                agentNodeId: uuidv7(),
+                parentId: null,
+                text: "do the thing",
+                context: []
+            },
+            { signal: new AbortController().signal, finalizing: () => false },
+            (event) => {
+                events.push(event);
+                if (event.kind === "done" || event.kind === "error") {
+                    steps.push(...event.node.steps);
+                }
+            }
+        );
+        app.server.approvals.onRequested = () => {};
+        return steps;
+    }
+
+    it("asks before a write in ask mode, and a refusal is an answer rather than a crash", async () => {
+        const chat = await chats.create(owner.id, {});
+        await chats.update(owner.id, chat.containerId, { mode: "ask" });
+        const root = await containers.ensureUserRoot(owner.id);
+        let asked: ApprovalRequest | undefined;
+
+        const steps = await runWith(
+            new ScriptedProvider("create_container", { parentId: root.id, type: "directory", title: "Asked for" }),
+            chat.containerId,
+            async (request) => {
+                asked = request;
+                await app.server.approvals.answer(owner.id, request.id, "reject");
+            }
+        );
+
+        expect(asked?.tool).toBe("create_container");
+        expect(asked?.risk).toBe("write");
+        // A `write` is the one class where "stop asking" is offered at all.
+        expect(asked?.stickable).toBe(true);
+        expect(asked?.question).toContain("Asked for");
+
+        const tool = steps.find((step) => step.kind === "tool");
+        expect(tool).toMatchObject({ state: "error", summary: "declined" });
+        // The turn *settled*. A refusal that threw would end the conversation at the one moment the
+        // person is present and engaged.
+        const children = await containers.children(owner.id, root.id, { limit: 200, includeDeleted: false });
+        expect(children.items.map((child) => child.title)).not.toContain("Asked for");
+    });
+
+    it("does not ask before a write in auto mode", async () => {
+        const chat = await chats.create(owner.id, {});
+        await chats.update(owner.id, chat.containerId, { mode: "auto" });
+        const root = await containers.ensureUserRoot(owner.id);
+        let asked = false;
+
+        const steps = await runWith(
+            new ScriptedProvider("create_container", { parentId: root.id, type: "directory", title: "Just made" }),
+            chat.containerId,
+            () => {
+                asked = true;
+            }
+        );
+
+        expect(asked).toBe(false);
+        expect(steps.find((step) => step.kind === "tool")).toMatchObject({ state: "done", risk: "write" });
+    });
+
+    it("asks before a delete even in auto mode, and does not offer to stop asking", async () => {
+        const chat = await chats.create(owner.id, {});
+        await chats.update(owner.id, chat.containerId, { mode: "auto" });
+        const root = await containers.ensureUserRoot(owner.id);
+        const doomed = await containers.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Doomed",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        let asked: ApprovalRequest | undefined;
+
+        await runWith(
+            new ScriptedProvider("delete_container", { containerId: doomed.id }),
+            chat.containerId,
+            async (request) => {
+                asked = request;
+                await app.server.approvals.answer(owner.id, request.id, "approve");
+            }
+        );
+
+        expect(asked?.risk).toBe("confirm");
+        // The whole difference between `confirm` and `write`: no button that would erase the class.
+        expect(asked?.stickable).toBe(false);
+        expect((await containers.get(owner.id, doomed.id)).deletedAt).not.toBeNull();
+    });
+
+    it("stops asking about one operation in one conversation once told to", async () => {
+        const chat = await chats.create(owner.id, {});
+        await chats.update(owner.id, chat.containerId, { mode: "ask" });
+        const root = await containers.ensureUserRoot(owner.id);
+        let asks = 0;
+
+        for (const title of ["First", "Second"]) {
+            await runWith(
+                new ScriptedProvider("create_container", { parentId: root.id, type: "directory", title }),
+                chat.containerId,
+                async (request) => {
+                    asks += 1;
+                    await app.server.approvals.answer(owner.id, request.id, "approveAlways");
+                }
+            );
+        }
+
+        // Asked once, granted for the conversation, and the second call went straight through.
+        expect(asks).toBe(1);
+        expect(await app.server.approvals.granted(chat.containerId, "create_container")).toBe(true);
+        // And it is a grant for *this* conversation only, which is what makes it something a person
+        // can hold in their head rather than a preference nobody remembers setting.
+        const other = await chats.create(owner.id, {});
+        expect(await app.server.approvals.granted(other.containerId, "create_container")).toBe(false);
     });
 });
 

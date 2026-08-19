@@ -13,10 +13,16 @@ import type { LlmProvider, LlmRequest, ProviderEvent } from "./provider.js";
  * The rules, deliberately few:
  *
  *  - a prompt beginning with `echo ` is answered with the rest of the line, no tools;
+ *  - a prompt beginning with `create ` makes a directory of that name in the user's own root;
  *  - otherwise the first round searches for the prompt, and the second answers from the hits.
  *
  * That is enough to exercise the whole loop — reasoning block, tool round, streamed answer — which is
  * what the UI is being built against.
+ *
+ * The `create ` rule exists for one reason: since ADR 0035 a call that *changes* something can stop
+ * and wait for a person, and nothing the mock could do before this went anywhere near that path. A
+ * provider that only ever searches cannot exercise an approval dialog, and an approval dialog nothing
+ * exercises is one that is broken the first time somebody needs it.
  */
 export class MockProvider implements LlmProvider {
     readonly name = "mock" as const;
@@ -41,6 +47,31 @@ export class MockProvider implements LlmProvider {
         // The finishing round has no tools, which is also how "answer now" reaches a provider.
         const canSearch = request.tools.some((tool) => tool.name === "search_containers");
         const echo = /^echo\s+/i.exec(prompt);
+        const create = /^create\s+(.+)$/i.exec(prompt);
+
+        if (results.length === 0 && create && request.tools.some((tool) => tool.name === "create_container")) {
+            // The root's id is in the system message the runtime already assembles (`rootsBlock`),
+            // which is the only place the mock can learn a real container id from — it has no API
+            // client and must not grow one.
+            const root = /id=([0-9a-f-]{36})/i.exec(request.messages[0]?.content ?? "");
+            if (root) {
+                yield {
+                    type: "toolCalls",
+                    calls: [
+                        {
+                            id: "mock_create_1",
+                            name: "create_container",
+                            arguments: JSON.stringify({
+                                parentId: root[1],
+                                type: "directory",
+                                title: create[1]!.trim()
+                            })
+                        }
+                    ]
+                };
+                return;
+            }
+        }
 
         if (results.length === 0 && canSearch && !echo) {
             if (thinks) {
@@ -69,9 +100,14 @@ export class MockProvider implements LlmProvider {
         }
 
         const found = results.map((message) => message.content).join("\n");
-        const body = found.trim()
-            ? `Here is what the search found for **${keywords(prompt)}**:\n\n${found}\n`
-            : `Nothing in your containers matched **${keywords(prompt)}**.\n`;
+        // "Here is what the search found" is wrong for a round that did not search — an approval that
+        // was declined, or a container that was created — and a mock that misreports what it just did
+        // is a mock that makes a screenshot of a real bug look normal.
+        const body = !found.trim()
+            ? `Nothing in your containers matched **${keywords(prompt)}**.\n`
+            : create
+              ? `${found}\n`
+              : `Here is what the search found for **${keywords(prompt)}**:\n\n${found}\n`;
         yield* words(`${body}\n_Answered by the mock provider — no language model was involved._`, "text");
     }
 }

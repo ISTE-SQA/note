@@ -12,6 +12,7 @@ import { LiteLlmProvider } from "../agent/litellm.js";
 import { MockProvider } from "../agent/mock.js";
 import type { LlmProvider } from "../agent/provider.js";
 import { registerAgentRoutes } from "../agent/routes.js";
+import { ApprovalService } from "../agent/approvals.js";
 import { AgentRuntime } from "../agent/runtime.js";
 import { authPlugin } from "../auth/plugin.js";
 import { registerAuthRoutes } from "../auth/routes.js";
@@ -134,6 +135,10 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const notificationService = new NotificationService(db, acl, server.log);
     const authService = new AuthService(db, config, server.log);
     const chatService = new ChatService(db, acl, containerService, authService, server.log);
+    // Stopping a turn on a person (ADR 0035). Keyed by user rather than by chat, because ADR 0037's
+    // workflows have no conversation to ask in and this is the half of that decision that would have
+    // been expensive to undo.
+    const approvalService = new ApprovalService(db, server.log);
     const llmProvider: LlmProvider =
         config.LLM_PROVIDER === "litellm" ? new LiteLlmProvider(config, server.log) : new MockProvider();
 
@@ -146,6 +151,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("containerTypes", containerTypes);
     server.decorate("documentProjection", documentProjection);
     server.decorate("textProjection", textProjection);
+    server.decorate("approvals", approvalService);
     server.decorate("pluginRegistry", pluginRegistry);
     server.decorate("jobs", jobs);
     server.decorate("blobStorage", storage);
@@ -242,10 +248,11 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         text: textProjection,
         plugins: pluginRegistry,
         chats: chatService,
+        approvals: approvalService,
         provider: llmProvider,
         log: server.log
     });
-    const agent = new AgentHub(connections, agentRuntime, server.log);
+    const agent = new AgentHub(connections, agentRuntime, approvalService, server.log);
 
     // Revoking every session of an account closes its open sockets too (see `AuthService`). Wired
     // here because this is where the registry and the service meet; neither knows about the other.

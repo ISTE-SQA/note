@@ -120,6 +120,13 @@
       "when": 1787171620036,
       "tag": "0016_service_token_expiry",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1787100760465,
+      "tag": "0017_agent_modes_and_grants",
+      "breakpoints": true
     }
   ]
 }

@@ -63,8 +63,15 @@ export class DocumentProjection {
      * Whether this type's content is markdown the platform can read. An unknown type — a plugin
      * uninstalled since the container was made — answers no rather than throwing: the projection is
      * best-effort by construction, and its callers are background jobs.
+     *
+     * Public because two callers outside this class have to ask the same question and were each
+     * answering it with `type === "document"` instead: the search indexer, which decided what to put
+     * in a `search_document` body, and the agent's `read_container`, which decided whether to read a
+     * container at all. Both were therefore blind to every *other* `document@1` type — a mirrored
+     * mail, a wiki page, a chat message — which is the shape of the bug rather than a detail of it.
+     * One predicate, in the class that owns the layout.
      */
-    private async isMarkdown(type: string): Promise<boolean> {
+    async isMarkdown(type: string): Promise<boolean> {
         const descriptor = (await this.types.ready()).get(type);
         return descriptor?.crdtSchema === markdownSchema;
     }

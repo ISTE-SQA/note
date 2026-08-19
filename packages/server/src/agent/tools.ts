@@ -405,8 +405,27 @@ async function walk(
     return lines;
 }
 
+/**
+ * A container's text, for the model to read.
+ *
+ * **The first branch tests the CRDT layout, not the type** (2026-08-19). It tested `type ===
+ * "document"` until now, and six container types declare `document@1`: a mirrored mail message, a
+ * wiki page, a RocketChat message and both kinds of draft are markdown the platform can read, and
+ * every one of them fell through to the index — where `SearchService` had made exactly the same
+ * mistake, so the fallback held a title and nothing else.
+ *
+ * The visible effect was that "summarise this thread" answered from subject lines, that §7.8's
+ * "mirrored locally for agent access" produced a list of page names, and that the agent could not
+ * read back a draft it had just written. One predicate in each place, and none of it knows that mail
+ * exists.
+ *
+ * The index stays as the second branch, because it is where the text of a `file` lives — extracted
+ * PDF text and OCR output belong to the platform's extraction pipeline rather than to any CRDT.
+ * Anything whose layout is a plugin's own is still a title until ADR 0036's projection door lands,
+ * and `read_container` says so rather than answering with an empty string.
+ */
 async function readText(deps: ToolDeps, ctx: ToolContext, containerId: string, type: string): Promise<string> {
-    if (type === "document") {
+    if (await deps.projection.isMarkdown(type)) {
         return deps.projection.text(ctx.userId, containerId);
     }
     // Everything else: the platform's own index is the text projection it has (§3.6) — extracted PDF

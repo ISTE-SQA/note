@@ -5362,6 +5362,33 @@ built now for the agent is the shape a runner can reuse).
 it actually does, and its class. It is the acceptance criterion for `PLAN.md` M10 items 1–5 and the
 file to update when a plugin gains an action.
 
+### `search.integration.test.ts` is flaky, and the lead is the sweep
+
+Measured on 2026-08-19, full `vitest run`, alternating between a clean tree and the M10.3 change:
+**one to two failures in roughly half of all full-suite runs, and none at all in eight consecutive
+runs of the search suite on its own.** A different test fails each time — "returns the ancestor chain
+of each hit", "filters by subtree", "filters by container type", "pages, and says whether there is
+more", "stops at a container that breaks inheritance" — and the shape is always the same: a hit that
+should be there is missing, never an extra one. It fails at an unchanged commit, so **baseline before
+blaming your own change**; the rate looked worse with M10.3 applied, but the samples were small enough
+(1 in 3 versus 5 in 8) that the difference is not distinguishable from noise, and the new fixture is
+one row under one root while every failing assertion is about somebody else's.
+
+That it only fails when other suites run alongside it points at the one **global** mutation in the
+indexing path: `SearchService.sweep` selects the twenty most recently changed containers **in the
+whole database**, with no owner or root scope, and re-indexes them — including containers belonging to
+whichever other suite is running at that moment, from an app instance that is not theirs. Its sibling
+`delete from search_document using container where deleted_at is not null` is global too. In
+production that is right and cheap. In a test run against the shared development database, several
+`SearchService` instances sweep each other's rows concurrently while those suites' `afterAll` hooks
+hard-delete the containers underneath them.
+
+Not investigated further, and not this change's job. The two obvious ways out, in order of cost: give
+the sweep no reason to reach across a run (scope it, or make the suites use their own database), or
+stop running these suites concurrently. Whichever is chosen, the fix should come with the measurement
+above repeated, because a flake that fails half the time needs more than one green run to be called
+fixed.
+
 **Start with the two-line half of M10.3.** `read_container` and `SearchService.body` both hard-code
 `type === "document"` where `DocumentProjection.text()` already keys off `crdtSchema === "document@1"`.
 One predicate makes every mirrored body readable and findable, is independent of the registry work,

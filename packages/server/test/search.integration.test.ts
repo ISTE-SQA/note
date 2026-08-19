@@ -190,6 +190,31 @@ describe("indexing", () => {
         expect(idsOf(hits)).toContain(containerId);
     });
 
+    /**
+     * The regression this suite did not have (2026-08-19). `SearchService.body` tested
+     * `type === "document"`, and six container types declare `document@1` — a mirrored mail message,
+     * a wiki page, a RocketChat message and both kinds of draft. All of them were indexed by title
+     * alone, which is why `docs/STATUS.md` could claim a mail body was findable the moment it landed
+     * while it never was. Nothing in here named a mirrored type, so nothing caught it.
+     *
+     * `mail-message` is the fixture because it is the one users notice first. It comes from a plugin,
+     * so the assertion is skipped rather than silently passed where that plugin is not installed —
+     * a green test proving nothing is worse than an honest gap.
+     */
+    it("indexes the body of every `document@1` type, not only `document`", async ({ skip }) => {
+        const descriptor = (await app.server.containerTypes.ready()).get("mail-message");
+        if (descriptor?.crdtSchema !== "document@1") {
+            skip("the mail plugin is not installed in this database, so there is no mirrored type to index");
+        }
+
+        const containerId = await newContainer("mail-message", "Re: the quarterly numbers");
+        await writeDocument(containerId, 419, `Hello,\n\nthe ${nonce}narwhal figures are attached.`);
+
+        const { hits } = await search(owner.token, `q=${nonce}narwhal`);
+        expect(idsOf(hits)).toContain(containerId);
+        expect(hits.find((hit) => hit.containerId === containerId)!.type).toBe("mail-message");
+    });
+
     it("indexes a title even for a type whose body the server cannot read", async () => {
         const containerId = await newContainer("directory", `Folder ${nonce}pine`);
         await app.server.searchService.index(containerId);

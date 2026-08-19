@@ -114,7 +114,16 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const jobs: Jobs = await BullJobs.connect(config, server.log);
     const storage = new BlobStorage(config, server.log);
     const blobService = new BlobService(db, storage, acl, jobs, config, server.log);
-    const searchService = new SearchService(db, acl, containerService, crdt, blobService, jobs, server.log);
+    const searchService = new SearchService(
+        db,
+        acl,
+        containerService,
+        crdt,
+        blobService,
+        jobs,
+        containerTypes,
+        server.log
+    );
     const exportService = new ExportService(db, acl, blobService, jobs, config, server.log);
     const viewGroupService = new ViewGroupService(db);
     const notificationService = new NotificationService(db, acl, server.log);

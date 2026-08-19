@@ -13,7 +13,7 @@ import { AuthService } from "../src/auth/service.js";
 import { ContainerService } from "../src/containers/service.js";
 import { CrdtService } from "../src/crdt/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
-import { aclGrants, identities, users } from "../src/db/schema.js";
+import { aclGrants, containers as containerRows, identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
 import type { AgentEvent } from "@note/protocol";
 
@@ -429,6 +429,46 @@ describe("the tools", () => {
         const inside = await read.run({ userId: owner.id }, { containerId: folder.id });
         expect(inside.detail).toContain(child.id);
         expect(inside.detail).not.toContain("no text projection");
+    });
+
+    /**
+     * The regression this suite did not have (2026-08-19). `readText` tested `type === "document"`
+     * and fell through to the search index for everything else — where `SearchService` had made the
+     * same mistake, so the fallback held a title. Six types declare `document@1`; five of them were
+     * unreadable, which is why "summarise this thread" answered from subject lines, §7.8's "mirrored
+     * locally for agent access" produced a list of page names, and the agent could not read back a
+     * draft it had just written.
+     *
+     * The container is inserted rather than created, as the search suite does: a `mail-message` may
+     * only live under a thread or a folder, and building an account to hold one would make this a
+     * test about containment. Skipped where the plugin that declares the type is not installed.
+     */
+    it("reads every `document@1` type, not only `document`", async ({ skip }) => {
+        const descriptor = (await app.server.containerTypes.ready()).get("mail-message");
+        if (descriptor?.crdtSchema !== "document@1") {
+            skip("the mail plugin is not installed in this database, so there is no mirrored type to read");
+        }
+
+        const root = await containers.ensureUserRoot(owner.id);
+        const messageId = uuidv7();
+        await db.insert(containerRows).values({
+            id: messageId,
+            type: "mail-message",
+            pluginId: "dev.note.mail",
+            parentId: root.id,
+            rootId: root.id,
+            sortKey: "a900",
+            title: "Re: the quarterly numbers",
+            ownerId: owner.id
+        });
+        await app.server.contentWriter.apply(messageId, "Hello,\n\nthe figures are attached. — Ada", "replace");
+
+        const tools = await buildTools(toolDeps());
+        const read = tools.find((tool) => tool.spec.name === "read_container")!;
+        const outcome = await read.run({ userId: owner.id }, { containerId: messageId });
+
+        expect(outcome.detail).toContain("the figures are attached");
+        expect(outcome.detail).not.toContain("no text projection");
     });
 });
 

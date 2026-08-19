@@ -3,6 +3,7 @@ import { searchQuerySchema, type SearchHit, type SearchQuery, type SearchRespons
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import type { BlobService } from "../blobs/service.js";
 import type { AclService } from "../containers/acl.js";
+import type { ContainerTypeRegistry } from "../containers/registry.js";
 import type { ContainerService } from "../containers/service.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
@@ -16,8 +17,8 @@ import type { Logger } from "../logger.js";
  * finishes; queried with `websearch_to_tsquery` and filtered by the same ACL walk as every other read.
  */
 
-/** The container type whose CRDT layout the server knows — one Loro text named `content` (ADR 0001). */
-const documentType = "document";
+/** The CRDT layout the platform reads itself — one Loro text named `content` (ADR 0001). */
+const markdownSchema = "document@1";
 /** The container type whose body is its blob's extracted text. */
 const fileType = "file";
 /** The agent's chats (§8.1, ADR 0009): a transcript is text, and a conversation is worth finding. */
@@ -108,6 +109,13 @@ export class SearchService {
         private readonly crdt: CrdtService,
         private readonly blobs: BlobService,
         private readonly jobs: Jobs,
+        /**
+         * Asked one question: is this type's content markdown the platform can read? The indexer used
+         * to answer it with `type === "document"`, which is why a mirrored mail, a wiki page and a
+         * RocketChat message have been indexed by title alone since M7 — all three declare
+         * `document@1`, and all three were skipped by a test that named a type instead of a layout.
+         */
+        private readonly types: ContainerTypeRegistry,
         private readonly log: Logger
     ) {}
 
@@ -331,15 +339,21 @@ export class SearchService {
 
     /**
      * The indexable text of one container. `title` is indexed for every type, so a directory or a
-     * diagram is still findable by name; only the body needs the type to be known.
+     * diagram is still findable by name; only the body needs the layout to be known.
      *
-     * There are exactly two types the server can textify by itself. Every other type's projection is
-     * its plugin's `toText()` (§5), which is browser code — the server does not call into plugin
-     * frontends, so it indexes what it can honestly say, which for those is the title alone.
+     * **The markdown branch tests the CRDT layout, not the type** (2026-08-19). It tested the type
+     * until now, and `document` is one of six types that declare `document@1`: a mirrored mail, a
+     * wiki page, a RocketChat message and both kinds of draft are markdown the platform wrote or can
+     * read, and all five were indexed by their titles. `docs/STATUS.md` claimed a mail body was
+     * findable the moment it landed; it has not been. This is the line that makes it true, and it
+     * needs no knowledge here that mail exists — which is the point of keying on the layout.
+     *
+     * Everything whose layout the platform does **not** own is still the title alone, and stays that
+     * way until ADR 0036's projection door asks the owning plugin's service.
      */
     private async body(containerId: string, type: string): Promise<string> {
         try {
-            if (type === documentType) {
+            if (await this.markdown(type)) {
                 const doc = await this.crdt.document(containerId, "content");
                 return toPlainText(doc.getText("content").toString());
             }
@@ -369,6 +383,16 @@ export class SearchService {
             this.log.warn({ err: error, containerId, type }, "could not derive a body for the index");
             return "";
         }
+    }
+
+    /**
+     * Whether this type's content is markdown the platform can read, from the registry rather than
+     * from a list of type names. An unknown type — a plugin uninstalled since its containers were
+     * made — answers no, which indexes the title and leaves the row intact.
+     */
+    private async markdown(type: string): Promise<boolean> {
+        const descriptor = (await this.types.ready()).get(type);
+        return descriptor?.crdtSchema === markdownSchema;
     }
 
     /**

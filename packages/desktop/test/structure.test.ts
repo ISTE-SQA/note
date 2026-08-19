@@ -1,0 +1,268 @@
+import { createServer, type Server } from "node:http";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ContainerTree } from "@note/container-model";
+import { LoroDoc } from "loro-crdt";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createLogger } from "../src/logger.js";
+import { LocalOrigin, launchHeader, offlineHeader, type RunningOrigin } from "../src/origin.js";
+import { Session } from "../src/session.js";
+import { ShellSource } from "../src/shell-source.js";
+import { OfflineContainers } from "../src/store/containers.js";
+import { loadKey } from "../src/store/crypto.js";
+import { Outbox } from "../src/store/outbox.js";
+import { LocalStore } from "../src/store/store.js";
+import { Courier } from "../src/sync/courier.js";
+import { LocalDocuments } from "../src/sync/documents.js";
+
+/**
+ * Making, renaming, moving and deleting a container with no server (ADR 0046).
+ *
+ * The hole this closes is a specific one: before it, somebody offline could write *in* a note and
+ * could not make one. What makes it possible is two things built for other reasons — the tree is a
+ * CRDT (ADR 0040) and a caller may choose a container's id (ADR 0045) — so what is queued is not an
+ * intent but the call itself, with the id already decided.
+ */
+
+const log = createLogger({ level: "error", console: false });
+const box = {
+    isEncryptionAvailable: () => true,
+    encryptString: (plain: string) => Buffer.from(`enc:${plain}`, "utf8"),
+    decryptString: (encrypted: Buffer) => encrypted.toString("utf8").replace(/^enc:/, "")
+};
+
+const rootId = "01a00000-0000-7000-8000-0000000000ff";
+const folderId = "01a00000-0000-7000-8000-00000000aaaa";
+
+let dir: string;
+let session: Session;
+let store: LocalStore;
+let documents: LocalDocuments;
+let outbox: Outbox;
+let origin: LocalOrigin;
+let running: RunningOrigin;
+let courier: Courier;
+let upstream: Server | undefined;
+let made: unknown[] = [];
+
+async function startServer(port: number): Promise<void> {
+    made = [];
+    upstream = createServer((request, response) => {
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk: Buffer) => chunks.push(chunk));
+        request.on("end", () => {
+            const body = Buffer.concat(chunks).toString("utf8");
+            made.push({ method: request.method, url: request.url, body: body ? JSON.parse(body) : null });
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(JSON.stringify({ id: "made-by-the-server" }));
+        });
+    });
+    await new Promise<void>((resolve) => upstream!.listen(port, "127.0.0.1", resolve));
+}
+
+async function reservePort(): Promise<number> {
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    const address = probe.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    return port;
+}
+
+beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "note-structure-"));
+    mkdirSync(join(dir, "bundled"), { recursive: true });
+    writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html>");
+
+    session = new Session(join(dir, "session.json"), box, log);
+    session.setServerUrl("http://127.0.0.1:1");
+    const sealer = loadKey(box, session.storeKey(), (value) => session.rememberStoreKey(value))!;
+    store = new LocalStore(join(dir, "store.sqlite"), sealer, log);
+    documents = new LocalDocuments(store, log);
+    outbox = new Outbox(join(dir, "outbox.sqlite"), sealer, log);
+    courier = new Courier({ session, outbox, log, token: () => "a-token", store });
+
+    // The tree document this peer holds, as the server would have handed it over.
+    const peer = new LoroDoc();
+    const tree = new ContainerTree(peer, rootId);
+    tree.root();
+    tree.place(folderId, rootId);
+    peer.commit();
+    documents.apply(rootId, "tree", peer.export({ mode: "snapshot" }));
+
+    // The registry the shell fetched while there was a server, so a container made offline knows
+    // which plugin owns its type.
+    store.put("/api/container-types", {
+        status: 200,
+        contentType: "application/json",
+        body: Buffer.from(JSON.stringify([{ type: "document", pluginId: "dev.note.document" }]))
+    });
+
+    store.put(`/api/containers/${folderId}`, {
+        status: 200,
+        contentType: "application/json",
+        body: Buffer.from(
+            JSON.stringify({ id: folderId, type: "directory", title: "Project", parentId: rootId, ownerId: "me" })
+        )
+    });
+
+    const shell = new ShellSource({ bundled: join(dir, "bundled"), cacheRoot: join(dir, "cache"), session, log });
+    origin = new LocalOrigin({
+        session,
+        shell,
+        log,
+        store,
+        containers: new OfflineContainers(store, documents, outbox, log)
+    });
+    running = await origin.start();
+});
+
+afterEach(async () => {
+    courier.stop();
+    await origin?.stop();
+    outbox?.close();
+    store?.close();
+    await new Promise<void>((resolve) => (upstream ? upstream.close(() => resolve()) : resolve()));
+    upstream = undefined;
+});
+
+const call = (method: string, path: string, body?: unknown): Promise<Response> =>
+    fetch(`http://127.0.0.1:${running.port}${path}`, {
+        method,
+        headers: { [launchHeader]: running.secret, "content-type": "application/json" },
+        ...(body !== undefined && { body: JSON.stringify(body) })
+    });
+
+interface Container {
+    id: string;
+    title: string;
+    parentId: string | null;
+    sortKey: string;
+}
+
+describe("making a container with no server", () => {
+    it("answers with a container the shell cannot tell from the server's", async () => {
+        const response = await call("POST", "/api/containers", {
+            type: "document",
+            parentId: folderId,
+            title: "On the train"
+        });
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get(offlineHeader)).toBe("1");
+        const made = (await response.json()) as Container;
+        expect(made.title).toBe("On the train");
+        expect(made.parentId).toBe(folderId);
+        expect(made.id).toMatch(/^[0-9a-f-]{36}$/);
+        expect((made as unknown as { pluginId: string }).pluginId).toBe("dev.note.document");
+
+        // And it is readable, because it was written where the server's answer would have been.
+        const read = await call("GET", `/api/containers/${made.id}`);
+        expect(((await read.json()) as Container).title).toBe("On the train");
+    });
+
+    /**
+     * The id is decided here, so what is queued is the **call** rather than an intent. When it is
+     * finally made, the row appears where the tree document already says it is.
+     */
+    it("puts it in the tree document and queues the call that makes the row", async () => {
+        const made = (await (
+            await call("POST", "/api/containers", {
+                type: "document",
+                parentId: folderId,
+                title: "Queued"
+            })
+        ).json()) as Container;
+
+        const placement = new ContainerTree(documents.open(rootId, "tree"), rootId).placementOf(made.id);
+        expect(placement?.parentId).toBe(folderId);
+        expect(made.sortKey).toBe(placement?.sortKey);
+
+        const queued = outbox.pending();
+        expect(queued).toHaveLength(1);
+        expect(queued[0]).toMatchObject({ method: "POST", path: "/api/containers" });
+        expect(queued[0]?.payload).toMatchObject({ id: made.id, title: "Queued" });
+    });
+
+    it("makes the row when there is a server again, with the id it already had", async () => {
+        const port = await reservePort();
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+        const container = (await (
+            await call("POST", "/api/containers", {
+                type: "document",
+                parentId: folderId,
+                title: "Later"
+            })
+        ).json()) as Container;
+
+        await startServer(port);
+        await courier.drain();
+
+        expect(made).toHaveLength(1);
+        expect(made[0]).toMatchObject({ method: "POST", url: "/api/containers" });
+        expect((made[0] as { body: { id: string } }).body.id).toBe(container.id);
+        expect(outbox.count().waiting).toBe(0);
+    });
+});
+
+describe("changing one with no server", () => {
+    it("renames it, and queues the rename", async () => {
+        const response = await call("PATCH", `/api/containers/${folderId}`, { title: "Renamed" });
+        expect(response.status).toBe(200);
+        expect(((await response.json()) as Container).title).toBe("Renamed");
+        expect(outbox.pending()[0]).toMatchObject({ method: "PATCH", label: "Rename" });
+    });
+
+    /**
+     * A move is written to the tree document and **not** queued: the document is what decides where a
+     * container sits (ADR 0040), and the server's mirror writes the columns from it on reconnect.
+     * Queueing a move as well would be the same change made twice by two mechanisms that can disagree.
+     */
+    it("moves it in the document, and queues nothing", async () => {
+        const child = (await (
+            await call("POST", "/api/containers", {
+                type: "document",
+                parentId: folderId,
+                title: "Moves"
+            })
+        ).json()) as Container;
+        const before = outbox.pending().length;
+
+        const response = await call("POST", `/api/containers/${child.id}/move`, { parentId: rootId });
+        expect(response.status).toBe(200);
+
+        expect(new ContainerTree(documents.open(rootId, "tree"), rootId).placementOf(child.id)?.parentId).toBe(rootId);
+        expect(outbox.pending()).toHaveLength(before);
+    });
+
+    it("puts one in the trash in the document, and queues nothing", async () => {
+        const before = outbox.pending().length;
+        const response = await call("DELETE", `/api/containers/${folderId}`);
+        expect(response.status).toBe(204);
+
+        expect(new ContainerTree(documents.open(rootId, "tree"), rootId).placementOf(folderId)?.deletedAt).toBeTruthy();
+        expect(outbox.pending()).toHaveLength(before);
+    });
+
+    it("says so plainly for a container it has never seen", async () => {
+        const response = await call("PATCH", "/api/containers/01a00000-0000-7000-8000-0000000cafe0", {
+            title: "Nope"
+        });
+        expect(response.status).toBe(503);
+        expect(await response.json()).toMatchObject({ code: "offline" });
+    });
+});
+
+describe("when there is a server", () => {
+    it("lets it decide, and queues nothing at all", async () => {
+        const port = await reservePort();
+        await startServer(port);
+        session.setServerUrl(`http://127.0.0.1:${port}`);
+
+        const response = await call("POST", "/api/containers", { type: "document", parentId: folderId });
+        expect(response.status).toBe(200);
+        expect(((await response.json()) as { id: string }).id).toBe("made-by-the-server");
+        expect(outbox.count().waiting).toBe(0);
+    });
+});

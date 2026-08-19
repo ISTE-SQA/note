@@ -7,6 +7,7 @@ import { nativeContract, ShellSource } from "./shell-source.js";
 import { loadKey } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
 import { Outbox } from "./store/outbox.js";
+import { OfflineContainers } from "./store/containers.js";
 import { LocalSearch } from "./store/search.js";
 import { Snapshots } from "./store/snapshot.js";
 import { restore } from "./sync/restore.js";
@@ -65,6 +66,7 @@ let documents: LocalDocuments | undefined;
 let outbox: Outbox | undefined;
 let search: LocalSearch | undefined;
 let snapshots: Snapshots | undefined;
+let offlineContainers: OfflineContainers | undefined;
 let courier: Courier | undefined;
 let enforcing: ReturnType<typeof setInterval> | undefined;
 
@@ -99,6 +101,7 @@ async function start(): Promise<void> {
         snapshots = new Snapshots(store, documents, session, log);
         gateway = new SyncGateway({ session, documents, log });
         outbox = new Outbox(join(app.getPath("userData"), "local", "outbox.sqlite"), sealer, log);
+        offlineContainers = new OfflineContainers(store, documents, outbox, log);
         courier = new Courier({
             session,
             outbox,
@@ -123,6 +126,7 @@ async function start(): Promise<void> {
         ...(store && { store }),
         ...(gateway && { gateway }),
         ...(search && { search }),
+        ...(offlineContainers && { containers: offlineContainers }),
         ...(outbox && {
             outbox: {
                 queue: outbox,

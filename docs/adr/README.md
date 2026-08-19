@@ -84,3 +84,4 @@ Nothing outstanding.
 | [0043](0043-an-unsendable-message-waits.md)                                | An unsendable message waits, and goes exactly once                                  | accepted   |
 | [0044](0044-offline-search-is-over-what-you-have.md)                       | Offline search is over what this machine has                                        | accepted   |
 | [0045](0045-a-copy-you-can-live-on.md)                                     | A copy you can live on                                                              | accepted   |
+| [0046](0046-structure-with-no-server.md)                                   | Structure with no server                                                            | accepted   |

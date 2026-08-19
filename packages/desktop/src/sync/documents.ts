@@ -122,6 +122,23 @@ export class LocalDocuments {
         return missing.length > 0 ? missing : undefined;
     }
 
+    /**
+     * The tree documents this peer holds, resident or stored.
+     *
+     * Offline there is no ACL to ask which document a container belongs to, so the answer is "the one
+     * that has a node for it" — and this is the list to look through. See `store/containers.ts`.
+     */
+    trees(): string[] {
+        const resident = [...this.entries.values()]
+            .filter((entry) => entry.kind === "tree")
+            .map((entry) => entry.containerId);
+        const stored = this.store
+            .paths()
+            .filter((path) => path.startsWith("crdt:tree:"))
+            .map((path) => path.slice("crdt:tree:".length));
+        return [...new Set([...resident, ...stored])];
+    }
+
     /** Writes every document that has unsaved work. Called on quit. */
     flush(): void {
         for (const entry of this.entries.values()) {

@@ -83,8 +83,8 @@ export class Courier {
         this.options.outbox.attempted(item.id);
         let response: Response;
         try {
-            response = await fetch(new URL(`/api/plugins/${encodeURIComponent(item.pluginId)}/rpc`, server), {
-                method: "POST",
+            response = await fetch(new URL(item.path, server), {
+                method: item.method,
                 headers: {
                     authorization: `Bearer ${token}`,
                     "content-type": "application/json",
@@ -92,11 +92,7 @@ export class Courier {
                     // a replay rather than a second send.
                     "idempotency-key": item.key
                 },
-                body: JSON.stringify({
-                    containerId: item.containerId,
-                    action: item.action,
-                    payload: item.payload
-                }),
+                ...(item.payload !== null && { body: JSON.stringify(item.payload) }),
                 signal: AbortSignal.timeout(30_000)
             });
         } catch {
@@ -105,11 +101,13 @@ export class Courier {
             return "wait";
         }
 
-        if (response.ok) {
+        if (response.ok || (response.status === 409 && item.method === "POST")) {
+            // A 409 on a create is the row already being there, which is what an interrupted replay
+            // looks like — the id was the caller's (ADR 0045), so "already exists" means "done".
             this.options.outbox.remove(item.id);
             // Whatever the send changed, the copy's answer for that container is now out of date.
             this.options.store?.forget(`/api/containers/${item.containerId}`);
-            this.options.log.info({ action: item.action, containerId: item.containerId }, "sent something queued");
+            this.options.log.info({ method: item.method, path: item.path }, "did something that was queued");
             this.options.onChange?.();
             return "sent";
         }
@@ -121,7 +119,7 @@ export class Courier {
 
         const message = await describe(response);
         this.options.outbox.fail(item.id, message);
-        this.options.log.warn({ action: item.action, status: response.status, message }, "a queued send was refused");
+        this.options.log.warn({ path: item.path, status: response.status, message }, "a queued call was refused");
         this.options.onChange?.();
         return "failed";
     }

@@ -10,6 +10,7 @@ import type { ShellSource } from "./shell-source.js";
 import type { LocalStore } from "./store/store.js";
 import type { Outbox } from "./store/outbox.js";
 import type { LocalSearch } from "./store/search.js";
+import type { OfflineContainers } from "./store/containers.js";
 import { setupHtml, setupPolicy, setupScript } from "./setup-page.js";
 
 /**
@@ -71,6 +72,8 @@ export interface OriginOptions {
     };
     /** Answers `/api/search` out of what this machine holds when the server cannot (ADR 0044). */
     search?: LocalSearch;
+    /** Makes, renames, moves and deletes containers with no server (ADR 0046). */
+    containers?: OfflineContainers;
 }
 
 /**
@@ -261,6 +264,13 @@ export class LocalOrigin {
             return;
         }
 
+        // Structure with no server (ADR 0046): making, renaming, moving and deleting a container.
+        // Same shape as the send above — tried against the network first, and answered here only
+        // when there is nothing to try.
+        if (await this.structureOffline(request, url, response)) {
+            return;
+        }
+
         let upstream: Response;
         try {
             upstream = await fetch(target, {
@@ -426,10 +436,11 @@ export class LocalOrigin {
         }
 
         const item = outbox.queue.add({
-            pluginId: match[1]!,
-            containerId,
-            action,
-            payload: parsed.payload ?? null
+            method: "POST",
+            path: url.pathname,
+            payload: parsed,
+            label: action === "send" ? "Message" : action,
+            containerId
         });
         // 202, not 200: it has been accepted and has not happened. The shell shows "waiting to send"
         // rather than "sent", which is the difference the person needs.
@@ -438,8 +449,112 @@ export class LocalOrigin {
         return true;
     }
 
+    /**
+     * A structural change with no server.
+     *
+     * The four routes the sidebar uses, and nothing else. Each is attempted against the network
+     * first, because a reachable server must always be the one that decides; only a request that
+     * could not be made at all is answered from here.
+     */
+    private async structureOffline(request: IncomingMessage, url: URL, response: ServerResponse): Promise<boolean> {
+        const containers = this.options.containers;
+        if (!containers) {
+            return false;
+        }
+        const method = request.method ?? "GET";
+        const create = method === "POST" && url.pathname === "/api/containers";
+        const single = /^\/api\/containers\/([0-9a-fA-F-]{36})(\/move)?$/.exec(url.pathname);
+        const update = method === "PATCH" && single && !single[2];
+        const move = method === "POST" && single && single[2];
+        const remove = method === "DELETE" && single && !single[2];
+        if (!create && !update && !move && !remove) {
+            return false;
+        }
+
+        const body = method === "DELETE" ? Buffer.alloc(0) : await collect(request);
+        const server = this.options.session.serverUrl();
+        if (server) {
+            try {
+                const forwarded = await this.forwardJson(request, url, body, server, method);
+                await pipeJson(forwarded, response);
+                return true;
+            } catch {
+                // No server. Answered below, from what this machine has.
+            }
+        }
+
+        let parsed: Record<string, unknown> = {};
+        if (body.length > 0) {
+            try {
+                parsed = JSON.parse(body.toString("utf8")) as Record<string, unknown>;
+            } catch {
+                return false;
+            }
+        }
+
+        if (create) {
+            const parentId = parsed.parentId;
+            const type = parsed.type;
+            if (typeof parentId !== "string" || typeof type !== "string") {
+                return false;
+            }
+            const made = containers.create({
+                type,
+                parentId,
+                title: typeof parsed.title === "string" ? parsed.title : "",
+                icon: typeof parsed.icon === "string" ? parsed.icon : null
+            });
+            this.answerJson(response, 200, made);
+            return true;
+        }
+
+        const containerId = single![1]!;
+        if (update) {
+            const changed = containers.update(containerId, parsed as { title?: string; icon?: string | null });
+            this.answerJson(
+                response,
+                changed ? 200 : 503,
+                changed ?? offlineError("This machine has no copy of that container.")
+            );
+            return true;
+        }
+        if (move) {
+            const parentId = parsed.parentId;
+            if (typeof parentId !== "string") {
+                return false;
+            }
+            const moved = containers.move(
+                containerId,
+                parentId,
+                typeof parsed.index === "number" ? parsed.index : undefined
+            );
+            this.answerJson(response, moved ? 200 : 503, moved ?? offlineError("That move needs the server."));
+            return true;
+        }
+        // Delete answers 204, as the platform's route does.
+        const gone = containers.remove(containerId);
+        if (gone) {
+            response.writeHead(204, { [offlineHeader]: "1" });
+            response.end();
+        } else {
+            this.answerJson(response, 503, offlineError("This machine has no copy of that container."));
+        }
+        return true;
+    }
+
+    private answerJson(response: ServerResponse, status: number, body: unknown): void {
+        response.writeHead(status, { "content-type": "application/json", [offlineHeader]: "1" });
+        response.end(JSON.stringify(body));
+    }
+
     /** The ordinary forward, for a body this proxy has already read. */
-    private async forwardJson(request: IncomingMessage, url: URL, body: Buffer, server: string): Promise<Response> {
+    private async forwardJson(
+        request: IncomingMessage,
+        url: URL,
+        body: Buffer,
+        server: string,
+        method = "POST"
+    ): Promise<Response> {
         const headers = new Headers();
         for (const [name, value] of Object.entries(request.headers)) {
             if (value === undefined || hopByHop.has(name) || name === "cookie" || name === "host") {
@@ -448,11 +563,11 @@ export class LocalOrigin {
             headers.set(name, Array.isArray(value) ? value.join(", ") : value);
         }
         return fetch(new URL(url.pathname + url.search, server), {
-            method: "POST",
+            method,
             headers,
             // A `Buffer` is a `Uint8Array`, which is what `fetch` will take; the type it is
             // declared as here is Node's, and the two disagree only on paper.
-            body: new Uint8Array(body),
+            ...(body.length > 0 && { body: new Uint8Array(body) }),
             redirect: "manual"
         });
     }
@@ -556,6 +671,11 @@ export class LocalOrigin {
  */
 function immutableAsset(url: URL): boolean {
     return /^\/api\/plugins\/[^/]+\/assets\//.test(url.pathname) && /-[0-9a-f]{8,}\./.test(url.pathname);
+}
+
+/** The platform's error shape, so a failure offline reads like any other failure. */
+function offlineError(message: string): { code: string; message: string } {
+    return { code: "offline", message };
 }
 
 /** Reads a request body into memory. Only used for a plugin call, which is a small JSON object. */

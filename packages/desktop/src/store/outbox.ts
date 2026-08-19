@@ -4,7 +4,12 @@ import type { Sealer } from "./crypto.js";
 import type { Logger } from "../logger.js";
 
 /**
- * What is waiting to be sent (ADR 0043).
+ * What is waiting to be done (ADR 0043, extended by ADR 0046).
+ *
+ * It began as an outbox for **sends** — a mail written on a train — and is now a queue of *calls*,
+ * because the same machinery answers the other half of working offline: a container created,
+ * renamed, moved or deleted with no server is a request that will be made later, and the only thing
+ * that makes it different from a send is what a person is told about it.
  *
  * A person writes a reply with no network and presses Send. The honest answer is not "that failed" —
  * they wrote it, they meant it, and it will go — so the send is written down here and the app answers
@@ -25,11 +30,15 @@ export type OutboxState = "waiting" | "sending" | "failed";
 
 export interface OutboxItem {
     id: string;
-    pluginId: string;
-    containerId: string;
-    action: string;
-    /** The RPC body, exactly as the shell sent it. Sealed at rest like everything else. */
+    /** The request, exactly as it would have been made: this is a queue of calls, not of intents. */
+    method: string;
+    path: string;
+    /** The body, sealed at rest like everything else. */
     payload: unknown;
+    /** What it is, in words, for the person looking at the queue. */
+    label: string;
+    /** What it is about, so the queue can be ordered per container and a hit can be shown in place. */
+    containerId: string;
     /** `Idempotency-Key`, generated once and reused for every attempt. */
     key: string;
     state: OutboxState;
@@ -43,10 +52,11 @@ export interface OutboxItem {
 const schema = `
 create table if not exists outbox (
     id text primary key,
-    plugin_id text not null,
-    container_id text not null,
-    action text not null,
+    method text not null,
+    path text not null,
     payload blob not null,
+    label text not null,
+    container_id text not null,
     key text not null,
     state text not null,
     attempts integer not null default 0,
@@ -74,7 +84,7 @@ export class Outbox {
     }
 
     /** Writes one down and answers with it, so the caller can tell the window what it is waiting on. */
-    add(request: { pluginId: string; containerId: string; action: string; payload: unknown }): OutboxItem {
+    add(request: { method: string; path: string; payload: unknown; label: string; containerId: string }): OutboxItem {
         const item: OutboxItem = {
             id: randomUUID(),
             ...request,
@@ -85,21 +95,22 @@ export class Outbox {
         };
         this.db
             .prepare(
-                `insert into outbox (id, plugin_id, container_id, action, payload, key, state, attempts, queued_at)
-                 values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                `insert into outbox (id, method, path, payload, label, container_id, key, state, attempts, queued_at)
+                 values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
             )
             .run(
                 item.id,
-                item.pluginId,
-                item.containerId,
-                item.action,
+                item.method,
+                item.path,
                 this.sealer.seal(JSON.stringify(request.payload ?? null)),
+                item.label,
+                item.containerId,
                 item.key,
                 item.state,
                 0,
                 item.queuedAt
             );
-        this.log.info({ pluginId: item.pluginId, action: item.action }, "queued something to send later");
+        this.log.info({ method: item.method, path: item.path }, "queued something to do later");
         return item;
     }
 
@@ -147,12 +158,13 @@ export class Outbox {
     }
 
     private read(sql: string): OutboxItem[] {
-        const rows = this.db.prepare(sql).all() as {
+        const rows = this.db.prepare(sql).all() as unknown as {
             id: string;
-            plugin_id: string;
-            container_id: string;
-            action: string;
+            method: string;
+            path: string;
             payload: Uint8Array;
+            label: string;
+            container_id: string;
             key: string;
             state: OutboxState;
             attempts: number;
@@ -174,9 +186,10 @@ export class Outbox {
             return [
                 {
                     id: row.id,
-                    pluginId: row.plugin_id,
+                    method: row.method,
+                    path: row.path,
+                    label: row.label,
                     containerId: row.container_id,
-                    action: row.action,
                     payload,
                     key: row.key,
                     state: row.state,

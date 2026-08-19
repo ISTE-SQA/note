@@ -9,6 +9,7 @@ import type { Session } from "./session.js";
 import type { ShellSource } from "./shell-source.js";
 import type { LocalStore } from "./store/store.js";
 import type { Outbox } from "./store/outbox.js";
+import type { LocalSearch } from "./store/search.js";
 import { setupHtml, setupPolicy, setupScript } from "./setup-page.js";
 
 /**
@@ -68,6 +69,8 @@ export interface OriginOptions {
         queue: Outbox;
         deferrable(pluginId: string, action: string): boolean;
     };
+    /** Answers `/api/search` out of what this machine holds when the server cannot (ADR 0044). */
+    search?: LocalSearch;
 }
 
 /**
@@ -270,6 +273,13 @@ export class LocalOrigin {
                 redirect: "manual"
             });
         } catch (error) {
+            // Search is the one thing the copy cannot answer from a stored response — a query it has
+            // never seen has no cached answer — so it has an index of its own (ADR 0044).
+            if (this.options.search && url.pathname === "/api/search") {
+                this.answerSearch(url, response);
+                return;
+            }
+
             // The network, not the server. Everything the local copy has is fair game; everything it
             // does not have is an honest failure the shell can show, rather than a hang.
             const held = store?.get(path);
@@ -348,6 +358,19 @@ export class LocalOrigin {
                 this.options.log.warn({ err: error, path }, "could not keep a response");
             }
         }
+    }
+
+    /** A search over what is here, in the platform's own answer shape so the shell needs no branch. */
+    private answerSearch(url: URL, response: ServerResponse): void {
+        const types = url.searchParams.getAll("type");
+        const answer = this.options.search!.search({
+            q: url.searchParams.get("q") ?? "",
+            type: types,
+            limit: Number(url.searchParams.get("limit") ?? 20),
+            offset: Number(url.searchParams.get("offset") ?? 0)
+        });
+        response.writeHead(200, { "content-type": "application/json", [offlineHeader]: "1" });
+        response.end(JSON.stringify(answer));
     }
 
     /**

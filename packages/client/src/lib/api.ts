@@ -46,6 +46,7 @@ import type {
     ViewGroupUpdateRequest
 } from "@note/protocol";
 import { CONTENTS_LIMIT } from "@note/protocol";
+import { ref, type Ref } from "vue";
 
 /**
  * The HTTP half of the client. The access token lives here, in memory only — never in localStorage,
@@ -133,6 +134,18 @@ interface RequestOptions {
     keepalive?: boolean;
 }
 
+/**
+ * Whether the last answer came from this machine rather than from the server (ADR 0041).
+ *
+ * The desktop app marks anything it answered out of its local copy, and the shell has one place to
+ * notice: here, where every answer passes. It is a ref rather than a return value because it is not
+ * about one request — it is the state the whole window is in, and the things that show it (the search
+ * results, a badge) are nowhere near the call that discovered it.
+ *
+ * Always false in a browser, where nothing sets the header.
+ */
+export const answeringOffline: Ref<boolean> = ref(false);
+
 export class ApiClient {
     private accessToken: string | undefined;
     private expiresAt = 0;
@@ -140,6 +153,14 @@ export class ApiClient {
     private refreshInFlight: Promise<AuthResult | undefined> | undefined;
 
     constructor(private readonly options: ApiClientOptions = {}) {}
+
+    /**
+     * Reads the one header the desktop app adds. A `204` and an error both carry it, so this is done
+     * on the response rather than on the parsed body.
+     */
+    private noteOfflineness(response: Response): void {
+        answeringOffline.value = response.headers.get("x-note-offline") === "1";
+    }
 
     private get baseUrl(): string {
         return this.options.baseUrl ?? "";
@@ -174,11 +195,13 @@ export class ApiClient {
 
     async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
         let response = await this.send(path, options);
+        this.noteOfflineness(response);
 
         if (response.status === 401 && !options.skipAuth) {
             const refreshed = await this.refresh();
             if (refreshed) {
                 response = await this.send(path, options);
+                this.noteOfflineness(response);
             }
         }
 

@@ -8,7 +8,8 @@ import { logger } from "@/lib/logger";
 import { commands, type ShellCommand } from "@/state/commands";
 import { createSearchController, ensureContainerTypes, paletteOpen, paletteSeed } from "@/state/search";
 import { openStartPage } from "@/state/start";
-import { ArrowRight, CornerDownLeft, Loader2, Search, Terminal } from "@lucide/vue";
+import { answeringOffline } from "@/lib/api";
+import { ArrowRight, CloudOff, CornerDownLeft, Loader2, Search, Terminal } from "@lucide/vue";
 import { ListboxFilter } from "reka-ui";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
@@ -219,7 +220,15 @@ async function openFullSearch(): Promise<void> {
                 >
                     <span class="flex items-center gap-1"><CornerDownLeft class="size-3" /> open</span>
                     <span>↑↓ move</span>
-                    <span v-if="hasMore" class="ml-auto">More results in the full search</span>
+                    <!--
+                        Said where the results are, not in a banner somewhere else: an offline search
+                        is over what this machine happens to hold (ADR 0044), so "nothing found" means
+                        something different from what it usually means and the reader has to know.
+                    -->
+                    <span v-if="answeringOffline" class="ml-auto flex items-center gap-1" data-testid="search-offline">
+                        <CloudOff class="size-3" /> searching this machine
+                    </span>
+                    <span v-else-if="hasMore" class="ml-auto">More results in the full search</span>
                 </div>
             </Command>
         </DialogContent>

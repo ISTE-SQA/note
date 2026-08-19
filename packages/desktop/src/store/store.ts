@@ -197,6 +197,11 @@ export class LocalStore {
         return { dropped, bytes };
     }
 
+    /** Every path the copy holds, for the offline index to walk. */
+    paths(): string[] {
+        return (this.db.prepare("select path from response").all() as { path: string }[]).map((row) => row.path);
+    }
+
     /** Small values that belong to the store rather than to the session — the backfill's watermark. */
     meta(key: string): string | undefined {
         const row = this.db.prepare("select value from meta where key = ?").get(key) as { value: string } | undefined;

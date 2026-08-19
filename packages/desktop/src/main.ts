@@ -7,6 +7,7 @@ import { nativeContract, ShellSource } from "./shell-source.js";
 import { loadKey } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
 import { Outbox } from "./store/outbox.js";
+import { LocalSearch } from "./store/search.js";
 import { Courier } from "./sync/courier.js";
 import { LocalDocuments } from "./sync/documents.js";
 import { SyncGateway } from "./sync/gateway.js";
@@ -60,6 +61,7 @@ let store: LocalStore | undefined;
 let gateway: SyncGateway | undefined;
 let documents: LocalDocuments | undefined;
 let outbox: Outbox | undefined;
+let search: LocalSearch | undefined;
 let courier: Courier | undefined;
 let enforcing: ReturnType<typeof setInterval> | undefined;
 
@@ -90,6 +92,7 @@ async function start(): Promise<void> {
     // is exactly as offline-capable as a browser tab, which is what "nothing" means.
     if (store && sealer) {
         documents = new LocalDocuments(store, log);
+        search = new LocalSearch(store, documents, log);
         gateway = new SyncGateway({ session, documents, log });
         outbox = new Outbox(join(app.getPath("userData"), "local", "outbox.sqlite"), sealer, log);
         courier = new Courier({
@@ -115,6 +118,7 @@ async function start(): Promise<void> {
         log,
         ...(store && { store }),
         ...(gateway && { gateway }),
+        ...(search && { search }),
         ...(outbox && {
             outbox: {
                 queue: outbox,

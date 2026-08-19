@@ -63,6 +63,8 @@ export const manifest = {
             capabilities: [
                 {
                     name: "file.create",
+                    /** Creates a file container from bytes the caller already had. */
+                    risk: "write",
                     description:
                         "Creates a file container from raw bytes and uploads them. Used by the shell " +
                         "when external files are dropped onto the tree, so that nothing outside this " +

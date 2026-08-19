@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { permissionLevels } from "./containers.js";
 import { idSchema } from "./ids.js";
+import { riskSchema } from "./risk.js";
 
 /**
  * The plugin manifest (Note.md §2.3) and the registry DTOs around it.
@@ -42,17 +43,20 @@ export const capabilityDeclarationSchema = z.object({
     /** JSON Schema for `invoke`'s argument. Advisory: the provider validates, the platform routes. */
     argsSchema: jsonSchemaSchema.optional(),
     /**
-     * This one may only be reached from something a **person** did (§8, D14).
-     *
-     * The agent may draft a mail or a chat message and must never send one. Today that holds because
-     * its tool set is fixed and does not include the capability registry at all; the moment the two
-     * are wired together — which `agent/tools.ts` says is the next step — the bridge has to filter on
-     * this, or every "send" a plugin publishes for its own UI becomes a tool the model can call.
+     * This one may only be reached from something a **person** did (§8, D14) — the spelling of
+     * `risk: "never"` for a capability, kept because it says the useful thing: not "this is
+     * dangerous" but "a person must be the one who did it".
      *
      * It is on the declaration rather than in the agent because the plugin is what knows: only the
      * mail plugin can say that `mail.sendInvitation` puts a message on somebody else's mail server.
      */
-    humanOnly: z.boolean().optional()
+    humanOnly: z.boolean().optional(),
+    /**
+     * How much this capability is trusted to do without being asked about (ADR 0035). Omitted means
+     * `confirm` — it runs, and it stops to ask first — unless {@link humanOnly} or a send-shaped verb
+     * closes it. See `resolveRisk`, which is the only thing that should read this field directly.
+     */
+    risk: riskSchema.optional()
 });
 
 export type CapabilityDeclaration = z.infer<typeof capabilityDeclarationSchema>;
@@ -91,7 +95,15 @@ export const containerActionSchema = z.object({
      */
     confirm: z.string().max(500).optional(),
     /** The permission the caller must hold on the container. Checked by the platform, as ever. */
-    permission: z.enum(permissionLevels).default("edit")
+    permission: z.enum(permissionLevels).default("edit"),
+    /**
+     * How much this action is trusted to do without being asked about (ADR 0035).
+     *
+     * **Not derivable from {@link permission}**, which is why it is a field of its own: `refresh`,
+     * `stopFetching` and `mediawiki.refresh` all ask for `view` and all three do something. A
+     * permission says who may ask; this says what happens. Omitted means `confirm`.
+     */
+    risk: riskSchema.optional()
 });
 
 export type ContainerAction = z.infer<typeof containerActionSchema>;

@@ -110,6 +110,18 @@ export const manifest = {
             capabilities: [
                 {
                     name: "calendar.createEvent",
+                    /**
+                     * Writes one event into a calendar the caller may edit, and reaches nothing
+                     * outside. Escalated to `confirm` for a call that carries `invitees` (ADR 0035):
+                     * writing a guest list sends nothing — ADR 0029 keeps delivery a separate,
+                     * `humanOnly` capability — but it is the part of an appointment that turns into
+                     * messages later, and being shown it first costs one dialog.
+                     *
+                     * The agent's *other* door into an event, `calendar-event`'s `agentSchema`, has
+                     * no `invitees` property at all, so the escalation only ever applies to a plugin
+                     * calling this — mail, when it finds an invitation.
+                     */
+                    risk: "write",
                     description:
                         "Creates an event in a calendar. Names the calendar with `calendarId`, or runs " +
                         "against the calendar the call was made from.",
@@ -117,6 +129,8 @@ export const manifest = {
                 },
                 {
                     name: "calendar.readInvitation",
+                    /** Parses iCalendar text or prose. Creates nothing, contacts nobody. */
+                    risk: "read",
                     description:
                         "Reads iCalendar text, or finds a date written in prose, and answers with the " +
                         "events it found. Creates nothing.",

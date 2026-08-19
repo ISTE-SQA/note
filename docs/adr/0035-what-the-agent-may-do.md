@@ -5,7 +5,7 @@
 
 ## Context
 
-`docs/agent-exposure-audit.md` (2026-08-19) went through every plugin and found the agent's authority
+`docs/agent/audit.md` (2026-08-19) went through every plugin and found the agent's authority
 to be a single flat list: six platform-generic tools, no plugin verb reachable from any of them, and
 no approval step anywhere. §8's hard limits — draft but never send, no internet — held **by absence**:
 there is no send tool and no HTTP client in `agent/tools.ts`, so the model cannot reach either.
@@ -77,16 +77,29 @@ never     no tool, no dialog, no path. Not offered to the model at all.
 absent, from what the manifests already say, so no existing manifest has to be rewritten to get a
 defensible answer:
 
-| Already in the manifest               | Derived risk |
-| ------------------------------------- | ------------ |
-| `humanOnly: true`                     | `never`      |
-| a `confirm` string                    | `confirm`    |
-| `permission: "view"` and nothing else | `read`       |
-| anything else                         | `write`      |
+| Already in the manifest                      | Derived risk |
+| -------------------------------------------- | ------------ |
+| `humanOnly: true`                            | `never`      |
+| a name whose verb is send-shaped (see below) | `never`      |
+| a `confirm` string                           | `confirm`    |
+| **nothing that says otherwise**              | `confirm`    |
 
 `humanOnly` stays as the spelling of `never` for a capability, because it says the useful thing —
 _a person must be the one who did this_ — and because the two manifests that carry it mean exactly
 that. It is now read.
+
+**`read` and `write` have to be declared; they are never derived.** The first draft of this table
+derived `read` from `permission: "view"`, which is the very thing the option above rejects — and the
+manifests say why within the hour: `rocketchat.refresh`, `rocketchat.stopFetching` and
+`mediawiki.refresh` all declare `permission: "view"` and all three _do something_, one of them to
+somebody else's server. A permission is a statement about who may ask, not about what happens.
+
+So an operation nobody classified is `confirm`: it runs, and it stops to ask first, in both modes.
+That is the only default that is wrong in the harmless direction — a plugin author who forgets gets a
+dialog they did not want rather than a `send` the model reached in auto mode — and it puts the cost of
+forgetting on the author instead of on the user. The first-party manifests declare all four classes
+explicitly, so nothing in this repository relies on the default; it exists for the plugin that has not
+been written yet.
 
 ### The mode is on the chat
 
@@ -204,13 +217,15 @@ and reporting.
 already shows what was called; it will now show what class it was, so "why did it ask about this and
 not that" has an answer on screen rather than in a source file.
 
-The classification is only as good as the manifests. A plugin that ships a `send` and declares nothing
-gets `write` from the derivation table and becomes callable in auto mode — which is the wrong default
-for the wrong plugin. Mitigations, in the order they bite: `humanOnly` is derived for any capability
-whose name matches the send-shaped verbs (`send*`, `post*`, `invite*`, `react*`, `publish*`) unless the
-manifest overrides it downward explicitly; and `docs/agent/operations.md` lists every operation in the
-product with its class, so a new one that is classified wrongly is visible in a diff rather than in an
-incident. Neither is a substitute for a plugin review, and third-party plugins are not in scope yet.
+The classification is only as good as the manifests, so the two things that catch a manifest which
+says nothing are worth naming. An undeclared operation is `confirm`, which means it asks rather than
+runs — the cost of forgetting lands on the plugin author. And a **send-shaped verb** — the last
+segment of the name beginning `send`, `post`, `invite`, `react`, `publish`, `reply` or `share` — is
+`never` unless the manifest declares something lower explicitly, so a plugin that ships
+`chat.sendMessage` and forgets is closed rather than merely noisy. On top of both,
+`docs/agent/operations.md` lists every operation in the product with its class, so one classified
+wrongly is visible in a diff rather than in an incident. None of it is a substitute for reviewing a
+plugin, and third-party plugins are not in scope yet.
 
 **Two things get harder.** A turn is no longer a pure function of the conversation: it may block on a
 person, so the runtime holds state that ADR 0009 deliberately kept out of it, and "one running turn per

@@ -110,6 +110,8 @@ export const manifest = {
             actions: [
                 {
                     id: "fetchPdf",
+                    /** Downloads from a publisher nobody configured, through ADR 0034's guard. Always asks. */
+                    risk: "confirm",
                     name: "Fetch the PDF",
                     icon: "file-down",
                     description: "Downloads the paper from arXiv, or from the page this record links to."
@@ -118,6 +120,8 @@ export const manifest = {
             capabilities: [
                 {
                     name: "literature.fromBibtex",
+                    /** Creates records from BibTeX the caller already had. Reaches nothing outside. */
+                    risk: "write",
                     description: "Creates one literature container per BibTeX entry and answers with their ids.",
                     argsSchema: bibtexArgs
                 }

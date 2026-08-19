@@ -119,6 +119,8 @@ export const manifest = {
             capabilities: [
                 {
                     name: "contacts.search",
+                    /** Reads what this account has already mirrored. Contacts nobody. */
+                    risk: "read",
                     description:
                         "People this account has corresponded with, from what has been mirrored. " +
                         "An empty query answers with the most recently seen.",

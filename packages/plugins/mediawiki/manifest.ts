@@ -122,6 +122,8 @@ export const manifest = {
             actions: [
                 {
                     id: "refresh",
+                    /** Re-reads the page list — ids and revisions, no text. Bounded. */
+                    risk: "write",
                     name: "Check for changes now",
                     icon: "refresh-cw",
                     description: "Re-read the page list. The server does this on its own every five minutes.",
@@ -129,6 +131,8 @@ export const manifest = {
                 },
                 {
                     id: "fetchAllPages",
+                    /** Mirrors every listed page's text. Always asks. */
+                    risk: "confirm",
                     name: "Fetch every page's text",
                     icon: "file-text",
                     description: "Mirrors the text of every listed page, so the agent and search can read them.",
@@ -138,6 +142,8 @@ export const manifest = {
                 },
                 {
                     id: "fetchEverything",
+                    /** Every page plus every picture. The most expensive thing in the product. */
+                    risk: "confirm",
                     name: "Fetch everything, with files",
                     icon: "download",
                     description: "The text of every page, plus every picture they embed.",
@@ -147,6 +153,8 @@ export const manifest = {
                 },
                 {
                     id: "stopFetching",
+                    /** Ends a fetch in progress; only ever does less. */
+                    risk: "write",
                     name: "Stop fetching",
                     icon: "circle-stop",
                     description: "Ends the fetch after the batch in flight. What is here stays here.",

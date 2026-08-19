@@ -117,6 +117,8 @@ export const manifest = {
             capabilities: [
                 {
                     name: "contacts.search",
+                    /** Reads the people this server has already mirrored. Contacts nobody. */
+                    risk: "read",
                     description: "People on this chat server, by name or handle.",
                     argsSchema: {
                         type: "object",
@@ -185,6 +187,8 @@ export const manifest = {
             actions: [
                 {
                     id: "fetchAll",
+                    /** Reads the room back to its first message. Always asks, in either mode. */
+                    risk: "confirm",
                     name: "Fetch the whole history",
                     icon: "history",
                     description: "Reads this room back to its first message, a page at a time.",
@@ -194,6 +198,12 @@ export const manifest = {
                 },
                 {
                     id: "stopFetching",
+                    /**
+                     * Only ever does less than is already happening, so it is safe by construction.
+                     * `permission: "view"` says who may ask for it, which is a different question —
+                     * hence a class of its own rather than one derived from the permission.
+                     */
+                    risk: "write",
                     name: "Stop fetching this room",
                     icon: "circle-stop",
                     description: "Ends the fetch after the page in flight. What is here stays here.",
@@ -201,6 +211,8 @@ export const manifest = {
                 },
                 {
                     id: "refresh",
+                    /** One bounded check for new messages, against the turn's pull budget (ADR 0035). */
+                    risk: "write",
                     name: "Check for new messages",
                     icon: "refresh-cw",
                     description: "The server checks on its own every thirty seconds.",
@@ -249,6 +261,8 @@ export const manifest = {
             capabilities: [
                 {
                     name: "rocketchat.startDirectMessage",
+                    /** Creates the conversation upstream, which the other person sees as you starting one. */
+                    risk: "never",
                     description:
                         "Opens the direct conversation with this person, creating it upstream if it " +
                         "does not exist yet, and answers with the room container.",

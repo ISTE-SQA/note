@@ -9,6 +9,7 @@ export * from "./exports.js";
 export * from "./layout.js";
 export * from "./notifications.js";
 export * from "./plugins.js";
+export * from "./risk.js";
 export * from "./sync.js";
 export * from "./frames.js";
 export * from "./ws.js";

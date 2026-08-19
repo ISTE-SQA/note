@@ -35,6 +35,8 @@ export const manifest = {
             capabilities: [
                 {
                     name: "table.fromCells",
+                    /** Creates a table from strings the caller already had. Reaches nothing outside. */
+                    risk: "write",
                     description: "Creates a table container from a rectangle of plain strings."
                 }
             ],

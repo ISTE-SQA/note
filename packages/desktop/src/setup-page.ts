@@ -11,6 +11,8 @@
  * server serves, including the product's own stylesheet.
  */
 
+import { defaultGateway } from "./vpn/settings.js";
+
 export const setupPolicy =
     "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'none';";
 
@@ -42,6 +44,10 @@ export const setupHtml = `<!doctype html>
   .note, .error { margin-top: .9rem; font-size: .85rem; min-height: 1.2rem; }
   .note { color: var(--muted); }
   .error { color: var(--bad); }
+  details { margin-top: 1.25rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+  summary { cursor: pointer; font-size: .85rem; color: var(--muted); }
+  details label { margin-top: .9rem; }
+  details p { margin: .6rem 0 0; font-size: .8rem; }
 </style>
 </head>
 <body>
@@ -51,6 +57,23 @@ export const setupHtml = `<!doctype html>
   <label for="url">Server address</label>
   <input id="url" type="url" inputmode="url" autocomplete="off" spellcheck="false"
          placeholder="https://note.example.org" autofocus />
+  <!--
+    Folded away, because most people are on a network where none of this is needed. It is here at all
+    because a server inside a university cannot be reached to be checked without it, and being told
+    "could not reach a Note server at that address" on a fresh installation at home is a dead end
+    (ADR 0048).
+  -->
+  <details id="vpn-details">
+    <summary>The server is inside the university network</summary>
+    <label for="vpn-gateway">VPN gateway</label>
+    <input id="vpn-gateway" type="text" autocomplete="off" spellcheck="false" value="${defaultGateway}" />
+    <label for="vpn-username">VPN username</label>
+    <input id="vpn-username" type="text" autocomplete="off" spellcheck="false"
+           placeholder="ac000000@uni-stuttgart.de" />
+    <label for="vpn-password">VPN password</label>
+    <input id="vpn-password" type="password" autocomplete="off" />
+    <p>Kept in this computer's keyring. Only this app's traffic to the server goes through the VPN.</p>
+  </details>
   <button id="go" type="button">Connect</button>
   <div class="note" id="note"></div>
   <div class="error" id="error"></div>
@@ -66,6 +89,9 @@ const input = document.getElementById("url");
 const button = document.getElementById("go");
 const status = document.getElementById("note");
 const failure = document.getElementById("error");
+const gateway = document.getElementById("vpn-gateway");
+const username = document.getElementById("vpn-username");
+const secret = document.getElementById("vpn-password");
 
 function connect() {
     const value = input.value.trim();
@@ -74,9 +100,13 @@ function connect() {
         return;
     }
     failure.textContent = "";
-    status.textContent = "Looking for a Note server there\\u2026";
+    // Only sent when there is something to send: an empty form must not switch the VPN on.
+    const vpn = username.value.trim() && secret.value
+        ? { mode: "auto", gateway: gateway.value.trim(), username: username.value.trim(), password: secret.value }
+        : undefined;
+    status.textContent = vpn ? "Connecting to the VPN\\u2026" : "Looking for a Note server there\\u2026";
     button.disabled = true;
-    window.note.configure(value).then(
+    window.note.configure({ url: value, vpn }).then(
         (result) => {
             if (result.ok) {
                 status.textContent = "Found it. Opening\\u2026";

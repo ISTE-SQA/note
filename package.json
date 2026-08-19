@@ -40,7 +40,9 @@
         "test:e2e": "playwright test",
         "test:desktop": "playwright test --config playwright.desktop.config.ts",
         "check": "npm run build && npm run lint:check && npm run format:check && npm test && npm run test:e2e",
-        "typecheck:plugins": "npm run -w @note/plugin-calendar typecheck && npm run -w @note/plugin-directory typecheck && npm run -w @note/plugin-document typecheck && npm run -w @note/plugin-excalidraw typecheck && npm run -w @note/plugin-file typecheck && npm run -w @note/plugin-literature typecheck && npm run -w @note/plugin-mail typecheck && npm run -w @note/plugin-mediawiki typecheck && npm run -w @note/plugin-probe typecheck && npm run -w @note/plugin-rocketchat typecheck && npm run -w @note/plugin-table typecheck"
+        "typecheck:plugins": "npm run -w @note/plugin-calendar typecheck && npm run -w @note/plugin-directory typecheck && npm run -w @note/plugin-document typecheck && npm run -w @note/plugin-excalidraw typecheck && npm run -w @note/plugin-file typecheck && npm run -w @note/plugin-literature typecheck && npm run -w @note/plugin-mail typecheck && npm run -w @note/plugin-mediawiki typecheck && npm run -w @note/plugin-probe typecheck && npm run -w @note/plugin-rocketchat typecheck && npm run -w @note/plugin-table typecheck",
+        "tunnel:build": "node packages/desktop/scripts/tunnel.mjs",
+        "test:tunnel": "node scripts/test-tunnel.mjs"
     },
     "prettier": {
         "tabWidth": 4,

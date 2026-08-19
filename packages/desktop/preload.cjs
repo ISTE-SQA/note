@@ -60,6 +60,22 @@ contextBridge.exposeInMainWorld("note", {
      */
     survival: (command) => ipcRenderer.invoke("note:survival", command),
 
+    /**
+     * The VPN, where the server is inside a university network (ADR 0048).
+     *
+     * Called with nothing it reports the settings and what the tunnel is doing; called with some it
+     * saves those and applies them. The password goes in and never comes back: `credentialled` says
+     * whether one is held, and `{password: null}` forgets it.
+     */
+    vpn: (settings) => ipcRenderer.invoke("note:vpn", settings),
+
+    /** Runs `listener` whenever the tunnel's state changes. Returns an unsubscribe. */
+    onVpnChanged: (listener) => {
+        const wrapped = () => listener();
+        ipcRenderer.on("note:vpn-changed", wrapped);
+        return () => ipcRenderer.off("note:vpn-changed", wrapped);
+    },
+
     /** What the app knows about itself — versions, the server it talks to, whether it is outdated. */
     info: () => ipcRenderer.invoke("note:info"),
 

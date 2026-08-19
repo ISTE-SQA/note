@@ -27,3 +27,4 @@ docs
 
 infra/tofu/.terraform
 infra/tofu/*.tfstate*
+packages/desktop/tunnel/bin

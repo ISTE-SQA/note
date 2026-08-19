@@ -86,3 +86,4 @@ Nothing outstanding.
 | [0045](0045-a-copy-you-can-live-on.md)                                     | A copy you can live on                                                              | accepted   |
 | [0046](0046-structure-with-no-server.md)                                   | Structure with no server                                                            | accepted   |
 | [0047](0047-a-browser-container-is-the-shells.md)                          | A browser container belongs to the shell, not to a plugin                           | proposed   |
+| [0048](0048-a-tunnel-for-this-app-only.md)                                 | The VPN is a tunnel for this app, not for this machine                              | accepted   |

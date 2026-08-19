@@ -12,6 +12,19 @@
 # Like the other Dockerfile, no BuildKit-only syntax: no `# syntax=` line and no `RUN --mount`, so it
 # builds through the daemon's classic endpoint as well as through buildx.
 
+# The VPN helper (ADR 0048), built first and in its own stage. It is Go, which cross-compiles to
+# Windows from here with no toolchain to install and no C compiler involved — the same reason the app
+# uses `node:sqlite` rather than a compiled database driver. Keeping it out of the Wine image means
+# the builder image stays what it was.
+ARG GO_IMAGE=golang:1
+FROM ${GO_IMAGE} AS tunnel
+WORKDIR /tunnel
+COPY packages/desktop/tunnel/ ./
+ENV CGO_ENABLED=0 GOFLAGS=-mod=mod
+RUN go test ./... \
+ && GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/win-x64/note-tunnel.exe . \
+ && GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/linux-x64/note-tunnel .
+
 # Node and Wine, which is what electron-builder needs to make an NSIS installer away from Windows.
 ARG BUILDER_IMAGE=electronuserland/builder:wine
 FROM ${BUILDER_IMAGE} AS build
@@ -55,11 +68,16 @@ COPY . .
 # is a project-references build where nothing compiles alone.
 RUN npm run build && npm run -w @note/desktop build
 
+# Built above rather than here, and copied in where `electron-builder.yml` looks for it.
+COPY --from=tunnel /tunnel/bin/ packages/desktop/tunnel/bin/
+
 # Wine writes into `$HOME`, and a container that has run as root once leaves a prefix root-owned.
 ENV WINEDEBUG=-all
 ENV ELECTRON_BUILDER_CACHE=/app/.cache/electron-builder
 ENV ELECTRON_CACHE=/app/.cache/electron
 
+# The helper is already built and copied in; building it again here would need Go in this image.
+ENV NOTE_SKIP_TUNNEL=1
 RUN npm run -w @note/desktop package -- --win --publish never
 
 # The output stage exists so `docker build` can end in something tiny that `docker run` copies out of.

@@ -1,5 +1,6 @@
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import type { IncomingMessage } from "node:http";
+import type { Agent } from "node:https";
 import type { Duplex } from "node:stream";
 import {
     decodeBinaryFrame,
@@ -42,6 +43,11 @@ export interface GatewayOptions {
     session: Session;
     documents: LocalDocuments;
     log: Logger;
+    /**
+     * How to reach the server (ADR 0048). `ws` dials with an agent, and this is where the one that
+     * goes through the VPN comes from; undefined, here or from `agent()`, means straight out.
+     */
+    route?: { agent(): Agent | undefined };
 }
 
 interface Downstream {
@@ -221,7 +227,10 @@ export class SyncGateway {
 
         const url = new URL("/api/ws", this.options.session.serverUrl()!);
         url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-        const socket = new WebSocket(url);
+        // Asked for each time rather than kept: the tunnel comes and goes underneath this, and an
+        // agent from a session that has ended dials a port that is no longer listening.
+        const agent = this.options.route?.agent();
+        const socket = new WebSocket(url, agent ? { agent } : undefined);
         socket.binaryType = "nodebuffer";
         this.upstream = socket;
 

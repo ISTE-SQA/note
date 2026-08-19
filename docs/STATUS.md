@@ -30,7 +30,7 @@ configuration. The LLM gateway is external — nothing in `infra/tofu` runs Lite
 
 ## The desktop app (2026-08-19)
 
-Phases 0–5 of the plan are built. What that means concretely:
+Phases 0–8 of the plan are built, plus the university VPN. What that means concretely:
 
 - **The containment tree is a CRDT** (ADR 0040, superseding ADR 0003). One Loro movable tree per
   **ACL root** — not per root, which `Note.md` §3.2 predates `inherit_acl` in saying — and
@@ -58,6 +58,14 @@ Phases 0–5 of the plan are built. What that means concretely:
   go into the tree document and are queued nowhere; a create queues the _call_, with its id already
   decided.
 
+- **The university VPN** (ADR 0048), in `Settings → VPN` and on the first-run page. A Go helper,
+  `packages/desktop/tunnel/`, speaks AnyConnect to `vpn1.example.org`, runs a TCP/IP stack in
+  userspace and offers a SOCKS5 proxy on loopback that only this app can use and that will only dial
+  the configured server. **No driver, no administrator, and nothing on the machine's routing table
+  changes** — which is what makes "only the traffic to the server" true rather than approximate. The
+  password is in the OS keyring or nowhere. Its tests are Go tests: `npm run test:tunnel`, which needs
+  a Go toolchain or Docker and is deliberately not part of `npm run check`.
+
 **Not built:** macOS (phase 9), and the browser container (phase 10) — which is blocked on a decision
 rather than on work: see [ADR 0047](adr/0047-a-browser-container-is-the-shells.md), which explains why
 `webviewTag` widens the one boundary D4's isolation story rests on and lays out the three options.
@@ -71,6 +79,10 @@ rather than on work: see [ADR 0047](adr/0047-a-browser-container-is-the-shells.m
 2. `npm run desktop:build` produces a Windows installer in `dist/desktop/` from a machine with only
    Docker, and takes several gigabytes of disk for the Wine image. It is **not** part of `npm run
 check`. macOS cannot be built there at all.
+3. The VPN helper is built separately from the TypeScript, by `npm run tunnel:build` (or by
+   `scripts/package.mjs`, which does it for whatever platform is being packaged). Without it the app
+   starts normally and reports that the VPN is unavailable — so a build made without Go is not a
+   broken build, it is a build with no VPN.
 
 ## Done
 

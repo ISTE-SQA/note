@@ -31,6 +31,10 @@ files:
 extraResources:
   - from: shell
     to: shell
+  # The VPN helper (ADR 0048), built by `scripts/tunnel.mjs` for the platform being packaged. Outside
+  # the asar because it is executed: an archive member has no path the operating system can spawn.
+  - from: tunnel/bin/${os}-${arch}
+    to: tunnel
 
 # The app is a single instance holding a loopback port and a local store; two copies of it would be
 # two of everything. `asar` keeps the main process out of a text editor, which is not security and is

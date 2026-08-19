@@ -74,6 +74,14 @@ export interface OriginOptions {
     search?: LocalSearch;
     /** Makes, renames, moves and deletes containers with no server (ADR 0046). */
     containers?: OfflineContainers;
+    /**
+     * How to reach the server (ADR 0048).
+     *
+     * Only the WebSocket forward needs this: it is the one place in the app that opens a socket by
+     * hand, and so the one place the VPN cannot be applied by swapping a dispatcher. Absent means
+     * straight out, which is what a machine that is already on the right network wants.
+     */
+    route?: { connect(host: string, port: number, secure: boolean): Promise<Socket> };
 }
 
 /**
@@ -637,9 +645,18 @@ export class LocalOrigin {
         const target = new URL(url.pathname + url.search, remote);
         const secure = target.protocol === "https:";
         const port = Number(target.port || (secure ? 443 : 80));
-        const upstream = secure
-            ? connectTls({ host: target.hostname, port, servername: target.hostname })
-            : connectTcp({ host: target.hostname, port });
+        let upstream: Socket;
+        try {
+            upstream = this.options.route
+                ? await this.options.route.connect(target.hostname, port, secure)
+                : secure
+                  ? connectTls({ host: target.hostname, port, servername: target.hostname })
+                  : connectTcp({ host: target.hostname, port });
+        } catch (error) {
+            this.options.log.warn({ err: error }, "upstream socket failed");
+            socket.destroy();
+            return;
+        }
 
         upstream.on("error", (error) => {
             this.options.log.warn({ err: error }, "upstream socket failed");
@@ -647,7 +664,11 @@ export class LocalOrigin {
         });
         socket.on("error", () => upstream.destroy());
 
-        await new Promise<void>((resolve) => upstream.once(secure ? "secureConnect" : "connect", resolve));
+        // A socket that came back from the route has already connected — the tunnel's own handshake
+        // happened before it was handed over — so there is no event left to wait for.
+        if (!this.options.route) {
+            await new Promise<void>((resolve) => upstream.once(secure ? "secureConnect" : "connect", resolve));
+        }
 
         const lines = [`GET ${target.pathname}${target.search} HTTP/1.1`, `Host: ${target.host}`];
         for (const [name, value] of Object.entries(request.headers)) {

@@ -15,6 +15,9 @@ import { Courier } from "./sync/courier.js";
 import { LocalDocuments } from "./sync/documents.js";
 import { SyncGateway } from "./sync/gateway.js";
 import { createWindow, preloadPath } from "./window.js";
+import { tunnelBinary } from "./vpn/binary.js";
+import { VpnRoute } from "./vpn/tunnel.js";
+import type { VpnMode, VpnSettings } from "./vpn/settings.js";
 
 /**
  * The desktop app (ADR 0002, ADR 0039).
@@ -68,10 +71,26 @@ let search: LocalSearch | undefined;
 let snapshots: Snapshots | undefined;
 let offlineContainers: OfflineContainers | undefined;
 let courier: Courier | undefined;
+let vpn: VpnRoute | undefined;
 let enforcing: ReturnType<typeof setInterval> | undefined;
 
 async function start(): Promise<void> {
     session = new Session(sessionFile(app.getPath("userData")), safeStorage, log);
+
+    // Before anything reaches for the network. Where the server is inside a university network this
+    // is the only way to it, and `auto` will have decided within a few seconds whether it is needed
+    // (ADR 0048).
+    const tunnel = tunnelBinary(app.isPackaged, process.resourcesPath);
+    if (!tunnel) {
+        log.info("no VPN helper in this build; the server has to be reachable directly");
+    }
+    vpn = new VpnRoute({
+        session,
+        ...(tunnel && { binary: tunnel }),
+        log,
+        onChange: () => window?.webContents.send("note:vpn-changed")
+    });
+
     shellSource = new ShellSource({
         // Packaged, the shell sits beside the compiled main process inside the asar; in development
         // it is the client's `dist`, which `npm run desktop:dev` has just built.
@@ -99,7 +118,7 @@ async function start(): Promise<void> {
         documents = new LocalDocuments(store, log);
         search = new LocalSearch(store, documents, log);
         snapshots = new Snapshots(store, documents, session, log);
-        gateway = new SyncGateway({ session, documents, log });
+        gateway = new SyncGateway({ session, documents, log, route: vpn });
         outbox = new Outbox(join(app.getPath("userData"), "local", "outbox.sqlite"), sealer, log);
         offlineContainers = new OfflineContainers(store, documents, outbox, log);
         courier = new Courier({
@@ -123,6 +142,7 @@ async function start(): Promise<void> {
         session,
         shell: shellSource,
         log,
+        route: vpn,
         ...(store && { store }),
         ...(gateway && { gateway }),
         ...(search && { search }),
@@ -148,6 +168,10 @@ async function start(): Promise<void> {
         }
     }, 60_000);
     enforcing.unref?.();
+
+    // The tunnel, if the settings ask for one. Awaited rather than left running, so that the shell
+    // request below goes through it instead of failing and falling back to the bundled floor.
+    await vpn.refresh();
 
     // Before the window, so the first paint is the newest shell rather than the previous one being
     // replaced a second later. It is bounded and it is allowed to fail; see `ShellSource.refresh`.
@@ -181,29 +205,90 @@ function open(): void {
     });
 }
 
+/**
+ * Takes VPN settings from a page and stores them.
+ *
+ * Everything is optional and anything missing keeps its current value, so the settings pane can send
+ * one field. The password is the exception in both directions: `""` leaves it alone, `null` forgets
+ * it, and it is never sent back.
+ */
+function saveVpn(input: Record<string, unknown>): { ok: boolean; message?: string } {
+    if (!session) {
+        return { ok: false, message: "The app is still starting." };
+    }
+    const current = session.vpn();
+    const mode = input.mode;
+    const settings: VpnSettings = {
+        mode: mode === "off" || mode === "auto" || mode === "always" ? (mode as VpnMode) : current.mode,
+        gateway: typeof input.gateway === "string" && input.gateway.trim() ? input.gateway.trim() : current.gateway,
+        group: typeof input.group === "string" ? input.group.trim() : current.group,
+        username: typeof input.username === "string" ? input.username.trim() : current.username
+    };
+    const password = input.password === null ? null : typeof input.password === "string" ? input.password : undefined;
+    return session.setVpn(settings, password);
+}
+
 function registerHandlers(): void {
     ipcMain.handle("note:configure", async (_event, value: unknown) => {
-        if (typeof value !== "string" || value.trim() === "") {
+        // Two shapes, because the first-run page grew a second half: a bare address, or an address
+        // together with the VPN that is the only way to reach it (ADR 0048).
+        const request =
+            typeof value === "string"
+                ? { url: value }
+                : ((value ?? {}) as { url?: unknown; vpn?: Record<string, unknown> });
+        const address = typeof request.url === "string" ? request.url.trim() : "";
+        if (address === "") {
             return { ok: false, message: "Enter the address of your Note server." };
         }
         let url: URL;
         try {
-            url = new URL(/^https?:\/\//i.test(value.trim()) ? value.trim() : `https://${value.trim()}`);
+            url = new URL(/^https?:\/\//i.test(address) ? address : `https://${address}`);
         } catch {
             return { ok: false, message: "That does not look like a web address." };
+        }
+
+        if (request.vpn) {
+            const saved = saveVpn(request.vpn);
+            if (!saved.ok) {
+                return saved;
+            }
         }
 
         // Asked before it is stored: a typo saved is a typo the next launch inherits, and "is there a
         // Note server here" is one request. The health probe is unauthenticated by design — it is
         // what the container orchestrator reads — so this works before anybody has signed in.
-        try {
-            const response = await fetch(new URL("/api/health", url), { signal: AbortSignal.timeout(8000) });
-            if (!response.ok) {
-                return { ok: false, message: `The server answered ${response.status}. Is that the right address?` };
+        const reach = async (): Promise<{ ok: boolean; message?: string }> => {
+            try {
+                const response = await fetch(new URL("/api/health", url), { signal: AbortSignal.timeout(8000) });
+                if (!response.ok) {
+                    return {
+                        ok: false,
+                        message: `The server answered ${response.status}. Is that the right address?`
+                    };
+                }
+                return { ok: true };
+            } catch (error) {
+                log.warn({ err: error, url: url.origin }, "could not reach the configured server");
+                return { ok: false, message: "Could not reach a Note server at that address." };
             }
-        } catch (error) {
-            log.warn({ err: error, url: url.origin }, "could not reach the configured server");
-            return { ok: false, message: "Could not reach a Note server at that address." };
+        };
+
+        let reached = await reach();
+        if (!reached.ok && session?.vpn().mode !== "off" && session?.vpnPassword()) {
+            // The server is very probably inside the university, which is what the VPN is for. This
+            // is the one moment the tunnel has to be opened for an address that is not saved yet.
+            await vpn?.up(url, true);
+            const status = vpn?.status();
+            if (status?.state !== "up") {
+                return {
+                    ok: false,
+                    message: status?.reason ?? "Could not connect to the VPN."
+                };
+            }
+            reached = await reach();
+        }
+        if (!reached.ok) {
+            return reached;
         }
 
         const changing = session?.serverUrl() !== url.origin;
@@ -213,12 +298,34 @@ function registerHandlers(): void {
             // anyway. Dropping it here is what stops a switch leaving rows nothing can ever answer.
             store?.clear();
         }
+        // The server may have moved to or from somewhere the VPN is needed for, and the tunnel's
+        // list of what it may dial is built from the address that was just saved.
+        await vpn?.refresh();
         await shellSource?.refresh();
         // The window is showing the setup page; the shell is a navigation away, on the same origin.
         if (window && running) {
             await window.loadURL(running.url);
         }
         return { ok: true };
+    });
+
+    /**
+     * The VPN (ADR 0048).
+     *
+     * Called with nothing it reports the settings and what the tunnel is doing; called with settings
+     * it saves them and applies them at once. The password only ever goes in: `status()` reports
+     * whether one is held, never what it is, because the page it would be reported to is the page
+     * plugin code runs in.
+     */
+    ipcMain.handle("note:vpn", async (_event, value: unknown) => {
+        if (value && typeof value === "object") {
+            const saved = saveVpn(value as Record<string, unknown>);
+            if (!saved.ok) {
+                return { ...vpn?.status(), error: saved.message };
+            }
+            await vpn?.reconsider();
+        }
+        return vpn?.status();
     });
 
     /**
@@ -378,6 +485,9 @@ app.on("activate", () => {
 app.on("before-quit", () => {
     clearInterval(enforcing);
     courier?.stop();
+    // The helper exits on its own when this process goes — it watches the pipe — but saying so is
+    // what makes the gateway free the session now rather than when it times out.
+    vpn?.stop();
     outbox?.close();
     // Anything typed in the last few seconds, before the process goes. The debounce that keeps a
     // burst of keystrokes from being a burst of writes is exactly what would lose them here.

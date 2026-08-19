@@ -1,0 +1,7 @@
+# Where `scripts/tunnel.mjs` puts the built helper, one directory per platform.
+/bin/
+
+# `go build` with no `-o` writes the executable here, named after the module. Easy to do by accident
+# while working on this, and not something to commit.
+/note-tunnel
+/note-tunnel.exe

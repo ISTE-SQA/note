@@ -1,15 +1,15 @@
 # Every operation in the product, per container type
 
-> **What this describes.** What the assistant can do, as it is built — the design is
-> [ADR 0035](../adr/0035-what-the-agent-may-do.md) (risk classes, modes, approval) and
-> [ADR 0036](../adr/0036-a-containers-text-is-its-plugins-answer.md) (text projections), and both
-> shipped on 2026-08-19. [`audit.md`](audit.md) is the record of what came before, and §9 is the
-> difference between the two.
+> **What this is.** The single reference for what the assistant can do: every operation, per container
+> type, with what it touches and whether it may do it without asking. If a question starts "what
+> happens if the assistant…", the answer is here.
 >
-> This file is the answer to "what is this action, exactly, and what happens if the assistant does
-> it". Every operation in the product appears once, with what it actually touches. **It is the file to
-> update when a plugin gains an action**, and `packages/server/test/manifests.test.ts` fails if one
-> ships without a class.
+> **It is the file to update when a plugin gains an action or a capability**, and
+> `packages/server/test/manifests.test.ts` fails if one ships without a class.
+>
+> The reasoning behind the shape is [ADR 0035](../adr/0035-what-the-agent-may-do.md) (risk classes,
+> the two modes, approval) and [ADR 0036](../adr/0036-a-containers-text-is-its-plugins-answer.md) (how
+> the server reads a container's text). The code is `packages/server/src/agent/operations/`.
 
 ---
 
@@ -53,32 +53,120 @@ These are the platform's own and apply to every type unless a section below says
 
 ### Reading — all 🟢
 
-| Operation           | What it does                                                                                                                    | Notes                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `search_containers` | Full-text over everything you can read. Filters: words, type, subtree, **date range**, paging.                                  | Never reaches outside; it reads the local index only.       |
-| `list_children`     | What is directly inside a container, or a subtree to depth 4. With no id, the **roots** — including every root shared with you. | Bounded: 100 per level, 300 nodes per walk.                 |
-| `read_container`    | The container's text (§3 of each section says what that is per type).                                                           | Truncated at 20 000 characters, and says when it truncated. |
-| `container_info`    | Type, id, last change, **path from the root**, what it embeds, and what embeds it.                                              |                                                             |
+**`search_containers`** — full-text over everything you can read, and the only way the assistant finds
+something it was not told about. Takes words (quoted phrases and `-exclusions` work, and the words may
+be **empty** when the filters are the whole question), a list of types, a container to search inside,
+`from` / `to` as ISO instants, and `limit` (≤ 20) with `offset` (≤ 1000) for paging. It reads the local
+index and nothing else — no request leaves the deployment, and a container you may not read is not in
+the result, because the same permission walk that guards a click guards the query.
+
+**`list_children`** — what is directly inside a container, or a subtree down to `depth` 4. **Called
+with no id it lists the roots**, which includes every root anybody has shared with you, so it is the
+one call that shows the assistant the whole shape of your account. Bounded at 100 children per level
+and 300 nodes per walk; a child you cannot read is skipped rather than reported.
+
+**`read_container`** — the container's text. What "its text" means is decided by whoever owns the type
+(ADR 0036): the platform answers for the four layouts it owns — a markdown document, a file's
+extracted text, a chat transcript, and a folder's listing of what is inside it — and for everything
+else it asks that plugin's own service. Each type's section below opens with a **Text:** line saying
+exactly what comes back for it. Truncated at 20 000 characters, and the answer says both which kind of
+source replied and whether it was cut.
+
+**`container_info`** — type, id, when it last changed, its **full path from the root**, the containers
+it embeds and the containers that embed it. The path stops where your access stops, so it never names
+a folder you cannot open.
 
 ### Changing — 🔵 unless escalated
 
-| Operation           | What it does                                                                                                                  | Escalates to 🟡 when                                                                                   |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `create_container`  | Makes a container of a given type under a given parent, filling its content and configuration from that type's `agentSchema`. | the parent is a mirror-owned container (§5–§7)                                                         |
-| `edit_container`    | Rewrites or appends the markdown body, and/or patches configuration fields the type's `agentSchema.edit` allows.              | never — but `replace` on a container it did not write is reported in the approval body as an overwrite |
-| `rename_container`  | Changes the title, and nothing else.                                                                                          | the container was not created by the assistant in this conversation                                    |
-| `move_container`    | Reparents, or reorders among siblings. Containment rules still apply — a table cannot leave a document.                       | the container was not created by the assistant in this conversation                                    |
-| `copy_container`    | Duplicates a container. Shallow: a copy of a folder is an empty folder. Only for types marked `copyable`.                     | never                                                                                                  |
-| `link_container`    | Files a **link** to a container somewhere else. Does not move it; the original stays.                                         | never                                                                                                  |
-| `restore_container` | Brings a container back out of the trash.                                                                                     | never                                                                                                  |
-| `invoke_capability` | Calls a plugin capability by name.                                                                                            | per capability — see the per-type tables                                                               |
-| `run_action`        | Runs one of a container type's own actions.                                                                                   | per action — see the per-type tables                                                                   |
+**`create_container`** — makes a container of a given `type` under a given `parentId`, with a `title`
+and a `fields` object carrying that type's own content and configuration. `fields` is filtered through
+the type's `agentSchema.create`: three names are the platform's — `content` is markdown for types
+whose body is markdown, `append` adds to it, `title` is the container's title — and **everything else
+goes to the type's configuration**. A property the schema does not declare is **dropped, not
+refused**, which is what makes `agentSchema` a way for a plugin to close a door rather than a
+validator to argue with. A type can be created only if it is offered in the product, needs no
+configuration of its own to exist, and declares a create schema — the platform's own types
+(`directory`, `chat`, `document`) need no schema, because the platform is the one that would have
+written it. The operation's description lists every type this instance can make, with its fields, and
+marks the required ones.
+
+> Escalates to 🟡 when the parent belongs to a **mirror** — a mail folder, a wiki site, a chat room.
+> Those trees are somebody else's, kept in step by a plugin, and putting something into one is not the
+> same as putting something in a folder you made.
+
+**`edit_container`** — takes a `containerId` and the same `fields` object, and changes what it names:
+`content` rewrites the markdown body, `append` adds to the end, and any other declared field patches
+configuration. Configuration is **merged, not replaced**, so naming one field leaves the other eleven
+alone rather than blanking them. It **never escalates**: an edit is bounded by what the type's
+`agentSchema.edit` declares, and a container you can edit is one you could have edited by hand.
+
+Two refusals are worth knowing about, because they come back to the model as sentences it can act on
+rather than as failures. A field the schema does not declare is dropped, and if that leaves nothing to
+change the call is refused with the list of fields the type does accept. A field the schema marks
+required and the call omits is refused by name. When something _was_ changed and something else was
+dropped, the step says which — `(ignored: …)`.
+
+**`rename_container`** — changes the title, and nothing else.
+
+> Escalates to 🟡 when the container was not created by the assistant in this conversation. Renaming
+> something you wrote is a correction; renaming something somebody else wrote is a decision about
+> their work.
+
+**`move_container`** — reparents a container, or reorders it among its siblings via `index`. The
+containment rules a person is held to still apply, so a table cannot be moved out of a document and a
+folder cannot be moved inside itself.
+
+> Escalates to 🟡 on **either** of two counts: the container was not created by the assistant in this
+> conversation, or the destination is inside a mirror. Moving something you made into a folder you
+> made is the one shape that does not ask.
+
+**`copy_container`** — duplicates a container into a parent. **Shallow**: the copy has the original's
+content and none of its children, so a copy of a folder is an empty folder, and only types whose
+manifest marks them `copyable` can be copied at all. Never escalates, because a copy leaves the
+original exactly as it was — and the copy counts as the assistant's own from then on, so renaming or
+moving the thing it just made does not turn round and ask.
+
+**`link_container`** — files a **link** to a container somewhere else in the tree. The original does
+not move and nothing is duplicated; a link is a second name for one thing. Never escalates.
+
+**`restore_container`** — brings a container back out of the trash, with everything that went in with
+it. Never escalates: it only ever puts something back.
+
+**`invoke_capability`** — calls a capability a plugin publishes, through a container of a type that
+declares it: `containerId`, the dotted `capability` name, and that capability's own `args`. This is
+how the assistant reaches a verb the platform knows nothing about — `table.fromCells`,
+`calendar.createEvent`, `file.create`, `literature.fromBibtex`. The capabilities installed on this
+instance are listed in the operation's own description, with what each one does; a name that is not
+among them is refused with the list rather than gated.
+
+> **Its class is the capability's, not this operation's.** `invoke_capability` is a door, so it
+> declares the lowest class it can ever be — 🟢 — and the manifest raises it from there: a capability
+> declared 🔵 is 🔵, one declared 🟡 asks, and `humanOnly` means 🔴 with no argument that reaches it.
+> A name this instance cannot resolve is 🟡 and then refused with the list of the real ones, so the
+> low floor loosens nothing. Some capabilities escalate on a particular _argument_ rather than on
+> themselves: `calendar.createEvent` is 🔵 for an appointment and 🟡 the moment it is given
+> `invitees`, because a guest list is the part of an appointment that turns into messages later.
+> Every capability's class is in its plugin's section below.
+
+**`run_action`** — runs one of a container type's own actions: `containerId`, the `action` id, and its
+arguments. Actions are the verbs on a mirror — refresh a mailbox, fetch a wiki page, load another page
+of a room's history. The class works exactly as it does for a capability: the door declares 🟢, the
+action's own declaration raises it, and the installed actions are listed in the operation's
+description with what each one does.
+
+> **Both of these doors spend from the turn's pull budget.** A call classified 🔵 or 🟡 costs one of
+> the eight, whether or not it actually leaves the deployment, because from the platform's side there
+> is no way to tell which do — and once the eight are gone the next one is 🟡 and the approval says
+> that is why. A 🟢 call costs nothing: `contacts.search` reads what is already mirrored and
+> `calendar.readInvitation` parses text it was handed, and spending the allowance on those would spend
+> it on exactly the calls that are meant to be free.
 
 ### Always asking — 🟡
 
-| Operation          | What it does                                                                        | Why it always asks                                                                                                      |
-| ------------------ | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `delete_container` | Moves to the trash, with everything under it. Recoverable with `restore_container`. | It takes a subtree out of view in one call, and what is under something is not always what you remember being under it. |
+**`delete_container`** — moves a container to the trash with everything beneath it. Recoverable
+through `restore_container`, and it still always asks, in both modes: it takes a whole subtree out of
+view in one call, and what is under something is not always what you remember being under it. The
+approval body names how many containers are going.
 
 ### Never — 🔴
 
@@ -89,7 +177,7 @@ These are the platform's own and apply to every type unless a section below says
 | Installing, upgrading, enabling, disabling or configuring a plugin; issuing a service token | Administration, and it changes what everyone in the deployment gets.                               |
 | Purging the trash                                                                           | Not recoverable.                                                                                   |
 | Uploading or replacing blob bytes directly                                                  | Bytes come in through a plugin's own capability (`file.create`), which knows what to do with them. |
-| Anything that pushes to an external system                                                  | §1's rule. Enumerated per plugin below.                                                            |
+| Anything that pushes to an external system                                                  | Sending, posting, reacting, editing upstream, inviting, marking read upstream. Listed per plugin.  |
 
 ---
 
@@ -104,11 +192,12 @@ anything.
   children, and reading one returns them rather than "no text".
 - **Assistant may create:** yes.
 
-| Operation             | Class | What it does                                                                                                                       |
-| --------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| the platform set (§2) | as §2 |                                                                                                                                    |
-| `delete_container`    | 🟡    | Trashes the folder **and everything in it**. The approval body names how many containers that is.                                  |
-| `copy_container`      | —     | Not offered: directories are `copyable: false`, because a copy is shallow and an empty folder named after a full one helps nobody. |
+Everything in "Operations every container has" applies unchanged. What is particular to a folder:
+
+| Operation          | Class | What it does                                                                                                                       |
+| ------------------ | ----- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `delete_container` | 🟡    | Trashes the folder **and everything in it**. The approval body names how many containers that is.                                  |
+| `copy_container`   | —     | Not offered: directories are `copyable: false`, because a copy is shallow and an empty folder named after a full one helps nobody. |
 
 ### `chat` — a conversation with the assistant
 
@@ -131,10 +220,10 @@ The one layout the platform reads and writes itself (`document@1`, ADR 0001).
 - **Text:** the markdown source, verbatim.
 - **Assistant may create:** yes, with content.
 
-| Operation                    | Class | What it does                                                                                                                                         |
-| ---------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `edit_container` (`append`)  | 🔵    | Adds markdown at the end.                                                                                                                            |
-| `edit_container` (`replace`) | 🔵    | Rewrites the whole body. In ask mode the approval shows the character counts both ways; in auto mode it just happens, which is what auto mode means. |
+| Operation                    | Class | What it does                                                                                                                       |
+| ---------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `edit_container` (`append`)  | 🔵    | Adds markdown at the end.                                                                                                          |
+| `edit_container` (`replace`) | 🔵    | Rewrites the whole body. In ask mode you are asked before it happens; in auto mode it just happens, which is what auto mode means. |
 
 ### `document.section` — a heading and what is under it
 
@@ -179,8 +268,13 @@ Made by dropping, never by asking. Has no content of its own and is never indexe
 
 Content is an id-keyed CRDT map of elements (`excalidraw@1`, ADR 0015).
 
-- **Text:** _(pending — the drawing plugin has no service yet, ADR 0036.)_ Until it has one, its title.
-  Planned: the text elements in reading order, plus a line naming each embedded container.
+- **Text:** **the words on the canvas** — every text element, frame name and link target, in reading
+  order, from the drawing plugin's own service. Nothing about the shapes, the arrows or the layout,
+  and that limitation is deliberate: the useful thing a diagram contributes to a search or an answer
+  is what is written on it, and a sentence invented about "three rectangles connected by arrows" would
+  describe the file format rather than the drawing. A canvas with no words in it answers with nothing,
+  which is honest. Without `DRAWING_SERVICE_TOKEN` set there is nobody to ask and the answer is the
+  title.
 - **Assistant may create:** an empty drawing, yes. Filling one is not offered — a scene is geometry
   and the assistant has no way to mean anything by a coordinate.
 
@@ -188,7 +282,11 @@ Content is an id-keyed CRDT map of elements (`excalidraw@1`, ADR 0015).
 
 Content is `table@1`; a cell is a text container of its own.
 
-- **Text:** _(pending a service, ADR 0036.)_ Planned: the grid as pipe-separated rows.
+- **Text:** **the grid as a markdown table**, from the table plugin's own service — the shape a model
+  reads best and a person reads at all. Row and column ids never appear; a pipe inside a cell is
+  escaped so it cannot end the column early. A grid whose first row is not a header still gets an
+  empty header rather than invented column names. Without `TABLE_SERVICE_TOKEN` set the answer is the
+  title, which is what "summarise the figures in this table" used to be answered from.
 - **Assistant may create:** yes, through the capability rather than empty.
 
 | Operation                      | Class | What it does                                                                                                                                                            |
@@ -228,9 +326,9 @@ leave the building — including a read receipt.
 
 ### `mail-thread`, `mail-message`
 
-- **Text:** the message body as markdown — the mirror stores it that way, so it needs no plugin round
-  trip. **This is the biggest single change from today**, where a mail body is invisible to the
-  assistant (§9).
+- **Text:** the message body as markdown. The mirror stores it that way — `mail-message` declares
+  `document@1`, the one layout the platform reads itself — so this needs no round trip to the mail
+  service at all.
 - **Assistant may create:** no. A message exists because it arrived.
 
 | Operation             | Class | What it does                                                                                                                                                                                                              |
@@ -248,19 +346,22 @@ leave the building — including a read receipt.
 - **Text:** the draft body as markdown.
 - **Assistant may create:** **yes.** This is the drafting half of §8's promise.
 
-| Operation                                    | Class | What it does                                                                                                                                                          |
-| -------------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_container`                           | 🔵    | Makes a draft with a subject and a body — and, through `agentSchema`, **recipients**, which is new: today the assistant can write a draft that has no addressee (§9). |
-| `edit_container`                             | 🔵    | Rewrites or appends the body; patches subject and recipients.                                                                                                         |
-| `send` (action)                              | 🔴    | Puts the message on the SMTP server. The single hardest limit in the product. There is no dialog, no mode and no argument that reaches it — a person presses send.    |
-| `sendInvitation` / `contacts.sendInvitation` | 🔴    | Mails an iMIP invitation. Same rule; the fact that a calendar asked for it changes nothing.                                                                           |
-| `contacts.search` (capability)               | 🟢    | Who this account has corresponded with, from what is mirrored. A local read of your own mail — it contacts nobody.                                                    |
+| Operation                                    | Class | What it does                                                                                                                                                                                                               |
+| -------------------------------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_container`                           | 🔵    | Makes a draft with a subject, a body and, through `agentSchema`, **recipients** — `to`, `cc`, `bcc`. A draft with no addressee is one a person has to re-address by hand, at which point they may as well have written it. |
+| `edit_container`                             | 🔵    | Rewrites or appends the body; patches subject and recipients.                                                                                                                                                              |
+| `send` (action)                              | 🔴    | Puts the message on the SMTP server. The single hardest limit in the product. There is no dialog, no mode and no argument that reaches it — a person presses send.                                                         |
+| `sendInvitation` / `contacts.sendInvitation` | 🔴    | Mails an iMIP invitation. Same rule; the fact that a calendar asked for it changes nothing.                                                                                                                                |
+| `contacts.search` (capability)               | 🟢    | Who this account has corresponded with, from what is mirrored. A local read of your own mail — it contacts nobody.                                                                                                         |
 
 ---
 
 ## 6. RocketChat
 
-server → group → channel → message, plus a `people` branch. Same shape as mail and the same line.
+server → group → channel → message, plus a `people` branch.
+
+**The line, for this plugin:** the assistant reads the rooms you have mirrored, writes drafts, and
+cannot make anything appear on the server — not a message, not an emoji, not a read receipt.
 
 ### `rocketchat-server`
 
@@ -296,17 +397,31 @@ server → group → channel → message, plus a `people` branch. Same shape as 
 
 | Operation          | Class | What it does                                                                                                                                                                                                 |
 | ------------------ | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `read_container`   | 🟢    | The body — new; today it is invisible (§9).                                                                                                                                                                  |
+| `read_container`   | 🟢    | The body, as markdown. Like a mail message, the mirror stores `document@1`, so the platform reads it without asking the RocketChat service anything.                                                         |
 | `delete_container` | 🟡    | Removes the **local** copy. The message stays on the server. RocketChat's own retention deletes files and we deliberately do not (§7.7), so a local delete is a real loss of the only copy of an attachment. |
 
 ### `rocketchat-draft` — an unsent message
 
-Same shape as `mail-draft`: the assistant creates and fills it, 🔵; `send` is 🔴.
+A message written but not posted. It lives in your tree and nobody on the server can see it, which is
+why writing one is not a push.
+
+- **Text:** the draft body as markdown.
+- **Assistant may create:** **yes** — the drafting half of the same promise mail's drafts carry.
+
+| Operation          | Class | What it does                                                                                                                                                 |
+| ------------------ | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `create_container` | 🔵    | Makes a draft with a body and, through `agentSchema`, the room it is bound to.                                                                               |
+| `edit_container`   | 🔵    | Rewrites or appends the body; patches the binding.                                                                                                           |
+| `send` (action)    | 🔴    | Posts it to the room, under your name. The same hard limit as a mail's `send`: no dialog, no mode and no argument reaches it, because a person presses send. |
 
 ### `rocketchat-user` — a person
 
-- **Text:** their name, handle and status.
-- Its only capability, `rocketchat.startDirectMessage`, is 🔴 (see the server section).
+- **Text:** their name, handle and status, as mirrored.
+- **Assistant may create:** no. People exist because the server says so.
+
+Its only capability is `rocketchat.startDirectMessage`, and it is 🔴: opening a direct message
+**creates the conversation upstream** if there is not one already, which the other person sees as you
+starting a chat with them. That is a push, and no mode reaches it.
 
 ---
 
@@ -344,16 +459,24 @@ operations at all — its whole risk is _how much_ it reads.
 
 ### `calendar` / `calendar-period`
 
-- **Text:** the events inside, with their dates.
+- **Text:** the events inside, each with its date, from the calendar plugin's service. Bounded — it
+  pages the children rather than listing a decade — and an entry that is not an event is listed by
+  title and type like any other child.
 - **Assistant may create:** yes.
 
 ### `calendar-event`
 
 Fields live in `container.config` (ADR 0021); the notes are a `document` child (ADR 0024).
 
-- **Text:** _(pending a calendar service, ADR 0036.)_ Planned: title, when, where, and the notes page
-  beneath it, composed through the platform.
-- **Assistant may create:** yes — **with a start time**, which is new (§9).
+- **Text:** the title, when it is, where it is, and **the notes page beneath it** — composed by the
+  calendar plugin's own service. The notes are a `document` container owned by a plugin the calendar
+  may not import, so it asks the platform for that container's text with the ticket it was given,
+  which is how the two meet without either knowing the other exists. Dates are written in
+  `CALENDAR_LOCALE` and `CALENDAR_TIMEZONE`, because there is no reader to ask on the server side and
+  "3/4" is two different days depending on where you read it. Without `CALENDAR_SERVICE_TOKEN` set the
+  answer is the title.
+- **Assistant may create:** yes, **with a start time** — which the door it goes through, `agentSchema`,
+  is what makes possible.
 
 | Operation                              | Class   | What it does                                                                                                                                                                                                                                                                                            |
 | -------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -380,36 +503,32 @@ The record is `config`; the reading notes are a `document` child; the PDF is a `
 
 ### `probe`
 
-A test fixture. Its manifest says the assistant has no business creating one; that is now true —
-`offered: false`, so it does not appear in `create_container` at all.
+A test fixture. Its manifest says the assistant has no business creating one, and that is now true —
+though not by the flag it might look like. `offered` stayed **true**, because a person still makes a
+probe from the sidebar's "New…" menu and the end-to-end suite clicks it there. What excludes it is
+that the type declares **no `agentSchema`**: a type with no create schema is not a type the assistant
+can create, which is the same check that lets any plugin close this door without a flag for it.
 
 ---
 
-## 9. What changed on 2026-08-19
+## 9. Three things that are true of the whole surface
 
-Ordered by how much it changes what you can ask for. The left column is what shipped until then,
-documented in [`audit.md`](audit.md).
+Stated once here rather than repeated in every table above.
 
-| Before                                                                                                      | Now                                                                                                          |
-| ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| A mail body, a wiki page and a chat message are **invisible** — the assistant sees only their titles        | It reads all of them                                                                                         |
-| A draft has **no recipients** — `create_container` never writes configuration                               | It has recipients, a subject and a body                                                                      |
-| A calendar event can be created **with no date**; a table with no cells; a literature record with no fields | All three are created complete, through `agentSchema` and the capabilities                                   |
-| No plugin capability or action is reachable at all                                                          | They are reachable, each with a declared class                                                               |
-| No rename, move, copy, link, delete                                                                         | All five, with move and rename escalating on containers the assistant did not make, and delete always asking |
-| **Everything happens silently** — there is no approval path anywhere                                        | Two modes, and a 🟡 class that stops even in auto                                                            |
-| `humanOnly` and `confirm` are declared and read by nobody                                                   | They are the two ends of the scale                                                                           |
-| "No internet access"                                                                                        | "Pull from what you connected; never push", with a per-turn budget                                           |
+**A projection service has to be running.** A `calendar-event`, a `table` and an `excalidraw` store
+their content in a shape only their own plugin can read, so the platform asks that plugin's service
+what the container says. Each needs a token in `.env` — `CALENDAR_SERVICE_TOKEN`, `TABLE_SERVICE_TOKEN`,
+`DRAWING_SERVICE_TOKEN` — and without one those three types answer with their title. Nothing else
+breaks; the answer is just thinner, and `read_container` reports which kind of source replied, so a
+caller can tell a title from a body.
 
-**Three caveats on the right-hand column.** A `table` or a drawing is only readable where its
-projection service is running (they need a token in `.env`, like the mirrors, and answer with their
-titles without one). A capability whose only implementation is browser code is not reachable from the
-assistant and reports that it is not — the ones with side effects worth classifying are service-side
-anyway, because anything that reaches outside this deployment has to be. And the pull budget counts
-_every_ call into a plugin's service, not only the ones that reach outside, because from the
-platform's side there is no way to tell which do.
+**A capability whose only implementation is browser code is not reachable.** The capability registry
+is a thing that exists in a page, and the server has no page, so such a capability answers "that
+plugin's service does not implement it" — a true and actionable sentence rather than a silent failure.
+The ones with side effects worth classifying are service-side anyway, because anything that reaches
+outside this deployment has to be.
 
-**Unchanged, and worth saying so:** the assistant still acts as you and can still reach nothing you
-cannot. It still cannot send a mail or a chat message, in any mode, by any route. It still cannot
-change permissions, read a secret, or administer a plugin. And every call it makes is still in the
-transcript afterwards, now with its class beside it.
+**The assistant acts as you, and can reach nothing you cannot.** Every operation goes through the same
+permission walk a click goes through (ADR 0009), so approving something you are not allowed to do
+still fails — a class only ever decides whether you are asked first. And every call it makes is in the
+transcript afterwards, with its class beside it.

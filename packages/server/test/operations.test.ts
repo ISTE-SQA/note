@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { filterAgentFields } from "../src/agent/operations/fields.js";
 import { OperationRegistry, PullBudget, type Operation, type OperationContext } from "../src/agent/operations/index.js";
+import { pluginOperations } from "../src/agent/operations/plugins.js";
+import type { OperationDeps } from "../src/agent/operations/registry.js";
 import type { ContainerTypeDescriptor } from "../src/containers/registry.js";
 
 /**
@@ -75,6 +77,70 @@ describe("the pull budget", () => {
         // unbounded fetch the bounds existed to prevent, arrived at slowly.
         expect(budget.exhausted).toBe(true);
         expect(budget.spent).toBe(2);
+    });
+
+    /**
+     * And the half that was missing: **something has to read the count.** `PullBudget` was written
+     * with the operations and nothing ever asked it whether the turn was over budget, so the eight
+     * were counted, reported in the transcript, and enforced nowhere — which is a number, not a
+     * bound. These two say the ninth call asks and that a local read is not one of the eight.
+     */
+    const deps = {
+        containers: { row: async () => ({ id: "c", type: "rocketchat-channel", title: "General" }) },
+        types: {
+            ready: async () =>
+                new Map([
+                    [
+                        "rocketchat-channel",
+                        {
+                            type: "rocketchat-channel",
+                            pluginId: "dev.note.rocketchat",
+                            capabilities: [{ name: "contacts.search", description: "Find people", risk: "read" }],
+                            actions: [{ id: "history", name: "History", description: "One more page", risk: "write" }]
+                        }
+                    ]
+                ])
+        }
+    } as unknown as OperationDeps;
+
+    const operations = pluginOperations(deps);
+    const action = operations.find((entry) => entry.name === "run_action")!;
+    const capability = operations.find((entry) => entry.name === "invoke_capability")!;
+    const registry = new OperationRegistry(operations);
+    const turn = (spent: number): OperationContext => {
+        const pulls = new PullBudget(8);
+        for (let i = 0; i < spent; i += 1) {
+            pulls.spend();
+        }
+        return { userId: "u", own: new Set(), pulls };
+    };
+    const call = { containerId: "c", action: "history", capability: "contacts.search" };
+
+    it("lets a bounded pull through until the allowance is gone, then asks", async () => {
+        expect(await registry.riskOf(action, turn(7), call)).toBe("write");
+        expect(await registry.riskOf(action, turn(8), call)).toBe("confirm");
+        // And the approval says why, rather than repeating what the action does and leaving the
+        // person to wonder why this one stopped when the last seven did not.
+        expect(await action.describe!(turn(8), call)).toContain("past the 8");
+    });
+
+    it("answers with the class the manifest declared, rather than the door's own", async () => {
+        // The bug this pair was written for: both dispatchers declared `confirm`, and `riskOf` may
+        // only raise — so every capability and every action in the product asked, whatever its
+        // author had classified it as, and the classes were computed and discarded. The floor is now
+        // the least these doors can be, and the manifest supplies the rest.
+        expect(await registry.riskOf(capability, turn(0), call)).toBe("read");
+        expect(await registry.riskOf(action, turn(0), call)).toBe("write");
+        // And a name this instance cannot resolve is still `confirm`, so the low floor loosens
+        // nothing: `run` refuses it with the list of names that do exist.
+        expect(await registry.riskOf(action, turn(0), { containerId: "c", action: "invented" })).toBe("confirm");
+    });
+
+    it("does not spend the allowance on a call that reads what is already here", async () => {
+        // `contacts.search` reads the mirror. It contacts nobody, so it is neither counted nor
+        // escalated — charging it would spend the budget on exactly the calls meant to be free.
+        expect(await registry.riskOf(capability, turn(8), call)).toBe("read");
+        expect(await capability.describe!(turn(8), call)).not.toContain("past the");
     });
 });
 

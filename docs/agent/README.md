@@ -1,14 +1,18 @@
 # The agent
 
-| File                             | What it is                                                                                                                                       |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [`operations.md`](operations.md) | **Start here.** Every operation in the product, per container type, with what it does and whether the assistant may do it. Describes what ships. |
-| [`audit.md`](audit.md)           | What shipped **before** 2026-08-19, read off the code. Kept as the record of what was wrong; `operations.md` §9 is the difference.               |
+[**`operations.md`**](operations.md) is the reference: every operation in the product, per container
+type, with what it does and whether the assistant may do it without asking. One document — start
+there and stay there.
 
-Where it lives: `packages/server/src/agent/operations/` (the registry and the operations),
-`packages/server/src/agent/approvals.ts` (stopping on a person),
-`packages/server/src/containers/text.ts` (the projection door), and
-`packages/protocol/src/risk.ts` (the four classes and the send-shaped-verb backstop).
+Where the code is:
+
+| Path                                     | What it holds                                                |
+| ---------------------------------------- | ------------------------------------------------------------ |
+| `packages/server/src/agent/operations/`  | The registry and the operations themselves                   |
+| `packages/server/src/agent/approvals.ts` | Stopping on a person, and remembering that they said yes     |
+| `packages/server/src/agent/runtime.ts`   | The turn: rounds, the gate in front of every call, streaming |
+| `packages/server/src/containers/text.ts` | The projection door — what a container's text is             |
+| `packages/protocol/src/risk.ts`          | The four classes, and the backstop for send-shaped verbs     |
 
 The decisions behind it:
 

@@ -1,4 +1,4 @@
-import { resolveRisk, type PermissionLevel, type Risk } from "@note/protocol";
+import { escalate, resolveRisk, type PermissionLevel, type Risk } from "@note/protocol";
 import { asRecord, named, requireId } from "./helpers.js";
 import type { Operation, OperationContext, OperationDeps } from "./registry.js";
 
@@ -18,11 +18,17 @@ import type { Operation, OperationContext, OperationDeps } from "./registry.js";
  * ones that matter here — the ones with side effects worth classifying — are service-side anyway,
  * because a side effect that reaches outside this deployment has to be (D4).
  *
- * **Both count against the turn's pull budget.** Not because every plugin call reaches the outside —
- * `literature.fromBibtex` parses a string and touches nothing — but because from here the platform
- * cannot tell which do, and the cautious direction is the one where a loop of eight service calls
- * stops to ask on the ninth rather than running for as long as the model finds it interesting
- * (ADR 0035). A read is never budgeted; this is about the ones that do something.
+ * **Both spend from the turn's pull budget, and the ninth asks.** ADR 0035 gives a turn eight bounded
+ * pulls "after which the ninth is `confirm` and says why", because `history` in a loop is `fetchAll`
+ * spelled slowly. What is budgeted is a call that *does* something: a capability or action the
+ * manifest classifies `read` — `contacts.search` reading what is already mirrored,
+ * `calendar.readInvitation` parsing text it was handed — contacts nobody and costs nothing, and
+ * counting it would spend the allowance on the calls it exists to make cheap.
+ *
+ * `PullBudget` counted from the day it was written and **nothing read the count** until 2026-08-19,
+ * which made it a number in a transcript rather than a bound — the exact shape the ADR names two
+ * paragraphs above the one where it defines this: a bound that can be asked for repeatedly is not a
+ * bound. {@link budgeted} is where it is now read.
  */
 
 /**
@@ -42,20 +48,47 @@ const escalatingArguments: Record<string, string[]> = {
     "calendar.createEvent": ["invitees"]
 };
 
+/**
+ * ADR 0035's ninth call: once the turn's pulls are spent, anything that would spend another asks.
+ *
+ * Applied to the *resolved* class rather than to the operation, so it can only ever raise — a `never`
+ * stays `never`, and a `read` is returned untouched because it never spent anything to begin with.
+ */
+function budgeted(ctx: OperationContext, declared: Risk): Risk {
+    if (declared === "read" || !ctx.pulls.exhausted) {
+        return declared;
+    }
+    return escalate(declared, "confirm");
+}
+
+/** Why the approval says what it says, when the budget is what raised it. */
+function budgetNote(ctx: OperationContext, declared: Risk): string {
+    return declared !== "read" && ctx.pulls.exhausted
+        ? ` — the ${ctx.pulls.spent + 1}th call to a plugin in this turn, past the ${ctx.pulls.limit} it is allowed without asking`
+        : "";
+}
+
 export function pluginOperations(deps: OperationDeps): Operation[] {
     return [
         {
             name: "invoke_capability",
             /**
-             * `confirm` as the *declared* floor, raised or lowered per call by the manifest.
+             * **`read` as the declared floor, and the manifest raises it.**
              *
-             * The floor is what an unclassified capability gets, and this operation is a door to
-             * capabilities that do not exist yet — including ones from plugins nobody in this
-             * repository has written. `classify` reads the actual declaration and is usually more
-             * permissive, which is the one direction {@link OperationRegistry.riskOf} does allow,
-             * because it is the operation's own answer rather than a caller's.
+             * These two are dispatchers, not operations: they have no class of their own, because
+             * what a call costs is a fact about the capability it dispatches to. So the declaration
+             * has to be the *least* this door can ever be, and `classify` — which reads the actual
+             * manifest — supplies the rest. {@link OperationRegistry.riskOf} raises and never lowers
+             * (ADR 0035: "a tool cannot decide a call is safer than its declaration"), so a floor of
+             * `confirm` here would clamp every capability in the product to `confirm` no matter what
+             * its author declared, and the classes would be computed and thrown away.
+             *
+             * Nothing is loosened by the low floor. A capability this instance cannot resolve — a
+             * misspelling, a plugin that is not installed — is classified `confirm` by `classify`
+             * below and refused by `run` with the list of real names; a `never` one is not in the
+             * description at all and is classified `never` if asked for anyway.
              */
-            risk: "confirm",
+            risk: "read",
             description:
                 "Call a capability a plugin publishes, through a container of the type that declares it. " +
                 "The capabilities available on this instance are listed below with what each one does.",
@@ -69,7 +102,7 @@ export function pluginOperations(deps: OperationDeps): Operation[] {
                 required: ["containerId", "capability"]
             },
             result: { type: "object", properties: { capability: { type: "string" }, result: {} } },
-            async classify(_ctx, args) {
+            async classify(ctx, args) {
                 const found = await findCapability(deps, args);
                 if (!found) {
                     // An unknown name is refused by `run` with a sentence that lists the real ones.
@@ -84,12 +117,13 @@ export function pluginOperations(deps: OperationDeps): Operation[] {
                 if (touched.length > 0) {
                     return "confirm";
                 }
-                return declared;
+                return budgeted(ctx, declared);
             },
-            async describe(_ctx, args) {
+            async describe(ctx, args) {
                 const found = await findCapability(deps, args);
                 const what = found?.capability.description ?? String(args.capability ?? "a capability");
-                return `${what} — on ${named(await titleOf(deps, String(args.containerId ?? "")))}`;
+                const where = named(await titleOf(deps, String(args.containerId ?? "")));
+                return `${what} — on ${where}${budgetNote(ctx, found ? resolveRisk(found.capability) : "confirm")}`;
             },
             async run(ctx, args) {
                 const containerId = requireId(args.containerId);
@@ -107,7 +141,8 @@ export function pluginOperations(deps: OperationDeps): Operation[] {
                     pluginId: found.descriptor.pluginId,
                     containerType: found.descriptor.type,
                     action: found.capability.name,
-                    payload: asRecord(args.args)
+                    payload: asRecord(args.args),
+                    declared: resolveRisk(found.capability)
                 });
                 return {
                     summary: `called ${name}`,
@@ -118,7 +153,8 @@ export function pluginOperations(deps: OperationDeps): Operation[] {
         },
         {
             name: "run_action",
-            risk: "confirm",
+            /** The same floor, and the same reason: the manifest classifies the call, not this. */
+            risk: "read",
             description:
                 "Run one of a container type's own actions — the items in its context menu. Which actions " +
                 "a container has comes from container_info; each one says what it does.",
@@ -132,14 +168,19 @@ export function pluginOperations(deps: OperationDeps): Operation[] {
                 required: ["containerId", "action"]
             },
             result: { type: "object", properties: { action: { type: "string" }, result: {} } },
-            async classify(_ctx, args) {
+            async classify(ctx, args) {
                 const found = await findAction(deps, args);
-                return found ? resolveRisk({ name: found.action.id, risk: found.action.risk }) : "confirm";
+                if (!found) {
+                    return "confirm";
+                }
+                return budgeted(ctx, resolveRisk({ name: found.action.id, risk: found.action.risk }));
             },
-            async describe(_ctx, args) {
+            async describe(ctx, args) {
                 const found = await findAction(deps, args);
                 const what = found?.action.description ?? found?.action.name ?? String(args.action ?? "an action");
-                return `${what} — on ${named(await titleOf(deps, String(args.containerId ?? "")))}`;
+                const where = named(await titleOf(deps, String(args.containerId ?? "")));
+                const declared = found ? resolveRisk({ name: found.action.id, risk: found.action.risk }) : "confirm";
+                return `${what} — on ${where}${budgetNote(ctx, declared)}`;
             },
             async run(ctx, args) {
                 const containerId = requireId(args.containerId);
@@ -157,7 +198,8 @@ export function pluginOperations(deps: OperationDeps): Operation[] {
                     containerType: found.descriptor.type,
                     action: found.action.id,
                     payload: asRecord(args.args),
-                    permission: found.action.permission
+                    permission: found.action.permission,
+                    declared: resolveRisk({ name: found.action.id, risk: found.action.risk })
                 });
                 return {
                     summary: `ran ${found.action.name}`,
@@ -263,6 +305,10 @@ async function titleOf(deps: OperationDeps, containerId: string): Promise<string
  * browser — the agent acts as the user and gets no shorter path (ADR 0009). What it *does* get that a
  * browser does not is the budget, because a person clicking a menu item eight times is a person who
  * meant to.
+ *
+ * `declared` is what the manifest classified this call as, and a `read` spends nothing: the budget is
+ * for calls that do something, and charging a local lookup for it would spend the allowance on
+ * exactly the calls that are meant to be free.
  */
 async function callService(
     deps: OperationDeps,
@@ -274,10 +320,13 @@ async function callService(
         action: string;
         payload: Record<string, unknown>;
         permission?: PermissionLevel;
+        declared: Risk;
     }
 ): Promise<unknown> {
     await deps.acl.require(ctx.userId, call.containerId, call.permission ?? "edit");
-    ctx.pulls.spend();
+    if (call.declared !== "read") {
+        ctx.pulls.spend();
+    }
     return deps.plugins.callBackend(call.pluginId, {
         containerId: call.containerId,
         containerType: call.containerType,

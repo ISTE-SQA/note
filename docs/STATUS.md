@@ -5338,7 +5338,7 @@ address _and_ a hash of the bearer credential, since `request.principal` is not 
 
 ## The agent's authority — audited and redesigned (2026-08-19)
 
-`docs/agent/audit.md` went through every plugin and every container type against `agent/tools.ts`.
+An audit went through every plugin and every container type against `agent/tools.ts`.
 The short version, and the reason the next session has a large block of work:
 
 - **Six tools, all platform-generic, no plugin verb reachable from any of them.** The capability

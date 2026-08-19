@@ -5,7 +5,7 @@
 
 ## Context
 
-`docs/agent/audit.md` (2026-08-19) went through every plugin and found the agent's authority
+An audit of the agent's surface (2026-08-19) went through every plugin and found its authority
 to be a single flat list: six platform-generic tools, no plugin verb reachable from any of them, and
 no approval step anywhere. §8's hard limits — draft but never send, no internet — held **by absence**:
 there is no send tool and no HTTP client in `agent/tools.ts`, so the model cannot reach either.

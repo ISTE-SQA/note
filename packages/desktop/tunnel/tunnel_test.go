@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/binary"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -291,6 +292,17 @@ type fakeGateway struct {
 	reply string
 	// When set, the gateway rejects the sign-in with this message instead of issuing a session.
 	refuse string
+	// When set, every request but the tunnel is answered with a redirect to this address — which is
+	// what `vpn2.example.org` does, naming a different worker every time.
+	redirect string
+	// "asa" asks for everything in one form; "ocserv" asks for the username, then the password,
+	// carrying its state in a cookie between them. Both are real, and they are the two this has to
+	// work against.
+	style string
+	// What the client sent back on the second step, so a test can check the cookie made it home.
+	returned string
+	// The field the gateway asks for that this app has no answer to, when a test wants one.
+	demand string
 }
 
 func startGateway(t *testing.T, greeting string) *fakeGateway {
@@ -319,6 +331,7 @@ func startGateway(t *testing.T, greeting string) *fakeGateway {
 func (g *fakeGateway) serve(conn net.Conn, far *channel.Endpoint) {
 	defer conn.Close()
 	br := bufio.NewReader(conn)
+	step := 0
 	for {
 		request, err := http.ReadRequest(br)
 		if err != nil {
@@ -326,8 +339,12 @@ func (g *fakeGateway) serve(conn net.Conn, far *channel.Endpoint) {
 		}
 		body, _ := io.ReadAll(request.Body)
 
-		switch {
-		case request.Method == "CONNECT":
+		if request.Method == "CONNECT" {
+			// The session has to come back as a cookie, whichever way it was issued.
+			if !strings.Contains(request.Header.Get("Cookie"), "webvpn=a-session") {
+				fmt.Fprintf(conn, "HTTP/1.1 401 Unauthorized\r\n\r\n")
+				return
+			}
 			fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\n")
 			fmt.Fprintf(conn, "X-CSTP-Address: %s\r\n", clientAddress)
 			fmt.Fprintf(conn, "X-CSTP-Netmask: 255.255.255.0\r\n")
@@ -338,32 +355,102 @@ func (g *fakeGateway) serve(conn net.Conn, far *channel.Endpoint) {
 			fmt.Fprintf(conn, "\r\n")
 			g.carry(conn, br, far)
 			return
-		case strings.Contains(string(body), `type="init"`):
-			answer(conn, `<?xml version="1.0" encoding="UTF-8"?>
+		}
+
+		if g.redirect != "" {
+			fmt.Fprintf(conn, "HTTP/1.1 302 Temporary moved\r\nLocation: https://%s/\r\nContent-Length: 0\r\n\r\n", g.redirect)
+			continue
+		}
+
+		if g.demand != "" && strings.Contains(string(body), `type="init"`) {
+			respond(conn, `<?xml version="1.0" encoding="UTF-8"?>
+<config-auth client="vpn" type="auth-request">
+<auth id="main"><message>Please enter your one-time code.</message>
+<form method="post" action="/auth"><input type="text" name="`+g.demand+`" label="Code:" /></form></auth>
+</config-auth>`)
+			continue
+		}
+
+		if g.style == "ocserv" {
+			g.serveOcserv(conn, string(body), request.Header.Get("Cookie"), &step)
+			continue
+		}
+
+		if strings.Contains(string(body), `type="init"`) {
+			respond(conn, `<?xml version="1.0" encoding="UTF-8"?>
 <config-auth client="vpn" type="auth-request" aggregate-auth-version="2">
 <opaque is-for="sg"><tunnel-group>USTUTT</tunnel-group><aggauth-handle>601254</aggauth-handle><config-hash>17803</config-hash></opaque>
 <auth id="main"><form><input type="text" name="username"></input><input type="password" name="password"></input>
 <select name="group_list"><option selected="true">USTUTT</option></select></form></auth>
 </config-auth>`)
-		default:
-			g.reply = string(body)
-			if g.refuse != "" {
-				answer(conn, `<?xml version="1.0" encoding="UTF-8"?>
+			continue
+		}
+
+		g.reply = string(body)
+		if g.refuse != "" {
+			respond(conn, `<?xml version="1.0" encoding="UTF-8"?>
 <config-auth client="vpn" type="auth-request" aggregate-auth-version="2">
 <auth id="main"><error id="88" param1="">`+g.refuse+`</error></auth>
 </config-auth>`)
-				continue
-			}
-			answer(conn, `<?xml version="1.0" encoding="UTF-8"?>
+			continue
+		}
+		respond(conn, `<?xml version="1.0" encoding="UTF-8"?>
 <config-auth client="vpn" type="complete" aggregate-auth-version="2">
 <session-token>a-session</session-token>
 </config-auth>`)
-		}
 	}
 }
 
-func answer(conn net.Conn, body string) {
-	fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+/*
+ocserv's login, which is the one `vpn2` puts in front of you: one question per exchange, with the
+state of a half-finished sign-in in a cookie the client has to send back, and the session issued as
+a cookie rather than as an element.
+*/
+func (g *fakeGateway) serveOcserv(conn net.Conn, body, cookie string, step *int) {
+	switch *step {
+	case 0:
+		*step = 1
+		respondWith(conn, "webvpncontext=half-way; Max-Age=300; Secure; HttpOnly", `<?xml version="1.0" encoding="UTF-8"?>
+<config-auth client="vpn" type="auth-request">
+<version who="sg">0.1(1)</version>
+<auth id="main"><message>Please enter your username.</message>
+<form method="post" action="/auth"><input type="text" name="username" label="Username:" /></form></auth>
+</config-auth>`)
+	case 1:
+		*step = 2
+		g.reply = body
+		g.returned = cookie
+		respond(conn, `<?xml version="1.0" encoding="UTF-8"?>
+<config-auth client="vpn" type="auth-request">
+<auth id="main"><message>Please enter your password.</message>
+<form method="post" action="/auth"><input type="password" name="password" label="Password:" /></form></auth>
+</config-auth>`)
+	default:
+		*step = 3
+		if g.refuse != "" {
+			respond(conn, `<?xml version="1.0" encoding="UTF-8"?>
+<config-auth client="vpn" type="auth-request">
+<auth id="main"><message>`+g.refuse+`</message>
+<form method="post" action="/auth"><input type="password" name="password" label="Password:" /></form></auth>
+</config-auth>`)
+			return
+		}
+		respondWith(conn, "webvpn=a-session; Secure; HttpOnly", `<?xml version="1.0" encoding="UTF-8"?>
+<config-auth client="vpn" type="complete">
+</config-auth>`)
+	}
+}
+
+func respond(conn net.Conn, body string) {
+	respondWith(conn, "", body)
+}
+
+func respondWith(conn net.Conn, cookie, body string) {
+	fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: %d\r\n", len(body))
+	if cookie != "" {
+		fmt.Fprintf(conn, "Set-Cookie: %s\r\n", cookie)
+	}
+	fmt.Fprintf(conn, "\r\n%s", body)
 }
 
 // carry is the gateway being a network: frames in one direction become packets in the far stack, and
@@ -527,4 +614,94 @@ func selfSigned(t *testing.T) (tls.Certificate, string) {
 	}
 	certificate := tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 	return certificate, encoded.String()
+}
+
+// --- the two gateways this has to work against -----------------------------------------------------
+
+func TestALoadBalancerHandsUsToAWorker(t *testing.T) {
+	// What `vpn2.example.org` is: not a gateway but a front door, which answers the first
+	// request with the name of the worker that will do the work — a different one every time.
+	worker := startGateway(t, "hello from inside")
+	balancer := startGateway(t, "unused")
+	balancer.redirect = worker.address
+
+	cfg := config{
+		Gateway:  balancer.address,
+		Username: "u",
+		Password: "p",
+		CA:       balancer.ca + worker.ca,
+		Allow:    []string{"note.internal:8080"},
+	}
+	cfg.Socks.Username = "note"
+	cfg.Socks.Password = "opensesame"
+
+	port := run(t, cfg)
+	if body := get(t, port, cfg, "note.internal:8080"); !strings.Contains(body, "hello from inside") {
+		t.Fatalf("the tunnel carried %q", body)
+	}
+}
+
+func TestAGatewayThatAsksOneQuestionAtATime(t *testing.T) {
+	// ocserv, which is what the workers behind `vpn2` run: the username, then the password, with the
+	// half-finished sign-in held in a cookie and the session issued as one too.
+	gateway := startGateway(t, "hello from inside")
+	gateway.style = "ocserv"
+
+	cfg := config{Gateway: gateway.address, Username: "ac000000", Password: "p", CA: gateway.ca, Allow: []string{"note.internal:8080"}}
+	cfg.Socks.Username = "note"
+	cfg.Socks.Password = "opensesame"
+
+	port := run(t, cfg)
+	if body := get(t, port, cfg, "note.internal:8080"); !strings.Contains(body, "hello from inside") {
+		t.Fatalf("the tunnel carried %q", body)
+	}
+	// Without this the gateway does not know which half-finished login the password belongs to, and
+	// the second step starts a third one.
+	if !strings.Contains(gateway.returned, "webvpncontext=half-way") {
+		t.Fatalf("the sign-in state did not come back: %q", gateway.returned)
+	}
+	// One question at a time means answering the question asked, not the whole form every time.
+	if strings.Contains(gateway.reply, "<password>") {
+		t.Fatalf("the password was sent when only the username was asked for: %s", gateway.reply)
+	}
+}
+
+func TestAPasswordIsNotOfferedTwice(t *testing.T) {
+	// ocserv asks again rather than saying no. Answering again is an infinite login instead of a
+	// failed one — and a few rounds of that is how an account gets locked.
+	gateway := startGateway(t, "hello")
+	gateway.style = "ocserv"
+	gateway.refuse = "Invalid password."
+
+	cfg := config{Gateway: gateway.address, Username: "u", Password: "p", CA: gateway.ca, Allow: []string{"note.internal:8080"}}
+	_, err := dialGateway(cfg, &logger{out: io.Discard})
+
+	if err == nil {
+		t.Fatal("a refused password looked like a session")
+	}
+	if !strings.Contains(err.Error(), "Invalid password.") {
+		t.Fatalf("the gateway's own words were lost: %v", err)
+	}
+	var refused *refusal
+	if !errors.As(err, &refused) {
+		t.Fatal("a wrong password must be reported as a refusal, or the app will keep trying it")
+	}
+}
+
+func TestAQuestionWithNowhereToTypeAnAnswer(t *testing.T) {
+	// A gateway that starts asking for a one-time code breaks this, and there is nowhere to ask for
+	// one: the tunnel is opened before there is a window. Saying so beats failing in the tunnel.
+	gateway := startGateway(t, "hello")
+	gateway.demand = "otp"
+
+	cfg := config{Gateway: gateway.address, Username: "u", Password: "p", CA: gateway.ca, Allow: []string{"note.internal:8080"}}
+	_, err := dialGateway(cfg, &logger{out: io.Discard})
+
+	if err == nil || !strings.Contains(err.Error(), "one-time code") {
+		t.Fatalf("expected the gateway's own message, got %v", err)
+	}
+	var refused *refusal
+	if !errors.As(err, &refused) {
+		t.Fatal("something nobody can answer must not be retried for ever")
+	}
 }

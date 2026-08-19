@@ -8,9 +8,19 @@
 ## Context
 
 The server this app is built for lives inside the University of Stuttgart's network, and from
-anywhere else it does not answer. The university's answer is a VPN: a Cisco ASA at
-`vpn1.example.org`, speaking the AnyConnect protocol, tunnel group `USTUTT`, authenticated
-with a username and a password and no second factor.
+anywhere else it does not answer. The university's answer is a VPN speaking the AnyConnect protocol,
+authenticated with a username and a password and no second factor.
+
+There are two gateways, and they agree on almost nothing beyond the protocol's name. `vpn1` is a
+Cisco ASA: one form asking for a username, a password and the group `USTUTT` at once, with an
+`<opaque>` blob of its own state to echo back, and a session in a `<session-token>` element.
+**`vpn2` — the default, and the one people are told to use — is a load balancer in front of
+ocserv**: it answers the first request with a `302` to `vpn-workerN.example.org`, a
+different worker every time, and the worker then asks one question per exchange, keeping the
+half-finished sign-in in a `webvpncontext` cookie and issuing the session as a `webvpn` cookie.
+
+So the client follows redirects, keeps cookies for the length of the exchange, and answers each form
+with the fields it actually names. None of that was guessed: both gateways were asked.
 
 The requirement was stated in four parts, and the first two are the ones that decide the design:
 
@@ -122,7 +132,14 @@ the one place that is allowed.
   only reachable from inside.
 - A gateway that starts asking for a second factor breaks this, and says so plainly rather than
   failing somewhere in the tunnel. There is nowhere to type one: the tunnel is opened before there is
-  a window, and by a process with no UI.
+  a window, and by a process with no UI. The same rule stops a wrong password becoming an infinite
+  login: nothing is answered twice, because ocserv responds to a bad password by asking again rather
+  than by saying no, and a client that keeps answering locks the account.
+- The sign-in has been run against the real `vpn2` with a username that does not exist: it followed
+  the balancer to a worker, completed the first step, and reported the gateway's own words —
+  "Usernames are st\*\*\*@stud.uni-stuttgart.de or ac\*\*\*@uni-stuttgart.de" — as a refusal that
+  will not be retried. **A sign-in with real credentials has not been tried**, and is the one part of
+  this that nobody has seen work.
 - The helper's tests are Go tests, run by `npm run test:tunnel` rather than by `npm test`, because
   they need a Go toolchain or Docker and `npm run check` must not. They are worth running when the
   protocol is touched: the suite stands up a gateway that answers the real authentication exchange

@@ -23,8 +23,8 @@ the whole point.
 
 ```json
 {
-  "gateway": "vpn1.example.org",
-  "group": "USTUTT",
+  "gateway": "vpn2.example.org",
+  "group": "",
   "username": "ac000000@uni-stuttgart.de",
   "password": "...",
   "socks": { "username": "note", "password": "<a fresh random string>" },
@@ -47,6 +47,24 @@ Status arrives as JSON lines on stdout, one object per line, and logs on stderr:
 
 One process is one session. If the tunnel drops the process exits, and whether to try again is the
 supervisor's decision, not this program's — see `src/vpn/tunnel.ts`.
+
+## The two gateways
+
+Nothing about the sign-in is hard-coded, because the university's two gateways agree on almost none
+of it:
+
+|               | `vpn1.example.org`           | `vpn2.example.org`                                            |
+| ------------- | ------------------------------------ | ---------------------------------------------------------------------- |
+| what answers  | a Cisco ASA                          | a load balancer in front of ocserv workers                             |
+| first reply   | the login form                       | `302` to `vpn-workerN.example.org`, a different one each time |
+| the form      | username, password and group at once | one question per exchange: username, then password                     |
+| its own state | an `<opaque>` blob to echo back      | a `webvpncontext` cookie to send back                                  |
+| the session   | a `<session-token>` element          | a `webvpn` cookie                                                      |
+
+So redirects are followed, cookies are kept for the length of the exchange, and each form is
+answered with the fields it names rather than the fields either implementation happens to want. A
+form asking for anything else — a one-time code, say — is refused with the gateway's own wording,
+because there is nowhere to ask: this runs before there is a window.
 
 ## Building
 

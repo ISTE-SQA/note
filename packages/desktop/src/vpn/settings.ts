@@ -25,8 +25,14 @@ export interface VpnState extends VpnSettings {
     since?: string;
 }
 
-/** The university's own gateway, as the default nobody should have to look up. */
-export const defaultGateway = "vpn1.example.org";
+/**
+ * The university's own gateway, as the default nobody should have to look up.
+ *
+ * `vpn2` rather than `vpn`: it is the one behind the stateful firewall, and it is what people are
+ * told to use. It is also a load balancer in front of ocserv rather than a single Cisco ASA, which
+ * the tunnel handles — see ADR 0048. Either address works here.
+ */
+export const defaultGateway = "vpn2.example.org";
 
 export const emptyVpnSettings: VpnSettings = {
     mode: "off",

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/textproto"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,19 +24,29 @@ import (
 /*
 The AnyConnect (CSTP) client protocol, as much of it as one connection to one gateway needs.
 
-It is three exchanges on a single TLS connection, and the connection is kept because the gateway
-associates the session with it:
+The shape is always the same, and the details are not:
 
- 1. POST an `<config-auth type="init">` document. The gateway answers with the login form, and with
-    an `<opaque>` blob that means nothing to us and has to come back verbatim.
- 2. POST `<config-auth type="auth-reply">` with the username, the password and that blob. The gateway
-    answers with a session token, in an element or in a `webvpn` cookie depending on whose
-    implementation is answering.
+ 1. POST a `<config-auth type="init">` document. The gateway answers with a form.
+ 2. Fill the form in and POST it back, as many times as it asks. Answer with a session token.
  3. `CONNECT /CSCOSSLC/tunnel`, carrying the token as a cookie. From the response's blank line
     onwards the connection is no longer HTTP: it is a stream of framed IP packets.
 
+The two gateways this was written against differ in every part of step 1 and 2, which is why none of
+it is hard-coded:
+
+  - `vpn1.example.org` is a Cisco ASA. It answers with **one** form asking for a username, a
+    password and a group at once, and with an `<opaque>` blob of its own state that has to come back
+    verbatim.
+  - `vpn2.example.org` is a **load balancer in front of ocserv**. It answers the first
+    request with a redirect naming a worker — a different one each time — and the worker then asks
+    **one question per exchange**: the username, then the password, carrying its state in a
+    `webvpncontext` cookie between them.
+
+So: redirects are followed, cookies are kept, and each form is answered with the fields it actually
+names rather than with the fields either implementation happens to want.
+
 Written from the protocol draft (draft-mavrogiannopoulos-openconnect-04) and checked against what
-`vpn1.example.org` actually answers.
+both of those gateways answer.
 */
 
 // The version we claim to be. Gateways do refuse clients they think are too old, and this is the
@@ -43,6 +54,13 @@ Written from the protocol draft (draft-mavrogiannopoulos-openconnect-04) and che
 const agentVersion = "4.10.05111"
 
 const userAgent = "AnyConnect Windows " + agentVersion
+
+// How far to follow a load balancer, and how many questions to answer before deciding that the
+// gateway is asking something this program cannot answer.
+const (
+	maxRedirects = 4
+	maxSteps     = 6
+)
 
 // refusal is a sign-in the gateway rejected, as opposed to a gateway that could not be reached. The
 // difference matters to the supervisor: one of these will keep being refused until somebody types a
@@ -71,10 +89,12 @@ type tunnel struct {
 	write sync.Mutex
 }
 
-// The parts of the gateway's XML this needs. `Opaque` is deliberately kept as raw inner XML rather
-// than as fields: it is the gateway's own state (a tunnel group, a handle, a config hash), it differs
-// between Cisco's implementation and ocserv, and the only correct thing to do with it is hand it back
-// unchanged. Reconstructing it from the three fields everybody documents drops the ones they do not.
+// The parts of the gateway's XML this needs.
+//
+// `Opaque` is deliberately kept as raw inner XML rather than as fields: it is the gateway's own state
+// (a tunnel group, a handle, a config hash), it differs between implementations, and the only correct
+// thing to do with it is hand it back unchanged. Rebuilding it from the three fields everybody
+// documents drops the ones they do not — the ASA puts an `aggauth-handle` in there.
 type authDocument struct {
 	XMLName xml.Name `xml:"config-auth"`
 	Type    string   `xml:"type,attr"`
@@ -89,7 +109,11 @@ type authDocument struct {
 			Param1 string `xml:"param1,attr"`
 		} `xml:"error"`
 		Form struct {
-			Action string   `xml:"action,attr"`
+			Action string `xml:"action,attr"`
+			Inputs []struct {
+				Type string `xml:"type,attr"`
+				Name string `xml:"name,attr"`
+			} `xml:"input"`
 			Groups []string `xml:"select>option"`
 		} `xml:"form"`
 	} `xml:"auth"`
@@ -99,18 +123,38 @@ type authDocument struct {
 // dialGateway authenticates and opens the tunnel. Everything it returns is live: the caller owns the
 // connection and must close it.
 func dialGateway(cfg config, log *logger) (*tunnel, error) {
-	host := cfg.Gateway
-	if !strings.Contains(host, ":") {
-		host = net.JoinHostPort(host, "443")
-	}
-	name, _, err := net.SplitHostPort(host)
+	host, err := gatewayAddress(cfg.Gateway)
 	if err != nil {
-		return nil, fmt.Errorf("gateway address %q: %w", cfg.Gateway, err)
+		return nil, err
 	}
-
 	roots, err := cfg.rootCAs()
 	if err != nil {
 		return nil, err
+	}
+
+	// The address in the settings may be a load balancer rather than a gateway, in which case it
+	// answers with the name of the worker that will actually do this — a different one each time.
+	// Everything after that, the tunnel included, belongs to the worker.
+	for redirect := 0; redirect <= maxRedirects; redirect++ {
+		opened, elsewhere, err := signIn(cfg, host, roots, log)
+		if err != nil {
+			return nil, err
+		}
+		if elsewhere == "" {
+			return opened, nil
+		}
+		log.printf("handed on to %s", elsewhere)
+		host = elsewhere
+	}
+	return nil, fmt.Errorf("the VPN gateway kept sending us somewhere else")
+}
+
+// signIn does the whole exchange against one host. A non-empty second return means that host was a
+// load balancer and named another; nothing was opened and the caller should start again there.
+func signIn(cfg config, host string, roots *x509.CertPool, log *logger) (*tunnel, string, error) {
+	name, _, err := net.SplitHostPort(host)
+	if err != nil {
+		return nil, "", fmt.Errorf("gateway address %q: %w", host, err)
 	}
 	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 15 * time.Second}, "tcp", host, &tls.Config{
 		ServerName: name,
@@ -118,7 +162,7 @@ func dialGateway(cfg config, log *logger) (*tunnel, error) {
 		MinVersion: tls.VersionTLS12,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("cannot reach the VPN gateway: %w", err)
+		return nil, "", fmt.Errorf("cannot reach the VPN gateway: %w", err)
 	}
 	ok := false
 	defer func() {
@@ -128,61 +172,145 @@ func dialGateway(cfg config, log *logger) (*tunnel, error) {
 	}()
 	// Only until the tunnel is up. The packet loop sets its own deadlines, driven by the gateway's
 	// dead-peer-detection interval rather than by a fixed number.
-	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(45 * time.Second))
 	br := bufio.NewReaderSize(conn, 32*1024)
 
-	init, err := postAuth(conn, br, host, "/", initDocument(cfg))
+	// ocserv keeps the state of a part-finished sign-in in a cookie (`webvpncontext`) and expects it
+	// back with the next answer. The ASA does not use one. Keeping whatever is set costs nothing and
+	// is the difference between a two-step login working and looping.
+	jar := map[string]string{}
+
+	document, elsewhere, err := post(conn, br, host, "/", initDocument(cfg, name), jar)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	if elsewhere != "" {
+		return nil, elsewhere, nil
+	}
+
 	group := cfg.Group
-	if groups := init.Auth.Form.Groups; len(groups) > 0 {
+	if groups := document.Auth.Form.Groups; len(groups) > 0 {
 		if group == "" {
 			group = groups[0]
 		} else if !contains(groups, group) {
-			return nil, &refusal{fmt.Sprintf("no such group %q; the gateway offers: %s", group, strings.Join(groups, ", "))}
+			return nil, "", &refusal{fmt.Sprintf("no such group %q; the gateway offers: %s", group, strings.Join(groups, ", "))}
 		}
-	}
-	action := init.Auth.Form.Action
-	if action == "" {
-		action = "/"
 	}
 
-	reply, err := postAuth(conn, br, host, action, replyDocument(cfg, init.Opaque.Raw, group))
-	if err != nil {
-		return nil, err
-	}
-	// A gateway that wants a second factor answers the reply with another form rather than with a
-	// session. There is nowhere to ask for one — this runs with no window — so say so plainly instead
-	// of failing later with something about the tunnel.
-	if reply.Type == "auth-request" {
-		if text := strings.TrimSpace(reply.Auth.Error.Text); text != "" {
-			return nil, &refusal{"the gateway refused the sign-in: " + text}
+	// One question at a time, for as many as it asks. An ASA asks once for everything; ocserv asks
+	// for the username, then the password.
+	answered := map[string]bool{}
+	for step := 0; document.Type == "auth-request"; step++ {
+		if step >= maxSteps {
+			return nil, "", &refusal{"the gateway kept asking for more than a username and a password"}
 		}
-		if message := strings.TrimSpace(reply.Auth.Message); message != "" {
-			return nil, &refusal{"the gateway refused the sign-in: " + message}
+		if text := strings.TrimSpace(document.Auth.Error.Text); text != "" {
+			return nil, "", &refusal{"the gateway refused the sign-in: " + text}
 		}
-		return nil, &refusal{"the gateway asked for something more than a username and a password"}
-	}
-	if reply.SessionToken == "" {
-		return nil, &refusal{"the gateway accepted the sign-in but issued no session"}
+		body, err := answer(cfg, document, group, answered)
+		if err != nil {
+			return nil, "", err
+		}
+		action := document.Auth.Form.Action
+		if action == "" {
+			action = "/"
+		}
+		document, elsewhere, err = post(conn, br, host, action, body, jar)
+		if err != nil {
+			return nil, "", err
+		}
+		if elsewhere != "" {
+			// A gateway that redirects in the middle of a login is not something either of these
+			// does, and following it would mean starting the login again with the answers already
+			// given. Saying so is better than a loop.
+			return nil, "", fmt.Errorf("the VPN gateway moved us mid-way through signing in")
+		}
 	}
 
-	config, err := openTunnel(conn, br, host, name, reply.SessionToken)
-	if err != nil {
-		return nil, err
+	token := document.SessionToken
+	if token == "" {
+		// ocserv does not put the session in the document; it sets a cookie and expects the client to
+		// have noticed.
+		token = jar["webvpn"]
 	}
-	log.printf("tunnel up: %s/%d mtu %d", config.Address, config.PrefixLen, config.MTU)
+	if token == "" {
+		return nil, "", &refusal{"the gateway accepted the sign-in but issued no session"}
+	}
+
+	config, err := openTunnel(conn, br, host, name, token)
+	if err != nil {
+		return nil, "", err
+	}
+	log.printf("tunnel up on %s: %s/%d mtu %d", name, config.Address, config.PrefixLen, config.MTU)
 	ok = true
-	return &tunnel{conn: conn, br: br, cfg: config}, nil
+	return &tunnel{conn: conn, br: br, cfg: config}, "", nil
 }
 
-// postAuth writes one `config-auth` document and reads the answer, on the connection the whole
-// exchange shares.
-func postAuth(conn net.Conn, br *bufio.Reader, host, path, body string) (*authDocument, error) {
+/*
+answer fills in the form the gateway sent, with the fields it actually named.
+
+Two rules, and both of them are about not looping. A field this program has no answer for is a
+refusal rather than a guess — a gateway asking for a one-time code is asking something there is
+nowhere to type, since this runs before there is a window. And nothing is answered twice: a gateway
+that asks for the password again is a gateway that did not like it the first time, and answering
+again would be an infinite login rather than a failed one.
+*/
+func answer(cfg config, document *authDocument, group string, answered map[string]bool) (string, error) {
+	fields := make([]string, 0, 2)
+	for _, input := range document.Auth.Form.Inputs {
+		name := strings.ToLower(input.Name)
+		kind := strings.ToLower(input.Type)
+		switch {
+		case kind == "password" || name == "password":
+			if answered["password"] {
+				return "", &refusal{message(document, "the gateway would not accept the password")}
+			}
+			answered["password"] = true
+			fields = append(fields, "<password>"+escape(cfg.Password)+"</password>")
+		case name == "username" || kind == "text" && name == "":
+			if answered["username"] {
+				return "", &refusal{message(document, "the gateway would not accept the username")}
+			}
+			answered["username"] = true
+			fields = append(fields, "<username>"+escape(cfg.Username)+"</username>")
+		default:
+			return "", &refusal{message(document, fmt.Sprintf("the gateway asked for %q, which this app cannot answer", input.Name))}
+		}
+	}
+	if len(fields) == 0 {
+		return "", &refusal{message(document, "the gateway asked for something this app cannot answer")}
+	}
+
+	body := `<?xml version="1.0" encoding="UTF-8"?>
+<config-auth client="vpn" type="auth-reply" aggregate-auth-version="2">
+<version who="vpn">` + agentVersion + `</version>
+<device-id>win</device-id>
+`
+	if opaque := strings.TrimSpace(document.Opaque.Raw); opaque != "" {
+		body += `<opaque is-for="sg">` + document.Opaque.Raw + `</opaque>` + "\n"
+	}
+	body += "<auth>\n" + strings.Join(fields, "\n") + "\n</auth>\n"
+	if group != "" && len(document.Auth.Form.Groups) > 0 {
+		body += `<group-select>` + escape(group) + `</group-select>` + "\n"
+	}
+	return body + `</config-auth>`, nil
+}
+
+// message prefers what the gateway said over what this program guessed, because the gateway is the
+// one that knows.
+func message(document *authDocument, fallback string) string {
+	if said := strings.TrimSpace(document.Auth.Message); said != "" {
+		return said
+	}
+	return fallback
+}
+
+// post writes one `config-auth` document and reads the answer, on the connection the whole exchange
+// shares. A non-empty second return is a redirect: the host it names, with a port.
+func post(conn net.Conn, br *bufio.Reader, host, path, body string, jar map[string]string) (*authDocument, string, error) {
 	request, err := http.NewRequest("POST", "https://"+host+path, strings.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	request.Header.Set("User-Agent", userAgent)
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -191,38 +319,87 @@ func postAuth(conn net.Conn, br *bufio.Reader, host, path, body string) (*authDo
 	// to look for the spelling their own client sends.
 	request.Header["X-Transcend-Version"] = []string{"1"}
 	request.Header["X-Aggregate-Auth"] = []string{"1"}
+	if len(jar) > 0 {
+		pairs := make([]string, 0, len(jar))
+		for name, value := range jar {
+			pairs = append(pairs, name+"="+value)
+		}
+		request.Header.Set("Cookie", strings.Join(pairs, "; "))
+	}
 
 	if err := request.Write(conn); err != nil {
-		return nil, fmt.Errorf("cannot talk to the VPN gateway: %w", err)
+		return nil, "", fmt.Errorf("cannot talk to the VPN gateway: %w", err)
 	}
 	response, err := http.ReadResponse(br, request)
 	if err != nil {
-		return nil, fmt.Errorf("the VPN gateway said nothing intelligible: %w", err)
+		return nil, "", fmt.Errorf("the VPN gateway said nothing intelligible: %w", err)
 	}
 	defer response.Body.Close()
 	// Bounded: this is a login form, and an endless one would otherwise be an endless read.
 	payload, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	for _, cookie := range response.Cookies() {
+		if cookie.Value == "" || cookie.MaxAge < 0 {
+			delete(jar, cookie.Name)
+			continue
+		}
+		jar[cookie.Name] = cookie.Value
+	}
+
+	if location := response.Header.Get("Location"); response.StatusCode/100 == 3 && location != "" {
+		elsewhere, err := redirectTarget(location)
+		if err != nil {
+			return nil, "", err
+		}
+		return nil, elsewhere, nil
 	}
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the VPN gateway answered %s", response.Status)
+		return nil, "", fmt.Errorf("the VPN gateway answered %s", response.Status)
 	}
 
 	document := new(authDocument)
 	if err := xml.Unmarshal(payload, document); err != nil {
-		return nil, fmt.Errorf("the VPN gateway's answer could not be read: %w", err)
+		return nil, "", fmt.Errorf("the VPN gateway's answer could not be read: %w", err)
 	}
-	// ocserv does not send a session token in the document; it sets a cookie and expects the client
-	// to have noticed.
-	if document.SessionToken == "" {
-		for _, cookie := range response.Cookies() {
-			if cookie.Name == "webvpn" && cookie.Value != "" {
-				document.SessionToken = cookie.Value
-			}
-		}
+	return document, "", nil
+}
+
+func redirectTarget(location string) (string, error) {
+	target, err := url.Parse(location)
+	if err != nil || target.Host == "" {
+		return "", fmt.Errorf("the VPN gateway sent us to %q, which is not a gateway", location)
 	}
-	return document, nil
+	if target.Port() == "" {
+		return net.JoinHostPort(target.Hostname(), "443"), nil
+	}
+	return target.Host, nil
+}
+
+func gatewayAddress(configured string) (string, error) {
+	host := strings.TrimSpace(configured)
+	host = strings.TrimPrefix(strings.TrimPrefix(host, "https://"), "http://")
+	host = strings.TrimSuffix(host, "/")
+	if host == "" {
+		return "", errors.New("no VPN gateway was configured")
+	}
+	if !strings.Contains(host, ":") {
+		host = net.JoinHostPort(host, "443")
+	}
+	if _, _, err := net.SplitHostPort(host); err != nil {
+		return "", fmt.Errorf("gateway address %q: %w", configured, err)
+	}
+	return host, nil
+}
+
+func initDocument(cfg config, name string) string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<config-auth client="vpn" type="init" aggregate-auth-version="2">
+<version who="vpn">` + agentVersion + `</version>
+<device-id>win</device-id>
+<group-access>https://` + escape(name) + `</group-access>
+</config-auth>`
 }
 
 // openTunnel is the `CONNECT`, and the point where the connection stops being HTTP.
@@ -347,35 +524,6 @@ func (t *tunnel) close() {
 }
 
 // --- small things ---------------------------------------------------------------------------------
-
-func initDocument(cfg config) string {
-	return `<?xml version="1.0" encoding="UTF-8"?>
-<config-auth client="vpn" type="init" aggregate-auth-version="2">
-<version who="vpn">` + agentVersion + `</version>
-<device-id>win</device-id>
-<group-access>https://` + escape(cfg.Gateway) + `</group-access>
-</config-auth>`
-}
-
-func replyDocument(cfg config, opaque, group string) string {
-	document := `<?xml version="1.0" encoding="UTF-8"?>
-<config-auth client="vpn" type="auth-reply" aggregate-auth-version="2">
-<version who="vpn">` + agentVersion + `</version>
-<device-id>win</device-id>
-`
-	if strings.TrimSpace(opaque) != "" {
-		document += `<opaque is-for="sg">` + opaque + `</opaque>` + "\n"
-	}
-	document += `<auth>
-<username>` + escape(cfg.Username) + `</username>
-<password>` + escape(cfg.Password) + `</password>
-</auth>
-`
-	if group != "" {
-		document += `<group-select>` + escape(group) + `</group-select>` + "\n"
-	}
-	return document + `</config-auth>`
-}
 
 func escape(value string) string {
 	var out bytes.Buffer

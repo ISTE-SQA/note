@@ -1,5 +1,6 @@
+import { publishTheme } from "@/lib/window-controls";
 import { useColorMode } from "@vueuse/core";
-import { computed, ref, type ComputedRef } from "vue";
+import { computed, ref, watchEffect, type ComputedRef } from "vue";
 
 /**
  * The resolved theme, as one reactive source for the whole shell.
@@ -16,6 +17,10 @@ new MutationObserver(() => {
 }).observe(document.documentElement, { attributeFilter: ["class"] });
 
 export const theme: ComputedRef<"light" | "dark"> = computed(() => (dark.value ? "dark" : "light"));
+
+// The desktop app draws the window's buttons over the top of the page and cannot know the theme on
+// its own (ADR 0002). Nothing happens in a browser.
+watchEffect(() => publishTheme(dark.value));
 
 /**
  * The preference itself — **light or dark, and nothing else**.

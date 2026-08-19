@@ -20,6 +20,8 @@
         "dev:plugins": "node scripts/serve-plugins.mjs",
         "dev:render": "npm run -w @note/render-service dev",
         "desktop:dev": "npm run -w @note/desktop dev",
+        "desktop:package": "npm run -w @note/desktop package --",
+        "desktop:build": "node scripts/build-desktop.mjs",
         "typecheck": "tsc -b tsconfig.build.json && npm run -w @note/editor-document typecheck && npm run -w @note/client typecheck && npm run typecheck:plugins",
         "test": "vitest run",
         "test:watch": "vitest",

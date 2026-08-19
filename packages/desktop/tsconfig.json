@@ -5,14 +5,7 @@
         "outDir": "dist",
         "types": ["node"]
     },
-    "references": [
-        {
-            "path": "../protocol"
-        },
-        {
-            "path": "../container-model"
-        }
-    ],
+    "references": [],
     "include": ["src/**/*.ts"],
     "exclude": ["dist", "out", "node_modules"]
 }

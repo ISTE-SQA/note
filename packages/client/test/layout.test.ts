@@ -18,6 +18,7 @@ import {
     sameArrangement,
     setSizes,
     splitPane,
+    topRightLeaf,
     splitRoot,
     tabCount,
     type SplitDirection
@@ -811,5 +812,37 @@ describe("sameArrangement", () => {
         const parentId = split.layout.nodes.find((node) => node.id === split.paneId)!.parentId!;
         const resized = valid(setSizes(split.layout, parentId, [30, 70]));
         expect(sameArrangement(split.layout, resized)).toBe(false);
+    });
+});
+
+/**
+ * Which pane the desktop app's window buttons float over (ADR 0002). Not a measurement: the strip's
+ * padding has to be right in the first frame, before anything has been laid out.
+ */
+describe("the top right pane", () => {
+    it("is the only pane when there is only one", () => {
+        const { layout } = withTabs(1);
+        expect(topRightLeaf(layout)?.id).toBe(leaves(layout)[0]!.id);
+    });
+
+    it("is the right-hand one of a side-by-side split", () => {
+        const { layout, tabIds } = withTabs(2);
+        const split = valid(splitPane(layout, leaves(layout)[0]!.id, "right", tabFor(layout, tabIds[1]!)).layout);
+        const panes = leaves(split);
+
+        expect(topRightLeaf(split)?.id).toBe(panes[panes.length - 1]!.id);
+    });
+
+    it("is the upper one of a stacked split", () => {
+        const { layout, tabIds } = withTabs(2);
+        const split = valid(splitPane(layout, leaves(layout)[0]!.id, "down", tabFor(layout, tabIds[1]!)).layout);
+
+        // Splitting downwards makes the *original* pane the top one, and it is the one under the
+        // buttons — the new pane below it is not, however far right it reaches.
+        expect(topRightLeaf(split)?.id).toBe(leaves(split)[0]!.id);
+    });
+
+    it("answers nothing for a layout with no panes at all", () => {
+        expect(topRightLeaf({ nodes: [], activeNodeId: null })).toBeUndefined();
     });
 });

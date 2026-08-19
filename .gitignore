@@ -21,6 +21,9 @@ playwright-report
 
 # The desktop app's packaged output: installers and the unpacked tree electron-builder writes.
 /packages/desktop/out/
+/dist/
+# The client build the installer carries, copied in at packaging time.
+/packages/desktop/shell/
 
 # Worktrees an agent session made, which are checkouts of this repo rather than part of it.
 /.claude/worktrees/

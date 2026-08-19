@@ -1,5 +1,6 @@
 import App from "@/App.vue";
 import { registerServiceWorker } from "@/lib/service-worker";
+import { startWindowControls } from "@/lib/window-controls";
 import { router } from "@/router";
 import { createApp } from "vue";
 import "@/index.css";
@@ -16,6 +17,13 @@ import "vue-sonner/style.css";
 // Before the app mounts, so the worker is installing while the first view renders. It never blocks
 // anything: a browser without service workers gets a logged line and an otherwise identical shell.
 registerServiceWorker();
+
+/*
+ * How much of the top edge the window's own buttons take, published as custom properties before the
+ * first frame (ADR 0002). In a browser it establishes that the answer is "none" and stops; in the
+ * desktop app it is what keeps the rightmost tab strip from drawing a tab under the close button.
+ */
+startWindowControls();
 
 createApp(App).use(router).mount("#app");
 

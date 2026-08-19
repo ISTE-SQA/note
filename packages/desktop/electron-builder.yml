@@ -1,0 +1,60 @@
+# How the desktop app is packaged (ADR 0002).
+#
+# Windows is the target that matters now; macOS is a later phase and cannot be built here at all —
+# `codesign` and notarisation need macOS itself, so the Docker image builds Windows and Linux, and a
+# Mac build is a script run on a Mac. Producing an unsigned `.app` that Gatekeeper refuses to open
+# would be worse than producing nothing.
+# Pinned, not a range: electron-builder downloads the platform binaries for one exact release and
+# refuses to guess which. `package.json` carries the same number and is the one that matters for
+# `npm install`; this is here so a build in a container with no `node_modules` still knows.
+electronVersion: 38.8.6
+
+appId: org.note.desktop
+productName: Note
+copyright: Note
+
+directories:
+  output: out
+  buildResources: build
+
+# `dist/` is the compiled main process, `preload.cjs` is hand-written (see the comment at its top).
+# Nothing else in the package belongs in the installer: no sources, no tests, no tsbuildinfo.
+files:
+  - dist/**/*
+  - preload.cjs
+  - package.json
+
+# The shell that ships with the installer — the **floor**, not the ceiling. The app prefers whatever
+# the configured server is serving and caches it (ADR 0039), so this is what a fresh install draws
+# before it has ever reached a server, and what it falls back to when a server is unreachable or is
+# serving a shell that needs a newer app. `scripts/package.mjs` puts the client's build here.
+extraResources:
+  - from: shell
+    to: shell
+
+# The app is a single instance holding a loopback port and a local store; two copies of it would be
+# two of everything. `asar` keeps the main process out of a text editor, which is not security and is
+# not meant to be — the isolation that matters is in the renderer (D4).
+asar: true
+
+win:
+  target:
+    # The installer people double-click, and the one they can run from a memory stick without one.
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+
+nsis:
+  # Per-user, so installing needs no administrator. An internal tool that demands elevation is an
+  # internal tool that half the people who need it cannot install.
+  perMachine: false
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+
+linux:
+  target:
+    - target: tar.gz
+      arch: [x64]
+  category: Office

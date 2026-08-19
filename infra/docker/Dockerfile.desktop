@@ -1,0 +1,69 @@
+# The Windows build of the desktop app, from a Linux machine with only Docker (ADR 0002).
+#
+# Separate from `Dockerfile`, which builds the eleven server-side images. This one produces artefacts
+# rather than an image to run: `docker run` it with a directory mounted on `/out` and it writes the
+# installer there. Sharing a file with the deployment images would mean every server build carrying
+# Wine, which is about two gigabytes of nothing to do with it.
+#
+# **macOS is not built here and cannot be.** `codesign` and notarisation need macOS itself; an
+# unsigned `.app` is one Gatekeeper refuses to open, which is worse than no artefact. The Mac build is
+# `npm run desktop:package -- --mac`, run on a Mac.
+#
+# Like the other Dockerfile, no BuildKit-only syntax: no `# syntax=` line and no `RUN --mount`, so it
+# builds through the daemon's classic endpoint as well as through buildx.
+
+# Node and Wine, which is what electron-builder needs to make an NSIS installer away from Windows.
+ARG BUILDER_IMAGE=electronuserland/builder:wine
+FROM ${BUILDER_IMAGE} AS build
+
+WORKDIR /app
+
+# Manifests first, so the dependency layer survives every source edit. `package-lock.json` is
+# committed precisely so this is reproducible (CLAUDE.md §1).
+COPY package.json package-lock.json ./
+COPY packages/client/package.json                 packages/client/
+COPY packages/container-model/package.json        packages/container-model/
+COPY packages/desktop/package.json                packages/desktop/
+COPY packages/editor-document/package.json        packages/editor-document/
+COPY packages/editor-model/package.json           packages/editor-model/
+COPY packages/plugin-api/package.json             packages/plugin-api/
+COPY packages/plugin-sdk-server/package.json      packages/plugin-sdk-server/
+COPY packages/protocol/package.json               packages/protocol/
+COPY packages/render-service/package.json         packages/render-service/
+COPY packages/server/package.json                 packages/server/
+COPY packages/ui/package.json                     packages/ui/
+COPY packages/plugins/calendar/package.json       packages/plugins/calendar/
+COPY packages/plugins/directory/package.json      packages/plugins/directory/
+COPY packages/plugins/document/package.json       packages/plugins/document/
+COPY packages/plugins/excalidraw/package.json     packages/plugins/excalidraw/
+COPY packages/plugins/file/package.json           packages/plugins/file/
+COPY packages/plugins/literature/package.json     packages/plugins/literature/
+COPY packages/plugins/mail/package.json           packages/plugins/mail/
+COPY packages/plugins/mediawiki/package.json      packages/plugins/mediawiki/
+COPY packages/plugins/probe/package.json          packages/plugins/probe/
+COPY packages/plugins/rocketchat/package.json     packages/plugins/rocketchat/
+COPY packages/plugins/table/package.json          packages/plugins/table/
+
+# The render service's browsers are ~400 MB of Chromium this image has no use for.
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+RUN npm ci
+
+COPY . .
+
+# The shell the installer carries, and the main process it runs. `npm run build` is the whole
+# workspace because the client depends on `@note/ui`, `@note/editor-document` and the rest, and this
+# is a project-references build where nothing compiles alone.
+RUN npm run build && npm run -w @note/desktop build
+
+# Wine writes into `$HOME`, and a container that has run as root once leaves a prefix root-owned.
+ENV WINEDEBUG=-all
+ENV ELECTRON_BUILDER_CACHE=/app/.cache/electron-builder
+ENV ELECTRON_CACHE=/app/.cache/electron
+
+RUN npm run -w @note/desktop package -- --win --publish never
+
+# The output stage exists so `docker build` can end in something tiny that `docker run` copies out of.
+FROM alpine:3.21 AS artifacts
+COPY --from=build /app/packages/desktop/out/ /artifacts/
+# `docker run --rm -v "$PWD/dist:/out" <image>` — the copy is the whole job.
+CMD ["sh", "-c", "cp -r /artifacts/. /out/ && ls -la /out"]

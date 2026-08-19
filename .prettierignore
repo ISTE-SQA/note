@@ -8,5 +8,9 @@ packages/**/*.tsbuildinfo
 packages/ui/src/components/ui
 packages/server/drizzle
 coverage
+# The packaged desktop app, and the copy of the client's build the installer carries.
+packages/desktop/out
+packages/desktop/shell
+dist
 test-results
 playwright-report

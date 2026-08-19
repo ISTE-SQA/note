@@ -32,6 +32,15 @@ contextBridge.exposeInMainWorld("note", {
     info: () => ipcRenderer.invoke("note:info"),
 
     /**
+     * Tells the app which theme the shell is in, so the platform draws its buttons to match.
+     *
+     * The buttons are the operating system's, painted over the page, and the page is the only thing
+     * that knows whether it is dark right now. Without this a dark shell gets dark glyphs on a dark
+     * strip, which is not a subtle problem.
+     */
+    setTheme: (dark) => ipcRenderer.send("note:theme", Boolean(dark)),
+
+    /**
      * The window controls' rectangle, for the tab strip to keep clear.
      *
      * `navigator.windowControlsOverlay` is the browser's own answer and is what the shell should

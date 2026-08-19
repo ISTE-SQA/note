@@ -22,6 +22,15 @@ import { createWindow, preloadPath } from "./window.js";
  * running behind it — so answering the question is a reload rather than a restart.
  */
 
+/**
+ * The height of the strip the window controls are drawn in.
+ *
+ * It is the shell's tab-strip height (`h-10`, 40px) and has to be: the buttons sit *in* that strip,
+ * beside the tabs, and a taller overlay would take a bite out of the pane below it while a shorter
+ * one would clip them.
+ */
+const titleBarHeight = 40;
+
 const development = !app.isPackaged;
 const singleInstance = app.requestSingleInstanceLock();
 if (!singleInstance) {
@@ -79,6 +88,7 @@ function open(): void {
     window = createWindow({
         url: url.toString(),
         secret: running.secret,
+        titleBarHeight,
         preload: preloadPath(),
         development
     });
@@ -130,12 +140,25 @@ function registerHandlers(): void {
         outdated: shellSource?.outdated ?? null
     }));
 
+    ipcMain.on("note:theme", (_event, dark: unknown) => {
+        // Windows and Linux only: on macOS the traffic lights are the system's own and follow the
+        // system appearance, and there is nothing to set.
+        if (process.platform === "darwin" || !window) {
+            return;
+        }
+        window.setTitleBarOverlay({
+            color: "#00000000",
+            symbolColor: dark ? "#a1a1aa" : "#52525b",
+            height: titleBarHeight
+        });
+    });
+
     ipcMain.handle("note:controls-rect", () => {
         if (process.platform === "darwin") {
             // Traffic lights, on the left, at the position `createWindow` puts them.
-            return { side: "left", width: 84, height: 36 };
+            return { side: "left", width: 84, height: titleBarHeight };
         }
-        return { side: "right", width: 138, height: 36 };
+        return { side: "right", width: 138, height: titleBarHeight };
     });
 }
 

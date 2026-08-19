@@ -10,6 +10,12 @@
 .env.*
 !.env.example
 
+# The packaged desktop app: an Electron install and a copy of the client's build, both of which the
+# desktop image produces for itself.
+packages/desktop/out
+packages/desktop/shell
+dist
+
 # Build outputs and local state that must never influence an image.
 test-results
 **/test-results

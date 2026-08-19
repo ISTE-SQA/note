@@ -7,6 +7,9 @@ import { logger } from "@/lib/logger";
 import { containersById, ensureContainer } from "@/state/containers";
 import { activateTab, closeTab, draggingTabId, moveTab, openBlankTab, openInLayout, promoteTab } from "@/state/layout";
 import { scrollSideways } from "@/lib/wheel";
+import { controlsInset, isDesktop } from "@/lib/window-controls";
+import { topRightLeaf } from "@/lib/layout-tree";
+import { activeLayout } from "@/state/layout";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
 import { Compass, Plus, Sparkles, X } from "@lucide/vue";
@@ -36,6 +39,32 @@ const dropTarget = ref<{ tabId: string; after: boolean } | undefined>(undefined)
 const dropAtEnd = ref(false);
 
 const tabs = computed(() => props.pane.tabs);
+
+/**
+ * The desktop app's window buttons (ADR 0002).
+ *
+ * They are drawn by the platform over the top corner of the window, and the pane in that corner is
+ * this one when {@link topRightLeaf} says so. Two things follow, and neither exists in a browser,
+ * where the inset is zero and `isDesktop` is false:
+ *
+ * - The strip pads itself by their width, so a tab is never drawn underneath a button.
+ * - The strip is the window's **drag handle**. Everything that does something — the tabs, the
+ *   scroller, the `+` — opts back out, which is not tidiness: `app-region: drag` swallows the events
+ *   an HTML5 drag needs, and a tab that cannot be dragged out of its strip would be a worse trade
+ *   than the title bar this is replacing.
+ */
+const holdsControls = computed(() => {
+    const layout = activeLayout.value;
+    return isDesktop.value && layout !== undefined && topRightLeaf(layout)?.id === props.pane.id;
+});
+
+const controlsPadding = computed(() => {
+    if (!holdsControls.value) {
+        return undefined;
+    }
+    const side = controlsInset.value.side === "left" ? "paddingLeft" : "paddingRight";
+    return { [side]: `${controlsInset.value.width}px` };
+});
 
 // --- titles -----------------------------------------------------------------------------------
 
@@ -276,9 +305,12 @@ function onDrop(event: DragEvent): void {
 <template>
     <div
         class="flex h-10 shrink-0 items-center border-b"
+        :class="isDesktop && 'app-drag'"
+        :style="controlsPadding"
         data-testid="layout-tab-strip"
         :data-pane-id="pane.id"
         :data-focused="focused || undefined"
+        :data-window-controls="holdsControls || undefined"
         @dragenter="onDragOverStrip"
         @dragover="onDragOverStrip"
         @dragleave="onDragLeaveStrip"
@@ -288,7 +320,7 @@ function onDrop(event: DragEvent): void {
         <!-- No `flex-1`: as a flex item the scroller is as wide as the tabs and no wider, so the `+`
              follows the last tab while there is room, and is pushed to the pane's edge — with the
              scrolling stopping short of it — only once there are more tabs than fit. -->
-        <ScrollArea class="min-w-0">
+        <ScrollArea class="app-no-drag min-w-0">
             <!-- Tabs are pills in a row, not panels wedged into a bar: the pane below already has an
                  edge of its own, and a second set of dividers above it only makes the window busier.
                  `w-max` so the strip scrolls rather than squeezing the tabs, `min-w-full` so the run
@@ -350,7 +382,7 @@ function onDrop(event: DragEvent): void {
             <TooltipTrigger as-child>
                 <button
                     type="button"
-                    class="mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    class="app-no-drag mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                     aria-label="New tab"
                     data-testid="layout-tab-new"
                     @click="newTab"

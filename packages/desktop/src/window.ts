@@ -29,6 +29,8 @@ import { launchHeader } from "./origin.js";
 
 export interface WindowOptions {
     url: string;
+    /** The shell's tab-strip height: the buttons are drawn in it, not above it. */
+    titleBarHeight: number;
     secret: string;
     preload: string;
     development: boolean;
@@ -70,7 +72,7 @@ export function createWindow(options: WindowOptions): BrowserWindow {
             : new BrowserWindow({
                   ...common,
                   titleBarStyle: "hidden",
-                  titleBarOverlay: { color: "#00000000", symbolColor: "#a1a1aa", height: 36 }
+                  titleBarOverlay: { color: "#00000000", symbolColor: "#a1a1aa", height: options.titleBarHeight }
               });
 
     // Every request the page makes carries the launch secret, so the loopback origin can refuse

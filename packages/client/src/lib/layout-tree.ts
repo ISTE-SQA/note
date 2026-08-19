@@ -109,6 +109,29 @@ export function leaves(layout: Layout): LayoutNode[] {
     return found;
 }
 
+/**
+ * The leaf in the **top right corner** of a layout, or undefined for an empty one.
+ *
+ * The desktop app's window buttons float over that corner (ADR 0002), so that pane's tab strip is the
+ * one that has to keep space clear for them. Walking the tree rather than measuring the DOM: a row
+ * takes its last child, a column its first, and the answer is right before anything has been laid
+ * out — which matters because the strip's padding is what stops the tabs being drawn under the
+ * buttons in the first frame.
+ */
+export function topRightLeaf(layout: Layout): LayoutNode | undefined {
+    let node = rootOf(layout);
+    const seen = new Set<string>();
+    while (node && node.direction !== null) {
+        if (seen.has(node.id)) {
+            return undefined;
+        }
+        seen.add(node.id);
+        const children = childrenOf(layout, node.id);
+        node = node.direction === "row" ? children[children.length - 1] : children[0];
+    }
+    return node;
+}
+
 export function paneById(layout: Layout, paneId: string): LayoutNode | undefined {
     const node = layout.nodes.find((candidate) => candidate.id === paneId);
     return node?.direction === null ? node : undefined;

@@ -420,3 +420,22 @@
 ::-webkit-scrollbar-thumb:hover {
     background-color: var(--muted-foreground);
 }
+
+/*
+ * The desktop app's window drag regions (ADR 0002).
+ *
+ * With no title bar, the strip along the top of the window is what a person grabs to move it, and
+ * `-webkit-app-region` is the only thing that says so — it is a Chromium property with no standard
+ * equivalent and no polyfill. In a browser both classes do nothing at all, which is why they can be
+ * applied unconditionally by a component that does not know where it is running.
+ *
+ * `no-drag` on everything interactive is load-bearing, not tidy: a draggable region swallows the
+ * pointer events an HTML5 drag is made of, so a tab inside one could not be dragged to another pane.
+ */
+.app-drag {
+    -webkit-app-region: drag;
+}
+
+.app-no-drag {
+    -webkit-app-region: no-drag;
+}

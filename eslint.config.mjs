@@ -26,6 +26,11 @@ export default defineConfig(
             // a test run fails outright when a trace resource is deleted underneath it.
             "test-results/",
             "playwright-report/",
+            // The packaged desktop app: an entire Electron install and a copy of the client's build,
+            // neither of which is source. Linting them means linting Chromium's own JavaScript.
+            "packages/desktop/out/",
+            "packages/desktop/shell/",
+            "dist/",
             "node_modules/"
         ]
     },
@@ -110,6 +115,7 @@ export default defineConfig(
             "packages/server/src/cli/**/*.ts",
             "packages/plugins/*/service/**/*.ts",
             "scripts/**/*.mjs",
+            "packages/desktop/scripts/**/*.mjs",
             "infra/docker/bootstrap/**/*.mjs",
             "e2e/global-setup.ts"
         ],

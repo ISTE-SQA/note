@@ -290,6 +290,57 @@ test.describe("the shell", () => {
      * still be carried between panes, and it can now also be filed on the tree as a **link** and
      * dropped into a document as an **embed**.
      */
+    /**
+     * The desktop app's window buttons (ADR 0002).
+     *
+     * There is no title bar, so the platform draws minimise, maximise and close **over** the top right
+     * corner of the page — and the pane in that corner has to leave room for them, or the first tab is
+     * under the close button. What the platform reports is `navigator.windowControlsOverlay`, which
+     * this test provides: the browser it runs in is not frameless, and the drawing is Chromium's job,
+     * but the arithmetic and the choice of pane are ours and are what goes wrong.
+     */
+    test("keeps the window's own buttons clear of the tabs, in the pane under them", async ({ page }) => {
+        await resetLayout(admin);
+        const first = `Chrome A ${Date.now()}`;
+        const second = `Chrome B ${Date.now()}`;
+        await seed("document", first);
+        await seed("document", second);
+
+        await page.addInitScript(() => {
+            // What the desktop app's preload exposes, and what a frameless window reports.
+            Object.defineProperty(globalThis, "note", { value: { desktop: true }, configurable: true });
+            Object.defineProperty(navigator, "windowControlsOverlay", {
+                configurable: true,
+                value: {
+                    visible: true,
+                    getTitlebarAreaRect: () => ({ x: 0, y: 0, width: window.innerWidth - 138, height: 40 }),
+                    addEventListener: () => {}
+                }
+            });
+        });
+
+        await signIn(page);
+        await openFixtures(page, first);
+        await row(page, first).click();
+
+        const single = page.getByTestId("layout-tab-strip").first();
+        await expect(single).toHaveAttribute("data-window-controls", "true");
+        await expect(single).toHaveCSS("padding-right", "138px");
+
+        // Split it, and the reservation moves: the buttons are over the *right-hand* pane now, and
+        // the left one gets its full width back.
+        const pane = page.getByTestId("layout-pane").first();
+        const box = (await pane.boundingBox())!;
+        await row(page, second).dragTo(pane, { targetPosition: { x: box.width - 6, y: box.height / 2 } });
+        await expect(page.getByTestId("layout-pane")).toHaveCount(2);
+
+        const strips = page.getByTestId("layout-tab-strip");
+        await expect(strips.last()).toHaveAttribute("data-window-controls", "true");
+        await expect(strips.last()).toHaveCSS("padding-right", "138px");
+        await expect(strips.first()).not.toHaveAttribute("data-window-controls", "true");
+        await expect(strips.first()).toHaveCSS("padding-right", "0px");
+    });
+
     test("drags a tab onto the tree as a link, and into a document as an embed", async ({ page }) => {
         await resetLayout(admin);
         const page1 = `Tabbed A ${Date.now()}`;

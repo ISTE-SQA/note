@@ -1,12 +1,15 @@
 # Every operation in the product, per container type
 
-> **What this describes.** The design settled in [ADR 0035](../adr/0035-what-the-agent-may-do.md)
-> (risk classes, modes, approval) and [ADR 0036](../adr/0036-a-containers-text-is-its-plugins-answer.md)
-> (text projections). It is the target, not the current build. What ships **today** is in
-> [`audit.md`](audit.md), and §9 below says what the difference is.
+> **What this describes.** What the assistant can do, as it is built — the design is
+> [ADR 0035](../adr/0035-what-the-agent-may-do.md) (risk classes, modes, approval) and
+> [ADR 0036](../adr/0036-a-containers-text-is-its-plugins-answer.md) (text projections), and both
+> shipped on 2026-08-19. [`audit.md`](audit.md) is the record of what came before, and §9 is the
+> difference between the two.
 >
 > This file is the answer to "what is this action, exactly, and what happens if the assistant does
-> it". Every operation in the product appears once, with what it actually touches.
+> it". Every operation in the product appears once, with what it actually touches. **It is the file to
+> update when a plugin gains an action**, and `packages/server/test/manifests.test.ts` fails if one
+> ships without a class.
 
 ---
 
@@ -50,12 +53,12 @@ These are the platform's own and apply to every type unless a section below says
 
 ### Reading — all 🟢
 
-| Operation           | What it does                                                                                                                                         | Notes                                                       |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `search_containers` | Full-text over everything you can read. Filters: words, type, subtree, **date range**, paging.                                                       | Never reaches outside; it reads the local index only.       |
-| `list_children`     | What is directly inside a container, or a subtree to depth 4. With no id, the **roots** — including every root shared with you.                      | Bounded: 100 per level, 300 nodes per walk.                 |
-| `read_container`    | The container's text (§3 of each section says what that is per type).                                                                                | Truncated at 20 000 characters, and says when it truncated. |
-| `container_info`    | Type, id, last change, **path from the root**, what it embeds, what embeds it, which config keys it has (not their values for secret-bearing types). |                                                             |
+| Operation           | What it does                                                                                                                    | Notes                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `search_containers` | Full-text over everything you can read. Filters: words, type, subtree, **date range**, paging.                                  | Never reaches outside; it reads the local index only.       |
+| `list_children`     | What is directly inside a container, or a subtree to depth 4. With no id, the **roots** — including every root shared with you. | Bounded: 100 per level, 300 nodes per walk.                 |
+| `read_container`    | The container's text (§3 of each section says what that is per type).                                                           | Truncated at 20 000 characters, and says when it truncated. |
+| `container_info`    | Type, id, last change, **path from the root**, what it embeds, and what embeds it.                                              |                                                             |
 
 ### Changing — 🔵 unless escalated
 
@@ -382,12 +385,12 @@ A test fixture. Its manifest says the assistant has no business creating one; th
 
 ---
 
-## 9. What is different from today
+## 9. What changed on 2026-08-19
 
-Ordered by how much it changes what you can ask for. Everything in the left column is the current
-shipped behaviour, documented in [`audit.md`](audit.md).
+Ordered by how much it changes what you can ask for. The left column is what shipped until then,
+documented in [`audit.md`](audit.md).
 
-| Today                                                                                                       | After ADR 0035 / 0036                                                                                        |
+| Before                                                                                                      | Now                                                                                                          |
 | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | A mail body, a wiki page and a chat message are **invisible** — the assistant sees only their titles        | It reads all of them                                                                                         |
 | A draft has **no recipients** — `create_container` never writes configuration                               | It has recipients, a subject and a body                                                                      |
@@ -397,6 +400,14 @@ shipped behaviour, documented in [`audit.md`](audit.md).
 | **Everything happens silently** — there is no approval path anywhere                                        | Two modes, and a 🟡 class that stops even in auto                                                            |
 | `humanOnly` and `confirm` are declared and read by nobody                                                   | They are the two ends of the scale                                                                           |
 | "No internet access"                                                                                        | "Pull from what you connected; never push", with a per-turn budget                                           |
+
+**Three caveats on the right-hand column.** A `table` or a drawing is only readable where its
+projection service is running (they need a token in `.env`, like the mirrors, and answer with their
+titles without one). A capability whose only implementation is browser code is not reachable from the
+assistant and reports that it is not — the ones with side effects worth classifying are service-side
+anyway, because anything that reaches outside this deployment has to be. And the pull budget counts
+_every_ call into a plugin's service, not only the ones that reach outside, because from the
+platform's side there is no way to tell which do.
 
 **Unchanged, and worth saying so:** the assistant still acts as you and can still reach nothing you
 cannot. It still cannot send a mail or a chat message, in any mode, by any route. It still cannot

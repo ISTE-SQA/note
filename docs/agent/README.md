@@ -1,9 +1,14 @@
 # The agent
 
-| File                             | What it is                                                                                                                 |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| [`operations.md`](operations.md) | **Start here.** Every operation in the product, per container type, with what it does and whether the assistant may do it. |
-| [`audit.md`](audit.md)           | What ships today, read off the code on 2026-08-19. The baseline the design in `operations.md` moves away from.             |
+| File                             | What it is                                                                                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`operations.md`](operations.md) | **Start here.** Every operation in the product, per container type, with what it does and whether the assistant may do it. Describes what ships. |
+| [`audit.md`](audit.md)           | What shipped **before** 2026-08-19, read off the code. Kept as the record of what was wrong; `operations.md` §9 is the difference.               |
+
+Where it lives: `packages/server/src/agent/operations/` (the registry and the operations),
+`packages/server/src/agent/approvals.ts` (stopping on a person),
+`packages/server/src/containers/text.ts` (the projection door), and
+`packages/protocol/src/risk.ts` (the four classes and the send-shaped-verb backstop).
 
 The decisions behind it:
 

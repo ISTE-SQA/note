@@ -81,9 +81,13 @@ These are the ones that are easy to violate by accident:
    already connected (a wiki page, another page of a room's history) and may never put anything into
    one — no send, no react, no upstream edit, no invitation, not even marking a mail read. Every
    operation carries a risk class and the chat carries a mode; `docs/agent/operations.md` is the list,
-   per container type, and is the file to update when a plugin gains an action.
+   per container type, and is the file to update when a plugin gains an action. The operations live in
+   `packages/server/src/agent/operations/` (there is no `tools.ts` any more) and a manifest that ships
+   an unclassified capability or action fails `packages/server/test/manifests.test.ts`.
 6. Every container type implements the full contract in `Note.md` §5 — including `toText()` — before it
-   counts as done.
+   counts as done. Since ADR 0036 that means **server-side**: `GET /api/containers/:id/text` is the one
+   door every reader goes through, and a type whose layout the platform does not own answers it from
+   its plugin's service over `container.toText`. A browser-only `toText` is not a text projection.
 
 ## 5. Commands
 

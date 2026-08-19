@@ -72,6 +72,19 @@ const hotRow = computed(() => (menu.value?.kind === "row" ? menu.value.id : grip
 const hotColumn = computed(() => (menu.value?.kind === "column" ? menu.value.id : gripColumn.value));
 
 const editable = computed(() => props.ctx.permission.value === "edit" || props.ctx.permission.value === "admin");
+
+/** A size asked for at creation, clamped to something a person would want to look at. */
+function requestedSize(config: Record<string, unknown> | null): { rows: number; columns: number } | undefined {
+    const rows = Number(config?.rows);
+    const columns = Number(config?.columns);
+    if (!Number.isFinite(rows) && !Number.isFinite(columns)) {
+        return undefined;
+    }
+    return {
+        rows: Math.min(50, Math.max(1, Math.floor(rows) || 3)),
+        columns: Math.min(20, Math.max(1, Math.floor(columns) || 3))
+    };
+}
 const columns = computed(() => grid.value?.columns ?? []);
 const rows = computed(() => grid.value?.rows ?? []);
 const headerRow = computed(() => grid.value?.headerRow ?? true);
@@ -80,7 +93,11 @@ void props.ctx.document(props.ctx.containerId).then(async (value) => {
     await value.ready;
     // A container that has just been created has an empty document. Filling it here rather than at
     // creation keeps the two paths — "the shell made one" and "the importer made one" — identical.
-    initialise(value.doc);
+    //
+    // The size comes from `container.config` when somebody asked for one: the type's `agentSchema`
+    // offers `rows` and `columns`, and a schema that takes a number nothing reads is exactly the kind
+    // of promise this milestone was about removing. The default is still 3 × 3.
+    initialise(value.doc, requestedSize(props.ctx.container.value.config));
     handle.value = value;
     const bound = bindGrid(value);
     release = bound.dispose;

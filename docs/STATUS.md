@@ -6,9 +6,12 @@ What actually exists, as opposed to what is planned. Update this at the end of e
 M9's MediaWiki item was taken out of order — built on a branch, now merged into `main` and running
 in the development instance. See below.
 
-**2026-08-19:** M10 was audited and rewritten. The agent's reach, the approval model and the text
-projections are redesigned in ADR 0035–0037; nothing of it is built. Read
-[`docs/agent/README.md`](agent/README.md) before touching `packages/server/src/agent`.
+**2026-08-19:** M10 items 1–5 are **built**, not only designed. The agent's tools are an operation
+registry with declared risk classes, a chat carries a mode, a turn can stop and wait for a person, and
+every container type has a text projection its own plugin answers. Read
+[`docs/agent/README.md`](agent/README.md) before touching `packages/server/src/agent`;
+[`docs/agent/operations.md`](agent/operations.md) is the per-type reference and now describes what
+ships. M10 6–9 (turn durability, memory, structured output, workflows) are untouched.
 
 ## Done
 
@@ -5333,7 +5336,7 @@ address _and_ a hash of the bearer credential, since `request.principal` is not 
 
 ---
 
-## The agent's authority — audited, redesigned, not yet built (2026-08-19)
+## The agent's authority — audited and redesigned (2026-08-19)
 
 `docs/agent/audit.md` went through every plugin and every container type against `agent/tools.ts`.
 The short version, and the reason the next session has a large block of work:
@@ -5352,7 +5355,8 @@ The short version, and the reason the next session has a large block of work:
   both the index and the agent, and no test covers it (`search.integration.test.ts` never indexes a
   mirrored type). M7's "a message body is findable through search" did not ship.
 
-The design that replaces it: **ADR 0035** (four risk classes; `auto`/`ask` modes on the chat; approval
+**All of the above is fixed; this section is kept as the record of what was wrong.** The design that
+replaced it: **ADR 0035** (four risk classes; `auto`/`ask` modes on the chat; approval
 fanned to every socket; pull-from-what-you-connected, never push), **ADR 0036** (`GET /api/containers/:id/text`
 as the one door, with `container.toText` over `/rpc` for anything the platform does not own) and
 **ADR 0037** (workflows as a typed graph over the same operation registry — proposed, so that what is
@@ -5362,34 +5366,63 @@ built now for the agent is the shape a runner can reuse).
 it actually does, and its class. It is the acceptance criterion for `PLAN.md` M10 items 1–5 and the
 file to update when a plugin gains an action.
 
-### `search.integration.test.ts` is flaky, and the lead is the sweep
+### `search.integration.test.ts` is flaky, and the sweep is **not** the cause
 
-Measured on 2026-08-19, full `vitest run`, alternating between a clean tree and the M10.3 change:
-**one to two failures in roughly half of all full-suite runs, and none at all in eight consecutive
-runs of the search suite on its own.** A different test fails each time — "returns the ancestor chain
-of each hit", "filters by subtree", "filters by container type", "pages, and says whether there is
-more", "stops at a container that breaks inheritance" — and the shape is always the same: a hit that
-should be there is missing, never an extra one. It fails at an unchanged commit, so **baseline before
-blaming your own change**; the rate looked worse with M10.3 applied, but the samples were small enough
-(1 in 3 versus 5 in 8) that the difference is not distinguishable from noise, and the new fixture is
-one row under one root while every failing assertion is about somebody else's.
+Measured across three sessions on 2026-08-19, full `vitest run` against the shared development
+database: **two failures in ten full-suite runs** (earlier samples: 1 in 3, 5 in 8 — the same
+neighbourhood, and small samples). A different test fails each time — "finds every document containing
+the word", "filters by subtree", "filters by container type", "stops at a container that breaks
+inheritance", "returns the ancestor chain of each hit" — and the shape is always the same: **a hit
+that should be there is missing, never an extra one.** It fails at an unchanged commit, so baseline
+before blaming your own change.
 
-That it only fails when other suites run alongside it points at the one **global** mutation in the
-indexing path: `SearchService.sweep` selects the twenty most recently changed containers **in the
-whole database**, with no owner or root scope, and re-indexes them — including containers belonging to
-whichever other suite is running at that moment, from an app instance that is not theirs. Its sibling
-`delete from search_document using container where deleted_at is not null` is global too. In
-production that is right and cheap. In a test run against the shared development database, several
-`SearchService` instances sweep each other's rows concurrently while those suites' `afterAll` hooks
-hard-delete the containers underneath them.
+**The previous entry here blamed `SearchService.sweep` reaching across suites. That is now doubtful.**
+Running the whole `packages/server` package on its own — every integration suite that touches the
+database, in parallel, including the one that installs and disables plugins — failed **0 times in
+10**. Running search and plugins together failed 0 in 12. Only the full 90-file suite reproduces it,
+which means the trigger is the _load_ of a saturated worker pool rather than interference between the
+server suites, and the sweep's global scope is not the mechanism it looked like.
 
-Not investigated further, and not this change's job. The two obvious ways out, in order of cost: give
-the sweep no reason to reach across a run (scope it, or make the suites use their own database), or
-stop running these suites concurrently. Whichever is chosen, the fix should come with the measurement
-above repeated, because a flake that fails half the time needs more than one green run to be called
-fixed.
+Two real bugs were found and fixed while chasing it, neither of which was the cause (the rate did not
+move outside noise):
 
-**Start with the two-line half of M10.3.** `read_container` and `SearchService.body` both hard-code
-`type === "document"` where `DocumentProjection.text()` already keys off `crdtSchema === "document@1"`.
-One predicate makes every mirrored body readable and findable, is independent of the registry work,
-and closes the largest single gap in the audit.
+- **A repair job read a stale cache.** A loaded CRDT is kept in step by the sync bus; the sweep exists
+  because a bus message may have been missed, so reading the cache to repair a row could rewrite it
+  from a copy behind the database. `CrdtService.catchUp` now re-reads the update log above the
+  watermark before every index.
+- **A blank body was written for a type the instance could not resolve.** A container whose plugin is
+  not installed here, or is disabled, fell through every branch of the projection door to its title —
+  indistinguishable from "this type has no text" — and the row was stamped with the container's
+  current timestamp, so it looked fresh, was wrong, and was never revisited. The projection now
+  answers `source: "unknown"` and the indexer leaves the row alone. ADR 0036 promised this and it had
+  not been implemented.
+
+Still open. Whoever picks it up: **repeat the measurement above**, ten full runs before and after,
+because a flake at two in ten needs more than one green run to be called fixed. The next thing to try
+is instrumenting `search_document` writes for one container id and running the full suite until it
+fails, rather than reasoning about which suite could have done it.
+
+## M10 items 1–5, built (2026-08-19)
+
+What changed, beyond what `PLAN.md` records:
+
+- **`packages/server/src/agent/operations/`** replaces `agent/tools.ts`. Sixteen operations, each with
+  a declared class, a JSON Schema for its arguments _and_ one for its result (nothing reads the result
+  schema yet — ADR 0037's runner is what will, and it cannot be retrofitted once plugins depend on the
+  wire). The registry is assembled per turn because three descriptions enumerate installed types,
+  capabilities and actions.
+- **`ApprovalService`** is keyed by **user**, not by chat, and the dialog is mounted in the shell. That
+  is ADR 0037 item 6 and the one decision here that would have been expensive to undo.
+- **`TextProjectionService`** is ADR 0036's door. A plugin service composing an answer spends depth and
+  characters from a **ticket** whose contents it cannot see; a bound the callee reports is not a bound.
+- **Three new plugin services** — calendar, table, excalidraw — each of which does nothing but answer
+  `container.toText`. They need a token in `.env` (`CALENDAR_SERVICE_TOKEN`, `TABLE_SERVICE_TOKEN`,
+  `DRAWING_SERVICE_TOKEN`) and `npm run dev` starts them optionally, like the four mirrors. Without a
+  token those three types answer with their titles, exactly as before, and nothing else breaks.
+- **`CALENDAR_TIMEZONE`** exists because a projection has no reader to ask: an event at 09:00 UTC was
+  being reported as 11:00 because the container runs in Berlin.
+
+**Verified in a browser, not only in tests.** The 1290 unit tests and 61 end-to-end tests were all
+green while the timeline said "Created “Screenshot folder”" beside a dialog asking whether to create
+it — and said it again after the answer was _no_. Screenshots of the approval dialog and the mode
+menu, light and dark, are what caught both.

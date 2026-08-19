@@ -105,18 +105,22 @@ export const manifest = {
                 create: {
                     type: "object",
                     properties: {
-                        name: {
+                        // `title`, not `name`: the platform claims exactly three property names in
+                        // every type's schema — `title`, `content` and `append` — and anything else
+                        // is that type's own configuration (`operations/fields.ts`). Called `name`,
+                        // this would have been written into `container.config` where nothing reads it.
+                        title: {
                             type: "string",
                             description: "File name. Becomes the container's title; the extension is kept."
                         }
                     },
-                    required: ["name"],
+                    required: ["title"],
                     additionalProperties: false
                 },
                 edit: {
                     type: "object",
                     properties: {
-                        name: { type: "string", description: "New file name." },
+                        title: { type: "string", description: "New file name." },
                         safety: {
                             type: "string",
                             enum: ["safe", "unsafe"],

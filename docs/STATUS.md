@@ -5519,3 +5519,28 @@ What changed, beyond what `PLAN.md` records:
 green while the timeline said "Created “Screenshot folder”" beside a dialog asking whether to create
 it — and said it again after the answer was _no_. Screenshots of the approval dialog and the mode
 menu, light and dark, are what caught both.
+
+## Bundle packages stop declaring runtime dependencies (2026-08-19)
+
+ADR 0038. `dependencies` in this repo now means one thing — what a Node process must resolve after
+the build — so `@note/client`, `@note/ui`, `@note/editor-document` and every plugin's frontend half
+declare theirs as devDependencies, and `@note/ui` declares vue and reka-ui as peers.
+
+The reason it needed four packages rather than one: **npm computes `dev` once over the whole
+workspace root, and every workspace is a production dependency of that root.** So vue sitting in
+`@note/client`'s `dependencies` — which looks unremarkable for an application — made it unprunable
+from the mail service's install. Splitting the plugin packages alone moved 3 MB; the whole change
+took `npm ci --omit=dev --workspace=@note/plugin-mail` from 270 MB to 62 MB and the excalidraw
+service from 237 MB to 39 MB.
+
+If a service image ever looks fat again, that is the thing to check, and `npm ls <pkg> --omit=dev`
+prints the offending edge directly.
+
+`eslint.config.mjs` also gained `infra/docker/bootstrap/**/*.mjs`, which the previous commit left
+failing `lint:check`.
+
+Still open, and now measured: the browser bundles duplicate 4.9 MB of the 20.2 MB they ship —
+CodeMirror in three plugins, `@codemirror/language-data`'s legacy modes in six, `@note/ui`'s wrappers
+in all eleven. `@note/ui`'s barrel exists to be published on `__noteRuntime` (ADR 0004) and is not,
+because `scripts/vite-note-plugin.mjs` builds its shims by importing a module in Node to read its
+exports, and an SFC defeats that. That is the next decision, not this one.

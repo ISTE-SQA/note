@@ -106,9 +106,14 @@ RUN npm run build
 # No `--include-workspace-root`: the root package.json has no runtime dependencies at all, only dev
 # ones, so including it adds Playwright and the lint toolchain and nothing that runs.
 #
-# What is left in a plugin image beyond its backend's own needs is its *frontend's* — vue, reka-ui —
-# because a plugin declares both halves in one package.json. Splitting those is a change to the
-# repository rather than to this file.
+# This only prunes what it does because of ADR 0038: a package whose output is a bundle declares no
+# runtime dependencies, so vue, reka-ui, `@note/ui` and Excalidraw's React tree are devDependencies
+# everywhere they appear. The mail service's tree went from 270 MB to 62 MB that way.
+#
+# npm computes `dev` once over the whole workspace root, and every workspace is a production
+# dependency of that root — so a frontend package moved back into some *other* package's
+# `dependencies` regrows every image here, including images for plugins that never import it. The
+# symptom is image size and nothing else.
 # ---------------------------------------------------------------------------------------------
 FROM manifests AS server-deps
 RUN npm ci --omit=dev --workspace=@note/server --no-audit --no-fund

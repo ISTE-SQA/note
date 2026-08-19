@@ -9,12 +9,10 @@
         "typecheck": "vue-tsc --noEmit",
         "clean": "rm -rf dist node_modules/.tmp"
     },
-    "dependencies": {
+    "devDependencies": {
         "@note/plugin-api": "^0.1.0",
         "@note/protocol": "^0.1.0",
-        "@note/ui": "^0.1.0"
-    },
-    "devDependencies": {
+        "@note/ui": "^0.1.0",
         "@vitejs/plugin-vue": "^6.0.8",
         "@vue/tsconfig": "^0.9.1",
         "vite": "^8.2.1",

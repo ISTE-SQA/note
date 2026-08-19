@@ -77,3 +77,4 @@ What this makes easy, what it makes hard, and what would have to change to rever
 | [0035](0035-what-the-agent-may-do.md)                                      | What the agent may do, and who says so — risk classes, modes and approval           | accepted |
 | [0036](0036-a-containers-text-is-its-plugins-answer.md)                    | A container's text is its plugin's answer, fetched through the platform             | accepted |
 | [0037](0037-a-workflow-is-a-graph-over-the-same-operations.md)             | A workflow is a typed graph over the same operations the agent has                  | proposed |
+| [0038](0038-a-plugins-dependencies-are-its-backends.md)                    | A package that compiles to a bundle has no runtime dependencies                     | accepted |

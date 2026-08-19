@@ -26,9 +26,10 @@ open" — true of the image and not only of its environment: the mail image has 
 in it, and has no fastify, no drizzle-orm, no AWS SDK, no Postgres driver and none of the platform's
 compiled code.
 
-What a plugin image still carries beyond its backend's needs is its _frontend's_ — vue, reka-ui —
-because a plugin declares both halves in one `package.json`. Separating those is a change to the
-repository rather than to the deployment.
+It also has no vue, no reka-ui and no `@note/ui`. ADR 0038 made every package whose output is a
+bundle declare no runtime dependencies, which took the mail service's install from 270 MB to 62 MB
+and the excalidraw service's from 237 MB to 39 MB. That is a property of the repository rather than
+of this deployment, and the images inherit it.
 
 **The plugin origin deliberately has no Ingress.** Plugin assets reach the browser through the
 platform's own proxy at `/api/plugins/:id/assets/*`, because `connect-src 'self'` (D4) is what stops

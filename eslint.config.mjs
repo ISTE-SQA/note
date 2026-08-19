@@ -52,7 +52,13 @@ export default defineConfig(
         languageOptions: { globals: globals.browser }
     },
     {
-        files: ["packages/server/**/*.ts", "packages/protocol/**/*.ts", "scripts/**/*.mjs", "**/*.config.ts"],
+        files: [
+            "packages/server/**/*.ts",
+            "packages/protocol/**/*.ts",
+            "scripts/**/*.mjs",
+            "infra/docker/bootstrap/**/*.mjs",
+            "**/*.config.ts"
+        ],
         languageOptions: { globals: globals.node }
     },
     {
@@ -87,6 +93,7 @@ export default defineConfig(
             "packages/server/src/cli/**/*.ts",
             "packages/plugins/*/service/**/*.ts",
             "scripts/**/*.mjs",
+            "infra/docker/bootstrap/**/*.mjs",
             "e2e/global-setup.ts"
         ],
         rules: {

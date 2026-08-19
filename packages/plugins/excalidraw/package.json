@@ -11,21 +11,21 @@
         "clean": "rm -rf dist node_modules/.tmp"
     },
     "dependencies": {
-        "@excalidraw/excalidraw": "^0.18.1",
-        "@note/plugin-api": "^0.1.0",
         "@note/plugin-sdk-server": "^0.1.0",
-        "@note/protocol": "^0.1.0",
-        "@note/ui": "^0.1.0",
-        "loro-crdt": "^1.14.1",
-        "react": "^18.3.1",
-        "react-dom": "^18.3.1"
+        "loro-crdt": "^1.14.1"
     },
     "devDependencies": {
+        "@excalidraw/excalidraw": "^0.18.1",
+        "@note/plugin-api": "^0.1.0",
+        "@note/protocol": "^0.1.0",
+        "@note/ui": "^0.1.0",
         "@tailwindcss/vite": "^4.3.3",
         "@types/react": "^18.3.31",
         "@types/react-dom": "^18.3.7",
         "@vitejs/plugin-vue": "^6.0.8",
         "@vue/tsconfig": "^0.9.1",
+        "react": "^18.3.1",
+        "react-dom": "^18.3.1",
         "tailwindcss": "^4.3.3",
         "tsx": "^4.20.7",
         "vite": "^8.2.1",

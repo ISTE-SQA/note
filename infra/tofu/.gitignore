@@ -1,0 +1,8 @@
+# Local state and credentials. The registry password and auth secret live in tfvars.
+.terraform/
+.terraform.lock.hcl
+terraform.tfstate
+terraform.tfstate.backup
+errored.tfstate
+*.auto.tfvars
+terraform.tfvars

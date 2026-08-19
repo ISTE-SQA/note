@@ -13,6 +13,20 @@ every container type has a text projection its own plugin answers. Read
 [`docs/agent/operations.md`](agent/operations.md) is the per-type reference and now describes what
 ships. M10 6–9 (turn durability, memory, structured output, workflows) are untouched.
 
+**2026-08-19, later:** Milestone 11 items 1 and 2 exist — `infra/docker/Dockerfile` and
+`infra/tofu`. Read [`infra/tofu/README.md`](../infra/tofu/README.md) before deploying. Two things to
+know before trusting it:
+
+- **It has not been seen running.** The images build, all seven plugin services start from them, and
+  `tofu plan` is coherent, but the local k3d apply ran the box out of disk before the registry could
+  schedule. The registry push, the four bootstrap Jobs and the instance itself are unverified.
+- **`plugins:sync` is a Job keyed on the revision**, so a redeploy re-runs it. That is deliberate: a
+  plugin build content-hashes its entry, and a rebuild without a sync leaves the platform asking for
+  `index-<oldhash>.js` — every container of that type breaks while the sidebar keeps working.
+
+Postgres is CloudNativePG; the operator is a prerequisite, installed once per cluster, not by the
+configuration. The LLM gateway is external — nothing in `infra/tofu` runs LiteLLM.
+
 ## Done
 
 ### Milestone 0 — skeleton

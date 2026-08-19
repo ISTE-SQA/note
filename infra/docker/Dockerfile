@@ -1,0 +1,250 @@
+# Every deployable in this repository is built from this one file, as a stage each — eleven images:
+# the API server, the shell, the plugin origin, the export renderer, and one per plugin backend. The
+# alternative, a Dockerfile per package, would rebuild `npm ci` and `tsc -b` once per image, and this
+# is a workspace with project references where nothing can be built alone anyway.
+#
+# Runtime dependencies are still installed per deployable, with `npm ci --workspace`, so sharing the
+# build does not mean sharing the tree that ships.
+#
+# It uses no BuildKit-only syntax — no `# syntax=` directive, no `RUN --mount=type=cache`. The
+# kreuzwerker/docker provider builds through the daemon's classic build endpoint, and a cache
+# mount there is a parse error rather than a slower build.
+#
+# Debian rather than Alpine throughout, for one reason: `@node-rs/argon2` resolves a prebuilt native
+# binding per libc, and the render service's base image (Playwright's) is Debian. A musl builder
+# feeding a glibc runtime is the kind of mistake that only shows up at the first login attempt.
+
+ARG NODE_IMAGE=node:24-bookworm-slim
+ARG PLAYWRIGHT_IMAGE=mcr.microsoft.com/playwright:v1.62.1-noble
+
+
+# ---------------------------------------------------------------------------------------------
+# deps — the full dependency tree, dev included, because the build needs tsc, vite and vue-tsc.
+# ---------------------------------------------------------------------------------------------
+FROM ${NODE_IMAGE} AS manifests
+WORKDIR /app
+
+# Only the manifests, so this layer survives every source edit. `package-lock.json` is committed
+# precisely so this is reproducible (CLAUDE.md §1).
+COPY package.json package-lock.json ./
+COPY packages/client/package.json                 packages/client/
+COPY packages/container-model/package.json        packages/container-model/
+COPY packages/editor-document/package.json        packages/editor-document/
+COPY packages/editor-model/package.json           packages/editor-model/
+COPY packages/plugin-api/package.json             packages/plugin-api/
+COPY packages/plugin-sdk-server/package.json      packages/plugin-sdk-server/
+COPY packages/protocol/package.json               packages/protocol/
+COPY packages/render-service/package.json         packages/render-service/
+COPY packages/server/package.json                 packages/server/
+COPY packages/ui/package.json                     packages/ui/
+COPY packages/plugins/calendar/package.json       packages/plugins/calendar/
+COPY packages/plugins/directory/package.json      packages/plugins/directory/
+COPY packages/plugins/document/package.json       packages/plugins/document/
+COPY packages/plugins/excalidraw/package.json     packages/plugins/excalidraw/
+COPY packages/plugins/file/package.json           packages/plugins/file/
+COPY packages/plugins/literature/package.json     packages/plugins/literature/
+COPY packages/plugins/mail/package.json           packages/plugins/mail/
+COPY packages/plugins/mediawiki/package.json      packages/plugins/mediawiki/
+COPY packages/plugins/probe/package.json          packages/plugins/probe/
+COPY packages/plugins/rocketchat/package.json     packages/plugins/rocketchat/
+COPY packages/plugins/table/package.json          packages/plugins/table/
+
+# PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: the render service's runtime image already carries the browsers,
+# and downloading ~400 MB of Chromium into a layer that is then discarded is pure waste.
+ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+
+
+# ---------------------------------------------------------------------------------------------
+# deps — the full dependency tree, dev included, because the build needs tsc, vite and vue-tsc.
+# ---------------------------------------------------------------------------------------------
+FROM manifests AS deps
+RUN npm ci --no-audit --no-fund
+
+
+# ---------------------------------------------------------------------------------------------
+# build — tsc -b, then the plugin bundles, then the client.
+# ---------------------------------------------------------------------------------------------
+FROM deps AS build
+WORKDIR /app
+
+# A plugin manifest names its own backend's URL, and `vite build` bakes that value into the
+# `plugin.json` it emits (see any `manifest.ts`). The platform reads it to route RPC, so it has to be
+# the address the *server* will use — an in-cluster Service name, not anything the browser knows.
+# These are build arguments and not runtime environment for that reason: by the time the plugin is
+# installed, the manifest is already a stored artefact.
+ARG MAIL_SERVICE_URL=http://note-svc-mail:4311
+ARG ROCKETCHAT_SERVICE_URL=http://note-svc-rocketchat:4312
+ARG MEDIAWIKI_SERVICE_URL=http://note-svc-mediawiki:4313
+ARG LITERATURE_SERVICE_URL=http://note-svc-literature:4314
+ARG TABLE_SERVICE_URL=http://note-svc-table:4315
+ARG DRAWING_SERVICE_URL=http://note-svc-excalidraw:4316
+ARG CALENDAR_SERVICE_URL=http://note-svc-calendar:4317
+ENV MAIL_SERVICE_URL=${MAIL_SERVICE_URL} \
+    ROCKETCHAT_SERVICE_URL=${ROCKETCHAT_SERVICE_URL} \
+    MEDIAWIKI_SERVICE_URL=${MEDIAWIKI_SERVICE_URL} \
+    LITERATURE_SERVICE_URL=${LITERATURE_SERVICE_URL} \
+    TABLE_SERVICE_URL=${TABLE_SERVICE_URL} \
+    DRAWING_SERVICE_URL=${DRAWING_SERVICE_URL} \
+    CALENDAR_SERVICE_URL=${CALENDAR_SERVICE_URL}
+
+COPY tsconfig.json tsconfig.build.json ./
+COPY scripts/ scripts/
+COPY packages/ packages/
+
+# The repo's own build: project references first, then every plugin bundle, then the shell.
+RUN npm run build
+
+
+# ---------------------------------------------------------------------------------------------
+# Runtime dependencies, one scoped install per deployable.
+#
+# `--workspace` is what keeps a plugin backend from carrying the platform's dependencies. The mail
+# service's tree has imapflow and nodemailer in it and has no fastify and no drizzle-orm, because
+# the spec's claim about a plugin service — that it holds no database credential "because there is
+# nothing here for one to open" — is worth being true of the image and not only of the environment.
+#
+# No `--include-workspace-root`: the root package.json has no runtime dependencies at all, only dev
+# ones, so including it adds Playwright and the lint toolchain and nothing that runs.
+#
+# What is left in a plugin image beyond its backend's own needs is its *frontend's* — vue, reka-ui —
+# because a plugin declares both halves in one package.json. Splitting those is a change to the
+# repository rather than to this file.
+# ---------------------------------------------------------------------------------------------
+FROM manifests AS server-deps
+RUN npm ci --omit=dev --workspace=@note/server --no-audit --no-fund
+
+FROM manifests AS render-deps
+RUN npm ci --omit=dev --workspace=@note/render-service --no-audit --no-fund
+
+FROM manifests AS plugin-deps
+# Which plugin this image is for. Every plugin directory `<name>` is the package `@note/plugin-<name>`.
+ARG PLUGIN
+RUN npm ci --omit=dev --workspace=@note/plugin-${PLUGIN} --no-audit --no-fund
+
+
+# ---------------------------------------------------------------------------------------------
+# server — the API server, and the bootstrap jobs, which are the same binary run with a different
+# command. No plugin service code: those are images of their own.
+# ---------------------------------------------------------------------------------------------
+FROM ${NODE_IMAGE} AS server
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY --from=server-deps /app/node_modules ./node_modules
+COPY package.json ./
+
+# The workspace symlinks in node_modules/@note/* point at these directories, so each one needs its
+# package.json present at the same relative path for resolution to land.
+COPY --from=build /app/packages/protocol/package.json        packages/protocol/
+COPY --from=build /app/packages/protocol/dist                packages/protocol/dist/
+COPY --from=build /app/packages/container-model/package.json packages/container-model/
+COPY --from=build /app/packages/container-model/dist         packages/container-model/dist/
+COPY --from=build /app/packages/editor-model/package.json    packages/editor-model/
+COPY --from=build /app/packages/editor-model/dist            packages/editor-model/dist/
+COPY --from=build /app/packages/server/package.json          packages/server/
+COPY --from=build /app/packages/server/dist                  packages/server/dist/
+
+# Drizzle needs the migration SQL at runtime, not only at generate time.
+COPY --from=build /app/packages/server/drizzle               packages/server/drizzle/
+
+# The cluster-side bootstrap: the plugin sync and the service-token issuing run from here.
+COPY infra/docker/bootstrap/ bootstrap/
+
+USER node
+EXPOSE 8080
+CMD ["node", "packages/server/dist/index.js"]
+
+
+# ---------------------------------------------------------------------------------------------
+# plugin-service — one image per plugin backend, selected with `--build-arg PLUGIN=<name>`.
+#
+# A plugin's backend is never compiled: `npm run build` in a plugin runs `vite build`, which emits
+# the browser bundle and the manifest and nothing else. The service is TypeScript executed by tsx,
+# here exactly as in development, so tsx is a runtime dependency of this image rather than a tool.
+#
+# `src/` comes along because a service imports from it — the mail service's preview, the calendar's
+# model, RocketChat's outbound formatting. Those files were written to be shared and import nothing
+# beyond `@note/protocol`, so nothing Vue is dragged in by taking the directory whole; taking it
+# whole means a service that starts importing one more of them still starts.
+# ---------------------------------------------------------------------------------------------
+FROM ${NODE_IMAGE} AS plugin-service
+ARG PLUGIN
+WORKDIR /app
+ENV NODE_ENV=production
+# ARG does not survive into the running container, and the entrypoint needs the name.
+ENV PLUGIN=${PLUGIN}
+
+RUN npm install -g tsx@4.20.0
+
+COPY --from=plugin-deps /app/node_modules ./node_modules
+COPY package.json ./
+
+# Only the shared packages a service actually imports: the SDK it is written against, the wire types,
+# and the editor model two of them use to project a container to text.
+COPY --from=build /app/packages/protocol/package.json          packages/protocol/
+COPY --from=build /app/packages/protocol/dist                  packages/protocol/dist/
+COPY --from=build /app/packages/editor-model/package.json      packages/editor-model/
+COPY --from=build /app/packages/editor-model/dist              packages/editor-model/dist/
+COPY --from=build /app/packages/plugin-api/package.json        packages/plugin-api/
+COPY --from=build /app/packages/plugin-api/dist                packages/plugin-api/dist/
+COPY --from=build /app/packages/plugin-sdk-server/package.json packages/plugin-sdk-server/
+COPY --from=build /app/packages/plugin-sdk-server/dist         packages/plugin-sdk-server/dist/
+
+COPY --from=build /app/packages/plugins/${PLUGIN}/package.json packages/plugins/${PLUGIN}/
+COPY --from=build /app/packages/plugins/${PLUGIN}/service      packages/plugins/${PLUGIN}/service/
+COPY --from=build /app/packages/plugins/${PLUGIN}/src          packages/plugins/${PLUGIN}/src/
+
+USER node
+CMD ["sh", "-c", "exec tsx packages/plugins/$PLUGIN/service/main.ts"]
+
+
+# ---------------------------------------------------------------------------------------------
+# render — Playwright's own image, because a browser's shared libraries are not worth assembling
+# by hand and the version has to match the `playwright` package exactly.
+# ---------------------------------------------------------------------------------------------
+FROM ${PLAYWRIGHT_IMAGE} AS render
+WORKDIR /app
+ENV NODE_ENV=production
+
+COPY --from=render-deps /app/node_modules ./node_modules
+COPY package.json ./
+COPY --from=build /app/packages/protocol/package.json       packages/protocol/
+COPY --from=build /app/packages/protocol/dist               packages/protocol/dist/
+COPY --from=build /app/packages/editor-model/package.json   packages/editor-model/
+COPY --from=build /app/packages/editor-model/dist           packages/editor-model/dist/
+COPY --from=build /app/packages/render-service/package.json packages/render-service/
+COPY --from=build /app/packages/render-service/dist         packages/render-service/dist/
+
+USER pwuser
+CMD ["node", "packages/render-service/dist/index.js"]
+
+
+# ---------------------------------------------------------------------------------------------
+# client — the shell, as static files.
+# ---------------------------------------------------------------------------------------------
+FROM nginxinc/nginx-unprivileged:1.29-alpine AS client
+COPY infra/docker/nginx-client.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/packages/client/dist /usr/share/nginx/html
+EXPOSE 8080
+
+
+# ---------------------------------------------------------------------------------------------
+# plugin-origin — the eleven plugin bundles on an origin of their own, `/<name>/` each, exactly
+# as `scripts/serve-plugins.mjs` lays them out in development. It is deliberately not reachable
+# from outside the cluster: the browser only ever sees plugin assets through the platform's proxy
+# (D4), so an Ingress here would create the cross-origin path the proxy exists to prevent.
+# ---------------------------------------------------------------------------------------------
+FROM nginxinc/nginx-unprivileged:1.29-alpine AS plugin-origin
+COPY infra/docker/nginx-plugin-origin.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/packages/plugins/calendar/dist           /usr/share/nginx/html/calendar/
+COPY --from=build /app/packages/plugins/directory/dist          /usr/share/nginx/html/directory/
+COPY --from=build /app/packages/plugins/document/dist           /usr/share/nginx/html/document/
+COPY --from=build /app/packages/plugins/excalidraw/dist         /usr/share/nginx/html/excalidraw/
+COPY --from=build /app/packages/plugins/file/dist               /usr/share/nginx/html/file/
+COPY --from=build /app/packages/plugins/literature/dist         /usr/share/nginx/html/literature/
+COPY --from=build /app/packages/plugins/mail/dist               /usr/share/nginx/html/mail/
+COPY --from=build /app/packages/plugins/mediawiki/dist          /usr/share/nginx/html/mediawiki/
+COPY --from=build /app/packages/plugins/probe/dist              /usr/share/nginx/html/probe/
+COPY --from=build /app/packages/plugins/rocketchat/dist         /usr/share/nginx/html/rocketchat/
+COPY --from=build /app/packages/plugins/table/dist              /usr/share/nginx/html/table/
+EXPOSE 8080

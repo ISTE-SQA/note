@@ -1,0 +1,320 @@
+# ---------------------------------------------------------------------------------------------
+# PostgreSQL, through the CloudNativePG operator.
+#
+# The operator itself is not installed here — it is a cluster-wide component with its own CRDs and
+# webhooks, and installing it per application is how you end up with two of them fighting. See the
+# README for the one command that installs it.
+#
+# The ICU collation is not decoration. `infra/docker-compose.yaml` initialises development's database
+# with `--locale-provider=icu --icu-locale=und-x-icu`, and full-text search behaviour — which
+# tsvector produces, how GIN orders — follows the collation. A production database initialised with
+# the libc provider would sort and match differently from every database the tests ever ran against.
+# ---------------------------------------------------------------------------------------------
+
+resource "kubectl_manifest" "postgres" {
+  yaml_body = yamlencode({
+    apiVersion = "postgresql.cnpg.io/v1"
+    kind       = "Cluster"
+    metadata = {
+      name      = "note-pg"
+      namespace = local.namespace
+      labels    = local.labels
+    }
+    spec = {
+      instances = var.postgres_instances
+      imageName = var.postgres_image
+
+      bootstrap = {
+        initdb = {
+          database       = "note"
+          owner          = "note"
+          encoding       = "UTF8"
+          localeProvider = var.postgres_locale_provider
+          icuLocale      = var.postgres_icu_locale
+        }
+      }
+
+      storage = merge(
+        { size = var.postgres_storage_size },
+        var.storage_class_name != "" ? { storageClass = var.storage_class_name } : {}
+      )
+
+      postgresql = {
+        parameters = {
+          # The CRDT update log is append-heavy and read in bulk on document open.
+          max_connections = "200"
+        }
+      }
+
+      enableSuperuserAccess = false
+    }
+  })
+
+  wait_for_rollout = false
+}
+
+# The operator generates this: username, password, dbname, and a ready-made `uri` pointing at the
+# read-write service. Reading it rather than composing a URL means a failover that moves the primary
+# does not need anything here to change.
+data "kubernetes_secret" "postgres_app" {
+  metadata {
+    name      = "note-pg-app"
+    namespace = local.namespace
+  }
+
+  depends_on = [terraform_data.postgres_ready]
+}
+
+# CNPG creates the app secret partway through bootstrapping, so reading it immediately after applying
+# the Cluster finds nothing. This waits for the operator to report the cluster healthy.
+resource "terraform_data" "postgres_ready" {
+  triggers_replace = {
+    cluster = "note-pg"
+  }
+
+  provisioner "local-exec" {
+    interpreter = ["bash", "-c"]
+    command     = <<-EOT
+      set -euo pipefail
+      export KUBECONFIG="${pathexpand(var.kubeconfig_path)}"
+      ctx=${var.kube_context != "" ? "--context=${var.kube_context}" : ""}
+
+      echo "waiting for the CloudNativePG cluster to be ready..."
+      for attempt in $(seq 1 120); do
+        phase=$(kubectl $ctx -n ${local.namespace} get cluster.postgresql.cnpg.io note-pg \
+          -o jsonpath='{.status.phase}' 2>/dev/null || true)
+        if [ "$phase" = "Cluster in healthy state" ]; then
+          echo "postgres ready"
+          exit 0
+        fi
+        sleep 5
+      done
+      echo "postgres did not become ready within 10 minutes (last phase: $${phase:-unknown})" >&2
+      exit 1
+    EOT
+  }
+
+  depends_on = [kubectl_manifest.postgres]
+}
+
+# ---------------------------------------------------------------------------------------------
+# Redis — the WebSocket fan-out bus and the BullMQ queues.
+# ---------------------------------------------------------------------------------------------
+
+resource "kubernetes_stateful_set" "redis" {
+  metadata {
+    name      = "note-redis"
+    namespace = local.namespace
+    labels    = merge(local.labels, { "app.kubernetes.io/name" = "redis" })
+  }
+
+  spec {
+    service_name = "note-redis"
+    replicas     = 1
+
+    selector {
+      match_labels = { "app.kubernetes.io/name" = "redis" }
+    }
+
+    template {
+      metadata {
+        labels = merge(local.labels, { "app.kubernetes.io/name" = "redis" })
+      }
+
+      spec {
+        security_context {
+          fs_group = 999
+        }
+
+        container {
+          name  = "redis"
+          image = "redis:8-alpine"
+          # Same flag development uses. The queues are durable work, not a cache: a render job lost to
+          # a restart is an export that never arrives and never reports a failure either.
+          command = ["redis-server", "--appendonly", "yes", "--dir", "/data"]
+
+          port {
+            name           = "redis"
+            container_port = 6379
+          }
+
+          volume_mount {
+            name       = "data"
+            mount_path = "/data"
+          }
+
+          liveness_probe {
+            exec { command = ["redis-cli", "ping"] }
+            initial_delay_seconds = 10
+            period_seconds        = 20
+          }
+          readiness_probe {
+            exec { command = ["redis-cli", "ping"] }
+            initial_delay_seconds = 2
+            period_seconds        = 5
+          }
+
+          resources {
+            requests = { cpu = "50m", memory = "128Mi" }
+            limits   = { cpu = "1", memory = "1Gi" }
+          }
+        }
+      }
+    }
+
+    volume_claim_template {
+      metadata {
+        name = "data"
+      }
+      spec {
+        access_modes       = ["ReadWriteOnce"]
+        storage_class_name = var.storage_class_name != "" ? var.storage_class_name : null
+        resources {
+          requests = { storage = var.redis_storage_size }
+        }
+      }
+    }
+  }
+
+  wait_for_rollout = true
+}
+
+resource "kubernetes_service" "redis" {
+  metadata {
+    name      = "note-redis"
+    namespace = local.namespace
+    labels    = merge(local.labels, { "app.kubernetes.io/name" = "redis" })
+  }
+
+  spec {
+    selector   = { "app.kubernetes.io/name" = "redis" }
+    cluster_ip = "None"
+
+    port {
+      name        = "redis"
+      port        = 6379
+      target_port = 6379
+    }
+  }
+}
+
+# ---------------------------------------------------------------------------------------------
+# rustfs — S3-compatible object storage (D). The platform is its only client; no browser ever holds
+# these credentials, it gets presigned URLs issued after an ACL check (ADR 0007).
+# ---------------------------------------------------------------------------------------------
+
+resource "kubernetes_stateful_set" "rustfs" {
+  metadata {
+    name      = "note-rustfs"
+    namespace = local.namespace
+    labels    = merge(local.labels, { "app.kubernetes.io/name" = "rustfs" })
+  }
+
+  spec {
+    service_name = "note-rustfs"
+    replicas     = 1
+
+    selector {
+      match_labels = { "app.kubernetes.io/name" = "rustfs" }
+    }
+
+    template {
+      metadata {
+        labels = merge(local.labels, { "app.kubernetes.io/name" = "rustfs" })
+      }
+
+      spec {
+        container {
+          name  = "rustfs"
+          image = var.rustfs_image
+
+          port {
+            name           = "s3"
+            container_port = 9000
+          }
+
+          env {
+            name  = "RUSTFS_ADDRESS"
+            value = ":9000"
+          }
+          env {
+            name = "RUSTFS_ACCESS_KEY"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret.app.metadata[0].name
+                key  = "S3_ACCESS_KEY_ID"
+              }
+            }
+          }
+          env {
+            name = "RUSTFS_SECRET_KEY"
+            value_from {
+              secret_key_ref {
+                name = kubernetes_secret.app.metadata[0].name
+                key  = "S3_SECRET_ACCESS_KEY"
+              }
+            }
+          }
+
+          volume_mount {
+            name       = "data"
+            mount_path = "/data"
+          }
+
+          # An unauthenticated request to the S3 API answers 403, which `curl -f` and an httpGet probe
+          # both read as a failure — a mistake that had this container reporting unhealthy for three
+          # milestones while working perfectly (infra/docker-compose.yaml says so). Ask whether the
+          # port answers instead.
+          liveness_probe {
+            tcp_socket { port = 9000 }
+            initial_delay_seconds = 15
+            period_seconds        = 20
+          }
+          readiness_probe {
+            tcp_socket { port = 9000 }
+            initial_delay_seconds = 5
+            period_seconds        = 5
+          }
+
+          resources {
+            requests = { cpu = "100m", memory = "256Mi" }
+            limits   = { cpu = "2", memory = "2Gi" }
+          }
+        }
+      }
+    }
+
+    volume_claim_template {
+      metadata {
+        name = "data"
+      }
+      spec {
+        access_modes       = ["ReadWriteOnce"]
+        storage_class_name = var.storage_class_name != "" ? var.storage_class_name : null
+        resources {
+          requests = { storage = var.rustfs_storage_size }
+        }
+      }
+    }
+  }
+
+  wait_for_rollout = true
+}
+
+resource "kubernetes_service" "rustfs" {
+  metadata {
+    name      = "note-rustfs"
+    namespace = local.namespace
+    labels    = merge(local.labels, { "app.kubernetes.io/name" = "rustfs" })
+  }
+
+  spec {
+    selector = { "app.kubernetes.io/name" = "rustfs" }
+
+    port {
+      name        = "s3"
+      port        = 9000
+      target_port = 9000
+    }
+  }
+}

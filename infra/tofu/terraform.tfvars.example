@@ -1,0 +1,92 @@
+# Copy to terraform.tfvars and fill in. Everything without a default is required.
+
+# ---------------------------------------------------------------------------------------------
+# Credentials
+# ---------------------------------------------------------------------------------------------
+
+# Signs access tokens, and — unless encryption_key is set — the key sealing plugin credentials is
+# derived from it. Rotating it logs everybody out and makes every sealed secret unreadable.
+#   openssl rand -base64 48
+auth_secret = ""
+
+# Optional. Leaving it empty means "derive from auth_secret", which the server supports and which
+# ties the two rotations together.
+#   openssl rand -base64 48
+# encryption_key = ""
+
+# The registry's credentials. These are variables rather than generated values because the docker
+# provider needs them at plan time, and a provider block cannot depend on a resource.
+#   openssl rand -base64 24
+registry_password = ""
+
+# The bcrypt hash of the value above, for the registry's htpasswd file. OpenTofu has no bcrypt
+# function, so it is computed once:
+#   docker run --rm httpd:2-alpine htpasswd -nbB note '<registry_password>' | cut -d: -f2
+registry_password_bcrypt = ""
+
+# The first account. An installation is invitation-only, so without one there is no way in.
+seed_admin_email    = ""
+seed_admin_password = ""
+
+# ---------------------------------------------------------------------------------------------
+# Where it runs
+# ---------------------------------------------------------------------------------------------
+
+# kubeconfig_path = "~/.kube/config"
+# kube_context    = ""
+# namespace       = "note"
+
+ingress_host       = "note.example.edu"
+ingress_class_name = "traefik"
+
+# Serve HTTPS by naming an existing TLS Secret. Without one the refresh cookie travels in clear —
+# fine on a laptop, not fine anywhere else.
+# ingress_tls_secret_name = "note-tls"
+
+# The network the renderer's callbacks may come from (ADR 0006). k3s and k3d use 10.42.0.0/16;
+# check yours with `kubectl cluster-info dump | grep -m1 cluster-cidr`.
+# pod_cidr = "10.42.0.0/16"
+
+# Empty means the cluster's default StorageClass.
+# storage_class_name = ""
+
+# ---------------------------------------------------------------------------------------------
+# The registry
+# ---------------------------------------------------------------------------------------------
+
+# The default pair works on k3s and k3d because a NodePort is bound on the node itself, so the same
+# string reaches the registry from the build host and from containerd. Behind an Ingress instead,
+# set both to that hostname and turn registry_insecure off.
+# registry_push_address = "localhost:30500"
+# registry_pull_address = "localhost:30500"
+# registry_node_port    = 30500
+# registry_insecure     = true
+
+# ---------------------------------------------------------------------------------------------
+# The LLM gateway — external, not deployed here
+# ---------------------------------------------------------------------------------------------
+
+# llm_base_url = "http://llm.example.org:4000"
+llm_api_key = ""
+
+# `qwen-35-122B` and `ollama_chat/gpt-oss:20b` are the two measured to do multi-round tool calling
+# (see ../../litellm-dgx-findings.md). Several of the named groups answer nothing at all.
+# llm_model  = "qwen-35-122B"
+# llm_models = "qwen-35-122B,ollama_chat/gpt-oss:20b"
+
+# ---------------------------------------------------------------------------------------------
+# What runs
+# ---------------------------------------------------------------------------------------------
+
+# The renderer carries a Chromium and is by far the largest image. Off if nothing exports.
+# enable_render_service = true
+
+# Any subset of the seven.
+# enabled_plugin_services = ["calendar", "excalidraw", "literature", "mail", "mediawiki", "rocketchat", "table"]
+
+# The server refuses to reach a host that is not named here.
+# mediawiki_allowed_hosts  = "wiki.example.edu"
+# rocketchat_allowed_hosts = "chat.example.edu"
+
+# Keeps the literature service out of Crossref's rate-limited pool.
+# literature_contact = "you@example.edu"

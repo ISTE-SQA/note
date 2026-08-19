@@ -1,0 +1,23 @@
+# The build context is the repository root, and without this it is close to a gigabyte of
+# node_modules that the image then reinstalls from the lockfile anyway.
+**/node_modules
+**/dist
+**/.tmp
+**/*.tsbuildinfo
+
+.git
+.env
+.env.*
+!.env.example
+
+# Build outputs and local state that must never influence an image.
+test-results
+**/test-results
+playwright-report
+e2e
+docs
+*.md
+!packages/**/*.md
+
+infra/tofu/.terraform
+infra/tofu/*.tfstate*

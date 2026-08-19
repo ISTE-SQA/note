@@ -36,6 +36,21 @@ contextBridge.exposeInMainWorld("note", {
      */
     offline: (policy) => ipcRenderer.invoke("note:offline", policy),
 
+    /**
+     * What is waiting to be sent, and what to do about it (ADR 0043).
+     *
+     * Called with nothing it lists the queue; with `{action:"send"}` it tries now; with
+     * `{action:"retry"|"discard", id}` it acts on one item.
+     */
+    outbox: (command) => ipcRenderer.invoke("note:outbox", command),
+
+    /** Runs `listener` whenever the queue changes underneath the window. Returns an unsubscribe. */
+    onOutboxChanged: (listener) => {
+        const wrapped = () => listener();
+        ipcRenderer.on("note:outbox-changed", wrapped);
+        return () => ipcRenderer.off("note:outbox-changed", wrapped);
+    },
+
     /** What the app knows about itself — versions, the server it talks to, whether it is outdated. */
     info: () => ipcRenderer.invoke("note:info"),
 

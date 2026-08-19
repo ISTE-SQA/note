@@ -1,0 +1,190 @@
+import { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
+import type { Sealer } from "./crypto.js";
+import type { Logger } from "../logger.js";
+
+/**
+ * What is waiting to be sent (ADR 0043).
+ *
+ * A person writes a reply with no network and presses Send. The honest answer is not "that failed" —
+ * they wrote it, they meant it, and it will go — so the send is written down here and the app answers
+ * as though it had been accepted, because it has been: by this machine, which will finish the job.
+ *
+ * Three properties, and each is the reason for a column:
+ *
+ * - **Durable.** It survives the window, the process and the machine being closed. A message that
+ *   only exists in a tab is a message a tab can lose.
+ * - **Ordered, per container.** Two replies to one conversation go out in the order they were
+ *   written. Across containers there is no order to keep and none is imposed.
+ * - **Exactly once.** Every item carries the `Idempotency-Key` it was queued with, and the platform
+ *   remembers what it answered for that key — so a replay interrupted halfway does not send a mail
+ *   twice, which is the failure people actually remember.
+ */
+
+export type OutboxState = "waiting" | "sending" | "failed";
+
+export interface OutboxItem {
+    id: string;
+    pluginId: string;
+    containerId: string;
+    action: string;
+    /** The RPC body, exactly as the shell sent it. Sealed at rest like everything else. */
+    payload: unknown;
+    /** `Idempotency-Key`, generated once and reused for every attempt. */
+    key: string;
+    state: OutboxState;
+    attempts: number;
+    /** When the person pressed Send — not when it went. The two differ, and the difference is shown. */
+    queuedAt: number;
+    /** Why it failed, for the one case a person has to be told rather than waited at. */
+    failure?: string;
+}
+
+const schema = `
+create table if not exists outbox (
+    id text primary key,
+    plugin_id text not null,
+    container_id text not null,
+    action text not null,
+    payload blob not null,
+    key text not null,
+    state text not null,
+    attempts integer not null default 0,
+    queued_at integer not null,
+    failure text
+) strict;
+create index if not exists outbox_order_idx on outbox (container_id, queued_at);
+`;
+
+export class Outbox {
+    private readonly db: DatabaseSync;
+
+    constructor(
+        file: string,
+        private readonly sealer: Sealer,
+        private readonly log: Logger
+    ) {
+        this.db = new DatabaseSync(file);
+        this.db.exec("pragma journal_mode = wal");
+        this.db.exec(schema);
+    }
+
+    close(): void {
+        this.db.close();
+    }
+
+    /** Writes one down and answers with it, so the caller can tell the window what it is waiting on. */
+    add(request: { pluginId: string; containerId: string; action: string; payload: unknown }): OutboxItem {
+        const item: OutboxItem = {
+            id: randomUUID(),
+            ...request,
+            key: randomUUID(),
+            state: "waiting",
+            attempts: 0,
+            queuedAt: Date.now()
+        };
+        this.db
+            .prepare(
+                `insert into outbox (id, plugin_id, container_id, action, payload, key, state, attempts, queued_at)
+                 values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .run(
+                item.id,
+                item.pluginId,
+                item.containerId,
+                item.action,
+                this.sealer.seal(JSON.stringify(request.payload ?? null)),
+                item.key,
+                item.state,
+                0,
+                item.queuedAt
+            );
+        this.log.info({ pluginId: item.pluginId, action: item.action }, "queued something to send later");
+        return item;
+    }
+
+    /** Everything waiting, oldest first — which is the order it goes out in. */
+    pending(): OutboxItem[] {
+        return this.read("select * from outbox where state != 'failed' order by queued_at asc");
+    }
+
+    all(): OutboxItem[] {
+        return this.read("select * from outbox order by queued_at asc");
+    }
+
+    count(): { waiting: number; failed: number } {
+        const rows = this.db.prepare("select state, count(*) as n from outbox group by state").all() as {
+            state: string;
+            n: number;
+        }[];
+        const of = (state: string): number => rows.find((row) => row.state === state)?.n ?? 0;
+        return { waiting: of("waiting") + of("sending"), failed: of("failed") };
+    }
+
+    /** Gone, because it was sent — or because a person threw it away. */
+    remove(id: string): void {
+        this.db.prepare("delete from outbox where id = ?").run(id);
+    }
+
+    /**
+     * Stopped trying, with a reason.
+     *
+     * Used only for a refusal the server is not going to change its mind about — a room that is gone,
+     * a message it rejected. A network that is down is not a failure, it is a wait, and an item that
+     * was merely not sent yet stays `waiting` however many times it has been tried.
+     */
+    fail(id: string, failure: string): void {
+        this.db.prepare("update outbox set state = 'failed', failure = ? where id = ?").run(failure, id);
+    }
+
+    attempted(id: string): void {
+        this.db.prepare("update outbox set attempts = attempts + 1 where id = ?").run(id);
+    }
+
+    /** Puts a failed item back in the queue, for the person who wants to try it again themselves. */
+    retry(id: string): void {
+        this.db.prepare("update outbox set state = 'waiting', failure = null where id = ?").run(id);
+    }
+
+    private read(sql: string): OutboxItem[] {
+        const rows = this.db.prepare(sql).all() as {
+            id: string;
+            plugin_id: string;
+            container_id: string;
+            action: string;
+            payload: Uint8Array;
+            key: string;
+            state: OutboxState;
+            attempts: number;
+            queued_at: number;
+            failure: string | null;
+        }[];
+        return rows.flatMap((row) => {
+            let payload: unknown;
+            try {
+                payload = JSON.parse(this.sealer.openText(Buffer.from(row.payload))) as unknown;
+            } catch (error) {
+                // A payload that will not open cannot be sent and cannot be shown. Dropping the row
+                // is the only honest option; leaving it would be a queue with something unsendable
+                // at the front of it for ever.
+                this.log.warn({ err: error, id: row.id }, "an outbox item could not be read; dropping it");
+                this.remove(row.id);
+                return [];
+            }
+            return [
+                {
+                    id: row.id,
+                    pluginId: row.plugin_id,
+                    containerId: row.container_id,
+                    action: row.action,
+                    payload,
+                    key: row.key,
+                    state: row.state,
+                    attempts: row.attempts,
+                    queuedAt: row.queued_at,
+                    ...(row.failure && { failure: row.failure })
+                }
+            ];
+        });
+    }
+}

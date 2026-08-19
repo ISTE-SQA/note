@@ -74,6 +74,18 @@ export class SyncGateway {
         return this.upstreamReady;
     }
 
+    /**
+     * The access token a window said hello with.
+     *
+     * The socket is the only place one appears in this process — the shell keeps it in memory and
+     * sends it in the first frame — and the courier needs one to send what is queued. It is read
+     * rather than stored anywhere: when no window has ever connected there is nothing to send with,
+     * and waiting is the correct behaviour.
+     */
+    get token(): string | undefined {
+        return [...this.windows].find((window) => window.token)?.token;
+    }
+
     /** Takes over an HTTP upgrade the loopback origin accepted. */
     handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
         this.server.handleUpgrade(request, socket, head, (ws) => this.accept(ws));

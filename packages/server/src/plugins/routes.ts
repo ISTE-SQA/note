@@ -16,6 +16,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { forbidden } from "../http/errors.js";
 import { registerAssetProxy } from "./assets.js";
+import { IdempotencyStore } from "./idempotency.js";
 
 /**
  * The registry's REST surface. Everything administrative needs the admin role — installing a plugin
@@ -27,9 +28,13 @@ import { registerAssetProxy } from "./assets.js";
 /** Plugin ids are reverse-DNS strings, not UUIDs, so `idSchema` is the wrong shape here. */
 const paramsSchema = z.object({ id: z.string().min(1).max(200) });
 
+/** What an idempotency record is *for*, so one key cannot answer for two different requests. */
+const rpcRoute = "POST /api/plugins/:id/rpc";
+
 export async function registerPluginRoutes(app: FastifyInstance): Promise<void> {
     const routes = app.withTypeProvider<ZodTypeProvider>();
     const registry = app.pluginRegistry;
+    const idempotency = new IdempotencyStore(app.db, app.log);
 
     routes.get(
         "/api/plugins/runtime",
@@ -213,6 +218,16 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
         },
         async (request) => {
             const userId = request.principal!.userId;
+            // A key means "I may have asked this before". Answered from the memo when so, before any
+            // permission walk and long before the plugin's service hears about it — the point is that
+            // nothing happens a second time, and the cheapest way to guarantee that is to do nothing.
+            const idempotencyKey = IdempotencyStore.keyOf(request.headers as Record<string, unknown>);
+            if (idempotencyKey) {
+                const remembered = await idempotency.recall(userId, idempotencyKey, rpcRoute);
+                if (remembered !== undefined) {
+                    return remembered as { result?: unknown };
+                }
+            }
             const row = await app.containerService.row(request.body.containerId);
             const descriptor = await app.containerTypes.describeType(row.type);
             if (descriptor.pluginId !== request.params.id) {
@@ -235,7 +250,11 @@ export async function registerPluginRoutes(app: FastifyInstance): Promise<void> 
                 userId,
                 containerType: row.type
             });
-            return { result };
+            const answer = { result };
+            if (idempotencyKey) {
+                await idempotency.record(userId, idempotencyKey, rpcRoute, answer);
+            }
+            return answer;
         }
     );
 

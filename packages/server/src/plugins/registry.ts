@@ -128,6 +128,9 @@ export class PluginRegistry {
                 entry: manifest.frontend ? assetUrl(row.id, manifest.frontend.entry) : null,
                 css: (manifest.frontend?.css ?? []).map((path) => assetUrl(row.id, path)),
                 containerTypes: manifest.containerTypes,
+                // Published to the client because the desktop app is what reads it: it is the thing
+                // that discovers there is no server, and it needs to know which actions may wait.
+                deferrable: manifest.backend?.deferrable ?? [],
                 settings: row.settings,
                 userSettings: mine[row.id] ?? {},
                 ...(manifest.settings?.userSchema && { userSchema: manifest.settings.userSchema })

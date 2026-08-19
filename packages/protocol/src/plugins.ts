@@ -222,7 +222,24 @@ export const pluginBackendSchema = z.object({
     /** Where the plugin's service lives. Only ever called server-side (D9). */
     baseUrl: z.url(),
     /** Platform events the service wants pushed to it over its authenticated WebSocket. */
-    events: z.array(z.string().min(1).max(120)).default([])
+    events: z.array(z.string().min(1).max(120)).default([]),
+    /**
+     * Actions that may be **queued and run late** — the desktop app's outbox (ADR 0043).
+     *
+     * A person writes a reply on a train and presses Send. There is no network, so nothing can be
+     * sent; the question is whether the answer is "that failed" or "it will go when you are back".
+     * Only the plugin can say, because only the plugin knows what its action does: sending a mail is
+     * fine to do late and marking one read is not, and neither is derivable from the name.
+     *
+     * The rule for what belongs here is narrow on purpose. An action is deferrable when doing it an
+     * hour later is the same act, and when nobody is waiting on its result. That excludes anything
+     * that **reads** (the answer would be stale), anything whose result the caller branches on, and
+     * anything carrying a **credential** — a secret sitting in a queue is a secret in one more place.
+     *
+     * Every id here is replayed with the `Idempotency-Key` it was queued with, which is what makes
+     * "sent exactly once" true rather than hoped for.
+     */
+    deferrable: z.array(z.string().min(1).max(120)).default([])
 });
 
 export const pluginTriggerSchema = z.object({
@@ -352,6 +369,8 @@ export const pluginRuntimeSchema = z.object({
     entry: z.string().nullable(),
     css: z.array(z.string()),
     containerTypes: z.array(containerTypeManifestSchema),
+    /** Actions the desktop app may queue when there is no server. See `pluginBackendSchema`. */
+    deferrable: z.array(z.string()).default([]),
     /** The installation's settings, set by an admin and the same for everybody. */
     settings: z.record(z.string(), z.unknown()),
     /** This user's own, from `plugin_user_setting`. Empty for one who has never changed them. */

@@ -26,7 +26,13 @@ export const manifest = {
     icon: "message-circle",
     backend: {
         baseUrl: process.env.ROCKETCHAT_SERVICE_URL ?? "http://127.0.0.1:4312",
-        events: ["container.changed"]
+        events: ["container.changed"],
+        /**
+         * Posting a message, and nothing else (ADR 0043). A message written offline and posted on
+         * reconnect is the same message. A **reaction** is not on this list on purpose: it is cheap,
+         * it is ambiguous three days later, and ADR 0035 already treats it as a push.
+         */
+        deferrable: ["send"]
     },
     triggers: [
         {

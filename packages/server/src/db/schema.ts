@@ -854,3 +854,40 @@ export const containerSecrets = pgTable(
 );
 
 export type ContainerSecretRow = typeof containerSecrets.$inferSelect;
+
+/**
+ * What a mutation answered, remembered by the key the caller gave it (ADR 0043).
+ *
+ * This is what makes "sent exactly once" true rather than hoped for. The desktop app's outbox holds a
+ * send that could not go out and retries it whenever there is a network; a retry that arrives after
+ * the first one succeeded — because the answer was lost on the way back, which is exactly what a
+ * flaky connection does — would otherwise send the mail a second time. With the key, the second call
+ * is answered from here and nothing leaves the building twice.
+ *
+ * Keyed by **user and key** rather than by key alone: a key is a value a client chose, and one client
+ * choosing another's is not something the platform should be able to be confused by.
+ *
+ * Rows are swept after a week. They exist to cover a retry, and a retry a week late is a decision
+ * somebody made rather than a network healing.
+ */
+export const idempotencyRecords = pgTable(
+    "idempotency_record",
+    {
+        userId: uuid("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        /** The caller's `Idempotency-Key`. Opaque; the platform never interprets it. */
+        key: text("key").notNull(),
+        /** Which route it was for, so one key cannot answer for two different requests. */
+        route: text("route").notNull(),
+        /** The response body, as it was sent the first time. */
+        response: jsonb("response").notNull(),
+        createdAt
+    },
+    (table) => [
+        primaryKey({ columns: [table.userId, table.key] }),
+        index("idempotency_created_idx").on(table.createdAt)
+    ]
+);
+
+export type IdempotencyRecordRow = typeof idempotencyRecords.$inferSelect;

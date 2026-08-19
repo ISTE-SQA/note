@@ -2,9 +2,9 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**Current milestone:** M0–M5 complete. M6 (the AI agent) is next. M7 (mail, RocketChat) is done, and
-M9's MediaWiki item was taken out of order — built on a branch, now merged into `main` and running
-in the development instance. See below.
+**Current milestone:** M0–M5, M7 complete; M10 items 1–5 built; M11 items 1–2 built. **The desktop
+app is in flight** — plan in [`docs/proposals/desktop-electron-and-offline.md`](proposals/desktop-electron-and-offline.md),
+phases 0–5 of eleven are done and verified. M6 (the agent) and M9 remain.
 
 **2026-08-19:** M10 items 1–5 are **built**, not only designed. The agent's tools are an operation
 registry with declared risk classes, a chat carries a mode, a turn can stop and wait for a person, and
@@ -26,6 +26,36 @@ know before trusting it:
 
 Postgres is CloudNativePG; the operator is a prerequisite, installed once per cluster, not by the
 configuration. The LLM gateway is external — nothing in `infra/tofu` runs LiteLLM.
+
+## The desktop app (2026-08-19)
+
+Phases 0–5 of the plan are built. What that means concretely:
+
+- **The containment tree is a CRDT** (ADR 0040, superseding ADR 0003). One Loro movable tree per
+  **ACL root** — not per root, which `Note.md` §3.2 predates `inherit_acl` in saying — and
+  `parent_id`/`sort_key` are written from it. Run **`npm run tree:backfill` once per revision** before
+  an upgraded server takes traffic: it builds the documents from the columns, and a server that built
+  them lazily would have two instances racing to create the same root node.
+- **`packages/desktop`** is an Electron app that runs an HTTP server on loopback and points the window
+  at it (ADR 0039). The shell is fetched from the configured server and cached, with the installer's
+  copy as a floor and a declared native contract as the guard — so **upgrading the server upgrades
+  every desktop client**, and a shell that needs a newer installer is refused rather than fatal.
+- **The window has no title bar and no menu bar.** The platform draws its buttons over the top right
+  corner and the pane under them reserves the space, measured from `windowControlsOverlay`.
+- **A sealed local copy** in `node:sqlite` (ADR 0041), governed by a three-value setting in
+  `Settings → Offline`. No OS keyring means no copy at all, deliberately.
+- **A Loro peer in the main process** (ADR 0042) that terminates `/api/ws`. Offline reading, editing
+  and reconnection all work, verified against the real server as well as a test double.
+
+**Two things to know before touching it:**
+
+1. `ELECTRON_RUN_AS_NODE` is exported by some editors (VS Code is one). With it set, the Electron
+   binary starts as a plain Node process, there is no application, and `import { app } from "electron"`
+   fails with "does not provide an export named 'app'" — which reads like an ESM problem and is not
+   one. `packages/desktop/scripts/dev.mjs` unsets it; anything else launching Electron must too.
+2. `npm run desktop:build` produces a Windows installer in `dist/desktop/` from a machine with only
+   Docker, and takes several gigabytes of disk for the Wine image. It is **not** part of `npm run
+check`. macOS cannot be built there at all.
 
 ## Done
 

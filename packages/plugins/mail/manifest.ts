@@ -28,7 +28,18 @@ export const manifest = {
         baseUrl: process.env.MAIL_SERVICE_URL ?? "http://127.0.0.1:4311",
         // The service reconciles on connect and then follows the tree: a folder deleted here should
         // stop being polled, and an account reconfigured should be reconnected.
-        events: ["container.changed"]
+        events: ["container.changed"],
+        /**
+         * Sending is the one thing here worth doing late (ADR 0043). A reply written on a train and
+         * sent when the train arrives is the same reply; the `Date` it carries is when it went, which
+         * is SMTP's semantics rather than ours, and the outbox shows when it was written.
+         *
+         * Everything else the service does is deliberately absent. `read` and `refresh` would answer
+         * with what was true an hour ago; marking a mail read is a push the product does not make on
+         * anybody's behalf (ADR 0035); and configuring an account carries a password, which must not
+         * sit in a queue.
+         */
+        deferrable: ["send", "sendInvitation"]
     },
     triggers: [
         {

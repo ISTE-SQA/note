@@ -459,6 +459,57 @@ describe("calling a plugin service", () => {
         });
     });
 
+    /**
+     * The property the desktop app's outbox rests on (ADR 0043): a send that is retried because the
+     * *answer* was lost — which is exactly what a flaky connection does — must not send twice.
+     *
+     * `plugin-sdk-server` has said in a comment since Milestone 4 that it cannot retry a `POST`
+     * because the platform ignores `Idempotency-Key`. It no longer does.
+     */
+    it("answers a repeated call from the memo instead of calling the service twice", async () => {
+        const { accountId } = await makeAccount();
+        await serviceToken();
+        const key = `outbox-${Date.now()}-abcdefgh`;
+        const send = () =>
+            app.server.inject({
+                method: "POST",
+                url: `/api/plugins/${pluginId}/rpc`,
+                headers: { ...auth(owner.token), "idempotency-key": key },
+                payload: { containerId: accountId, action: "send", payload: { to: "bob@note.test" } }
+            });
+
+        const first = await send();
+        expect(first.statusCode).toBe(200);
+        lastCall = undefined;
+
+        const second = await send();
+        expect(second.statusCode).toBe(200);
+        expect(second.json()).toEqual(first.json());
+        // Nothing reached the service the second time, which is the whole claim.
+        expect(lastCall).toBeUndefined();
+    });
+
+    it("calls the service again when the key is different, because that is a different send", async () => {
+        const { accountId } = await makeAccount();
+        await serviceToken();
+        const payload = { containerId: accountId, action: "send", payload: { to: "bob@note.test" } };
+
+        await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${pluginId}/rpc`,
+            headers: { ...auth(owner.token), "idempotency-key": `one-${Date.now()}-aaaaaaaa` },
+            payload
+        });
+        lastCall = undefined;
+        await app.server.inject({
+            method: "POST",
+            url: `/api/plugins/${pluginId}/rpc`,
+            headers: { ...auth(owner.token), "idempotency-key": `two-${Date.now()}-bbbbbbbb` },
+            payload
+        });
+        expect(lastCall).toBeDefined();
+    });
+
     it("refuses somebody who cannot see the container, without calling the service", async () => {
         const { accountId } = await makeAccount();
         await serviceToken();

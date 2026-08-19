@@ -149,3 +149,40 @@ describe("the first-party manifests", () => {
         `);
     });
 });
+
+/**
+ * What may be queued when there is no server (ADR 0043).
+ *
+ * The rule is narrow and is worth guarding lexically, because the failure it prevents is silent: an
+ * action queued today and run in an hour that *reads* something answers with what was true an hour
+ * ago, and the caller has long since stopped looking. A verb is the only thing available to check
+ * from here, and a read-shaped verb is never something to do late.
+ */
+describe("deferrable actions", () => {
+    const readShaped = /^(read|refresh|fetch|list|get|load|search|check|poll)/i;
+
+    for (const [name, manifest] of Object.entries(manifests)) {
+        const deferrable = manifest.backend?.deferrable ?? [];
+        if (deferrable.length === 0) {
+            continue;
+        }
+
+        it(`${name} only defers things worth doing late`, () => {
+            for (const action of deferrable) {
+                expect(action, `${name}: ${action} reads, so it cannot be queued`).not.toMatch(readShaped);
+            }
+        });
+    }
+
+    /**
+     * The two that are, and the reason they are the only two. Written as an expectation rather than
+     * left implicit so that adding a third is a decision somebody makes in a diff — the ADR's list is
+     * short because every entry is a message this product puts on somebody else's server.
+     */
+    it("is exactly the sends, across every first-party plugin", () => {
+        const all = Object.entries(manifests).flatMap(([name, manifest]) =>
+            (manifest.backend?.deferrable ?? []).map((action) => `${name}.${action}`)
+        );
+        expect(all.sort()).toEqual(["mail.send", "mail.sendInvitation", "rocketchat.send"]);
+    });
+});

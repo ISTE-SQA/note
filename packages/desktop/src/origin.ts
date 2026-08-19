@@ -8,6 +8,7 @@ import type { Logger } from "./logger.js";
 import type { Session } from "./session.js";
 import type { ShellSource } from "./shell-source.js";
 import type { LocalStore } from "./store/store.js";
+import type { Outbox } from "./store/outbox.js";
 import { setupHtml, setupPolicy, setupScript } from "./setup-page.js";
 
 /**
@@ -56,6 +57,17 @@ export interface OriginOptions {
      * socket is forwarded as it was, which is what an installation with no local copy wants.
      */
     gateway?: { handleUpgrade(request: IncomingMessage, socket: Socket, head: Buffer): void };
+    /**
+     * What is waiting to be sent (ADR 0043), and which actions may wait at all.
+     *
+     * The second half is a question only the plugin can answer, so it is answered in its manifest and
+     * read from the registry — which the local copy already has, because the shell asks for it on
+     * every launch.
+     */
+    outbox?: {
+        queue: Outbox;
+        deferrable(pluginId: string, action: string): boolean;
+    };
 }
 
 /**
@@ -239,6 +251,13 @@ export class LocalOrigin {
             }
         }
 
+        // A send with nowhere to send it. Written down and answered as accepted, because it has
+        // been — by this machine, which will finish the job (ADR 0043).
+        const deferred = await this.deferIfSend(request, url, response);
+        if (deferred) {
+            return;
+        }
+
         let upstream: Response;
         try {
             upstream = await fetch(target, {
@@ -329,6 +348,90 @@ export class LocalOrigin {
                 this.options.log.warn({ err: error, path }, "could not keep a response");
             }
         }
+    }
+
+    /**
+     * Takes a plugin call that cannot be made now and puts it in the outbox, if it is one of the
+     * few that may wait.
+     *
+     * The reach into the body is the one place this proxy reads what it is forwarding, and it is
+     * unavoidable: the action's name is in the body, and the action's name is the whole question.
+     * Only for `POST /api/plugins/:id/rpc`, only when the request could not be made, and only for an
+     * action the plugin declared deferrable.
+     */
+    private async deferIfSend(request: IncomingMessage, url: URL, response: ServerResponse): Promise<boolean> {
+        const outbox = this.options.outbox;
+        const match = /^\/api\/plugins\/([^/]+)\/rpc$/.exec(url.pathname);
+        if (!outbox || !match || request.method !== "POST") {
+            return false;
+        }
+
+        const body = await collect(request);
+        let parsed: { containerId?: unknown; action?: unknown; payload?: unknown };
+        try {
+            parsed = JSON.parse(body.toString("utf8")) as typeof parsed;
+        } catch {
+            return false;
+        }
+        const { containerId, action } = parsed;
+        if (typeof containerId !== "string" || typeof action !== "string") {
+            return false;
+        }
+
+        // Is the server there? Asked by trying, because there is no other way to know and because a
+        // reachable server must never end up with a send sitting in a queue instead.
+        const server = this.options.session.serverUrl();
+        if (server) {
+            try {
+                const forwarded = await this.forwardJson(request, url, body, server);
+                await pipeJson(forwarded, response);
+                return true;
+            } catch {
+                // Fell through to the outbox below.
+            }
+        }
+
+        if (!outbox.deferrable(match[1]!, action)) {
+            response.writeHead(503, { "content-type": "application/json", [offlineHeader]: "1" });
+            response.end(
+                JSON.stringify({
+                    code: "offline",
+                    message: "This needs the server, and this machine cannot reach it."
+                })
+            );
+            return true;
+        }
+
+        const item = outbox.queue.add({
+            pluginId: match[1]!,
+            containerId,
+            action,
+            payload: parsed.payload ?? null
+        });
+        // 202, not 200: it has been accepted and has not happened. The shell shows "waiting to send"
+        // rather than "sent", which is the difference the person needs.
+        response.writeHead(202, { "content-type": "application/json", [offlineHeader]: "1" });
+        response.end(JSON.stringify({ result: { queued: true, id: item.id, queuedAt: item.queuedAt } }));
+        return true;
+    }
+
+    /** The ordinary forward, for a body this proxy has already read. */
+    private async forwardJson(request: IncomingMessage, url: URL, body: Buffer, server: string): Promise<Response> {
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(request.headers)) {
+            if (value === undefined || hopByHop.has(name) || name === "cookie" || name === "host") {
+                continue;
+            }
+            headers.set(name, Array.isArray(value) ? value.join(", ") : value);
+        }
+        return fetch(new URL(url.pathname + url.search, server), {
+            method: "POST",
+            headers,
+            // A `Buffer` is a `Uint8Array`, which is what `fetch` will take; the type it is
+            // declared as here is Node's, and the two disagree only on paper.
+            body: new Uint8Array(body),
+            redirect: "manual"
+        });
     }
 
     /**
@@ -430,6 +533,27 @@ export class LocalOrigin {
  */
 function immutableAsset(url: URL): boolean {
     return /^\/api\/plugins\/[^/]+\/assets\//.test(url.pathname) && /-[0-9a-f]{8,}\./.test(url.pathname);
+}
+
+/** Reads a request body into memory. Only used for a plugin call, which is a small JSON object. */
+async function collect(request: IncomingMessage): Promise<Buffer> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) {
+        chunks.push(Buffer.from(chunk as Uint8Array));
+    }
+    return Buffer.concat(chunks);
+}
+
+/** Hands a fetched response back through the proxy, headers and all. */
+async function pipeJson(upstream: Response, response: ServerResponse): Promise<void> {
+    const out: Record<string, string> = {};
+    upstream.headers.forEach((value, name) => {
+        if (!hopByHop.has(name) && name !== "set-cookie") {
+            out[name] = value;
+        }
+    });
+    response.writeHead(upstream.status, out);
+    response.end(Buffer.from(await upstream.arrayBuffer()));
 }
 
 /** Headers that describe *this* connection and must not be forwarded onto the next one. */

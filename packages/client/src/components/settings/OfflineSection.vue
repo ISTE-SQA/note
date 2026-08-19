@@ -5,12 +5,16 @@ import { Label } from "@note/ui/label";
 import {
     formatBytes,
     loadOfflineState,
+    loadOutbox,
     offlineBusy,
     offlineState,
+    outboxCount,
+    outboxItems,
     setOfflinePolicy,
+    watchOutbox,
     type OfflinePolicy
 } from "@/lib/offline";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 
 /**
  * How much of the instance this machine keeps (ADR 0041).
@@ -27,7 +31,11 @@ import { computed, onMounted, ref } from "vue";
 const limitGb = ref(2);
 const failure = ref<string | undefined>(undefined);
 
+let stopWatching: (() => void) | undefined;
+onUnmounted(() => stopWatching?.());
+
 onMounted(async () => {
+    stopWatching = watchOutbox();
     await loadOfflineState();
     const policy = offlineState.value?.policy;
     if (policy?.mode === "recent") {
@@ -46,6 +54,11 @@ async function chooseRecent(): Promise<void> {
     const gigabytes = Number.isFinite(limitGb.value) && limitGb.value > 0 ? limitGb.value : 2;
     limitGb.value = gigabytes;
     await choose({ mode: "recent", limitBytes: Math.round(gigabytes * 1e9) });
+}
+
+/** Local time, because "when did I write this" is a question about where the person was. */
+function when(at: number): string {
+    return new Date(at).toLocaleString();
 }
 
 const options = [
@@ -125,6 +138,57 @@ const options = [
         </p>
 
         <p v-if="failure" class="text-sm text-destructive">{{ failure }}</p>
+
+        <!--
+            The outbox (ADR 0043). Shown here rather than hidden behind a badge because the promise
+            made when somebody pressed Send with no network was that it would go — and a promise with
+            nowhere to check on it is how a message is lost for a week.
+        -->
+        <div v-if="outboxItems.length > 0" class="flex flex-col gap-2" data-testid="outbox">
+            <div class="flex items-baseline justify-between">
+                <h3 class="text-sm font-semibold">Waiting to send</h3>
+                <Button variant="ghost" size="sm" data-testid="outbox-send" @click="loadOutbox({ action: 'send' })">
+                    Try now
+                </Button>
+            </div>
+            <div
+                v-for="item in outboxItems"
+                :key="item.id"
+                class="flex items-center justify-between gap-3 rounded-lg border p-2.5"
+                :data-state="item.state"
+                data-testid="outbox-item"
+            >
+                <div class="min-w-0">
+                    <p class="truncate text-sm">
+                        {{ item.action === "send" ? "Message" : item.action }} · written {{ when(item.queuedAt) }}
+                    </p>
+                    <p v-if="item.failure" class="truncate text-xs text-destructive">{{ item.failure }}</p>
+                    <p v-else class="text-xs text-muted-foreground">
+                        {{ item.attempts === 0 ? "Waiting for a connection" : `Waiting — tried ${item.attempts}×` }}
+                    </p>
+                </div>
+                <div class="flex shrink-0 gap-1">
+                    <Button
+                        v-if="item.state === 'failed'"
+                        variant="secondary"
+                        size="sm"
+                        @click="loadOutbox({ action: 'retry', id: item.id })"
+                    >
+                        Try again
+                    </Button>
+                    <Button variant="ghost" size="sm" @click="loadOutbox({ action: 'discard', id: item.id })">
+                        Discard
+                    </Button>
+                </div>
+            </div>
+            <p class="text-xs text-muted-foreground">
+                What goes out later carries the time it went, not the time it was written — which is the mail protocol's
+                rule, not ours. The time above is when you pressed Send.
+            </p>
+        </div>
+        <p v-else-if="outboxCount.waiting === 0" class="text-xs text-muted-foreground" data-testid="outbox-empty">
+            Nothing is waiting to be sent.
+        </p>
 
         <!--
             Said here rather than left to be discovered: a copy is not a trash can. The setting is for

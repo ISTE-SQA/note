@@ -99,6 +99,8 @@ test("exposes the native bridge, and only what the shell is allowed to have", as
         "desktop",
         "info",
         "offline",
+        "onOutboxChanged",
+        "outbox",
         "platform",
         "setTheme"
     ]);

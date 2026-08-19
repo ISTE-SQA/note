@@ -538,10 +538,14 @@ export class PluginServiceClient {
  * Whether this method may be repeated after this status. Retryability is not a property of the
  * failure alone: it is the failure *and* what repeating the request would do.
  *
- * `POST` is the one non-idempotent method the platform exposes — it creates a container — and the
- * platform does not (yet) dedupe on `Idempotency-Key`. A 5xx or a transport failure leaves us not
- * knowing whether the create landed, so retrying risks a duplicate container that nothing will ever
- * clean up; one honest failure the caller can act on is the better trade. The other verbs are
+ * `POST` is the one non-idempotent method the platform exposes — it creates a container. A 5xx or a
+ * transport failure leaves us not knowing whether the create landed, so retrying risks a duplicate
+ * container that nothing will ever clean up; one honest failure the caller can act on is the better
+ * trade.
+ *
+ * The platform *does* dedupe on `Idempotency-Key` since ADR 0043, but only on the plugin RPC route,
+ * which is the one a queued send is replayed against. Container creation is not covered, so nothing
+ * here changes yet: a `POST` that could carry a key is still one this client does not retry. The other verbs are
  * naturally idempotent here: `PATCH` sets fields to given values, `DELETE` is a soft delete, and a
  * move sets a parent — repeating any of them converges on the same state.
  *

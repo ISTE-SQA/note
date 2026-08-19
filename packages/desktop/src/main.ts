@@ -6,6 +6,8 @@ import { Session, sessionFile } from "./session.js";
 import { nativeContract, ShellSource } from "./shell-source.js";
 import { loadKey } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
+import { Outbox } from "./store/outbox.js";
+import { Courier } from "./sync/courier.js";
 import { LocalDocuments } from "./sync/documents.js";
 import { SyncGateway } from "./sync/gateway.js";
 import { createWindow, preloadPath } from "./window.js";
@@ -57,6 +59,8 @@ let window: BrowserWindow | undefined;
 let store: LocalStore | undefined;
 let gateway: SyncGateway | undefined;
 let documents: LocalDocuments | undefined;
+let outbox: Outbox | undefined;
+let courier: Courier | undefined;
 let enforcing: ReturnType<typeof setInterval> | undefined;
 
 async function start(): Promise<void> {
@@ -84,9 +88,25 @@ async function start(): Promise<void> {
     // The peer in the middle (ADR 0042). It needs somewhere to keep documents, so it exists only
     // where the local copy does — an installation that keeps nothing forwards the socket instead, and
     // is exactly as offline-capable as a browser tab, which is what "nothing" means.
-    if (store) {
+    if (store && sealer) {
         documents = new LocalDocuments(store, log);
         gateway = new SyncGateway({ session, documents, log });
+        outbox = new Outbox(join(app.getPath("userData"), "local", "outbox.sqlite"), sealer, log);
+        courier = new Courier({
+            session,
+            outbox,
+            log,
+            // The only place an access token ever appears in this process is the socket's hello, and
+            // the gateway is what sees it. A courier with no token waits, which is the same thing it
+            // does with no network.
+            token: () => gateway?.token,
+            store,
+            onChange: () => window?.webContents.send("note:outbox-changed")
+        });
+        courier.start();
+        // Something may have been waiting since the last time this machine was on. Tried once at
+        // startup rather than only on the sweep, so opening the app is enough to send it.
+        setTimeout(() => void courier?.drain(), 2_000).unref?.();
     }
 
     origin = new LocalOrigin({
@@ -94,7 +114,16 @@ async function start(): Promise<void> {
         shell: shellSource,
         log,
         ...(store && { store }),
-        ...(gateway && { gateway })
+        ...(gateway && { gateway }),
+        ...(outbox && {
+            outbox: {
+                queue: outbox,
+                // Which actions may wait is the plugin's declaration, read from the registry the
+                // shell has already fetched — which the local copy is holding, so this works with no
+                // server, which is the only time it is asked.
+                deferrable: (pluginId, action) => deferrableActions(pluginId).includes(action)
+            }
+        })
     });
 
     // Eviction is a sort over the whole table, so it runs on a timer rather than per write — a cache
@@ -180,6 +209,22 @@ function registerHandlers(): void {
         return { ok: true };
     });
 
+    ipcMain.handle("note:outbox", async (_event, command: unknown) => {
+        if (!outbox) {
+            return { ok: false, message: "This machine keeps nothing to send later." };
+        }
+        const request = (command ?? {}) as { action?: string; id?: string };
+        if (request.action === "discard" && request.id) {
+            outbox.remove(request.id);
+        } else if (request.action === "retry" && request.id) {
+            outbox.retry(request.id);
+            await courier?.drain();
+        } else if (request.action === "send") {
+            await courier?.drain();
+        }
+        return { ok: true, items: outbox.all(), count: outbox.count() };
+    });
+
     ipcMain.handle("note:offline", (_event, next: unknown) => {
         if (next !== undefined) {
             const policy = parsePolicy(next);
@@ -257,6 +302,8 @@ app.on("activate", () => {
 
 app.on("before-quit", () => {
     clearInterval(enforcing);
+    courier?.stop();
+    outbox?.close();
     // Anything typed in the last few seconds, before the process goes. The debounce that keeps a
     // burst of keystrokes from being a burst of writes is exactly what would lose them here.
     documents?.flush();
@@ -264,6 +311,26 @@ app.on("before-quit", () => {
     void origin?.stop();
     store?.close();
 });
+
+/**
+ * Which of a plugin's actions may be queued, from the registry the local copy is holding.
+ *
+ * Read out of the cached `/api/plugins` answer rather than from a list here, because it is the
+ * plugin's declaration and this process must not have an opinion about it. No cached registry means
+ * no deferring — which is right: a machine that has never reached the server has nothing to send.
+ */
+function deferrableActions(pluginId: string): string[] {
+    const cached = store?.get("/api/plugins");
+    if (!cached) {
+        return [];
+    }
+    try {
+        const plugins = JSON.parse(cached.body.toString("utf8")) as { id: string; deferrable?: string[] }[];
+        return plugins.find((plugin) => plugin.id === pluginId)?.deferrable ?? [];
+    } catch {
+        return [];
+    }
+}
 
 /** The wire shape of an offline setting, checked rather than trusted: it arrives from the renderer. */
 function parsePolicy(value: unknown): OfflinePolicy | undefined {

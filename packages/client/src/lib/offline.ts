@@ -29,9 +29,29 @@ export interface OfflineState {
     available: boolean;
 }
 
+/** One thing waiting to be sent (ADR 0043). */
+export interface OutboxItem {
+    id: string;
+    pluginId: string;
+    containerId: string;
+    action: string;
+    state: "waiting" | "sending" | "failed";
+    attempts: number;
+    /** When the person pressed Send. What goes out later carries the time it went, not this one. */
+    queuedAt: number;
+    failure?: string;
+}
+
 interface Bridge {
     desktop?: boolean;
     offline?: (policy?: OfflinePolicy) => Promise<{ ok: boolean; message?: string } & Partial<OfflineState>>;
+    outbox?: (command?: { action: string; id?: string }) => Promise<{
+        ok: boolean;
+        message?: string;
+        items?: OutboxItem[];
+        count?: { waiting: number; failed: number };
+    }>;
+    onOutboxChanged?: (listener: () => void) => () => void;
 }
 
 const bridge = (): Bridge | undefined => (globalThis as { note?: Bridge }).note;
@@ -77,6 +97,32 @@ async function apply(policy: OfflinePolicy | undefined): Promise<string | undefi
     } finally {
         offlineBusy.value = false;
     }
+}
+
+/**
+ * What is waiting to be sent.
+ *
+ * Kept in the shell rather than only in the app because a queue nobody can see is how a message is
+ * lost for a week: the person pressed Send, was told it was waiting, and then had no way to find out
+ * whether it ever went.
+ */
+export const outboxItems: Ref<OutboxItem[]> = ref([]);
+export const outboxCount: Ref<{ waiting: number; failed: number }> = ref({ waiting: 0, failed: 0 });
+
+export async function loadOutbox(command?: { action: string; id?: string }): Promise<void> {
+    const outbox = bridge()?.outbox;
+    if (!outbox) {
+        return;
+    }
+    const answer = await outbox(command);
+    outboxItems.value = answer.items ?? [];
+    outboxCount.value = answer.count ?? { waiting: 0, failed: 0 };
+}
+
+/** Follows the queue while a view is showing it; returns the unsubscribe. */
+export function watchOutbox(): () => void {
+    void loadOutbox();
+    return bridge()?.onOutboxChanged?.(() => void loadOutbox()) ?? (() => {});
 }
 
 const units = ["B", "kB", "MB", "GB", "TB"];

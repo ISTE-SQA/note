@@ -81,3 +81,4 @@ Nothing outstanding.
 | [0040](0040-the-containment-tree-is-a-movable-tree.md)                     | The containment tree is a movable tree                                              | accepted   |
 | [0041](0041-the-local-copy.md)                                             | The local copy is a sealed cache of what the server answered                        | accepted   |
 | [0042](0042-the-peer-in-the-middle.md)                                     | The desktop app is a peer in the middle                                             | accepted   |
+| [0043](0043-an-unsendable-message-waits.md)                                | An unsendable message waits, and goes exactly once                                  | accepted   |

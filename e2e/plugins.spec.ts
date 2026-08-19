@@ -151,26 +151,8 @@ test.describe("the plugin system", () => {
         await row(page, probeTitle).click();
         await expect(page.getByTestId("probe-heading")).toBeVisible({ timeout: 15_000 });
 
-        const cached = await page.evaluate(async () => {
-            const names = await caches.keys();
-            const pluginCaches = names.filter((name) => name.includes("plugin"));
-            const entries: string[] = [];
-            for (const name of pluginCaches) {
-                const cache = await caches.open(name);
-                for (const request of await cache.keys()) {
-                    entries.push(request.url);
-                }
-            }
-            return entries;
-        });
-
-        expect(cached.some((url) => url.includes("/api/plugins/") && url.includes("/assets/"))).toBeTruthy();
-
         /**
-         * The assertion above only says the cache is populated. This one says the second load was
-         * actually *served* from it: every plugin asset the reloaded page requested is in the
-         * worker's cache under exactly the URL it asked for, and none of them cost a byte off the
-         * wire.
+         * What the second load actually asked the network for.
          *
          * `transferSize`, not `workerStart`: Chrome leaves `workerStart` at 0 for module-script
          * requests, and the plugin entry is precisely that — a module fetched by `import()`. Its
@@ -185,6 +167,32 @@ test.describe("the plugin system", () => {
                 .map((entry) => ({ name: entry.name, transferSize: (entry as PerformanceResourceTiming).transferSize }))
         );
         expect(requested.length, "the second load must have requested the plugin's assets").toBeGreaterThan(0);
+
+        /**
+         * And what the worker is holding — read **after** the requests it has to account for, which
+         * is the order these two have to be taken in. `sw.js` writes an asset into the cache before
+         * it hands the response over, so anything that has finished loading is already there; the
+         * reverse order compares a snapshot of the cache against requests that came in after it was
+         * taken, and fails whenever a plugin the test never mentions happens to load a moment late.
+         * That is one run in three, and it named a different plugin each time.
+         */
+        const cached = await page.evaluate(async () => {
+            const names = await caches.keys();
+            const pluginCaches = names.filter((name) => name.includes("plugin"));
+            const entries: string[] = [];
+            for (const name of pluginCaches) {
+                const cache = await caches.open(name);
+                for (const request of await cache.keys()) {
+                    entries.push(request.url);
+                }
+            }
+            return entries;
+        });
+
+        expect(cached.some((url) => url.includes("/api/plugins/") && url.includes("/assets/"))).toBeTruthy();
+        // The cache is not merely populated: the second load was *served* from it. Every plugin asset
+        // the reloaded page requested is in there under exactly the URL it asked for, and none of
+        // them cost a byte off the wire.
         expect(requested.filter((entry) => !cached.includes(entry.name) || entry.transferSize !== 0)).toEqual([]);
     });
 

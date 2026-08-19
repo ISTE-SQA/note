@@ -4,7 +4,8 @@ What actually exists, as opposed to what is planned. Update this at the end of e
 
 **Current milestone:** M0–M5, M7 complete; M10 items 1–5 built; M11 items 1–2 built. **The desktop
 app is in flight** — plan in [`docs/proposals/desktop-electron-and-offline.md`](proposals/desktop-electron-and-offline.md),
-phases 0–5 of eleven are done and verified. M6 (the agent) and M9 remain.
+phases 0–8 of eleven are done and verified; 9 (macOS) and 10 (the browser container) are not.
+M6 (the agent) and M9 remain.
 
 **2026-08-19:** M10 items 1–5 are **built**, not only designed. The agent's tools are an operation
 registry with declared risk classes, a chat carries a mode, a turn can stop and wait for a person, and
@@ -46,6 +47,20 @@ Phases 0–5 of the plan are built. What that means concretely:
   `Settings → Offline`. No OS keyring means no copy at all, deliberately.
 - **A Loro peer in the main process** (ADR 0042) that terminates `/api/ws`. Offline reading, editing
   and reconnection all work, verified against the real server as well as a test double.
+- **An outbox** (ADR 0043): a send with no network is 202 and a place in a durable queue, drained by
+  the main process with no window open. `Idempotency-Key` is honoured on the plugin RPC route, which
+  is what makes "exactly once" true — and closes PLAN open work item 6.
+- **Offline search** (ADR 0044): FTS5 in memory over what the copy holds, because an index over sealed
+  text is not an index. The palette says "searching this machine".
+- **Snapshot, integrity check and restore** (ADR 0045). `POST /api/containers` now accepts a
+  client-chosen id, which restore and offline-create both need.
+- **Structure offline** (ADR 0046): create, rename, move and trash with no server. Moves and deletes
+  go into the tree document and are queued nowhere; a create queues the _call_, with its id already
+  decided.
+
+**Not built:** macOS (phase 9), and the browser container (phase 10) — which is blocked on a decision
+rather than on work: see [ADR 0047](adr/0047-a-browser-container-is-the-shells.md), which explains why
+`webviewTag` widens the one boundary D4's isolation story rests on and lays out the three options.
 
 **Two things to know before touching it:**
 

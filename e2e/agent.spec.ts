@@ -198,10 +198,20 @@ test.describe("the agent", () => {
         await firstAnswer.hover();
         await firstAnswer.getByTestId("chat-fork").click();
 
-        // A fork is a container, so it opens as a tab like anything else, and says where it came from.
-        const forked = page.getByTestId("layout-tab").filter({ hasText: "echo the shared beginning" });
-        await expect(forked).toBeVisible({ timeout: 15_000 });
-        // The fork is the tab in front now, and the agent's is the one behind it.
+        /**
+         * A fork is a container, so it opens as a tab like anything else, and says where it came from.
+         *
+         * **The tab in front, by name.** A fork inherits its parent's title — both of these chats are
+         * called "echo the shared beginning", which is the whole reason the "forked from" notice below
+         * exists — and the agent's conversation moves into this group as the tab behind it. So a
+         * locator that filters the tabs by that text matches two elements and violates strict mode.
+         * It used to pass by racing: the second tab's title arrives over the socket a moment later,
+         * and the assertion usually got there first. About one full e2e run in eight, it did not.
+         */
+        const forked = page.locator("[data-testid=layout-tab][data-active=true]");
+        await expect(forked).toContainText("echo the shared beginning", { timeout: 15_000 });
+        // And the agent's own conversation is the tab behind it.
+        await expect(page.getByTestId("layout-tab")).toHaveCount(2);
         const opened = page.locator("[data-testid=layout-instance][data-visible]:not([data-kind=chat])");
         await expect(opened.getByTestId("chat-fork-notice")).toBeVisible();
         await expect(opened.getByTestId("chat-message")).toHaveCount(2);

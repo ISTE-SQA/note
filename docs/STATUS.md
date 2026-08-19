@@ -5470,8 +5470,16 @@ Chasing the search flake above turned up two more, both real:
   picker issues its query once per keystroke: retrying the expectation re-reads a list the server was
   never asked to recompute.
 
-**After all of it:** `npx vitest run` 6 clean full runs in 6 (1293 tests), `npx playwright test` 4
-clean full runs in 4 (61 tests). No known flake remains in either suite.
+- **"forks a conversation into a chat of its own"** failed about one full run in eight, on a strict
+  mode violation. A fork inherits its parent's title — both chats are called "echo the shared
+  beginning", which is the whole reason the "forked from" notice exists — and the agent's own
+  conversation moves into the group as the tab behind it. The locator filtered the tabs by that text
+  and matched both. It had been passing by racing: the second tab's title arrives over the socket a
+  moment later and the assertion usually got there first. Printing the tab labels after a wait shows
+  two identical ones every time. The assertion now names the tab in front, and says there are two.
+
+**After all of it:** `npm run check` green end to end, and 6 clean full `vitest` runs (1293 tests) and
+8 clean full `playwright` runs (61 tests) besides. No known flake remains in either suite.
 
 ## M10 items 1–5, built (2026-08-19)
 

@@ -5,7 +5,11 @@
         "outDir": "dist",
         "types": ["node"]
     },
-    "references": [],
+    "references": [
+        {
+            "path": "../protocol"
+        }
+    ],
     "include": ["src/**/*.ts"],
     "exclude": ["dist", "out", "node_modules"]
 }

@@ -6,6 +6,8 @@ import { Session, sessionFile } from "./session.js";
 import { nativeContract, ShellSource } from "./shell-source.js";
 import { loadKey } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
+import { LocalDocuments } from "./sync/documents.js";
+import { SyncGateway } from "./sync/gateway.js";
 import { createWindow, preloadPath } from "./window.js";
 
 /**
@@ -53,6 +55,8 @@ let session: Session | undefined;
 let shellSource: ShellSource | undefined;
 let window: BrowserWindow | undefined;
 let store: LocalStore | undefined;
+let gateway: SyncGateway | undefined;
+let documents: LocalDocuments | undefined;
 let enforcing: ReturnType<typeof setInterval> | undefined;
 
 async function start(): Promise<void> {
@@ -77,7 +81,21 @@ async function start(): Promise<void> {
         log.warn("no OS keyring; this machine keeps no local copy");
     }
 
-    origin = new LocalOrigin({ session, shell: shellSource, log, ...(store && { store }) });
+    // The peer in the middle (ADR 0042). It needs somewhere to keep documents, so it exists only
+    // where the local copy does — an installation that keeps nothing forwards the socket instead, and
+    // is exactly as offline-capable as a browser tab, which is what "nothing" means.
+    if (store) {
+        documents = new LocalDocuments(store, log);
+        gateway = new SyncGateway({ session, documents, log });
+    }
+
+    origin = new LocalOrigin({
+        session,
+        shell: shellSource,
+        log,
+        ...(store && { store }),
+        ...(gateway && { gateway })
+    });
 
     // Eviction is a sort over the whole table, so it runs on a timer rather than per write — a cache
     // that decides what to drop on every request spends more time deciding than fetching.
@@ -147,7 +165,13 @@ function registerHandlers(): void {
             return { ok: false, message: "Could not reach a Note server at that address." };
         }
 
+        const changing = session?.serverUrl() !== url.origin;
         session?.setServerUrl(url.origin);
+        if (changing) {
+            // Another instance's data is not this one's, and the shell caches are keyed by server
+            // anyway. Dropping it here is what stops a switch leaving rows nothing can ever answer.
+            store?.clear();
+        }
         await shellSource?.refresh();
         // The window is showing the setup page; the shell is a navigation away, on the same origin.
         if (window && running) {
@@ -233,6 +257,10 @@ app.on("activate", () => {
 
 app.on("before-quit", () => {
     clearInterval(enforcing);
+    // Anything typed in the last few seconds, before the process goes. The debounce that keeps a
+    // burst of keystrokes from being a burst of writes is exactly what would lose them here.
+    documents?.flush();
+    gateway?.close();
     void origin?.stop();
     store?.close();
 });

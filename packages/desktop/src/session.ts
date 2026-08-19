@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Logger } from "./logger.js";
@@ -46,6 +47,8 @@ interface Persisted {
     policy?: OfflinePolicy;
     /** The local store's key, itself encrypted by the operating system. See `store/crypto.ts`. */
     storeKey?: string;
+    /** This installation's identity on the socket. See {@link Session.clientId}. */
+    clientId?: string;
 }
 
 export class Session {
@@ -73,7 +76,18 @@ export class Session {
         if (this.state.serverUrl === normalised) {
             return;
         }
-        this.state = { serverUrl: normalised };
+        // The session goes: a refresh token means something only to the server that issued it, and
+        // carrying one across would be an authentication attempt against a stranger with somebody
+        // else's credential. What stays is what belongs to *this machine* rather than to that server
+        // — its identity on the socket, the key its store is sealed with, and how much it keeps.
+        // Whether the store's *contents* stay is the store's business, and they do not: the caller
+        // clears it, because a key without its data is worse than neither.
+        this.state = {
+            serverUrl: normalised,
+            policy: this.state.policy,
+            storeKey: this.state.storeKey,
+            clientId: this.state.clientId
+        };
         this.save();
         this.log.info({ server: normalised }, "server address set");
     }
@@ -143,6 +157,21 @@ export class Session {
         this.log.info({ policy }, "offline policy changed");
     }
 
+    /**
+     * Who this installation is on the socket: the CRDT peer id namespace, and the name presence uses.
+     *
+     * A browser tab makes a fresh one per tab. This one is **stable across launches**, because the
+     * peer it identifies is stable across launches — the documents this process holds carry ops
+     * attributed to it, and a new identity every start would make one machine look like a crowd.
+     */
+    clientId(): string {
+        if (!this.state.clientId) {
+            this.state.clientId = randomUUID();
+            this.save();
+        }
+        return this.state.clientId;
+    }
+
     /** The local store's key, made on first use. See `store/crypto.ts` for why it is kept this way. */
     storeKey(): string | undefined {
         return this.state.storeKey;
@@ -160,7 +189,8 @@ export class Session {
         this.state = {
             serverUrl: this.state.serverUrl,
             policy: this.state.policy,
-            storeKey: this.state.storeKey
+            storeKey: this.state.storeKey,
+            clientId: this.state.clientId
         };
         this.save();
     }

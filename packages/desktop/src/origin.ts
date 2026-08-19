@@ -50,6 +50,12 @@ export interface OriginOptions {
     log: Logger;
     /** The local copy, when this installation keeps one. Absent means online-only (ADR 0041). */
     store?: LocalStore;
+    /**
+     * The peer in the middle (ADR 0042). When present it *terminates* `/api/ws` — the window talks to
+     * it, and it talks to the server — rather than the two being joined byte for byte. Absent, the
+     * socket is forwarded as it was, which is what an installation with no local copy wants.
+     */
+    gateway?: { handleUpgrade(request: IncomingMessage, socket: Socket, head: Buffer): void };
 }
 
 /**
@@ -369,12 +375,24 @@ export class LocalOrigin {
         const permitted =
             request.headers[launchHeader] === this.secret ||
             cookies.split(";").some((part) => part.trim() === `${launchCookie}=${this.secret}`);
-        const remote = this.options.session.serverUrl();
-        if (!permitted || !remote) {
+        if (!permitted) {
             socket.destroy();
             return;
         }
+        const remote = this.options.session.serverUrl();
 
+        // With a local peer, this process *is* the other end: it answers subscribes from the
+        // documents it holds and keeps its own socket to the server. Without one there is nothing to
+        // terminate the protocol with, so the two sockets are joined and neither end knows.
+        if (this.options.gateway && url.pathname === "/api/ws") {
+            this.options.gateway.handleUpgrade(request, socket, head);
+            return;
+        }
+
+        if (!remote) {
+            socket.destroy();
+            return;
+        }
         const target = new URL(url.pathname + url.search, remote);
         const secure = target.protocol === "https:";
         const port = Number(target.port || (secure ? 443 : 80));

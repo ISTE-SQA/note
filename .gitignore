@@ -19,5 +19,8 @@ playwright-report
 # playwright
 .playwright
 
+# The desktop app's packaged output: installers and the unpacked tree electron-builder writes.
+/packages/desktop/out/
+
 # Worktrees an agent session made, which are checkouts of this repo rather than part of it.
 /.claude/worktrees/

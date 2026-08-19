@@ -2,12 +2,29 @@
     "extends": "./tsconfig.json",
     "files": [],
     "references": [
-        { "path": "packages/protocol" },
-        { "path": "packages/container-model" },
-        { "path": "packages/editor-model" },
-        { "path": "packages/plugin-api" },
-        { "path": "packages/plugin-sdk-server" },
-        { "path": "packages/server" },
-        { "path": "packages/render-service" }
+        {
+            "path": "packages/protocol"
+        },
+        {
+            "path": "packages/container-model"
+        },
+        {
+            "path": "packages/editor-model"
+        },
+        {
+            "path": "packages/plugin-api"
+        },
+        {
+            "path": "packages/plugin-sdk-server"
+        },
+        {
+            "path": "packages/server"
+        },
+        {
+            "path": "packages/render-service"
+        },
+        {
+            "path": "packages/desktop"
+        }
     ]
 }

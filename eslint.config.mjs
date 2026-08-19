@@ -55,11 +55,28 @@ export default defineConfig(
         files: [
             "packages/server/**/*.ts",
             "packages/protocol/**/*.ts",
+            "packages/desktop/**/*.ts",
+            "packages/desktop/scripts/**/*.mjs",
             "scripts/**/*.mjs",
             "infra/docker/bootstrap/**/*.mjs",
             "**/*.config.ts"
         ],
         languageOptions: { globals: globals.node }
+    },
+    {
+        /**
+         * The desktop app's preload script. It runs in the renderer with the sandbox on, which means
+         * it must be CommonJS and may `require` exactly one module — see the comment at the top of
+         * the file for why it is hand-written rather than compiled.
+         */
+        files: ["packages/desktop/preload.cjs"],
+        languageOptions: {
+            sourceType: "commonjs",
+            globals: { ...globals.node, ...globals.browser }
+        },
+        rules: {
+            "@typescript-eslint/no-require-imports": "off"
+        }
     },
     {
         plugins: {

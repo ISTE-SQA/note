@@ -1,0 +1,155 @@
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { Logger } from "./logger.js";
+
+/**
+ * What server this installation talks to, and what proves who we are (ADR 0039).
+ *
+ * The **main process owns the session**. Two things follow from that, and both are the reason it is
+ * here rather than in the renderer:
+ *
+ * - The refresh cookie never reaches the page. `LocalOrigin` strips it from every response and puts
+ *   it back on the requests that need it, so a compromised plugin cannot read the one credential that
+ *   outlives a reload — which in a browser is only true because the cookie is `HttpOnly`, and would
+ *   not be true at all if the app kept it in a file the renderer could ask for.
+ * - Something can refresh, resync and answer offline with no window open. A session that lived in a
+ *   tab would die with the tab.
+ *
+ * ### At rest
+ *
+ * The refresh token is encrypted with a key held by the operating system — DPAPI on Windows, the
+ * Keychain on macOS, libsecret on Linux — through Electron's `safeStorage`. The server address is
+ * not: it is not a secret, and being able to read it from the file is useful when something is wrong.
+ * If `safeStorage` says encryption is unavailable (a Linux session with no keyring), the token is not
+ * written at all and the user signs in again next launch. Storing it in the clear instead would be a
+ * silent downgrade of the one thing this file exists to protect.
+ */
+
+/** The subset of Electron's `safeStorage` this needs, so the store can be tested without Electron. */
+export interface SecretBox {
+    isEncryptionAvailable(): boolean;
+    encryptString(plain: string): Buffer;
+    decryptString(encrypted: Buffer): string;
+}
+
+interface Persisted {
+    serverUrl?: string;
+    /** Base64 of the encrypted refresh cookie, exactly as the server set it (`name=value`). */
+    refresh?: string;
+    /** Who was signed in, so a window can say so before the network answers. */
+    userId?: string;
+    displayName?: string;
+    /** When the session was last proven against the server, for the offline grace period. */
+    lastOnline?: string;
+}
+
+export class Session {
+    private state: Persisted = {};
+
+    constructor(
+        private readonly file: string,
+        private readonly box: SecretBox,
+        private readonly log: Logger
+    ) {
+        this.load();
+    }
+
+    serverUrl(): string | undefined {
+        return this.state.serverUrl;
+    }
+
+    /**
+     * Points the app at a server. Clears the session with it: a refresh token is only meaningful to
+     * the server that issued it, and carrying one across would be an authentication attempt against a
+     * stranger with somebody else's credential.
+     */
+    setServerUrl(url: string): void {
+        const normalised = new URL(url).origin;
+        if (this.state.serverUrl === normalised) {
+            return;
+        }
+        this.state = { serverUrl: normalised };
+        this.save();
+        this.log.info({ server: normalised }, "server address set");
+    }
+
+    /** The `Cookie` header value to send with `/api/auth/*`, or undefined when there is no session. */
+    refreshCookie(): string | undefined {
+        const stored = this.state.refresh;
+        if (!stored) {
+            return undefined;
+        }
+        try {
+            return this.box.decryptString(Buffer.from(stored, "base64"));
+        } catch (error) {
+            this.log.warn({ err: error }, "stored session could not be decrypted; signing out");
+            this.state.refresh = undefined;
+            this.save();
+            return undefined;
+        }
+    }
+
+    /**
+     * Takes the `Set-Cookie` headers off a proxied response.
+     *
+     * Only the refresh cookie is kept — it is the only one the server sets — and a cookie whose value
+     * is empty is the server signing us out, which is honoured rather than ignored.
+     */
+    absorbCookies(headers: readonly string[]): void {
+        for (const header of headers) {
+            const [pair] = header.split(";");
+            if (!pair) {
+                continue;
+            }
+            const separator = pair.indexOf("=");
+            if (separator < 0) {
+                continue;
+            }
+            const value = pair.slice(separator + 1).trim();
+            if (value === "") {
+                this.state.refresh = undefined;
+                this.save();
+                this.log.info("session cleared by the server");
+                continue;
+            }
+            if (!this.box.isEncryptionAvailable()) {
+                this.log.warn("no OS keyring; the session will not survive a restart");
+                return;
+            }
+            this.state.refresh = this.box.encryptString(pair.trim()).toString("base64");
+            this.state.lastOnline = new Date().toISOString();
+            this.save();
+        }
+    }
+
+    signOut(): void {
+        this.state = { serverUrl: this.state.serverUrl };
+        this.save();
+    }
+
+    // --- persistence ------------------------------------------------------------------------------
+
+    private load(): void {
+        try {
+            this.state = JSON.parse(readFileSync(this.file, "utf8")) as Persisted;
+        } catch {
+            // No file yet, or one this version cannot read. Either way this is a first run.
+            this.state = {};
+        }
+    }
+
+    private save(): void {
+        try {
+            mkdirSync(dirname(this.file), { recursive: true });
+            writeFileSync(this.file, JSON.stringify(this.state, null, 2), { mode: 0o600 });
+        } catch (error) {
+            this.log.error({ err: error }, "could not write the session file");
+        }
+    }
+}
+
+export const sessionFileName = "session.json";
+
+export function sessionFile(userData: string): string {
+    return join(userData, sessionFileName);
+}

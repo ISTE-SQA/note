@@ -1,0 +1,42 @@
+// The bridge between the shell and the desktop app.
+//
+// **A hand-written CommonJS file, on purpose**, and the only one in this package. A preload runs in
+// the renderer's process with `sandbox: true`, which is what keeps the page — where plugin code runs
+// (D4) — inside the operating system's sandbox. A sandboxed preload cannot be an ES module and
+// cannot `require` anything but `electron`, so there is nothing for the TypeScript build to do here
+// beyond making the file longer. The same reasoning, and the same trade, as `packages/client/public/sw.js`.
+//
+// What is exposed is small on purpose. Everything the shell already does — every API call, every
+// socket — goes through the loopback origin as ordinary HTTP, exactly as it does in a browser. This
+// is only for what a page genuinely cannot express: which window it is in, and what the desktop app
+// is holding on its behalf.
+//
+// `contextBridge` copies across a boundary: what arrives in the page is a frozen plain object, not a
+// reference into this world.
+
+const { contextBridge, ipcRenderer } = require("electron");
+
+/** Raised in step with `nativeContract` in `src/shell-source.ts`. A shell compares against it. */
+const contract = 1;
+
+contextBridge.exposeInMainWorld("note", {
+    /** Present only in the desktop app; a shell feature-detects on this and nothing else. */
+    desktop: true,
+    contract,
+    platform: process.platform,
+
+    /** First run: point the app at a server. Resolves `{ ok }` or `{ ok: false, message }`. */
+    configure: (url) => ipcRenderer.invoke("note:configure", url),
+
+    /** What the app knows about itself — versions, the server it talks to, whether it is outdated. */
+    info: () => ipcRenderer.invoke("note:info"),
+
+    /**
+     * The window controls' rectangle, for the tab strip to keep clear.
+     *
+     * `navigator.windowControlsOverlay` is the browser's own answer and is what the shell should
+     * prefer; this exists for the platforms where the overlay API is not implemented but the window
+     * is still frameless, so that "how much space is spoken for" has one shape everywhere.
+     */
+    controlsRect: () => ipcRenderer.invoke("note:controls-rect")
+});

@@ -1,0 +1,202 @@
+import { createServer, type Server } from "node:http";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createLogger } from "../src/logger.js";
+import { LocalOrigin, launchHeader, type RunningOrigin } from "../src/origin.js";
+import { Session } from "../src/session.js";
+import { ShellSource } from "../src/shell-source.js";
+
+/**
+ * The loopback origin, against a stub Note server.
+ *
+ * Nothing here loads Electron: the origin, the session store and the shell source take their
+ * dependencies as plain objects precisely so that the half of the desktop app that has the
+ * interesting behaviour can be tested without a window, a display or a packaged build.
+ */
+
+const log = createLogger({ level: "error", console: false });
+
+/** `safeStorage`, reduced to what `Session` asks of it. Not encryption — a marker that it was used. */
+const box = {
+    isEncryptionAvailable: () => true,
+    encryptString: (plain: string) => Buffer.from(`enc:${plain}`, "utf8"),
+    decryptString: (encrypted: Buffer) => encrypted.toString("utf8").replace(/^enc:/, "")
+};
+
+let upstream: Server;
+let upstreamUrl: string;
+/** Every request the stub server saw, so the test can assert on what was forwarded. */
+const seen: { url: string; method: string; cookie: string | undefined; body: string }[] = [];
+
+let origin: LocalOrigin;
+let running: RunningOrigin;
+let session: Session;
+let dir: string;
+
+beforeAll(async () => {
+    upstream = createServer((request, response) => {
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk: Buffer) => chunks.push(chunk));
+        request.on("end", () => {
+            seen.push({
+                url: request.url ?? "",
+                method: request.method ?? "",
+                cookie: request.headers.cookie,
+                body: Buffer.concat(chunks).toString("utf8")
+            });
+            if (request.url === "/api/auth/login") {
+                response.writeHead(200, {
+                    "content-type": "application/json",
+                    "set-cookie": "note_refresh=abc123; Path=/api/auth; HttpOnly; SameSite=Strict"
+                });
+                response.end(JSON.stringify({ accessToken: "token" }));
+                return;
+            }
+            if (request.url === "/style.css?inline") {
+                // What a development server does with a query: the same file, as a module.
+                response.writeHead(200, { "content-type": "text/javascript" });
+                response.end('export default ".from-a-query{}"');
+                return;
+            }
+            if (request.url === "/index.html") {
+                response.writeHead(200, { "content-type": "text/html" });
+                response.end("<!doctype html><title>from the server</title>");
+                return;
+            }
+            if (request.url === "/native-contract.json") {
+                response.writeHead(200, { "content-type": "application/json" });
+                response.end(JSON.stringify({ contract: 1 }));
+                return;
+            }
+            if (!(request.url ?? "").startsWith("/api/")) {
+                // A real server answers an unknown *shell* path with the shell or with 404, never
+                // with JSON. The single-page fallback is what the desktop app does when neither the
+                // cache nor the server has the file — so the stub has to be able to not have it.
+                response.writeHead(404);
+                response.end();
+                return;
+            }
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(JSON.stringify({ ok: true, path: request.url }));
+        });
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    const address = upstream.address();
+    upstreamUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+
+    dir = mkdtempSync(join(tmpdir(), "note-desktop-"));
+    mkdirSync(join(dir, "bundled"), { recursive: true });
+    writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html><title>bundled</title>");
+
+    session = new Session(join(dir, "session.json"), box, log);
+    session.setServerUrl(upstreamUrl);
+    const shell = new ShellSource({
+        bundled: join(dir, "bundled"),
+        cacheRoot: join(dir, "cache"),
+        session,
+        log
+    });
+    origin = new LocalOrigin({ session, shell, log });
+    running = await origin.start();
+});
+
+afterAll(async () => {
+    await origin?.stop();
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+});
+
+const withSecret = (path: string, init: RequestInit = {}): Promise<Response> =>
+    fetch(`http://127.0.0.1:${running.port}${path}`, {
+        ...init,
+        headers: { ...(init.headers ?? {}), [launchHeader]: running.secret }
+    });
+
+describe("the launch secret", () => {
+    it("refuses a request that does not carry it", async () => {
+        const response = await fetch(`http://127.0.0.1:${running.port}/`);
+        expect(response.status).toBe(403);
+    });
+
+    it("lets a navigation carry it in the query, and hands back a cookie for the subresources", async () => {
+        const response = await fetch(
+            `http://127.0.0.1:${running.port}/?__note_desktop=${encodeURIComponent(running.secret)}`
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.getSetCookie().join()).toContain("note_desktop=");
+    });
+});
+
+describe("the first-run page", () => {
+    it("is served from the app's own origin, with a policy of its own", async () => {
+        const response = await withSecret("/__setup");
+        expect(response.status).toBe(200);
+        expect(await response.text()).toContain("Connect to Note");
+        expect(response.headers.get("content-security-policy")).toContain("script-src 'self'");
+    });
+
+    it("serves its script separately, so the page needs no inline script", async () => {
+        const response = await withSecret("/__setup.js");
+        expect(response.status).toBe(200);
+        expect(await response.text()).toContain("window.note.configure");
+    });
+});
+
+describe("the API proxy", () => {
+    it("forwards a request to the configured server", async () => {
+        const response = await withSecret("/api/containers/roots");
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ path: "/api/containers/roots" });
+    });
+
+    it("streams a body through rather than buffering it", async () => {
+        const body = "x".repeat(200_000);
+        const response = await withSecret("/api/blobs/upload", { method: "PUT", body });
+        expect(response.status).toBe(200);
+        expect(seen.at(-1)?.body.length).toBe(body.length);
+    });
+
+    /**
+     * The point of the whole arrangement: the credential that outlives a reload never reaches the
+     * page, so a plugin cannot read it however badly it behaves.
+     */
+    it("takes the refresh cookie out of the response and keeps it", async () => {
+        const response = await withSecret("/api/auth/login", { method: "POST", body: "{}" });
+        expect(response.headers.getSetCookie().filter((value) => value.includes("note_refresh"))).toEqual([]);
+        expect(session.refreshCookie()).toBe("note_refresh=abc123");
+    });
+
+    it("puts it back on the requests that need it, and on no others", async () => {
+        await withSecret("/api/auth/refresh", { method: "POST" });
+        expect(seen.at(-1)?.cookie).toBe("note_refresh=abc123");
+
+        await withSecret("/api/containers/roots");
+        expect(seen.at(-1)?.cookie).toBeUndefined();
+    });
+});
+
+describe("the shell", () => {
+    it("is fetched from the server and cached", async () => {
+        const response = await withSecret("/");
+        expect(response.status).toBe(200);
+        expect(await response.text()).toContain("from the server");
+    });
+
+    /**
+     * The query is part of the request. Dropping it fetched the wrong thing — and then cached the
+     * wrong thing under the right name, which is worse, because the next launch was wrong too.
+     */
+    it("carries a query string through to the server", async () => {
+        const response = await withSecret("/style.css?inline");
+        expect(response.headers.get("content-type")).toContain("javascript");
+        expect(await response.text()).toContain("export default");
+        expect(seen.at(-1)?.url).toBe("/style.css?inline");
+    });
+
+    it("answers an unknown path with the shell, because it is a client route", async () => {
+        const response = await withSecret("/container/01a0-not-a-real-id");
+        expect(response.status).toBe(200);
+        expect(await response.text()).toContain("<!doctype html>");
+    });
+});

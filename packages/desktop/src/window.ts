@@ -1,0 +1,153 @@
+import { BrowserWindow, Menu, shell as electronShell, type BrowserWindowConstructorOptions } from "electron";
+import { join } from "node:path";
+import { launchHeader } from "./origin.js";
+
+/**
+ * The application window.
+ *
+ * ### No title bar, no menu bar
+ *
+ * Both are vertical space spent saying the product's own name back to the person using it. The shell
+ * has had no title bar since Milestone 5 for exactly that reason (`ShellView.vue` says so), and the
+ * desktop app is not the place to reintroduce one.
+ *
+ * So `titleBarStyle: "hidden"` with a **`titleBarOverlay`** on Windows: Chromium draws the real
+ * minimise, maximise and close buttons in the top right corner, over the page. Real ones, not
+ * drawn ones — which is what keeps Windows 11's snap-layouts flyout when the pointer rests on
+ * maximise, something a hand-built button cannot have. The renderer reads the rectangle they occupy
+ * from `navigator.windowControlsOverlay` and reserves it at the end of the rightmost tab strip.
+ *
+ * On macOS the traffic lights are on the *left*, so the same mechanism will point at the other edge —
+ * the side rail rather than the tab strip. That is a later phase; what is here does not get in its way.
+ *
+ * ### What the menu was for
+ *
+ * Removing it removes the accelerators it carried, which are not the shell's and never were: reload,
+ * hard reload, zoom, full screen and the developer tools. They are re-registered directly on the
+ * window, so nothing a person's hands already know stops working.
+ */
+
+export interface WindowOptions {
+    url: string;
+    secret: string;
+    preload: string;
+    development: boolean;
+}
+
+export function createWindow(options: WindowOptions): BrowserWindow {
+    // On Windows and Linux this removes the File/Edit/View bar entirely. macOS keeps an application
+    // menu because the platform's own shortcuts (copy, paste, quit, hide) live in it and a Mac with
+    // no application menu is a Mac where ⌘C stops working.
+    if (process.platform !== "darwin") {
+        Menu.setApplicationMenu(null);
+    }
+
+    const common: BrowserWindowConstructorOptions = {
+        width: 1440,
+        height: 900,
+        minWidth: 720,
+        minHeight: 480,
+        // Painted before the first frame, so a cold start is not a white flash in a dark room.
+        backgroundColor: "#09090b",
+        show: false,
+        webPreferences: {
+            preload: options.preload,
+            // The renderer runs plugin code (D4). Isolation there is the CSP and the shadow roots;
+            // this is the layer underneath it, and none of it is negotiable: no Node in the page, a
+            // separate world for the preload's bridge, and the OS sandbox on.
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: true,
+            webviewTag: false,
+            spellcheck: true,
+            devTools: true
+        }
+    };
+
+    const window =
+        process.platform === "darwin"
+            ? new BrowserWindow({ ...common, titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 14 } })
+            : new BrowserWindow({
+                  ...common,
+                  titleBarStyle: "hidden",
+                  titleBarOverlay: { color: "#00000000", symbolColor: "#a1a1aa", height: 36 }
+              });
+
+    // Every request the page makes carries the launch secret, so the loopback origin can refuse
+    // anything that is not this window — including a page in the user's browser that guessed the port.
+    window.webContents.session.webRequest.onBeforeSendHeaders(
+        { urls: ["http://127.0.0.1/*", "http://127.0.0.1:*/*"] },
+        (details, callback) => {
+            callback({ requestHeaders: { ...details.requestHeaders, [launchHeader]: options.secret } });
+        }
+    );
+
+    // A link to somewhere else is somewhere else's business. Opening it in this window would replace
+    // the application with a web page and leave no way back.
+    window.webContents.setWindowOpenHandler(({ url }) => {
+        void electronShell.openExternal(url);
+        return { action: "deny" };
+    });
+    window.webContents.on("will-navigate", (event, url) => {
+        if (!url.startsWith("http://127.0.0.1:")) {
+            event.preventDefault();
+            void electronShell.openExternal(url);
+        }
+    });
+
+    registerAccelerators(window, options.development);
+
+    window.once("ready-to-show", () => window.show());
+    void window.loadURL(options.url);
+    return window;
+}
+
+/** What the menu used to provide, put back where the menu was. */
+function registerAccelerators(window: BrowserWindow, development: boolean): void {
+    window.webContents.on("before-input-event", (event, input) => {
+        if (input.type !== "keyDown") {
+            return;
+        }
+        const modifier = process.platform === "darwin" ? input.meta : input.control;
+        const key = input.key.toLowerCase();
+
+        if (key === "f5" || (modifier && key === "r")) {
+            event.preventDefault();
+            if (input.shift) {
+                window.webContents.reloadIgnoringCache();
+            } else {
+                window.webContents.reload();
+            }
+            return;
+        }
+        if (key === "f11" || (process.platform === "darwin" && modifier && input.control && key === "f")) {
+            event.preventDefault();
+            window.setFullScreen(!window.isFullScreen());
+            return;
+        }
+        if (key === "f12" || (modifier && input.shift && key === "i")) {
+            if (development || key === "f12") {
+                event.preventDefault();
+                window.webContents.toggleDevTools();
+            }
+            return;
+        }
+        // Zoom. `=` because that is the unshifted key people press for "+", and the numeric keypad
+        // sends its own, so both are accepted.
+        if (modifier && (key === "=" || key === "+")) {
+            event.preventDefault();
+            window.webContents.setZoomLevel(Math.min(window.webContents.getZoomLevel() + 0.5, 5));
+        } else if (modifier && key === "-") {
+            event.preventDefault();
+            window.webContents.setZoomLevel(Math.max(window.webContents.getZoomLevel() - 0.5, -3));
+        } else if (modifier && key === "0") {
+            event.preventDefault();
+            window.webContents.setZoomLevel(0);
+        }
+    });
+}
+
+/** Where the preload lives, relative to the compiled main process. */
+export function preloadPath(): string {
+    return join(import.meta.dirname, "..", "preload.cjs");
+}

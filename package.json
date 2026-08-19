@@ -19,6 +19,7 @@
         "dev:client": "npm run -w @note/client dev",
         "dev:plugins": "node scripts/serve-plugins.mjs",
         "dev:render": "npm run -w @note/render-service dev",
+        "desktop:dev": "npm run -w @note/desktop dev",
         "typecheck": "tsc -b tsconfig.build.json && npm run -w @note/editor-document typecheck && npm run -w @note/client typecheck && npm run typecheck:plugins",
         "test": "vitest run",
         "test:watch": "vitest",
@@ -35,6 +36,7 @@
         "set:password": "npm run -w @note/server set:password --",
         "db:reset": "npm run -w @note/server db:reset --",
         "test:e2e": "playwright test",
+        "test:desktop": "playwright test --config playwright.desktop.config.ts",
         "check": "npm run build && npm run lint:check && npm run format:check && npm test && npm run test:e2e",
         "typecheck:plugins": "npm run -w @note/plugin-calendar typecheck && npm run -w @note/plugin-directory typecheck && npm run -w @note/plugin-document typecheck && npm run -w @note/plugin-excalidraw typecheck && npm run -w @note/plugin-file typecheck && npm run -w @note/plugin-literature typecheck && npm run -w @note/plugin-mail typecheck && npm run -w @note/plugin-mediawiki typecheck && npm run -w @note/plugin-probe typecheck && npm run -w @note/plugin-rocketchat typecheck && npm run -w @note/plugin-table typecheck"
     },

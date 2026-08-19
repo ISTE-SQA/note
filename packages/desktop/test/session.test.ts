@@ -1,0 +1,100 @@
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { createLogger } from "../src/logger.js";
+import { Session } from "../src/session.js";
+
+/**
+ * The session store. The behaviour worth pinning is what it refuses to do: keep a token it cannot
+ * encrypt, and carry one across a change of server.
+ */
+
+const log = createLogger({ level: "error", console: false });
+
+function box(available = true) {
+    return {
+        isEncryptionAvailable: () => available,
+        encryptString: (plain: string) => Buffer.from(`enc:${plain}`, "utf8"),
+        decryptString: (encrypted: Buffer) => {
+            const value = encrypted.toString("utf8");
+            if (!value.startsWith("enc:")) {
+                throw new Error("not ours");
+            }
+            return value.slice(4);
+        }
+    };
+}
+
+const fresh = (): string => join(mkdtempSync(join(tmpdir(), "note-session-")), "session.json");
+
+describe("the session store", () => {
+    it("keeps the refresh cookie encrypted, and hands it back", () => {
+        const file = fresh();
+        const session = new Session(file, box(), log);
+        session.setServerUrl("https://note.example.org");
+        session.absorbCookies(["note_refresh=secret-value; Path=/api/auth; HttpOnly"]);
+
+        expect(session.refreshCookie()).toBe("note_refresh=secret-value");
+        // What is on disk is what the operating system's key produced, never the token itself.
+        expect(readFileSync(file, "utf8")).not.toContain("secret-value");
+    });
+
+    it("survives a restart", () => {
+        const file = fresh();
+        const first = new Session(file, box(), log);
+        first.setServerUrl("https://note.example.org");
+        first.absorbCookies(["note_refresh=carried-over; Path=/api/auth"]);
+
+        const second = new Session(file, box(), log);
+        expect(second.serverUrl()).toBe("https://note.example.org");
+        expect(second.refreshCookie()).toBe("note_refresh=carried-over");
+    });
+
+    it("treats an empty cookie as the server signing us out", () => {
+        const session = new Session(fresh(), box(), log);
+        session.setServerUrl("https://note.example.org");
+        session.absorbCookies(["note_refresh=value; Path=/api/auth"]);
+        session.absorbCookies(["note_refresh=; Path=/api/auth; Max-Age=0"]);
+
+        expect(session.refreshCookie()).toBeUndefined();
+    });
+
+    /**
+     * A refresh token means something only to the server that issued it. Carrying one to a different
+     * address would be an authentication attempt against a stranger with somebody else's credential.
+     */
+    it("drops the session when the server address changes", () => {
+        const session = new Session(fresh(), box(), log);
+        session.setServerUrl("https://one.example.org");
+        session.absorbCookies(["note_refresh=for-one; Path=/api/auth"]);
+
+        session.setServerUrl("https://two.example.org");
+        expect(session.refreshCookie()).toBeUndefined();
+        expect(session.serverUrl()).toBe("https://two.example.org");
+    });
+
+    /**
+     * Writing the token in the clear instead would be a silent downgrade of the one thing this file
+     * exists to protect. Signing in again next launch is the honest cost.
+     */
+    it("does not write a token it cannot encrypt", () => {
+        const file = fresh();
+        const session = new Session(file, box(false), log);
+        session.setServerUrl("https://note.example.org");
+        session.absorbCookies(["note_refresh=would-be-plaintext; Path=/api/auth"]);
+
+        expect(session.refreshCookie()).toBeUndefined();
+        expect(readFileSync(file, "utf8")).not.toContain("would-be-plaintext");
+    });
+
+    it("keeps the server address across a sign-out, because it is not a secret", () => {
+        const session = new Session(fresh(), box(), log);
+        session.setServerUrl("https://note.example.org");
+        session.absorbCookies(["note_refresh=value; Path=/api/auth"]);
+
+        session.signOut();
+        expect(session.serverUrl()).toBe("https://note.example.org");
+        expect(session.refreshCookie()).toBeUndefined();
+    });
+});

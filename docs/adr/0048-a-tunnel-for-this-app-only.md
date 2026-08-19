@@ -124,9 +124,21 @@ the one place that is allowed.
 ## Consequences
 
 - The desktop app carries an 8.8 MB helper per platform. The Windows installer grows accordingly.
-- The tunnel is IPv4-only and TCP-only. The gateway's UDP channel (DTLS) is deliberately not
-  negotiated: there is one TLS connection to one server through it, no realtime traffic, and a second
-  path over UDP would be another thing to keep alive through a network that may not pass UDP at all.
+- The tunnel is IPv4-only and TCP-only. `vpn2` permits UDP out to the internet, which sounds relevant
+  and is not: that is a firewall policy on what may be sent _through_ the tunnel, and what this app
+  sends through it is TCP to one host inside the university. The one exception is DNS, which goes to
+  the resolvers the gateway names — internal hosts, so it works either way.
+- **The gateway's own UDP channel (DTLS) is deliberately not negotiated**, which is a different thing
+  again. There is one TLS connection to one server through this tunnel and no realtime traffic, and a
+  second path over UDP would be another thing to keep alive through a hotel network that may not pass
+  UDP at all. The honest cost: without it this is TCP inside TLS inside TCP, and nested TCP interacts
+  badly under loss — both layers retransmit. A modern stack mostly absorbs it and gVisor's is one, so
+  the trigger to revisit is concrete rather than theoretical: if syncing is fine on a good network and
+  collapses on a bad one, DTLS is the fix, and `vpn2` is the gateway that can carry it.
+- A stateful firewall reaps idle flows, so the tunnel proves it is alive: the client answers the
+  gateway's dead-peer-detection probes, sends its own keepalive on the interval the gateway asks for,
+  and treats two missed intervals as a dead tunnel rather than waiting for TCP to work it out. Without
+  that, a laptop left alone over lunch comes back to a connection that looks open and is not.
 - Names are resolved **inside** the tunnel, through the resolvers the gateway names. A name in the
   university may not resolve outside it, and one that resolves both ways may resolve to an address
   only reachable from inside.

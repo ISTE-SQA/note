@@ -682,13 +682,17 @@ describe("the text projection door", () => {
         return { status: response.statusCode, body: response.json() as { text: string; source: string } };
     }
 
-    it("says which branch answered, so a title is not mistaken for content", async () => {
-        // A type no plugin declares: nobody to ask, nothing inside, so its own name is all there is.
-        // `source` is the whole point — the text is not empty, and a caller that only read `text`
-        // would report a container whose content is the word "Widget".
+    it("says when it does not know the type, rather than answering with the title", async () => {
+        // A type no installed plugin declares. The text is the container's name, and a caller that
+        // only read `text` would report a container whose content is the word "Widget" — which is
+        // why `source` exists and why this case is `unknown` rather than `title`.
+        //
+        // The difference is not cosmetic. The indexer treats `unknown` as *no answer* and leaves the
+        // row it already has, because a plugin that is disabled on this instance for a moment must
+        // not be able to rewrite every one of its containers as a bare title and stamp them current.
         const containerId = await newContainer("gadget", "Widget");
         const { body } = await project(containerId);
-        expect(body).toMatchObject({ text: "Widget", source: "title" });
+        expect(body).toMatchObject({ text: "Widget", source: "unknown" });
     });
 
     it("answers a container that holds things with what is in it", async () => {

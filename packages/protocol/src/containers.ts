@@ -388,7 +388,12 @@ export type ReadContentResponse = z.infer<typeof readContentResponseSchema>;
  */
 export const containerTextSchema = z.object({
     text: z.string(),
-    source: z.enum(["document", "file", "chat", "children", "plugin", "title"]),
+    /**
+     * `unknown` is not about the container: it means the *server* could not resolve its type — a
+     * plugin that is not installed, or disabled. It reads as a title and must not be treated as one,
+     * because "no answer" and "no text" lead to different decisions.
+     */
+    source: z.enum(["document", "file", "chat", "children", "plugin", "title", "unknown"]),
     /** True when the projection hit its character budget. What was cut is gone, not paged. */
     truncated: z.boolean()
 });

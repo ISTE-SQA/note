@@ -304,7 +304,21 @@ export class SearchService {
             return;
         }
 
+        // The index must be authoritative, so it reads the document rather than a copy of it. An
+        // instance's loaded CRDT is kept in step by the sync bus, and this job runs precisely when
+        // something may have been missed — including on an instance that has never had this container
+        // open. Without this the sweep can rewrite a good row from a stale cache and stamp it with a
+        // timestamp that says it is current, which is a wrong answer nothing goes back to fix.
+        await this.crdt.catchUp(row.id, "content").catch((error: unknown) => {
+            this.log.debug({ err: error, containerId: row.id }, "could not catch up before indexing");
+        });
         const body = await this.body(row.id, row.type);
+        if (body === undefined) {
+            // Nothing could be derived, so nothing is written. The row keeps whatever it had and
+            // keeps its old timestamp, which is what makes the sweep come back to it — the whole
+            // point of leaving it alone rather than replacing it with a plausible blank.
+            return;
+        }
         const values = {
             containerId: row.id,
             rootId: row.rootId,
@@ -342,9 +356,16 @@ export class SearchService {
      * Everything whose layout the platform does **not** own is still the title alone, and stays that
      * way until ADR 0036's projection door asks the owning plugin's service.
      */
-    private async body(containerId: string, type: string): Promise<string> {
+    private async body(containerId: string, type: string): Promise<string | undefined> {
         try {
             const projection = await this.text.projectForIndex(containerId);
+            if (projection.source === "unknown") {
+                // Not "no body" — *no answer*. Returning "" here would write a title-only row and
+                // stamp it with the container's current timestamp, so it would look fresh and nothing
+                // would ever go back to it. `undefined` leaves the row exactly as it was.
+                this.log.debug({ containerId, type }, "no projection: this instance does not know the type");
+                return undefined;
+            }
             // Two of the six sources are deliberately not indexed, for the reason {@link index}
             // already gives about links and sections: a hit that is really a hit on something else.
             //
@@ -360,7 +381,7 @@ export class SearchService {
             // retries forever because one PDF cannot be parsed or one plugin service is down. The
             // next settle tries again; the sweep reaches it eventually either way.
             this.log.warn({ err: error, containerId, type }, "could not derive a body for the index");
-            return "";
+            return undefined;
         }
     }
 

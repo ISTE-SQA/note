@@ -330,6 +330,46 @@ export class CrdtService {
         return entry;
     }
 
+    /**
+     * Re-reads whatever has been written to a document's update log since this instance last looked.
+     *
+     * A loaded document is a **cache**, kept in step by the sync bus: another instance accepts an
+     * update, publishes it, and `applyRemote` folds it in. That is the fast path and it is the right
+     * one for editing, because the alternative is a query per keystroke.
+     *
+     * It is the wrong one for anything that is *repairing* something. A background job exists because
+     * a message may have been missed — that is the whole of what the search sweep is compensating for
+     * — so a repair that reads the cache can confidently rewrite a row from a copy that is behind the
+     * database. The symptom is the worst kind: an index row that looks fresh, is wrong, and is never
+     * looked at again because its timestamp says it is current.
+     *
+     * One query, and only what is above the watermark. Callers on a hot path should not use it.
+     */
+    async catchUp(containerId: string, kind: DocKind = "content"): Promise<void> {
+        const entry = await this.entry(containerId, kind);
+        await this.withLock(entry, async () => {
+            const updates = await this.db
+                .select({ seq: crdtUpdates.seq, payload: crdtUpdates.payload })
+                .from(crdtUpdates)
+                .where(
+                    and(
+                        eq(crdtUpdates.containerId, containerId),
+                        eq(crdtUpdates.docKind, kind),
+                        gt(crdtUpdates.seq, entry.throughSeq)
+                    )
+                )
+                .orderBy(asc(crdtUpdates.seq));
+            if (updates.length === 0) {
+                return;
+            }
+            entry.doc.importBatch(updates.map((update) => update.payload));
+            entry.throughSeq = updates.at(-1)!.seq;
+            entry.updatesSinceSnapshot += updates.length;
+            entry.firstUnsnapshottedAt ??= Date.now();
+            entry.lastAccess = Date.now();
+        });
+    }
+
     /** Restarts the quiet period. The last update of a burst is the one whose timer survives. */
     private scheduleSettle(entry: Entry): void {
         if (this.settleListeners.size === 0) {

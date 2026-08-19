@@ -80,8 +80,15 @@ const composedTtlMs = 60_000;
 
 export interface Projection {
     text: string;
-    /** Which branch answered. Carried so a caller can say "this is a title" rather than imply text. */
-    source: "document" | "file" | "chat" | "children" | "plugin" | "title";
+    /**
+     * Which branch answered. Carried so a caller can say "this is a title" rather than imply text.
+     *
+     * `unknown` is the one that is not about the container at all: **this instance's plugin registry
+     * has never heard of the type**, so nothing here can say what its content is. It is not "no
+     * text" — it is "no answer", and the difference matters to a background job, which must leave a
+     * row alone rather than rewrite it as a title.
+     */
+    source: "document" | "file" | "chat" | "children" | "plugin" | "title" | "unknown";
     /** True when the character budget cut it short. */
     truncated: boolean;
 }
@@ -265,6 +272,14 @@ export class TextProjectionService {
 
     private async derive(containerId: string, type: string, title: string, walk: Walk): Promise<Projection> {
         const descriptor = (await this.deps.types.ready()).get(type);
+        if (!descriptor && type !== fileType && type !== chatType) {
+            // A type this instance cannot resolve: a plugin that is not installed here, or is
+            // disabled, or whose registration this process has not caught up with. Every branch below
+            // would fall through to the title, which is a *plausible* answer and therefore the
+            // dangerous one — a caller cannot tell it apart from "this type has no text", and the
+            // indexer would stamp it onto the row as though it were current.
+            return { text: title, source: "unknown", truncated: false };
+        }
 
         if (descriptor?.crdtSchema === markdownSchema) {
             const doc = await this.deps.crdt.document(containerId, "content");

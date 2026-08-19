@@ -8,7 +8,7 @@ import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { PluginRegistry } from "../plugins/registry.js";
 import type { AclService } from "./acl.js";
-import type { ContainerTypeRegistry } from "./registry.js";
+import type { ContainerTypeDescriptor, ContainerTypeRegistry } from "./registry.js";
 import type { ContainerService } from "./service.js";
 
 /**
@@ -68,15 +68,22 @@ const maxProjectionChars = 40_000;
 const ticketLifetimeMs = 30_000;
 
 /**
- * How long a projection that was **composed** from other containers stays cached.
+ * How long a projection stays cached when its key does not name the state it was derived from.
  *
- * A leaf projection is keyed on its container's own `updatedAt` and is exact: the container changed,
- * the key changed. A composed one is not, because the parent's `updatedAt` says nothing about the
- * child that was folded into it, and there is no key that would — tracking every contributor's
- * timestamp is a dependency graph, which is a great deal of machinery for a paragraph of text. So it
- * gets a minute, and the index is unaffected either way: a child's own settle re-indexes the child.
+ * **A cache entry may only live without an expiry if its key changes whenever its answer does**, and
+ * exactly one branch clears that bar: `document@1`, keyed on the CRDT log position the text was read
+ * at. Everything else is keyed on the container's own `updatedAt`, which a change frequently does not
+ * touch — a chat's messages are rows of their own, a listing is about the *children*, a file's text
+ * arrives when extraction finishes, and a composed answer is about containers the key never mentions.
+ * Tracking each of those exactly is a dependency graph, which is a great deal of machinery for a
+ * paragraph of text. So they get a minute.
+ *
+ * This was `composedTtlMs` and applied to the plugin branch alone. The rest were called exact on the
+ * strength of `updatedAt` plus the settle hook, and they were not: the hook is *this process's*, so
+ * an instance that had projected a document once went on serving the version it saw then for as long
+ * as it ran. See {@link TextProjectionService.walk} — it made the search index write blank bodies.
  */
-const composedTtlMs = 60_000;
+const derivedTtlMs = 60_000;
 
 export interface Projection {
     text: string;
@@ -108,6 +115,13 @@ interface Walk {
      */
     budget: Budget;
     expiresAt: number;
+    /**
+     * Derive rather than read the cache, all the way down. Set by {@link
+     * TextProjectionService.projectForIndex}: the indexer is the authority on what a container says,
+     * it has just caught the CRDT up to the log for that reason, and a memo it did not write itself
+     * would undo both.
+     */
+    fresh: boolean;
 }
 
 interface Budget {
@@ -118,7 +132,7 @@ interface Budget {
 interface CacheEntry {
     key: string;
     projection: Projection;
-    /** Absent for a leaf: it is exact until the container changes, and the settle hook drops it. */
+    /** Absent only when {@link CacheEntry.key} names the exact state this was derived from. */
     expiresAt?: number;
 }
 
@@ -172,7 +186,9 @@ export class TextProjectionService {
      */
     async projectForIndex(containerId: string): Promise<Projection> {
         const row = await this.deps.containers.row(containerId);
-        return this.start(row.ownerId, containerId);
+        // Derived, never remembered. The row this produces outlives the process that wrote it and is
+        // what every search answers from, so it is the one caller that must pay for the truth.
+        return this.start(row.ownerId, containerId, true);
     }
 
     /**
@@ -186,13 +202,14 @@ export class TextProjectionService {
         return this.start(row.ownerId, containerId);
     }
 
-    private start(userId: string, containerId: string): Promise<Projection> {
+    private start(userId: string, containerId: string, fresh = false): Promise<Projection> {
         return this.walk(containerId, {
             userId,
             depth: maxDepth,
             seen: new Set([containerId]),
             budget: { left: maxProjectionChars, truncated: false },
-            expiresAt: Date.now() + ticketLifetimeMs
+            expiresAt: Date.now() + ticketLifetimeMs,
+            fresh
         });
     }
 
@@ -241,19 +258,31 @@ export class TextProjectionService {
             return this.spend({ text: row.title, source: "title", truncated: false }, walk);
         }
 
-        const key = `${containerId}:${row.updatedAt.toISOString()}`;
-        const cached = this.cache.get(key);
+        const descriptor = (await this.deps.types.ready()).get(row.type);
+
+        // **The key has to name the state the answer came from.** `document@1` is read from the CRDT
+        // log, so the position it was read at is that state and the entry needs no expiry. Nothing
+        // else here has a version worth a query, so nothing else is trusted past {@link derivedTtlMs}.
+        //
+        // It used to be `updatedAt` alone for every branch, called exact because the settle hook drops
+        // what changes. The hook is this process's own: an instance that had projected a document
+        // before somebody else edited it kept answering with the text it saw then — and `index()`
+        // wrote that answer to `search_document` stamped with the container's timestamp, so it looked
+        // current and no sweep ever came back to it. A document edited on one instance and swept on
+        // another was quietly unfindable.
+        const version =
+            descriptor?.crdtSchema === markdownSchema ? await this.deps.crdt.logPosition(row.id) : undefined;
+        const key = `${containerId}:${row.updatedAt.toISOString()}:${version ?? ""}`;
+        const cached = walk.fresh ? undefined : this.cache.get(key);
         if (cached && (cached.expiresAt === undefined || cached.expiresAt > Date.now())) {
             return this.spend(cached.projection, walk);
         }
 
-        const projection = await this.derive(row.id, row.type, row.title, walk);
-        // A plugin's answer may have been composed and is therefore only approximately keyed; the
-        // platform's own branches are exact. See {@link composedTtlMs}.
+        const projection = await this.derive(row.id, row.type, row.title, descriptor, version, walk);
         this.cache.set(key, {
             key: containerId,
             projection,
-            ...(projection.source === "plugin" && { expiresAt: Date.now() + composedTtlMs })
+            ...(version === undefined && { expiresAt: Date.now() + derivedTtlMs })
         });
         return this.spend(projection, walk);
     }
@@ -270,8 +299,15 @@ export class TextProjectionService {
         return { ...projection, text, truncated: true };
     }
 
-    private async derive(containerId: string, type: string, title: string, walk: Walk): Promise<Projection> {
-        const descriptor = (await this.deps.types.ready()).get(type);
+    private async derive(
+        containerId: string,
+        type: string,
+        title: string,
+        descriptor: ContainerTypeDescriptor | undefined,
+        /** The log position {@link walk} keyed the cache on; the CRDT branch reads through to it. */
+        version: string | undefined,
+        walk: Walk
+    ): Promise<Projection> {
         if (!descriptor && type !== fileType && type !== chatType) {
             // A type this instance cannot resolve: a plugin that is not installed here, or is
             // disabled, or whose registration this process has not caught up with. Every branch below
@@ -282,7 +318,10 @@ export class TextProjectionService {
         }
 
         if (descriptor?.crdtSchema === markdownSchema) {
-            const doc = await this.deps.crdt.document(containerId, "content");
+            // Read *through* the position the key names, not "whatever this process happens to hold".
+            // A server is a peer, and a peer that has not been told yet has an empty document — which
+            // is the truth about this process and a lie about the container.
+            const doc = await this.deps.crdt.documentThrough(containerId, version ?? "0");
             return { text: toPlainText(doc.getText("content").toString()), source: "document", truncated: false };
         }
 

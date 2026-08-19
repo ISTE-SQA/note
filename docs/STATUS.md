@@ -5366,7 +5366,7 @@ built now for the agent is the shape a runner can reuse).
 it actually does, and its class. It is the acceptance criterion for `PLAN.md` M10 items 1–5 and the
 file to update when a plugin gains an action.
 
-### `search.integration.test.ts` is flaky, and the sweep is **not** the cause
+### `search.integration.test.ts` was flaky, and it was a real bug — **found and fixed**
 
 Measured across three sessions on 2026-08-19, full `vitest run` against the shared development
 database: **two failures in ten full-suite runs** (earlier samples: 1 in 3, 5 in 8 — the same
@@ -5397,10 +5397,50 @@ move outside noise):
   answers `source: "unknown"` and the indexer leaves the row alone. ADR 0036 promised this and it had
   not been implemented.
 
-Still open. Whoever picks it up: **repeat the measurement above**, ten full runs before and after,
-because a flake at two in ten needs more than one green run to be called fixed. The next thing to try
-is instrumenting `search_document` writes for one container id and running the full suite until it
-fails, rather than reasoning about which suite could have done it.
+**Found on 2026-08-19 by doing what that paragraph said to do**: every `search_document` write and
+every sweep pick was traced to a file, and the full suite was run until it failed. The trace names the
+mechanism outright — four worker processes, one container, and this:
+
+```
+derived id=…5e92 len=0             ← a *second* instance, from a memo it took before the edit
+derived id=…5e92 len=31 "…okapi…"  ← the suite's own instance, correct
+wrote   id=…5e92 len=0             ← the blank lands first
+wrote   id=…5e92 len=31            ← then the truth
+derived id=…5e92 len=0             ← and the second instance answers 0 again, and again, and again
+wrote   id=…5e92 len=0             ← last write wins. The document is now unfindable, permanently.
+```
+
+**`TextProjectionService` cached a leaf projection with no expiry, keyed on the container's own
+`updatedAt`.** The reasoning in the comment was that a change bumps the key and the settle hook drops
+the entry. A CRDT edit does neither: it writes to `crdt_update`, not to `container`, and the settle
+hook belongs to whichever process received the edit. So an instance that had projected a document once
+went on answering with the text it saw then for as long as it ran — and because `SearchService.index`
+reads through that door and stamps the row with the container's timestamp, the blank it wrote **looked
+current**, so no sweep ever came back to it.
+
+Under one instance this is invisible. The suite runs one `buildApp` per test file, all sweeping the
+same database, which is why it needed the full 90-file load and why every earlier diagnosis pointed at
+the wrong thing. It is not a test artefact: two servers behind a load balancer is the ordinary
+deployment, and the bus that would have told the second one is best-effort by design.
+
+Three things changed, each with a test that fails without it (`projection.integration.test.ts` →
+"a second instance, which heard nothing"):
+
+- **The cache key names the state the answer came from.** `document@1` is keyed on the CRDT log
+  position it was read at, and only that branch may live without an expiry. Everything else — a chat's
+  messages, a listing, a file's extracted text, a composed answer — is keyed on a timestamp that does
+  not move when the answer does, and now says so by expiring after a minute (`derivedTtlMs`, which was
+  `composedTtlMs` and covered the plugin branch alone).
+- **`projectForIndex` derives and never reads a memo.** Its row outlives the process that wrote it and
+  is what every search answers from, so it is the one caller that pays for the truth.
+- **`CrdtService.documentThrough`.** Keying the cache correctly was not enough: the _replica_ was
+  stale too. `document()` answers with this process's copy, which is right for a peer relaying edits
+  and wrong for anything deriving something durable. The projection now reads through to the log
+  position it keyed on, which costs a comparison when there is nothing to fetch.
+
+Measured the way the paragraph above demanded: **0 failures in 8 full-suite runs** after, against 2 in
+10 before. The new projection test is the more sensitive detector — it failed 4 runs in 6 under load
+with only the first two fixes in place, which is how the third was found.
 
 ## M10 items 1–5, built (2026-08-19)
 

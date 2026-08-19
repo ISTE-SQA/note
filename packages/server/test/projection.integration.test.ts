@@ -771,3 +771,80 @@ describe("the text projection door", () => {
         expect(response.json().source).toBe("document");
     });
 });
+
+/**
+ * The bug this suite was written around and did not have (2026-08-19): **a second process, which
+ * heard nothing.**
+ *
+ * `TextProjectionService` cached a leaf projection with no expiry, keyed on the container's own
+ * `updatedAt`, on the grounds that a change bumps the key and the settle hook drops the entry. A CRDT
+ * edit bumps neither: it writes to `crdt_update`, not to `container`, and the settle hook belongs to
+ * the process that received it. An instance that had projected a document once therefore went on
+ * answering with the text it saw then, for as long as it ran — and since `SearchService.index` reads
+ * through this door and stamps the row with the container's timestamp, the blank it wrote looked
+ * current and no sweep ever came back to it. A document edited on one instance and swept on another
+ * was silently unfindable, which is how it surfaced: as `search.integration.test.ts` failing about
+ * two full-suite runs in ten, a different assertion each time and always a missing hit.
+ *
+ * A second `buildApp` over the same database is a second instance in every way that matters here: its
+ * own `CrdtService`, its own registry, its own projection cache, and no hook into the first one's.
+ */
+describe("a second instance, which heard nothing", () => {
+    let other: App;
+
+    beforeAll(async () => {
+        other = await buildApp(config, { db });
+    });
+
+    afterAll(async () => {
+        await other?.close();
+    });
+
+    it("re-reads a document the other instance changed, and does not index it as blank", async () => {
+        const containerId = await newContainer("document", "Shared");
+        const peer = documentPeer(320);
+
+        // The second instance looks first, while there is nothing there. This is the read that used
+        // to poison it: an exact-looking entry, cached forever, for a container about to change.
+        expect((await other.server.textProjection.projectForIndex(containerId)).text).toBe("");
+
+        await edit(containerId, peer, "# Later\n\nokapi in the open");
+
+        // For a person, through the door: the answer is the document, not the cache.
+        const read = await other.server.textProjection.project(owner.id, containerId);
+        expect(read.source).toBe("document");
+        expect(read.text).toContain("okapi");
+
+        // And for the indexer, which is the one that leaves a mark. Its row has to carry the words
+        // whoever wrote them never told this process about.
+        await other.server.searchService.index(containerId);
+        const [row] = await db.execute<{ body: string }>(
+            sql`select body from search_document where container_id = ${containerId}::uuid`
+        );
+        expect(row?.body).toContain("okapi");
+    });
+
+    it("derives for the indexer rather than reading a memo, whatever the type", async () => {
+        // The CRDT branch is keyed exactly, on the log position it was read at. The others cannot be
+        // — a listing is about the *children*, and nothing in the folder's own row moves when one
+        // arrives — so they are cached for a minute and no longer called exact.
+        //
+        // Which leaves the indexer, whose row outlives the process that wrote it and is what every
+        // search answers from. It takes the door marked `projectForIndex`, and that door derives.
+        const folder = await newContainer("directory", "Slow to hear");
+        expect((await other.server.textProjection.projectForIndex(folder)).text).toBe("");
+
+        await containerService.create(owner.id, {
+            type: "directory",
+            parentId: folder,
+            title: "Arrived later",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+
+        const listing = await other.server.textProjection.projectForIndex(folder);
+        expect(listing.source).toBe("children");
+        expect(listing.text).toContain("Arrived later");
+    });
+});

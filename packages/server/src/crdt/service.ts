@@ -1,5 +1,5 @@
 import { LoroDoc, VersionVector } from "loro-crdt";
-import { and, asc, desc, eq, gt, lt, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lt, lte, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Database } from "../db/index.js";
 import { crdtSnapshots, crdtUpdates } from "../db/schema.js";
@@ -103,6 +103,26 @@ export class CrdtService {
      */
     async document(containerId: string, kind: DocKind = "content"): Promise<LoroDoc> {
         const entry = await this.entry(containerId, kind);
+        return entry.doc;
+    }
+
+    /**
+     * The document, guaranteed to carry everything the log holds up to `position`.
+     *
+     * {@link document} answers with this process's replica, which is the right answer for a peer
+     * relaying edits: it is being kept in step by the sync bus and a moment behind is a moment. It is
+     * the wrong answer for anything that *derives* something durable — the text projection, and
+     * through it the search index — because the bus is best-effort and asynchronous, and a derivation
+     * made from a replica that has not caught up yet is written down as though it were the truth.
+     *
+     * Cheap when there is nothing to do, which is the common case: the caller has already read the
+     * log's head to key its cache on, and this compares two numbers before it goes anywhere.
+     */
+    async documentThrough(containerId: string, position: string, kind: DocKind = "content"): Promise<LoroDoc> {
+        const entry = await this.entry(containerId, kind);
+        if (entry.throughSeq < BigInt(position)) {
+            await this.catchUp(containerId, kind);
+        }
         return entry.doc;
     }
 
@@ -368,6 +388,32 @@ export class CrdtService {
             entry.firstUnsnapshottedAt ??= Date.now();
             entry.lastAccess = Date.now();
         });
+    }
+
+    /**
+     * How far the **persisted** log for a document goes, as a decimal string, or `"0"` for one that
+     * has never been written to. Not to be confused with {@link version}, which is this process's
+     * loaded document's Loro version vector — the thing a client syncs against.
+     *
+     * Read from the log rather than from a loaded document on purpose: this is the question "what
+     * does the database say this container is", asked by callers that have to key a cache on the
+     * answer ({@link TextProjectionService}). A loaded document's `throughSeq` is this process's
+     * opinion, and a process whose opinion is stale is exactly the case that needs asking.
+     */
+    async logPosition(containerId: string, kind: DocKind = "content"): Promise<string> {
+        // The snapshot's watermark as well as the log's head, because compaction *deletes* the
+        // updates a snapshot subsumes: `max(seq)` alone falls back to 0 the moment a document is
+        // snapshotted, and a version that goes backwards is worse than no version at all — it lets a
+        // cache keyed on it hand back what that key meant the first time round.
+        const [row] = await this.db.execute<{ version: string }>(sql`
+            select greatest(
+                coalesce((select max(seq) from ${crdtUpdates}
+                          where container_id = ${containerId}::uuid and doc_kind = ${kind}::crdt_doc_kind), 0),
+                coalesce((select max(through_seq) from ${crdtSnapshots}
+                          where container_id = ${containerId}::uuid and doc_kind = ${kind}::crdt_doc_kind), 0)
+            )::text as version
+        `);
+        return row?.version ?? "0";
     }
 
     /** Restarts the quiet period. The last update of a burst is the one whose timer survives. */

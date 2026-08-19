@@ -333,23 +333,60 @@ and because retrofitting a CRDT under a live tree later is exactly what ADR 0003
 - A send that fails permanently (rejected by SMTP, room gone) leaves the draft container exactly as
   it was, because the draft is a container and was never consumed.
 
-## "Everything" as a backup
+## "Everything" as survival
 
-A mirror is not a backup: it faithfully replicates a deletion. To make the setting mean what the user
-means by it, three additions:
+The setting is not there to recover a file you deleted — a deletion is a deletion, and it propagates
+to the local copy like everything else. It is there for two situations that have nothing to do with
+mistakes:
 
-- **Local retention.** A container deleted on the server stays in the local copy for a retention
-  window (default 90 days, configurable, including "forever"), marked as deleted and excluded from
-  the sidebar and search. A restore is a copy back up through the ordinary API.
+- **The server is down for days.** Everything you can read is on the machine, so you keep working:
+  read it, edit it, search it, write the replies. When the server comes back, the middle peer
+  reconciles and nothing was lost. This is phases 4 and 5 doing their job, not a separate feature —
+  the only thing "everything" adds is that it is _all_ there rather than the recent slice. Two
+  details make it hold for days rather than hours: the offline session grace period (default 30 days;
+  the local session is minted by the main process and never leaves it), and the fact that eviction
+  never touches anything with unsynced local changes.
+- **The server is not coming back.** A local copy can seed a new one.
+
+### Restoring into a new server
+
+`Settings → Offline → Restore into a server` points a full local copy at a freshly seeded, empty
+installation and pushes it up through the ordinary API — no direct database access, no special route,
+the same guard as everything else (CLAUDE.md §4.2).
+
+- **Container ids are preserved.** Every embed, reference and link in the product is an id; a restore
+  that renumbered them would come back as a tree full of broken cards. The create route learns to
+  accept a client-chosen id, which the outbox needs anyway for containers made offline.
+- **Order is derived, not guessed:** the tree documents first (phase 0 made structure a CRDT, so the
+  structure restores as a document rather than as a replayed sequence of moves), then container rows,
+  then blobs by digest, then the CRDT snapshots.
+- **It is resumable and idempotent.** Restoring tens of gigabytes over a home connection will be
+  interrupted; starting again skips what is already there, by id and by digest.
+- **What does not come back, and why:** accounts, sessions and invites (not container data — the new
+  instance seeds its own admin); ACL grants to _other_ people (the copy holds what this account could
+  read, and a grant is a fact about a pair rather than about a container); plugin credentials and
+  every other secret (write-once, server-held, deliberately never in the local copy — ADR 0010);
+  installed plugins (re-installed by URL; the registry is small); mail and RocketChat mirror state (it
+  re-mirrors from IMAP and from the room, which is what a mirror is for); and other people's
+  containers, which were never on this machine to begin with.
+
+  Put plainly: **your own notes, documents, tables, drawings, files, chats and drafts come back, in
+  their folders, with their embeds intact. The instance around them is rebuilt, not restored.**
+
+### Making the copy trustworthy
+
 - **A verifiable snapshot.** `Settings → Offline → Export a snapshot` writes a directory of the whole
   local copy — containers as JSON, documents as their Loro snapshots _and_ as their text projection,
   blobs by digest, plus a manifest with counts and hashes. Loro snapshots are the exact bytes; the
-  text is what survives if this software does not.
-- **An integrity check** that walks the store, verifies every blob digest and every snapshot loads,
-  and reports. Scheduled weekly, runnable on demand. A backup nobody has ever read is a hypothesis.
+  text projection is what survives if this software does not. It is also the format the restore
+  reads, so restoring does not require a working app on the machine that made the copy.
+- **An integrity check** that walks the store, verifies every blob digest and that every snapshot
+  loads, and reports. Scheduled weekly, runnable on demand. A backup nobody has ever read is a
+  hypothesis.
 
-This is still not a substitute for backing up Postgres and rustfs (PLAN M11 item 3, unstarted), and
-the settings page says so in one sentence.
+None of this replaces backing up Postgres and rustfs (PLAN M11 item 3, still unstarted) — that is
+what restores an instance _with_ its accounts, its grants and its secrets, and it is a server
+concern. The local copy is what means a person is not stopped by the server being gone.
 
 ## The plan
 
@@ -395,7 +432,10 @@ and the amplified-race test for the reconnect path holds.
 platform, the outbox UI, and the three deferrable actions. _Done when:_ a mail written and sent with
 no network goes out on reconnect, exactly once, and a rejected one is visible and recoverable.
 
-**8. Backup.** Retention, snapshot export, integrity check.
+**8. Survival.** Snapshot export, the integrity check, and the restore path into a fresh
+installation — including the create route accepting a client-chosen id, which phase 5 needs anyway.
+_Done when:_ a full local copy restores into an empty server and the tree, the embeds and the files
+are all there, with the ids they had.
 
 **9. macOS.** Traffic lights on the rail, the minimal application menu, the `--mac` build script for a
 Mac, and a note in the README about signing.

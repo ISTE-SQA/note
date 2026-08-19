@@ -92,6 +92,67 @@ test("exposes the native bridge, and only what the shell is allowed to have", as
     expect(typeof bridge?.contract).toBe("number");
     // No `require`, no `process`, no filesystem: the page runs plugin code, and the bridge is the
     // whole of what it may reach into the main process for.
-    expect(bridge?.keys).toEqual(["configure", "contract", "controlsRect", "desktop", "info", "platform"]);
+    expect(bridge?.keys).toEqual([
+        "configure",
+        "contract",
+        "controlsRect",
+        "desktop",
+        "info",
+        "offline",
+        "platform",
+        "setTheme"
+    ]);
     expect(await window.evaluate(() => typeof (globalThis as { require?: unknown }).require)).toBe("undefined");
+});
+
+/**
+ * The offline setting (ADR 0041), driven in the real application.
+ *
+ * It is the one setting in the product that belongs to the machine rather than to the account, so it
+ * only exists here — and the only way to know the three pieces agree (the section, the bridge, the
+ * store) is to press the buttons in a window that has all three.
+ */
+test("keeps a copy, in the amount the settings say", async () => {
+    const window = await app.firstWindow();
+    await window.fill("#url", server);
+    await window.click("#go");
+    await expect(window.locator("#email")).toBeVisible({ timeout: 30_000 });
+
+    // The bridge, which is what the settings section reads. Asked directly because signing in needs
+    // an account this suite deliberately does not create.
+    const read = () =>
+        window.evaluate(() => (globalThis as { note: { offline: () => Promise<unknown> } }).note.offline());
+    const write = (policy: unknown) =>
+        window.evaluate(
+            (given) => (globalThis as { note: { offline: (p: unknown) => Promise<unknown> } }).note.offline(given),
+            policy
+        );
+
+    const initial = (await read()) as { ok: boolean; available: boolean; usage: { rows: number } };
+    expect(initial).toMatchObject({ ok: true, policy: { mode: "recent" } });
+
+    if (!initial.available) {
+        /*
+         * No keyring on this system, so there is no key to hold and therefore no copy — which is a
+         * refusal rather than a fallback, because an unencrypted copy would be a silent downgrade of
+         * the one thing being asked for. A headless Linux box is exactly this case, and the check
+         * that matters here is that the refusal is *complete*: nothing kept, and the setting still
+         * readable and writable so the section can say what happened.
+         */
+        expect(initial.usage.rows).toBe(0);
+        expect(await write({ mode: "all" })).toMatchObject({ ok: true, policy: { mode: "all" }, available: false });
+        expect(await write({ mode: "some-of-it" })).toMatchObject({ ok: false });
+        return;
+    }
+
+    // Something was fetched on the way to the login view, and it was kept.
+    expect(initial.usage.rows).toBeGreaterThan(0);
+    // Turning it off means now, not at the next sweep: somebody who has just said "keep nothing"
+    // wants the disk back.
+    expect(await write({ mode: "nothing" })).toMatchObject({
+        ok: true,
+        policy: { mode: "nothing" },
+        usage: { rows: 0 }
+    });
+    expect(await write({ mode: "some-of-it" })).toMatchObject({ ok: false });
 });

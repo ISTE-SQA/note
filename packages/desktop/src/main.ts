@@ -4,6 +4,8 @@ import { createLogger } from "./logger.js";
 import { LocalOrigin, type RunningOrigin } from "./origin.js";
 import { Session, sessionFile } from "./session.js";
 import { nativeContract, ShellSource } from "./shell-source.js";
+import { loadKey } from "./store/crypto.js";
+import { LocalStore, type OfflinePolicy } from "./store/store.js";
 import { createWindow, preloadPath } from "./window.js";
 
 /**
@@ -50,6 +52,8 @@ let running: RunningOrigin | undefined;
 let session: Session | undefined;
 let shellSource: ShellSource | undefined;
 let window: BrowserWindow | undefined;
+let store: LocalStore | undefined;
+let enforcing: ReturnType<typeof setInterval> | undefined;
 
 async function start(): Promise<void> {
     session = new Session(sessionFile(app.getPath("userData")), safeStorage, log);
@@ -63,7 +67,28 @@ async function start(): Promise<void> {
         session,
         log
     });
-    origin = new LocalOrigin({ session, shell: shellSource, log });
+    // The local copy (ADR 0041). Absent when the operating system offers no keyring to hold its key:
+    // the app then runs online-only, which is a refusal rather than a silent downgrade of the one
+    // thing somebody asked for when they chose to keep a copy.
+    const sealer = loadKey(safeStorage, session.storeKey(), (value) => session!.rememberStoreKey(value));
+    if (sealer) {
+        store = new LocalStore(join(app.getPath("userData"), "local", "store.sqlite"), sealer, log);
+    } else {
+        log.warn("no OS keyring; this machine keeps no local copy");
+    }
+
+    origin = new LocalOrigin({ session, shell: shellSource, log, ...(store && { store }) });
+
+    // Eviction is a sort over the whole table, so it runs on a timer rather than per write — a cache
+    // that decides what to drop on every request spends more time deciding than fetching.
+    enforcing = setInterval(() => {
+        try {
+            store?.enforce(session!.policy());
+        } catch (error) {
+            log.error({ err: error }, "could not enforce the offline policy");
+        }
+    }, 60_000);
+    enforcing.unref?.();
 
     // Before the window, so the first paint is the newest shell rather than the previous one being
     // replaced a second later. It is bounded and it is allowed to fail; see `ShellSource.refresh`.
@@ -131,6 +156,27 @@ function registerHandlers(): void {
         return { ok: true };
     });
 
+    ipcMain.handle("note:offline", (_event, next: unknown) => {
+        if (next !== undefined) {
+            const policy = parsePolicy(next);
+            if (!policy) {
+                return { ok: false, message: "That is not an offline setting." };
+            }
+            session?.setPolicy(policy);
+            // Applied at once rather than on the next tick of the timer: somebody who has just turned
+            // the local copy off means now, and somebody who has just lowered the limit wants the
+            // disk back.
+            store?.enforce(policy);
+        }
+        return {
+            ok: true,
+            policy: session?.policy() ?? null,
+            // Reported so the settings dialog can show what the setting has actually cost.
+            usage: store?.size() ?? { bytes: 0, rows: 0 },
+            available: store !== undefined
+        };
+    });
+
     ipcMain.handle("note:info", () => ({
         contract: nativeContract,
         version: app.getVersion(),
@@ -186,8 +232,26 @@ app.on("activate", () => {
 });
 
 app.on("before-quit", () => {
+    clearInterval(enforcing);
     void origin?.stop();
+    store?.close();
 });
+
+/** The wire shape of an offline setting, checked rather than trusted: it arrives from the renderer. */
+function parsePolicy(value: unknown): OfflinePolicy | undefined {
+    if (typeof value !== "object" || value === null) {
+        return undefined;
+    }
+    const mode = (value as { mode?: unknown }).mode;
+    if (mode === "nothing" || mode === "all") {
+        return { mode };
+    }
+    if (mode === "recent") {
+        const limit = (value as { limitBytes?: unknown }).limitBytes;
+        return typeof limit === "number" && limit > 0 ? { mode: "recent", limitBytes: Math.floor(limit) } : undefined;
+    }
+    return undefined;
+}
 
 if (singleInstance) {
     app.whenReady().then(start, (error: unknown) => {

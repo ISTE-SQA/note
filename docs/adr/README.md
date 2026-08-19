@@ -77,4 +77,6 @@ Nothing outstanding.
 | [0036](0036-a-containers-text-is-its-plugins-answer.md)                    | A container's text is its plugin's answer, fetched through the platform             | accepted   |
 | [0037](0037-a-workflow-is-a-graph-over-the-same-operations.md)             | A workflow is a typed graph over the same operations the agent has                  | proposed   |
 | [0038](0038-a-plugins-dependencies-are-its-backends.md)                    | A package that compiles to a bundle has no runtime dependencies                     | accepted   |
+| [0039](0039-the-desktop-app-is-a-local-origin.md)                          | The desktop app is a local origin                                                   | accepted   |
 | [0040](0040-the-containment-tree-is-a-movable-tree.md)                     | The containment tree is a movable tree                                              | accepted   |
+| [0041](0041-the-local-copy.md)                                             | The local copy is a sealed cache of what the server answered                        | accepted   |

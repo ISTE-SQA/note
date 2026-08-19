@@ -7,6 +7,7 @@ import { URL } from "node:url";
 import type { Logger } from "./logger.js";
 import type { Session } from "./session.js";
 import type { ShellSource } from "./shell-source.js";
+import type { LocalStore } from "./store/store.js";
 import { setupHtml, setupPolicy, setupScript } from "./setup-page.js";
 
 /**
@@ -47,7 +48,22 @@ export interface OriginOptions {
     session: Session;
     shell: ShellSource;
     log: Logger;
+    /** The local copy, when this installation keeps one. Absent means online-only (ADR 0041). */
+    store?: LocalStore;
 }
+
+/**
+ * How big a response may be and still be kept.
+ *
+ * Storing one means holding it in memory on the way past, because the store takes a buffer and the
+ * proxy streams. A 500 MB attachment through a 64 MB window is streamed and not stored, which is the
+ * right trade for the one case it costs anything: the thing you cannot read offline is a video you
+ * have watched once.
+ */
+const storableBytes = 64 * 1024 * 1024;
+
+/** Answers that say so, rather than pretending the server said them. */
+export const offlineHeader = "x-note-offline";
 
 export interface RunningOrigin {
     /** What the window loads. Includes the launch secret as a query parameter on the first load. */
@@ -203,15 +219,50 @@ export class LocalOrigin {
         }
 
         const hasBody = request.method !== "GET" && request.method !== "HEAD";
-        const upstream = await fetch(target, {
-            method: request.method,
-            headers,
-            body: hasBody ? (Readable.toWeb(request) as ReadableStream<Uint8Array>) : undefined,
-            // Required by undici whenever the body is a stream: we are not waiting for the response
-            // before finishing the request.
-            ...(hasBody && { duplex: "half" }),
-            redirect: "manual"
-        });
+        const path = url.pathname + url.search;
+        const store = this.storeFor(request, url);
+
+        // A content-hashed plugin asset cannot have changed, so the cached copy is the answer whether
+        // or not there is a network — the same rule `packages/client/public/sw.js` follows, and the
+        // reason a plugin bundle is not re-fetched on every launch.
+        if (store && immutableAsset(url)) {
+            const held = store.get(path);
+            if (held) {
+                this.answerFromStore(response, held);
+                return;
+            }
+        }
+
+        let upstream: Response;
+        try {
+            upstream = await fetch(target, {
+                method: request.method,
+                headers,
+                body: hasBody ? (Readable.toWeb(request) as ReadableStream<Uint8Array>) : undefined,
+                // Required by undici whenever the body is a stream: we are not waiting for the response
+                // before finishing the request.
+                ...(hasBody && { duplex: "half" }),
+                redirect: "manual"
+            });
+        } catch (error) {
+            // The network, not the server. Everything the local copy has is fair game; everything it
+            // does not have is an honest failure the shell can show, rather than a hang.
+            const held = store?.get(path);
+            if (held) {
+                this.options.log.debug({ path }, "answered from the local copy");
+                this.answerFromStore(response, held);
+                return;
+            }
+            this.options.log.debug({ err: error, path }, "no server and nothing stored");
+            response.writeHead(503, { "content-type": "application/json", [offlineHeader]: "1" });
+            response.end(
+                JSON.stringify({
+                    code: "offline",
+                    message: "This machine cannot reach the server, and does not have a copy of this."
+                })
+            );
+            return;
+        }
 
         const out: Record<string, string | string[]> = {};
         upstream.headers.forEach((value, name) => {
@@ -230,11 +281,79 @@ export class LocalOrigin {
         }
 
         response.writeHead(upstream.status, out);
-        if (upstream.body) {
-            await Readable.fromWeb(upstream.body as never).pipe(response);
-        } else {
+        if (!upstream.body) {
             response.end();
+            return;
         }
+
+        const keeping = store !== undefined && upstream.status === 200 && !hasBody;
+        if (!keeping) {
+            await Readable.fromWeb(upstream.body as never).pipe(response);
+            return;
+        }
+
+        // Streamed *and* collected, up to the point where collecting stops being reasonable. The
+        // client is never made to wait for the store: the bytes go out as they arrive and what was
+        // gathered is written after the last one.
+        const chunks: Buffer[] = [];
+        let total = 0;
+        let storable = true;
+        for await (const chunk of upstream.body as unknown as AsyncIterable<Uint8Array>) {
+            const buffer = Buffer.from(chunk);
+            response.write(buffer);
+            if (storable) {
+                total += buffer.length;
+                if (total > storableBytes) {
+                    storable = false;
+                    chunks.length = 0;
+                } else {
+                    chunks.push(buffer);
+                }
+            }
+        }
+        response.end();
+        if (storable) {
+            try {
+                store.put(path, {
+                    status: upstream.status,
+                    contentType: upstream.headers.get("content-type") ?? "application/octet-stream",
+                    body: Buffer.concat(chunks)
+                });
+            } catch (error) {
+                this.options.log.warn({ err: error, path }, "could not keep a response");
+            }
+        }
+    }
+
+    /**
+     * Whether this request may be kept, and where.
+     *
+     * Three things are never kept, and each for its own reason: anything but a `GET`, because a write
+     * is not an answer; `/api/auth/*`, because a session is the one thing a copy must not outlive; and
+     * anything at all when the user has asked for no local copy.
+     */
+    private storeFor(request: IncomingMessage, url: URL): LocalStore | undefined {
+        if (!this.options.store || request.method !== "GET") {
+            return undefined;
+        }
+        if (url.pathname.startsWith("/api/auth/")) {
+            return undefined;
+        }
+        return this.options.session.policy().mode === "nothing" ? undefined : this.options.store;
+    }
+
+    private answerFromStore(
+        response: ServerResponse,
+        held: { status: number; contentType: string; body: Buffer; fetchedAt: number }
+    ): void {
+        response.writeHead(held.status, {
+            "content-type": held.contentType,
+            // Said out loud, so the shell can tell the difference between "the server says this" and
+            // "this is what this machine remembers", and show it.
+            [offlineHeader]: "1",
+            "x-note-fetched-at": new Date(held.fetchedAt).toISOString()
+        });
+        response.end(held.body);
     }
 
     /**
@@ -285,6 +404,14 @@ export class LocalOrigin {
         upstream.pipe(socket);
         socket.pipe(upstream);
     }
+}
+
+/**
+ * A plugin asset the platform has marked content-hashed. Its name cannot describe two different
+ * files, so a stored copy is as good as a fetched one and better than a round trip.
+ */
+function immutableAsset(url: URL): boolean {
+    return /^\/api\/plugins\/[^/]+\/assets\//.test(url.pathname) && /-[0-9a-f]{8,}\./.test(url.pathname);
 }
 
 /** Headers that describe *this* connection and must not be forwarded onto the next one. */

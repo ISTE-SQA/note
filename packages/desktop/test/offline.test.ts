@@ -1,0 +1,233 @@
+import { createServer, type Server } from "node:http";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createLogger } from "../src/logger.js";
+import { LocalOrigin, launchHeader, offlineHeader, type RunningOrigin } from "../src/origin.js";
+import { Session } from "../src/session.js";
+import { ShellSource } from "../src/shell-source.js";
+import { Sealer, loadKey } from "../src/store/crypto.js";
+import { LocalStore } from "../src/store/store.js";
+
+/**
+ * Reading with no server (ADR 0041).
+ *
+ * The claim being tested is the one the whole offline design rests on: the shell asks for exactly
+ * what it always asks for, and when the network is gone the app answers out of what it kept. Nothing
+ * in the client knows, which is why none of this needs a browser to check.
+ */
+
+const log = createLogger({ level: "error", console: false });
+const box = {
+    isEncryptionAvailable: () => true,
+    encryptString: (plain: string) => Buffer.from(`enc:${plain}`, "utf8"),
+    decryptString: (encrypted: Buffer) => {
+        const value = encrypted.toString("utf8");
+        if (!value.startsWith("enc:")) {
+            throw new Error("not ours");
+        }
+        return value.slice(4);
+    }
+};
+
+let upstream: Server | undefined;
+let upstreamUrl: string;
+let origin: LocalOrigin;
+let running: RunningOrigin;
+let session: Session;
+let store: LocalStore;
+let dir: string;
+/** Flipped to make the server unreachable without changing anything the client does. */
+let answering = true;
+
+async function startUpstream(): Promise<void> {
+    upstream = createServer((request, response) => {
+        if (!answering) {
+            request.socket.destroy();
+            return;
+        }
+        if (request.url === "/api/containers/roots") {
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(JSON.stringify([{ id: "root", title: "Home" }]));
+            return;
+        }
+        if (request.url?.startsWith("/api/plugins/note.document/assets/index-abc123def.js")) {
+            response.writeHead(200, { "content-type": "text/javascript" });
+            response.end("export const version = 1;");
+            return;
+        }
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ path: request.url }));
+    });
+    await new Promise<void>((resolve) => upstream!.listen(0, "127.0.0.1", resolve));
+    const address = upstream!.address();
+    upstreamUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+}
+
+beforeEach(async () => {
+    answering = true;
+    await startUpstream();
+    dir = mkdtempSync(join(tmpdir(), "note-offline-"));
+    mkdirSync(join(dir, "bundled"), { recursive: true });
+    writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html><title>bundled</title>");
+
+    session = new Session(join(dir, "session.json"), box, log);
+    session.setServerUrl(upstreamUrl);
+    const sealer = loadKey(box, session.storeKey(), (value) => session.rememberStoreKey(value))!;
+    store = new LocalStore(join(dir, "store.sqlite"), sealer, log);
+    const shell = new ShellSource({ bundled: join(dir, "bundled"), cacheRoot: join(dir, "cache"), session, log });
+    origin = new LocalOrigin({ session, shell, log, store });
+    running = await origin.start();
+});
+
+afterEach(async () => {
+    await origin?.stop();
+    store?.close();
+    await new Promise<void>((resolve) => (upstream ? upstream.close(() => resolve()) : resolve()));
+});
+
+const ask = (path: string, init: RequestInit = {}): Promise<Response> =>
+    fetch(`http://127.0.0.1:${running.port}${path}`, {
+        ...init,
+        headers: { ...(init.headers ?? {}), [launchHeader]: running.secret }
+    });
+
+/** Everything a disconnection is, from the shell's point of view: the server stops answering. */
+function disconnect(): void {
+    answering = false;
+}
+
+describe("reading with no server", () => {
+    it("answers from what it kept, and says that is what it did", async () => {
+        const online = await ask("/api/containers/roots");
+        expect(online.status).toBe(200);
+        expect(online.headers.get(offlineHeader)).toBeNull();
+
+        disconnect();
+        const offline = await ask("/api/containers/roots");
+        expect(offline.status).toBe(200);
+        expect(await offline.json()).toEqual([{ id: "root", title: "Home" }]);
+        expect(offline.headers.get(offlineHeader)).toBe("1");
+        expect(offline.headers.get("x-note-fetched-at")).toBeTruthy();
+    });
+
+    /**
+     * The honest failure. A cache can only answer what it has seen, and a request for something it
+     * has never seen has to fail rather than hang or invent — 503 with a code the shell can show.
+     */
+    it("says so plainly for something it has never seen", async () => {
+        disconnect();
+        const answer = await ask("/api/containers/never-opened");
+        expect(answer.status).toBe(503);
+        expect(await answer.json()).toMatchObject({ code: "offline" });
+    });
+
+    it("keeps nothing at all when the setting says nothing", async () => {
+        session.setPolicy({ mode: "nothing" });
+        await ask("/api/containers/roots");
+
+        disconnect();
+        expect((await ask("/api/containers/roots")).status).toBe(503);
+    });
+
+    /**
+     * A session is the one thing a copy must not outlive. Answering a refresh from a cache would be
+     * this machine deciding, on its own, that somebody is still signed in.
+     */
+    it("never keeps anything from the session routes", async () => {
+        await ask("/api/auth/refresh", { method: "GET" });
+        disconnect();
+        expect((await ask("/api/auth/refresh", { method: "GET" })).status).toBe(503);
+    });
+
+    it("keeps no answer to a write, because a write is not an answer", async () => {
+        await ask("/api/containers", { method: "POST", body: "{}" });
+        disconnect();
+        expect((await ask("/api/containers", { method: "POST", body: "{}" })).status).toBe(503);
+    });
+
+    /**
+     * A content-hashed plugin bundle cannot describe two different files, so once it is here it is
+     * the answer — with or without a network. This is the rule the browser's service worker already
+     * follows, and the reason Hylimo is not re-fetched on every launch.
+     */
+    it("serves a content-hashed plugin asset from the copy even while online", async () => {
+        const path = "/api/plugins/note.document/assets/index-abc123def.js";
+        expect((await ask(path)).status).toBe(200);
+
+        disconnect();
+        const offline = await ask(path);
+        expect(offline.status).toBe(200);
+        expect(await offline.text()).toContain("export const version");
+    });
+});
+
+describe("what the copy costs", () => {
+    it("drops the least recently used until it fits", async () => {
+        for (const id of ["a", "b", "c"]) {
+            await ask(`/api/containers/${id}`);
+        }
+        // Touch the first one, so it is not the oldest by *use* even though it is by write.
+        await ask("/api/containers/a");
+        const before = store.size();
+        // Three paths: asking for `a` again is the same row, touched.
+        expect(before.rows).toBe(3);
+
+        store.enforce({ mode: "recent", limitBytes: Math.floor(before.bytes / 2) });
+
+        disconnect();
+        expect((await ask("/api/containers/a")).status).toBe(200);
+        expect((await ask("/api/containers/b")).status).toBe(503);
+    });
+
+    it("throws the whole copy away when the setting becomes nothing", async () => {
+        await ask("/api/containers/roots");
+        expect(store.size().rows).toBeGreaterThan(0);
+
+        store.enforce({ mode: "nothing" });
+        expect(store.size().rows).toBe(0);
+    });
+
+    it("evicts nothing at all when the setting is everything", async () => {
+        await ask("/api/containers/roots");
+        const before = store.size();
+
+        store.enforce({ mode: "all" });
+        expect(store.size().rows).toBe(before.rows);
+    });
+});
+
+describe("the copy at rest", () => {
+    it("is sealed, so the file does not hand a reader the contents", async () => {
+        await ask("/api/containers/roots");
+        // The database *and* its write-ahead log: in WAL mode a fresh row is in the second one, so
+        // reading only the first would be a test that passes because it looked in the wrong place.
+        const raw = Buffer.concat(
+            ["store.sqlite", "store.sqlite-wal"].map((name) => {
+                try {
+                    return readFileSync(join(dir, name));
+                } catch {
+                    return Buffer.alloc(0);
+                }
+            })
+        );
+        expect(raw.includes(Buffer.from("Home"))).toBe(false);
+        // The path is in the clear on purpose — eviction and the size limit are answerable without a
+        // key, which is what makes the store a database rather than an opaque lump.
+        expect(raw.includes(Buffer.from("/api/containers/roots"))).toBe(true);
+    });
+
+    it("treats a value it cannot open as data this machine no longer has", () => {
+        const other = new Sealer(Buffer.alloc(32, 7));
+        const stranger = new LocalStore(join(dir, "store.sqlite"), other, log);
+        stranger.put("/api/containers/roots", {
+            status: 200,
+            contentType: "application/json",
+            body: Buffer.from("[]")
+        });
+        stranger.close();
+
+        expect(store.get("/api/containers/roots")).toBeUndefined();
+    });
+});

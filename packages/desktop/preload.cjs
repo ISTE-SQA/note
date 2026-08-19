@@ -28,6 +28,14 @@ contextBridge.exposeInMainWorld("note", {
     /** First run: point the app at a server. Resolves `{ ok }` or `{ ok: false, message }`. */
     configure: (url) => ipcRenderer.invoke("note:configure", url),
 
+    /**
+     * Reads or changes how much of the instance this machine keeps (ADR 0041).
+     *
+     * Called with nothing it reports the setting and what it has cost so far; called with one it
+     * applies it, evicts whatever no longer fits, and reports the result.
+     */
+    offline: (policy) => ipcRenderer.invoke("note:offline", policy),
+
     /** What the app knows about itself — versions, the server it talks to, whether it is outdated. */
     info: () => ipcRenderer.invoke("note:info"),
 

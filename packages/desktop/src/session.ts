@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Logger } from "./logger.js";
+import { defaultPolicy, type OfflinePolicy } from "./store/store.js";
 
 /**
  * What server this installation talks to, and what proves who we are (ADR 0039).
@@ -41,6 +42,10 @@ interface Persisted {
     displayName?: string;
     /** When the session was last proven against the server, for the offline grace period. */
     lastOnline?: string;
+    /** How much of the instance this machine keeps (ADR 0041). */
+    policy?: OfflinePolicy;
+    /** The local store's key, itself encrypted by the operating system. See `store/crypto.ts`. */
+    storeKey?: string;
 }
 
 export class Session {
@@ -122,8 +127,41 @@ export class Session {
         }
     }
 
+    /**
+     * How much of the instance is kept locally. Defaults to the middle answer rather than to nothing,
+     * because somebody who installed a desktop application has already said they want it on the
+     * machine — and rather than to everything, because that is a decision about disk space that
+     * should be made on purpose.
+     */
+    policy(): OfflinePolicy {
+        return this.state.policy ?? defaultPolicy;
+    }
+
+    setPolicy(policy: OfflinePolicy): void {
+        this.state.policy = policy;
+        this.save();
+        this.log.info({ policy }, "offline policy changed");
+    }
+
+    /** The local store's key, made on first use. See `store/crypto.ts` for why it is kept this way. */
+    storeKey(): string | undefined {
+        return this.state.storeKey;
+    }
+
+    rememberStoreKey(value: string): void {
+        this.state.storeKey = value;
+        this.save();
+    }
+
     signOut(): void {
-        this.state = { serverUrl: this.state.serverUrl };
+        // The policy and the store's key survive: neither is a credential, and a person who signs
+        // back in should not have to say again how much of the instance they want on this machine.
+        // Whether the *contents* survive is the store's business, and they do not.
+        this.state = {
+            serverUrl: this.state.serverUrl,
+            policy: this.state.policy,
+            storeKey: this.state.storeKey
+        };
         this.save();
     }
 

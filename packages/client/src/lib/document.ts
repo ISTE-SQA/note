@@ -255,7 +255,7 @@ export class DocumentStore {
         entry.remoteListeners.clear();
         this.entries.delete(entry.containerId);
         if (entry.subscribed) {
-            this.transport.send({ channel: "sync", type: "unsubscribe", containerId: entry.containerId });
+            this.transport.send({ channel: "sync", type: "unsubscribe", containerId: entry.containerId, kind: "content" });
         }
     }
 
@@ -274,8 +274,8 @@ export class DocumentStore {
         const version = entry.synced ? encodeVersion(entry.doc.oplogVersion().encode()) : undefined;
         this.transport.send(
             version === undefined
-                ? { channel: "sync", type: "subscribe", containerId: entry.containerId }
-                : { channel: "sync", type: "subscribe", containerId: entry.containerId, version }
+                ? { channel: "sync", type: "subscribe", containerId: entry.containerId, kind: "content" }
+                : { channel: "sync", type: "subscribe", containerId: entry.containerId, kind: "content", version }
         );
     }
 
@@ -319,7 +319,7 @@ export class DocumentStore {
 
         if (changed) {
             this.transport.sendBinary(
-                encodeBinaryFrame({ channel: "sync", type: "update", containerId: entry.containerId }, payload)
+                encodeBinaryFrame({ channel: "sync", type: "update", containerId: entry.containerId, kind: "content" }, payload)
             );
         }
     }
@@ -414,6 +414,12 @@ export class DocumentStore {
     }
 
     private receiveBinary(frame: BinaryFrame): void {
+        if (frame.header.kind !== "content") {
+            // The containment tree's document rides the same socket (ADR 0040) and is not this
+            // store's business: the desktop app's local peer is what subscribes to it, and in the
+            // browser nothing does yet.
+            return;
+        }
         const entry = this.entries.get(frame.header.containerId);
         if (!entry) {
             return;
@@ -471,7 +477,7 @@ export class DocumentStore {
         entry.dirty = false;
         if (missing) {
             this.transport.sendBinary(
-                encodeBinaryFrame({ channel: "sync", type: "update", containerId: entry.containerId }, payload)
+                encodeBinaryFrame({ channel: "sync", type: "update", containerId: entry.containerId, kind: "content" }, payload)
             );
         }
     }

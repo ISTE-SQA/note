@@ -5,9 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
-import { AclService } from "../src/containers/acl.js";
-import { ContainerService } from "../src/containers/service.js";
-import { ContainerTypeRegistry } from "../src/containers/registry.js";
+import type { ContainerService } from "../src/containers/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
 import { blobReferences, blobs, containers, exportJobs, identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
@@ -30,7 +28,6 @@ let config: Config;
 let app: App;
 let db: Database;
 let close: () => Promise<void>;
-let acl: AclService;
 let containerService: ContainerService;
 
 const owner = { id: uuidv7(), email: `${prefix}-owner@example.test`, token: "" };
@@ -134,8 +131,7 @@ beforeAll(async () => {
     db = owned.db;
     close = owned.close;
     app = await buildApp(config, { db });
-    acl = new AclService(db);
-    containerService = new ContainerService(db, acl, new ContainerTypeRegistry(db, app.server.log), app.server.log);
+    containerService = app.server.containerService;
 
     /**
      * The one seam in this suite. `BlobService.store` puts bytes in the bucket, and a test that

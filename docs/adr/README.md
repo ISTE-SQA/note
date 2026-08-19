@@ -34,47 +34,47 @@ What this makes easy, what it makes hard, and what would have to change to rever
 
 ## Wanted
 
-| #    | Subject                                                                                                               | Blocks       |
-| ---- | --------------------------------------------------------------------------------------------------------------------- | ------------ |
-| 0002 | Desktop shell — Tauri vs. Electron, given the CSP/webview model and the Website plugin's need for a real browser view | Milestone 11 |
+Nothing outstanding.
 
 ## Written
 
-| #                                                                          | Subject                                                                             | Status   |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------- |
-| [0001](0001-document-editor-core.md)                                       | Document editor core — CodeMirror 6 over markdown source                            | accepted |
-| [0003](0003-sql-authoritative-containment-tree.md)                         | SQL-authoritative containment tree, for now                                         | accepted |
-| [0004](0004-plugin-runtime-and-mounting.md)                                | Plugins share the shell's Vue runtime instead of bundling it                        | accepted |
-| [0005](0005-blob-storage-and-uploads.md)                                   | Presigned uploads, verified server-side; blobs are reached through a container      | accepted |
-| [0006](0006-background-jobs-and-the-render-service.md)                     | BullMQ for background work; a container-scoped token for the render service         | accepted |
-| [0008](0008-the-shell-layout-document.md)                                  | The shell's layout is one flat document per view group, stored per user             | accepted |
-| [0009](0009-the-agent-chat-is-a-container.md)                              | The agent's chat is a container with a server-owned message tree                    | accepted |
-| [0010](0010-accounts-secrets-and-plugin-services.md)                       | Accounts are containers, secrets are not, and a service writes through the platform | accepted |
-| [0011](0011-document-sections-are-containers.md)                           | A document's sections are containers, derived from its headings                     | accepted |
-| [0012](0012-one-drag-many-drop-targets.md)                                 | One drag payload; the target decides what a drop does                               | accepted |
-| [0013](0013-view-state-belongs-to-the-view.md)                             | What a view is doing is kept outside the components drawing it                      | accepted |
-| [0014](0014-a-mirrored-wiki-page-is-a-document.md)                         | A mirrored wiki page is a document, translated at mirror time                       | accepted |
-| [0015](0015-a-drawing-is-an-id-keyed-map-of-elements.md)                   | A drawing is an id-keyed map of elements, and the editor arbitrates                 | accepted |
-| [0016](0016-a-container-reserves-the-space-it-uses.md)                     | A container reserves the space it uses; the shell's floating chrome moves           | accepted |
-| [0017](0017-a-reservation-is-the-visible-box.md)                           | A reservation is the box you drew, and the shell keeps one distance from it         | accepted |
-| [0018](0018-one-tooltip-for-the-whole-product.md)                          | One tooltip for the whole product, `data-tip`                                       | accepted |
-| [0019](0019-a-saved-workspace-is-saved-on-purpose.md)                      | A saved workspace is saved on purpose, not as you work                              | accepted |
-| [0020](0020-an-embedded-container-belongs-to-the-section-that-shows-it.md) | An embedded container is a child of the section it is written under                 | accepted |
-| [0021](0021-an-event-is-configuration-not-a-document.md)                   | An event is configuration, not a document — and so is a literature source           | accepted |
-| [0022](0022-the-pane-tree-draws-itself.md)                                 | The pane tree draws itself: flexbox and our own divider, not a splitter component   | accepted |
-| [0023](0023-a-mirror-lists-by-itself-and-fetches-when-asked.md)            | A mirror lists by itself and fetches when asked — plus plugin context-menu actions  | accepted |
-| [0024](0024-the-prose-of-a-record-is-a-document-under-it.md)               | The prose of a record is a document under it, not a field in it                     | accepted |
-| [0025](0025-an-unsent-message-is-a-container.md)                           | An unsent message is a container, filed where it will be sent from                  | accepted |
-| [0026](0026-a-shared-ui-library-crosses-into-plugins.md)                   | A shared UI library crosses into plugins                                            | accepted |
-| [0027](0027-a-conversation-belongs-to-the-account.md)                      | A conversation belongs to the account, and a folder can point at it                 | accepted |
-| [0028](0028-structural-is-about-the-gesture.md)                            | `structural` is a claim about the gesture, not about whether there is a view        | accepted |
-| [0029](0029-contacts-are-a-question-every-plugin-answers.md)               | Contacts are a question every plugin answers; the channel delivers                  | accepted |
-| [0030](0030-an-export-remembers-what-it-was.md)                            | An export remembers what it was, so no link travels with the message                | accepted |
-| [0031](0031-how-wide-is-a-percentage-in-the-text.md)                       | How wide something is belongs in the text, as a percentage                          | accepted |
-| [0032](0032-somebody-elses-quote-is-our-embed.md)                          | Somebody else's quote is our embed                                                  | accepted |
-| [0033](0033-signing-in-is-a-setting.md)                                    | Signing in is a setting, not a shape                                                | accepted |
-| [0034](0034-three-questions-about-an-outbound-url.md)                      | Three questions about an outbound URL, asked in one place                           | accepted |
-| [0035](0035-what-the-agent-may-do.md)                                      | What the agent may do, and who says so — risk classes, modes and approval           | accepted |
-| [0036](0036-a-containers-text-is-its-plugins-answer.md)                    | A container's text is its plugin's answer, fetched through the platform             | accepted |
-| [0037](0037-a-workflow-is-a-graph-over-the-same-operations.md)             | A workflow is a typed graph over the same operations the agent has                  | proposed |
-| [0038](0038-a-plugins-dependencies-are-its-backends.md)                    | A package that compiles to a bundle has no runtime dependencies                     | accepted |
+| #                                                                          | Subject                                                                             | Status     |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ---------- |
+| [0001](0001-document-editor-core.md)                                       | Document editor core — CodeMirror 6 over markdown source                            | accepted   |
+| [0002](0002-desktop-shell-electron.md)                                     | The desktop shell is Electron                                                       | accepted   |
+| [0003](0003-sql-authoritative-containment-tree.md)                         | SQL-authoritative containment tree, for now                                         | superseded |
+| [0004](0004-plugin-runtime-and-mounting.md)                                | Plugins share the shell's Vue runtime instead of bundling it                        | accepted   |
+| [0005](0005-blob-storage-and-uploads.md)                                   | Presigned uploads, verified server-side; blobs are reached through a container      | accepted   |
+| [0006](0006-background-jobs-and-the-render-service.md)                     | BullMQ for background work; a container-scoped token for the render service         | accepted   |
+| [0008](0008-the-shell-layout-document.md)                                  | The shell's layout is one flat document per view group, stored per user             | accepted   |
+| [0009](0009-the-agent-chat-is-a-container.md)                              | The agent's chat is a container with a server-owned message tree                    | accepted   |
+| [0010](0010-accounts-secrets-and-plugin-services.md)                       | Accounts are containers, secrets are not, and a service writes through the platform | accepted   |
+| [0011](0011-document-sections-are-containers.md)                           | A document's sections are containers, derived from its headings                     | accepted   |
+| [0012](0012-one-drag-many-drop-targets.md)                                 | One drag payload; the target decides what a drop does                               | accepted   |
+| [0013](0013-view-state-belongs-to-the-view.md)                             | What a view is doing is kept outside the components drawing it                      | accepted   |
+| [0014](0014-a-mirrored-wiki-page-is-a-document.md)                         | A mirrored wiki page is a document, translated at mirror time                       | accepted   |
+| [0015](0015-a-drawing-is-an-id-keyed-map-of-elements.md)                   | A drawing is an id-keyed map of elements, and the editor arbitrates                 | accepted   |
+| [0016](0016-a-container-reserves-the-space-it-uses.md)                     | A container reserves the space it uses; the shell's floating chrome moves           | accepted   |
+| [0017](0017-a-reservation-is-the-visible-box.md)                           | A reservation is the box you drew, and the shell keeps one distance from it         | accepted   |
+| [0018](0018-one-tooltip-for-the-whole-product.md)                          | One tooltip for the whole product, `data-tip`                                       | accepted   |
+| [0019](0019-a-saved-workspace-is-saved-on-purpose.md)                      | A saved workspace is saved on purpose, not as you work                              | accepted   |
+| [0020](0020-an-embedded-container-belongs-to-the-section-that-shows-it.md) | An embedded container is a child of the section it is written under                 | accepted   |
+| [0021](0021-an-event-is-configuration-not-a-document.md)                   | An event is configuration, not a document — and so is a literature source           | accepted   |
+| [0022](0022-the-pane-tree-draws-itself.md)                                 | The pane tree draws itself: flexbox and our own divider, not a splitter component   | accepted   |
+| [0023](0023-a-mirror-lists-by-itself-and-fetches-when-asked.md)            | A mirror lists by itself and fetches when asked — plus plugin context-menu actions  | accepted   |
+| [0024](0024-the-prose-of-a-record-is-a-document-under-it.md)               | The prose of a record is a document under it, not a field in it                     | accepted   |
+| [0025](0025-an-unsent-message-is-a-container.md)                           | An unsent message is a container, filed where it will be sent from                  | accepted   |
+| [0026](0026-a-shared-ui-library-crosses-into-plugins.md)                   | A shared UI library crosses into plugins                                            | accepted   |
+| [0027](0027-a-conversation-belongs-to-the-account.md)                      | A conversation belongs to the account, and a folder can point at it                 | accepted   |
+| [0028](0028-structural-is-about-the-gesture.md)                            | `structural` is a claim about the gesture, not about whether there is a view        | accepted   |
+| [0029](0029-contacts-are-a-question-every-plugin-answers.md)               | Contacts are a question every plugin answers; the channel delivers                  | accepted   |
+| [0030](0030-an-export-remembers-what-it-was.md)                            | An export remembers what it was, so no link travels with the message                | accepted   |
+| [0031](0031-how-wide-is-a-percentage-in-the-text.md)                       | How wide something is belongs in the text, as a percentage                          | accepted   |
+| [0032](0032-somebody-elses-quote-is-our-embed.md)                          | Somebody else's quote is our embed                                                  | accepted   |
+| [0033](0033-signing-in-is-a-setting.md)                                    | Signing in is a setting, not a shape                                                | accepted   |
+| [0034](0034-three-questions-about-an-outbound-url.md)                      | Three questions about an outbound URL, asked in one place                           | accepted   |
+| [0035](0035-what-the-agent-may-do.md)                                      | What the agent may do, and who says so — risk classes, modes and approval           | accepted   |
+| [0036](0036-a-containers-text-is-its-plugins-answer.md)                    | A container's text is its plugin's answer, fetched through the platform             | accepted   |
+| [0037](0037-a-workflow-is-a-graph-over-the-same-operations.md)             | A workflow is a typed graph over the same operations the agent has                  | proposed   |
+| [0038](0038-a-plugins-dependencies-are-its-backends.md)                    | A package that compiles to a bundle has no runtime dependencies                     | accepted   |
+| [0040](0040-the-containment-tree-is-a-movable-tree.md)                     | The containment tree is a movable tree                                              | accepted   |

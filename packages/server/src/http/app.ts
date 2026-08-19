@@ -30,6 +30,7 @@ import { ContainerTypeRegistry } from "../containers/registry.js";
 import { registerContainerRoutes } from "../containers/routes.js";
 import { ContainerService } from "../containers/service.js";
 import { SecretStore } from "../containers/secrets.js";
+import { TreeService } from "../containers/tree.js";
 import { CrdtService } from "../crdt/service.js";
 import { createDatabase, type Database } from "../db/index.js";
 import { registerExportRoutes } from "../exports/routes.js";
@@ -223,6 +224,25 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const connections = new ConnectionRegistry();
     const bus: Bus = await RedisBus.connect(config, server.log, instanceId);
     const sync = new SyncHub(connections, crdt, acl, bus, server.log);
+    // The containment tree, as a CRDT (ADR 0040). Built here because it needs the sync hub to publish
+    // what the server itself changes, and attached to the container service, which from now on writes
+    // the document before it writes `parent_id` and `sort_key`.
+    const treeService = new TreeService({
+        db,
+        crdt,
+        acl,
+        log: server.log,
+        publish: (containerId, payload) => sync.publishServerUpdate(containerId, "tree", payload)
+    });
+    containerService.attachTree(treeService);
+    server.decorate("treeService", treeService);
+    acl.onInheritChanged((containerId) => {
+        // Breaking or healing inheritance moves a subtree between two tree documents. It is an
+        // `admin` act on a rare path, so it is done eagerly rather than deferred to a settle.
+        void treeService.resplit(containerId).catch((error: unknown) => {
+            server.log.error({ err: error, containerId }, "failed to reshape a tree document");
+        });
+    });
     const notify = new NotifyHub(connections, bus);
     // Markdown written by the server rather than by a browser (ADR 0010): the agent's edits, and a
     // plugin service filling a container it mirrored. It needs the sync hub, which is why it is built
@@ -231,7 +251,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         crdt,
         acl,
         types: containerTypes,
-        publish: (containerId, payload) => sync.publishServerUpdate(containerId, payload)
+        publish: (containerId, payload) => sync.publishServerUpdate(containerId, "content", payload)
     });
     server.decorate("contentWriter", contentWriter);
     // The agent runs *in* the platform rather than beside it: its tools are these same services, and
@@ -281,7 +301,29 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // A container's text is derived from its content, so the moment the content settles the derivation
     // is stale. The same hook already schedules the index; this drops what the index is about to
     // re-read, which is the difference between a cache and a stale answer (ADR 0036).
-    const stopForgetting = crdt.onSettled(({ containerId }) => textProjection.forget(containerId));
+    const stopForgetting = crdt.onSettled(({ containerId, kind }) => {
+        if (kind === "content") {
+            textProjection.forget(containerId);
+        }
+    });
+    /**
+     * A tree document that has gone quiet: whatever a peer moved, trashed or restored in it is written
+     * into the columns here, and only here. The server's own structural changes have already written
+     * both, so this finds nothing to do for them — which is what makes it safe to run on every settle
+     * rather than only on updates that came from somewhere else.
+     */
+    const stopMirroringTree = crdt.onSettled(async ({ containerId, kind }) => {
+        if (kind !== "tree") {
+            return;
+        }
+        try {
+            for (const change of await treeService.reconcile(containerId)) {
+                containerService.announce(change);
+            }
+        } catch (error) {
+            server.log.error({ err: error, containerId }, "failed to mirror a tree document into the columns");
+        }
+    });
     if (config.NODE_ENV === "development" || config.NODE_ENV === "test") {
         // A fresh checkout has no bucket. Production provisions one with policies this cannot express.
         await storage.ensureBucket();
@@ -376,6 +418,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             stopProjection();
             stopIndexing();
             stopForgetting();
+            stopMirroringTree();
             stopAnnouncing();
             sync.stop();
             notify.stop();

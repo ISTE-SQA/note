@@ -11,12 +11,25 @@ import { permissionLevels } from "./containers.js";
  * being able to read the control plane in a network tab is worth more than the bytes it costs.
  */
 
+/**
+ * Which of a container's documents a `sync` frame is about (ADR 0040).
+ *
+ * `content` is the container's own document — the text, the cells, the drawing — and is what every
+ * frame meant before there was a second kind. `tree` is the containment structure governed by an ACL
+ * root: its id is that root's container id, and everything in it is a container the same grants
+ * govern. Defaulted rather than required so that a frame written before this existed still parses as
+ * what it meant.
+ */
+export const docKindSchema = z.enum(["content", "tree"]).default("content");
+export type DocKind = "content" | "tree";
+
 // --- client → server ---------------------------------------------------------------------------------
 
 export const syncSubscribeSchema = z.object({
     channel: z.literal("sync"),
     type: z.literal("subscribe"),
     containerId: idSchema,
+    kind: docKindSchema,
     /**
      * The client's Loro version vector, base64. On reconnect this makes the server send only the
      * delta instead of a fresh snapshot. Absent means "send me everything".
@@ -27,7 +40,8 @@ export const syncSubscribeSchema = z.object({
 export const syncUnsubscribeSchema = z.object({
     channel: z.literal("sync"),
     type: z.literal("unsubscribe"),
-    containerId: idSchema
+    containerId: idSchema,
+    kind: docKindSchema
 });
 
 export const presenceUpdateSchema = z.object({
@@ -47,6 +61,7 @@ export const syncSubscribedSchema = z.object({
     channel: z.literal("sync"),
     type: z.literal("subscribed"),
     containerId: idSchema,
+    kind: docKindSchema,
     permission: z.enum(permissionLevels),
     /** Server's version vector after the initial payload, base64. */
     version: z.string()
@@ -56,6 +71,7 @@ export const syncUnsubscribedSchema = z.object({
     channel: z.literal("sync"),
     type: z.literal("unsubscribed"),
     containerId: idSchema,
+    kind: docKindSchema,
     /** Set when the server ended the subscription (permission revoked, container deleted). */
     reason: z.enum(["client", "forbidden", "deleted"]).optional()
 });
@@ -66,6 +82,7 @@ export const syncErrorSchema = z.object({
     // already owns that name.
     type: z.literal("syncError"),
     containerId: idSchema,
+    kind: docKindSchema,
     code: z.enum(["forbidden", "not_found", "rejected", "internal"]),
     message: z.string()
 });

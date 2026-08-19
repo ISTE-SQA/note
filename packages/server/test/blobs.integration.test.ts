@@ -8,8 +8,7 @@ import { BlobService } from "../src/blobs/service.js";
 import { BlobStorage } from "../src/blobs/storage.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { AclService } from "../src/containers/acl.js";
-import { ContainerService } from "../src/containers/service.js";
-import { ContainerTypeRegistry } from "../src/containers/registry.js";
+import type { ContainerService } from "../src/containers/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
 import { blobReferences, blobs, containers, identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
@@ -191,7 +190,7 @@ beforeAll(async () => {
     close = owned.close;
     app = await buildApp(config, { db });
     acl = new AclService(db);
-    containerService = new ContainerService(db, acl, new ContainerTypeRegistry(db, app.server.log), app.server.log);
+    containerService = app.server.containerService;
 
     for (const user of [owner, viewer, stranger]) {
         await createUser(user);

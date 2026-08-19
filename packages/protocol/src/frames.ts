@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "./ids.js";
+import { docKindSchema } from "./sync.js";
 
 /**
  * Binary framing for CRDT payloads.
@@ -24,6 +25,7 @@ export const binaryHeaderSchema = z.discriminatedUnion("type", [
         channel: z.literal("sync"),
         type: z.literal("update"),
         containerId: idSchema,
+        kind: docKindSchema,
         /** Set by the server when relaying, so a client can ignore the echo of its own update. */
         origin: z.string().optional()
     }),
@@ -31,12 +33,19 @@ export const binaryHeaderSchema = z.discriminatedUnion("type", [
         channel: z.literal("sync"),
         type: z.literal("snapshot"),
         containerId: idSchema,
+        kind: docKindSchema,
         /** Base64 version vector the snapshot represents. */
         version: z.string()
     })
 ]);
 
 export type BinaryHeader = z.infer<typeof binaryHeaderSchema>;
+
+/**
+ * What an encoder passes in: `kind` is defaulted by the schema, so a caller that only ever means the
+ * content document does not have to say so. The decoded header always carries it.
+ */
+export type BinaryHeaderInput = z.input<typeof binaryHeaderSchema>;
 
 export interface BinaryFrame {
     header: BinaryHeader;
@@ -46,7 +55,7 @@ export interface BinaryFrame {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export function encodeBinaryFrame(header: BinaryHeader, payload: Uint8Array): Uint8Array {
+export function encodeBinaryFrame(header: BinaryHeaderInput, payload: Uint8Array): Uint8Array {
     const headerBytes = encoder.encode(JSON.stringify(header));
     if (headerBytes.length > 0xffff) {
         // Only reachable if a container id stops being a UUID; worth failing loudly rather than

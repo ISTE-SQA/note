@@ -10,7 +10,7 @@ import { loadConfig, type Config } from "../src/config.js";
 import { AclService } from "../src/containers/acl.js";
 import { ContainerTypeRegistry } from "../src/containers/registry.js";
 import { AuthService } from "../src/auth/service.js";
-import { ContainerService } from "../src/containers/service.js";
+import type { ContainerService } from "../src/containers/service.js";
 import { CrdtService } from "../src/crdt/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
 import { aclGrants, containers as containerRows, identities, users } from "../src/db/schema.js";
@@ -114,7 +114,7 @@ beforeAll(async () => {
 
     const acl = new AclService(db);
     const types = new ContainerTypeRegistry(db, app.server.log);
-    containers = new ContainerService(db, acl, types, app.server.log);
+    containers = app.server.containerService;
     authService = new AuthService(db, config, app.server.log);
     chats = new ChatService(db, acl, containers, authService, app.server.log);
     toolDeps = () => ({

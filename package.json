@@ -30,6 +30,7 @@
         "db:migrate": "npm run -w @note/server db:migrate",
         "seed:admin": "npm run -w @note/server seed:admin",
         "plugins:sync": "npm run -w @note/server plugins:sync",
+        "tree:backfill": "npm run -w @note/server tree:backfill",
         "plugin:token": "npm run -w @note/server plugin:token --",
         "set:password": "npm run -w @note/server set:password --",
         "db:reset": "npm run -w @note/server db:reset --",

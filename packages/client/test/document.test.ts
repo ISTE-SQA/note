@@ -67,6 +67,7 @@ class FakeTransport implements DocumentTransport {
             channel: "sync",
             type: "subscribed",
             containerId: id,
+            kind: "content",
             permission: "admin",
             version: encodeVersion(server.oplogVersion().encode())
         });
@@ -238,7 +239,7 @@ describe("remote updates", () => {
 
         const peer = remotePeer(7);
         transport.deliverBinary(
-            { channel: "sync", type: "update", containerId, origin: "another-tab" },
+            { channel: "sync", type: "update", containerId, kind: "content", origin: "another-tab" },
             peer.type("from elsewhere")
         );
 
@@ -255,7 +256,7 @@ describe("remote updates", () => {
 
         const peer = remotePeer(8);
         transport.deliverBinary(
-            { channel: "sync", type: "update", containerId, origin: transport.clientId },
+            { channel: "sync", type: "update", containerId, kind: "content", origin: transport.clientId },
             peer.type("our own echo")
         );
         expect(lease.handle.doc.getText("body").toString()).toBe("");
@@ -267,7 +268,7 @@ describe("remote updates", () => {
 
         const peer = remotePeer(9);
         transport.deliverBinary(
-            { channel: "sync", type: "update", containerId, origin: "another-tab" },
+            { channel: "sync", type: "update", containerId, kind: "content", origin: "another-tab" },
             peer.type("theirs ")
         );
 
@@ -291,7 +292,7 @@ describe("remote updates", () => {
         transport.acknowledge(otherId);
 
         transport.deliverBinary(
-            { channel: "sync", type: "update", containerId: otherId, origin: "another-tab" },
+            { channel: "sync", type: "update", containerId: otherId, kind: "content", origin: "another-tab" },
             remotePeer(10).type("only here")
         );
         expect(first.handle.doc.getText("body").toString()).toBe("");
@@ -385,7 +386,7 @@ describe("reconnect", () => {
         transport.acknowledge(otherId);
 
         transport.deliverBinary(
-            { channel: "sync", type: "update", containerId, origin: "another-tab" },
+            { channel: "sync", type: "update", containerId, kind: "content", origin: "another-tab" },
             remotePeer(11).type("content")
         );
 
@@ -419,6 +420,7 @@ describe("access", () => {
             channel: "sync",
             type: "syncError",
             containerId,
+            kind: "content",
             code: "forbidden",
             message: "No access to this container"
         });
@@ -433,7 +435,7 @@ describe("access", () => {
         await lease.handle.ready;
         expect(lease.status.value).toBe("open");
 
-        transport.deliver({ channel: "sync", type: "unsubscribed", containerId, reason: "deleted" });
+        transport.deliver({ channel: "sync", type: "unsubscribed", containerId, kind: "content", reason: "deleted" });
         expect(lease.status.value).toBe("deleted");
     });
 
@@ -444,6 +446,7 @@ describe("access", () => {
             channel: "sync",
             type: "syncError",
             containerId,
+            kind: "content",
             code: "internal",
             message: "Could not load this container"
         });

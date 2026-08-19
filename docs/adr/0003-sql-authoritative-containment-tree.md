@@ -1,6 +1,6 @@
 # 0003 — SQL-authoritative containment tree, for now
 
-- **Status:** accepted
+- **Status:** superseded by [ADR 0040](0040-the-containment-tree-is-a-movable-tree.md) (2026-08-19)
 - **Date:** 2026-08-11
 
 ## Context

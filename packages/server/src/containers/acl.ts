@@ -451,6 +451,18 @@ export class AclService {
             .update(containers)
             .set({ inheritAcl: inherit, updatedAt: new Date() })
             .where(eq(containers.id, containerId));
+        this.inheritListener?.(containerId);
+    }
+
+    /**
+     * Told when a container starts or stops inheriting. The one listener is the tree service: the
+     * break is what decides which tree document a subtree belongs to (ADR 0040), so changing it moves
+     * a subtree from one document to another.
+     */
+    private inheritListener: ((containerId: string) => void) | undefined;
+
+    onInheritChanged(listener: (containerId: string) => void): void {
+        this.inheritListener = listener;
     }
 
     /**

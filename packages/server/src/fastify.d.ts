@@ -14,6 +14,7 @@ import type { ContainerTypeRegistry } from "./containers/registry.js";
 import type { ContentWriter } from "./containers/content.js";
 import type { SecretStore } from "./containers/secrets.js";
 import type { ContainerService } from "./containers/service.js";
+import type { TreeService } from "./containers/tree.js";
 import type { CrdtService } from "./crdt/service.js";
 import type { Database } from "./db/index.js";
 import type { ExportService } from "./exports/service.js";
@@ -31,6 +32,7 @@ declare module "fastify" {
         aclService: AclService;
         crdtService: CrdtService;
         containerService: ContainerService;
+        treeService: TreeService;
         containerTypes: ContainerTypeRegistry;
         /** Markdown written into a container by the server itself — the agent, a plugin service (ADR 0010). */
         contentWriter: ContentWriter;

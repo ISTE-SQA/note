@@ -1,0 +1,460 @@
+import { ContainerTree, unorderedSortKey, type ContainerPlacement } from "@note/container-model";
+import { and, eq, sql } from "drizzle-orm";
+import type { Database } from "../db/index.js";
+import { containers } from "../db/schema.js";
+import type { CrdtService } from "../crdt/service.js";
+import { badRequest } from "../http/errors.js";
+import type { Logger } from "../logger.js";
+import type { AclService } from "./acl.js";
+import type { ContainerChangeEvent } from "./service.js";
+
+/**
+ * The containment tree, as the thing that decides it (ADR 0040, superseding ADR 0003).
+ *
+ * `container.parent_id` and `container.sort_key` are still columns and are still what the sidebar,
+ * every ACL walk and every subtree query read — they were always described as denormalisations, and
+ * this is the service that finally makes that true. Every structural change now happens in a Loro
+ * movable tree first; the columns are written from what the document says afterwards.
+ *
+ * ### One document per ACL root
+ *
+ * A tree document is named after an **ACL root** — a container with no parent, or one that broke
+ * inheritance — and holds exactly the containers that root governs. That is what makes it safe to
+ * hand to a client: subscribing is one permission question about one container, answered by the one
+ * guard. A subtree that broke inheritance did so precisely so that some reader of its parent cannot
+ * see it, so it is not in the parent's document; it is the root of its own, and its placement among
+ * its siblings stays in SQL, changed only by the `admin`-gated move that put it there.
+ *
+ * ### Which direction is authoritative, and when
+ *
+ * - A change the **server** makes (a REST create, move, delete or restore) writes the document and
+ *   then the columns, in that order, in {@link place}, {@link relocate} and {@link setDeleted}.
+ * - A change a **peer** makes arrives as a CRDT update on the sync channel; {@link reconcile} runs on
+ *   settle and writes the columns from the document. It never writes back into the document, so the
+ *   two directions cannot chase each other.
+ * - {@link rebuild} is the third direction, columns to document, and runs exactly twice in a
+ *   container's life: the backfill that builds the documents of an installation that predates them,
+ *   and the repair when a document turns out to be missing what SQL knows about.
+ */
+
+/** A container's structural columns, as the mirror wants to see them. */
+interface RegionRow {
+    id: string;
+    parentId: string | null;
+    sortKey: string;
+    deletedAt: Date | null;
+}
+
+export interface TreeDeps {
+    db: Database;
+    crdt: CrdtService;
+    acl: AclService;
+    log: Logger;
+    /** Where an update the server itself made goes, so open sockets see it. Wired by the app. */
+    publish: (containerId: string, payload: Uint8Array) => void;
+}
+
+export class TreeService {
+    constructor(private readonly deps: TreeDeps) {}
+
+    /**
+     * The document a container's **node** lives in: the ACL root governing its parent, or the
+     * container itself when it is a root of its own.
+     *
+     * Asked about the parent rather than about the container because of the break: a container that
+     * does not inherit is its own ACL root, and its node is not in any document at all.
+     */
+    async documentOf(containerId: string): Promise<string | undefined> {
+        const [row] = await this.deps.db
+            .select({ parentId: containers.parentId, inheritAcl: containers.inheritAcl })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        if (!row || row.parentId === null || !row.inheritAcl) {
+            // A root, or a container that broke inheritance: nothing holds its placement but SQL.
+            return undefined;
+        }
+        return this.deps.acl.aclRootOf(row.parentId);
+    }
+
+    /**
+     * Records a container's arrival under a parent and answers with the sort key SQL should store.
+     *
+     * Called by `ContainerService.create` **before** the row is inserted, so that the row is written
+     * once, already agreeing with the document. A node whose row then fails to appear is a node the
+     * reconciler skips and the next {@link rebuild} removes; the reverse — a row nothing placed —
+     * would be a container the sidebar shows in a position no peer can agree with.
+     */
+    async place(containerId: string, parentId: string, index?: number): Promise<string> {
+        const docId = await this.deps.acl.aclRootOf(parentId);
+        await this.ensureDocument(docId);
+        return this.placing(docId, containerId, parentId, index);
+    }
+
+    /**
+     * Moves a container that already exists. Within one document this is a tree move and merges as
+     * one; across two — which only happens when the move crosses an ACL boundary, and therefore only
+     * with `admin` — it is a detach and a re-place, and the subtree is rebuilt on the far side.
+     */
+    async relocate(containerId: string, newParentId: string, index?: number): Promise<string> {
+        const fromDoc = await this.documentOf(containerId);
+        const toDoc = await this.deps.acl.aclRootOf(newParentId);
+        await this.ensureDocument(toDoc);
+
+        if (fromDoc !== undefined && fromDoc !== toDoc) {
+            await this.write(fromDoc, (tree) => {
+                tree.detach(containerId);
+                return undefined;
+            });
+        }
+
+        const sortKey = await this.placing(toDoc, containerId, newParentId, index);
+
+        if (fromDoc !== undefined && fromDoc !== toDoc) {
+            // The subtree came with it, and none of it is in the new document yet.
+            await this.rebuild(toDoc);
+        }
+        return sortKey;
+    }
+
+    /** Puts a container in the trash, or takes it out, as far as the document is concerned. */
+    async setDeleted(containerId: string, deletedAt: Date | null): Promise<void> {
+        const docId = await this.documentOf(containerId);
+        if (docId === undefined) {
+            return;
+        }
+        await this.write(docId, (tree) => {
+            tree.setDeleted(containerId, deletedAt?.toISOString() ?? null);
+            return undefined;
+        });
+    }
+
+    /** Takes a container out of its document for good — a hard delete, or a change of ACL root. */
+    async forget(containerId: string): Promise<void> {
+        const docId = await this.documentOf(containerId);
+        if (docId === undefined) {
+            return;
+        }
+        await this.write(docId, (tree) => {
+            tree.detach(containerId);
+            return undefined;
+        });
+    }
+
+    /**
+     * Inheritance broke, or healed. Either way a subtree changes which document it belongs to, which
+     * is a server-side reshape rather than anything a peer can express — and an `admin` act, because
+     * changing who can see a subtree is what `PUT /acl` is.
+     */
+    async resplit(containerId: string): Promise<void> {
+        const [row] = await this.deps.db
+            .select({ parentId: containers.parentId, inheritAcl: containers.inheritAcl })
+            .from(containers)
+            .where(eq(containers.id, containerId))
+            .limit(1);
+        if (!row || row.parentId === null) {
+            return;
+        }
+        const parentDoc = await this.deps.acl.aclRootOf(row.parentId);
+        if (row.inheritAcl) {
+            // Healed: the subtree rejoins the parent's document and stops having one of its own.
+            await this.ensureDocument(parentDoc);
+            await this.rebuild(parentDoc);
+            this.deps.crdt.forget(containerId, "tree");
+        } else {
+            // Broken: it leaves the parent's document and becomes the root of its own.
+            await this.write(parentDoc, (tree) => {
+                tree.detach(containerId);
+                return undefined;
+            });
+            await this.rebuild(containerId);
+        }
+    }
+
+    // --- document → columns ---------------------------------------------------------------------
+
+    /**
+     * Writes the columns from the document. Runs on settle, which is to say after a peer's update has
+     * been applied and the burst it belonged to has gone quiet.
+     *
+     * A node naming a container this server has never heard of is **skipped, not deleted**: that is
+     * what a container created by a disconnected peer looks like for the moment between its structural
+     * update arriving and its row being created, and deleting the node would be the server erasing an
+     * edit it merely arrived at out of order.
+     */
+    async reconcile(docId: string): Promise<ContainerChangeEvent[]> {
+        const doc = await this.deps.crdt.document(docId, "tree");
+        const tree = new ContainerTree(doc, docId);
+        const rows = new Map((await this.region(docId)).map((row) => [row.id, row]));
+        const changes: ContainerChangeEvent[] = [];
+
+        for (const placement of tree.placements()) {
+            if (placement.containerId === docId || placement.parentId === null) {
+                // The document's own root is placed by whatever holds *it*, not by this document.
+                continue;
+            }
+            const row = rows.get(placement.containerId);
+            if (!row) {
+                this.deps.log.debug(
+                    { docId, containerId: placement.containerId },
+                    "tree document names a container this server has no row for"
+                );
+                continue;
+            }
+
+            if (row.parentId !== placement.parentId || row.sortKey !== placement.sortKey) {
+                await this.deps.db
+                    .update(containers)
+                    .set({ parentId: placement.parentId, sortKey: placement.sortKey, updatedAt: new Date() })
+                    .where(eq(containers.id, placement.containerId));
+                changes.push({ containerId: placement.containerId, parentId: placement.parentId, change: "moved" });
+            }
+
+            const shouldBeDeleted = placement.deletedAt !== null;
+            if (shouldBeDeleted && row.deletedAt === null) {
+                await this.markSubtree(placement.containerId, new Date(placement.deletedAt!));
+                changes.push({
+                    containerId: placement.containerId,
+                    parentId: placement.parentId,
+                    change: "deleted"
+                });
+            } else if (!shouldBeDeleted && row.deletedAt !== null) {
+                await this.markSubtree(placement.containerId, null);
+                changes.push({
+                    containerId: placement.containerId,
+                    parentId: placement.parentId,
+                    change: "restored"
+                });
+            }
+        }
+
+        return changes;
+    }
+
+    // --- columns → document ---------------------------------------------------------------------
+
+    /**
+     * Builds a document from the columns, adding whatever it is missing and taking out whatever SQL
+     * no longer has. Idempotent, and the only thing that ever writes a document from SQL — the
+     * backfill for an installation that predates tree documents, and the repair after a split.
+     */
+    async rebuild(docId: string): Promise<void> {
+        const rows = await this.region(docId);
+        const byParent = new Map<string, RegionRow[]>();
+        for (const row of rows) {
+            if (row.id === docId || row.parentId === null) {
+                continue;
+            }
+            const siblings = byParent.get(row.parentId) ?? [];
+            siblings.push(row);
+            byParent.set(row.parentId, siblings);
+        }
+        for (const siblings of byParent.values()) {
+            siblings.sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : a.id < b.id ? -1 : 1));
+        }
+
+        const placed: ContainerPlacement[] = [];
+        await this.write(docId, (tree) => {
+            tree.root();
+            // Breadth first from the root, so a parent is always in the document before its children.
+            const queue = [docId];
+            const known = new Set([docId]);
+            while (queue.length > 0) {
+                const parentId = queue.shift()!;
+                for (const child of byParent.get(parentId) ?? []) {
+                    tree.place(child.id, parentId);
+                    tree.setDeleted(child.id, child.deletedAt?.toISOString() ?? null);
+                    known.add(child.id);
+                    queue.push(child.id);
+                }
+            }
+            for (const placement of tree.placements()) {
+                if (!known.has(placement.containerId)) {
+                    // In the document and not in the region any more: hard-deleted, or moved into
+                    // another ACL root by an instance whose detach did not reach this document.
+                    tree.detach(placement.containerId);
+                }
+            }
+            placed.push(...tree.placements());
+            return undefined;
+        });
+
+        // Loro's fractional indices are not the ones `fractional-indexing` produced, so every sort key
+        // in the region is rewritten from what the document now says. Order is unchanged: the document
+        // was built in the order the columns already had.
+        for (const placement of placed) {
+            if (placement.containerId === docId) {
+                continue;
+            }
+            await this.deps.db
+                .update(containers)
+                .set({ parentId: placement.parentId, sortKey: placement.sortKey })
+                .where(
+                    and(eq(containers.id, placement.containerId), sql`${containers.sortKey} <> ${placement.sortKey}`)
+                );
+        }
+    }
+
+    /**
+     * The write itself, with one retry through {@link rebuild}.
+     *
+     * A parent the document has never heard of is not a reason to refuse a create: it means this
+     * document is missing something the columns know, which the backfill exists to prevent and which
+     * a repair can fix on the spot. Refusing would leave an installation unable to make a container
+     * until somebody ran a job.
+     */
+    private async placing(
+        docId: string,
+        containerId: string,
+        parentId: string,
+        index: number | undefined
+    ): Promise<string> {
+        const attempt = (): Promise<string> =>
+            this.write(docId, (tree) => {
+                tree.place(containerId, parentId, this.loroIndex(tree, parentId, index));
+                return tree.placementOf(containerId)?.sortKey ?? unorderedSortKey;
+            });
+        try {
+            return await attempt();
+        } catch (error) {
+            if (!(error instanceof Error) || !error.message.startsWith("Not in this tree document")) {
+                throw error;
+            }
+            this.deps.log.warn({ docId, parentId }, "tree document did not know the parent; rebuilding it");
+            await this.rebuild(docId);
+            return attempt();
+        }
+    }
+
+    /**
+     * Makes sure a document has at least its root node, so that the first thing placed in it lands
+     * beside whatever was already there rather than in an empty tree.
+     *
+     * The heavy case — a document that has never been built — is the backfill's job and is done once,
+     * by `npm run tree:backfill`, before an upgraded server takes traffic. This is the cheap guard for
+     * the ordinary case and the loud repair for the case the backfill missed.
+     */
+    private async ensureDocument(docId: string): Promise<void> {
+        const doc = await this.deps.crdt.document(docId, "tree");
+        if (new ContainerTree(doc, docId).has(docId)) {
+            return;
+        }
+        const [{ count }] = (await this.deps.db.execute<{ count: number }>(sql`
+            select count(*)::int as count from ${containers}
+            where parent_id = ${docId} and deleted_at is null
+        `)) as unknown as { count: number }[];
+        if (count > 0) {
+            this.deps.log.warn({ docId }, "tree document was missing; rebuilding it from the columns");
+        }
+        await this.rebuild(docId);
+    }
+
+    /** The containers one ACL root governs: itself, and every descendant that still inherits. */
+    private async region(docId: string): Promise<RegionRow[]> {
+        const rows = await this.deps.db.execute<{
+            id: string;
+            parent_id: string | null;
+            sort_key: string;
+            // A raw `execute` hands back whatever the driver made of the column, which for a
+            // timestamptz is a `Date` on one path and the string on another. Normalised below rather
+            // than trusted, because the difference only shows up in a branch that is rarely taken.
+            deleted_at: Date | string | null;
+        }>(sql`
+            with recursive region as (
+                select c.id, c.parent_id, c.sort_key, c.deleted_at
+                from ${containers} c
+                where c.id = ${docId}
+                union all
+                select c.id, c.parent_id, c.sort_key, c.deleted_at
+                from ${containers} c
+                join region on c.parent_id = region.id
+                -- A child that broke inheritance is governed by itself: it is the root of its own
+                -- document, and neither it nor its subtree belongs to this one.
+                where c.inherit_acl
+            )
+            select id, parent_id, sort_key, deleted_at from region
+        `);
+        return rows.map((row) => ({
+            id: row.id,
+            parentId: row.parent_id,
+            sortKey: row.sort_key,
+            deletedAt: row.deleted_at === null ? null : new Date(row.deleted_at)
+        }));
+    }
+
+    /**
+     * A single mutation of one tree document: applied, persisted and broadcast, with the result of the
+     * callback handed back to the caller. `CrdtService.mutate` holds the document's lock for the
+     * duration, which is what stops two structural changes from interleaving inside one document.
+     */
+    private async write<T>(docId: string, mutation: (tree: ContainerTree) => T): Promise<T> {
+        // This instance's replica may be behind: the bus is best-effort, and a second instance that
+        // heard nothing would otherwise place a container beside siblings it does not know about, or
+        // fail to find the parent altogether. The log is the ordering authority, so catching up to it
+        // first is what makes a structural write correct on any instance rather than only on the one
+        // that made the last one.
+        await this.deps.crdt.catchUp(docId, "tree");
+        let result!: T;
+        let failure: unknown;
+        const applied = await this.deps.crdt.mutate(docId, "tree", (doc) => {
+            try {
+                result = mutation(new ContainerTree(doc, docId));
+            } catch (error) {
+                // Loro refuses a move that would swallow the mover. Rethrowing here would leave the
+                // document's lock holding a half-applied change, so the failure is carried out.
+                failure = error;
+            }
+        });
+        if (failure !== undefined) {
+            throw failure instanceof Error && /cycl|ancestor/i.test(failure.message)
+                ? badRequest("A container cannot be moved into its own subtree")
+                : failure;
+        }
+        if (applied) {
+            this.deps.publish(docId, applied.payload);
+        }
+        return result;
+    }
+
+    /**
+     * Translates an index among the siblings a person can see into an index among the nodes the
+     * document holds. They differ by whatever is in the trash, which the sidebar does not show and the
+     * document does not forget.
+     */
+    private loroIndex(tree: ContainerTree, parentId: string, index: number | undefined): number | undefined {
+        if (index === undefined) {
+            return undefined;
+        }
+        const siblings = tree
+            .placements()
+            .filter((placement) => placement.parentId === parentId)
+            .sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));
+        let seen = 0;
+        for (let position = 0; position < siblings.length; position += 1) {
+            if (seen === index) {
+                return position;
+            }
+            if (siblings[position]!.deletedAt === null) {
+                seen += 1;
+            }
+        }
+        return siblings.length;
+    }
+
+    /** Soft-deletes or restores a subtree, exactly as `ContainerService` does for a REST call. */
+    private async markSubtree(containerId: string, deletedAt: Date | null): Promise<void> {
+        const value = deletedAt === null ? sql`null` : sql`${deletedAt.toISOString()}::timestamptz`;
+        await this.deps.db.execute(sql`
+            with recursive subtree as (
+                select id from ${containers} where id = ${containerId}
+                union all
+                select c.id from ${containers} c join subtree on c.parent_id = subtree.id
+            )
+            update ${containers} set deleted_at = ${value}, updated_at = now()
+            where id in (
+                select id from subtree
+                union select id from ${containers} where link_target_id in (select id from subtree)
+            )
+        `);
+    }
+}

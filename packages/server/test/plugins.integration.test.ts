@@ -6,8 +6,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { AclService } from "../src/containers/acl.js";
-import { ContainerTypeRegistry } from "../src/containers/registry.js";
-import { ContainerService } from "../src/containers/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
 import { identities, plugins, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
@@ -494,7 +492,7 @@ describe("service tokens (D9)", () => {
         // A directory belongs to the platform, not to this plugin: the ACL must refuse it outright,
         // and refuse it as "no such container" rather than as a permission error.
         const acl = new AclService(db);
-        const containers = new ContainerService(db, acl, new ContainerTypeRegistry(db, app.server.log), app.server.log);
+        const containers = app.server.containerService;
         const root = await containers.ensureUserRoot(member.id);
         const directory = await containers.create(member.id, {
             type: "directory",

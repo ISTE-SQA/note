@@ -279,6 +279,19 @@ export class TextProjectionService {
         }
 
         const projection = await this.derive(row.id, row.type, row.title, descriptor, version, walk);
+        if (projection.source === "children") {
+            // **A listing is not cacheable against this key.** Its answer is about the container's
+            // *children*, and adding one changes nothing about the container: not its `updatedAt`,
+            // not its CRDT log position, not anything the key above is made of. So an entry written
+            // while a folder was empty kept saying it was empty for the whole TTL, however much was
+            // put in it — which is the rule stated over the key ("a cache entry may only live without
+            // an expiry if its key changes whenever its answer does") failing on the one branch whose
+            // state is not the container's own.
+            //
+            // It is also the branch that costs least to redo: one keyset query on an index the
+            // sidebar hits constantly. Caching it bought a query and sold correctness.
+            return this.spend(projection, walk);
+        }
         this.cache.set(key, {
             key: containerId,
             projection,

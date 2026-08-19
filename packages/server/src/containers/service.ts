@@ -16,6 +16,7 @@ import { containers, type ContainerRow } from "../db/schema.js";
 import { badRequest, conflict, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { AclService } from "./acl.js";
+import type { TreeService } from "./tree.js";
 import type { ContainerTypeRegistry } from "./registry.js";
 import { splitSecrets, type SecretStore } from "./secrets.js";
 
@@ -51,6 +52,30 @@ export class ContainerService {
     onChange(listener: (event: ContainerChangeEvent) => void): () => void {
         this.listeners.add(listener);
         return () => this.listeners.delete(listener);
+    }
+
+    /**
+     * The tree documents (ADR 0040). Attached rather than injected because the tree service needs the
+     * CRDT service and the sync hub, and both are built after this one — and because the unit suites
+     * that exercise containment on its own have no CRDT service to give it.
+     *
+     * With one attached, the document decides where a container sits and the columns are written from
+     * it. Without one, the columns decide, which is what they did before ADR 0040 and is still correct
+     * for a single writer; the app always attaches one, so a running server is never in that state.
+     */
+    private tree: TreeService | undefined;
+
+    attachTree(tree: TreeService): void {
+        this.tree = tree;
+    }
+
+    /**
+     * Tells the listeners about a change this service did not make — a peer's structural edit, mirrored
+     * out of a tree document by {@link TreeService.reconcile}. It goes through the same fan-out as a
+     * REST change so the sidebar cannot tell the two apart, which is the point.
+     */
+    announce(event: ContainerChangeEvent): void {
+        this.emit(event);
     }
 
     constructor(
@@ -279,7 +304,7 @@ export class ContainerService {
                 pluginId: descriptor.pluginId,
                 parentId: parent.id,
                 rootId: parent.rootId,
-                sortKey: await this.appendKey(parent.id),
+                sortKey: this.tree ? await this.tree.place(id, parent.id) : await this.appendKey(parent.id),
                 title: request.title,
                 icon: request.icon ?? descriptor.icon,
                 ownerId,
@@ -414,7 +439,13 @@ export class ContainerService {
 
             await this.types.assertCreatableIn(container.type, parent.type);
 
-            const sortKey = await this.positionKey(tx, parent.id, request.index, container.id);
+            // The document first: it is what decides where the container ends up, and a move it
+            // refuses (because it would swallow the mover) must not reach the columns. If the
+            // transaction below then fails, the reconciler brings SQL back to what the document says
+            // — which is the right direction for the two to disagree in.
+            const sortKey = this.tree
+                ? await this.tree.relocate(containerId, parent.id, request.index)
+                : await this.positionKey(tx, parent.id, request.index, container.id);
             const [row] = await tx
                 .update(containers)
                 .set({ parentId: parent.id, rootId: parent.rootId, sortKey, updatedAt: new Date() })
@@ -542,6 +573,7 @@ export class ContainerService {
             ) and deleted_at is null
         `);
         const row = await this.row(containerId);
+        await this.tree?.setDeleted(containerId, row.deletedAt ?? new Date());
         this.emit({ containerId, parentId: row.parentId, change: "deleted" });
     }
 
@@ -560,6 +592,7 @@ export class ContainerService {
             )
         `);
         const row = await this.row(containerId);
+        await this.tree?.setDeleted(containerId, null);
         this.emit({ containerId, parentId: row.parentId, change: "restored" });
         return toDto(row, permission, await this.hasChildren(containerId));
     }

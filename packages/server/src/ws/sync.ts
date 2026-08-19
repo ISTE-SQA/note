@@ -3,6 +3,7 @@ import {
     decodeVersion,
     encodeBinaryFrame,
     encodeVersion,
+    type DocKind,
     type PresenceUpdate,
     type SyncSubscribe,
     type SyncUnsubscribe
@@ -33,9 +34,21 @@ const topics = {
 /** The event name a plugin service asks for in `backend.events` to receive container changes. */
 const containerChangedEvent = "container.changed";
 
+/**
+ * A subscription is to a **document**, and since ADR 0040 a container has more than one: its content
+ * and, when it is an ACL root, the containment tree the same grants govern. Everything the hub tracks
+ * is therefore keyed by the pair, and the few things that are genuinely about the container rather
+ * than about one of its documents — presence, and the ACL revalidation — say so by naming the kind
+ * they mean or by projecting the keys back onto container ids.
+ */
+type DocKey = string;
+
+const docKey = (containerId: string, kind: DocKind): DocKey => `${containerId}|${kind}`;
+const containerOf = (key: DocKey): string => key.slice(0, key.lastIndexOf("|"));
+
 export class SyncHub {
-    /** containerId → the connections on this instance watching it. */
-    private readonly subscribers = new Map<string, Set<Connection>>();
+    /** document → the connections on this instance watching it. */
+    private readonly subscribers = new Map<DocKey, Set<Connection>>();
     private unsubscribeBus: (() => void) | undefined;
     /**
      * Called when another instance reports a registry change, so this one's caches (the container-type
@@ -70,9 +83,17 @@ export class SyncHub {
                         return;
                     }
                     // Another instance accepted this update. Fold it into our copy if we hold one,
-                    // then pass it to our own subscribers.
-                    void this.crdt.absorb(containerId, "content", message.payload);
-                    this.fanOutUpdate(containerId, message.payload, String(message.header.origin ?? ""), undefined);
+                    // then pass it to our own subscribers. An instance that predates the tree
+                    // documents says nothing about the kind, and meant the content one.
+                    const kind: DocKind = message.header.kind === "tree" ? "tree" : "content";
+                    void this.crdt.absorb(containerId, kind, message.payload);
+                    this.fanOutUpdate(
+                        containerId,
+                        kind,
+                        message.payload,
+                        String(message.header.origin ?? ""),
+                        undefined
+                    );
                     return;
                 }
                 case topics.presence:
@@ -122,6 +143,7 @@ export class SyncHub {
                 channel: "sync",
                 type: "syncError",
                 containerId: message.containerId,
+                kind: message.kind,
                 code: "forbidden",
                 message: "This session is scoped to a single container"
             });
@@ -134,6 +156,7 @@ export class SyncHub {
                 channel: "sync",
                 type: "syncError",
                 containerId: message.containerId,
+                kind: message.kind,
                 code: "forbidden",
                 message: "No access to this container"
             });
@@ -144,22 +167,23 @@ export class SyncHub {
         let payload: Uint8Array;
         let version: Uint8Array;
         try {
-            payload = await this.crdt.exportFrom(message.containerId, "content", from);
-            version = await this.crdt.version(message.containerId, "content");
+            payload = await this.crdt.exportFrom(message.containerId, message.kind, from);
+            version = await this.crdt.version(message.containerId, message.kind);
         } catch (error) {
             this.log.error({ err: error, containerId: message.containerId }, "failed to load a document");
             connection.send({
                 channel: "sync",
                 type: "syncError",
                 containerId: message.containerId,
+                kind: message.kind,
                 code: "internal",
                 message: "Could not load this container"
             });
             return;
         }
 
-        this.add(message.containerId, connection);
-        connection.subscriptions.add(message.containerId);
+        this.add(docKey(message.containerId, message.kind), connection);
+        connection.subscriptions.add(docKey(message.containerId, message.kind));
 
         // The initial payload rides a binary frame like every other one, so the client has a single
         // code path for "apply these bytes".
@@ -169,6 +193,7 @@ export class SyncHub {
                     channel: "sync",
                     type: "snapshot",
                     containerId: message.containerId,
+                    kind: message.kind,
                     version: encodeVersion(version)
                 },
                 payload
@@ -178,16 +203,25 @@ export class SyncHub {
             channel: "sync",
             type: "subscribed",
             containerId: message.containerId,
+            kind: message.kind,
             permission,
             version: encodeVersion(version)
         });
     }
 
     unsubscribe(connection: Connection, message: SyncUnsubscribe): void {
-        this.remove(message.containerId, connection);
-        connection.subscriptions.delete(message.containerId);
-        connection.send({ channel: "sync", type: "unsubscribed", containerId: message.containerId, reason: "client" });
-        this.announcePresenceLeft(message.containerId, connection);
+        this.remove(docKey(message.containerId, message.kind), connection);
+        connection.subscriptions.delete(docKey(message.containerId, message.kind));
+        connection.send({
+            channel: "sync",
+            type: "unsubscribed",
+            containerId: message.containerId,
+            kind: message.kind,
+            reason: "client"
+        });
+        if (message.kind === "content") {
+            this.announcePresenceLeft(message.containerId, connection);
+        }
     }
 
     /** A CRDT update arriving as a binary frame. */
@@ -204,6 +238,7 @@ export class SyncHub {
         }
 
         const containerId = frame.header.containerId;
+        const kind = frame.header.kind;
         if (connection.principal.scope) {
             // A render token is read-only, and the HTTP half of that rule ("nothing but GET") does
             // not reach here: a binary frame on an open socket is a write that never passes through
@@ -213,18 +248,20 @@ export class SyncHub {
                 channel: "sync",
                 type: "syncError",
                 containerId,
+                kind,
                 code: "forbidden",
                 message: "This session may only read"
             });
             return;
         }
-        if (!connection.subscriptions.has(containerId)) {
+        if (!connection.subscriptions.has(docKey(containerId, kind))) {
             // Writing to something you are not subscribed to is always a client bug, and letting it
             // through would skip the permission check that subscribe performed.
             connection.send({
                 channel: "sync",
                 type: "syncError",
                 containerId,
+                kind,
                 code: "rejected",
                 message: "Subscribe before sending updates"
             });
@@ -238,6 +275,7 @@ export class SyncHub {
                 channel: "sync",
                 type: "syncError",
                 containerId,
+                kind,
                 code: error instanceof AppError && error.code === "not_found" ? "not_found" : "forbidden",
                 message: "You may not edit this container"
             });
@@ -245,15 +283,16 @@ export class SyncHub {
         }
 
         try {
-            const applied = await this.crdt.applyUpdate(containerId, "content", frame.payload, connection.clientId);
-            this.fanOutUpdate(containerId, applied.payload, this.bus.instanceId, connection);
-            this.bus.publish(topics.update, { containerId, origin: connection.clientId }, applied.payload);
+            const applied = await this.crdt.applyUpdate(containerId, kind, frame.payload, connection.clientId);
+            this.fanOutUpdate(containerId, kind, applied.payload, this.bus.instanceId, connection);
+            this.bus.publish(topics.update, { containerId, kind, origin: connection.clientId }, applied.payload);
         } catch (error) {
             this.log.error({ err: error, containerId }, "rejected a CRDT update");
             connection.send({
                 channel: "sync",
                 type: "syncError",
                 containerId,
+                kind,
                 code: "rejected",
                 message: "This update could not be applied"
             });
@@ -261,7 +300,9 @@ export class SyncHub {
     }
 
     presence(connection: Connection, message: PresenceUpdate): void {
-        if (!connection.subscriptions.has(message.containerId)) {
+        // Presence is about the container people are looking at, which is its content document; there
+        // is no cursor in a containment tree.
+        if (!connection.subscriptions.has(docKey(message.containerId, "content"))) {
             return;
         }
         const frame = {
@@ -279,9 +320,11 @@ export class SyncHub {
 
     /** Called when a socket closes, so the other editors' cursor lists do not fill with ghosts. */
     detach(connection: Connection): void {
-        for (const containerId of connection.subscriptions) {
-            this.remove(containerId, connection);
-            this.announcePresenceLeft(containerId, connection);
+        for (const key of connection.subscriptions) {
+            this.remove(key, connection);
+            if (key.endsWith("|content")) {
+                this.announcePresenceLeft(containerOf(key), connection);
+            }
         }
         connection.subscriptions.clear();
     }
@@ -408,7 +451,7 @@ export class SyncHub {
      * work at all.
      */
     private async revalidateSubtree(containerId: string): Promise<void> {
-        const open = [...this.subscribers.keys()];
+        const open = [...new Set([...this.subscribers.keys()].map(containerOf))];
         if (open.length === 0) {
             return;
         }
@@ -419,35 +462,39 @@ export class SyncHub {
     }
 
     private async revalidate(containerId: string): Promise<void> {
-        for (const connection of [...(this.subscribers.get(containerId) ?? [])]) {
-            const permission = await this.acl.resolve(connection.principal.userId, containerId);
-            if (!permission) {
-                this.remove(containerId, connection);
-                connection.subscriptions.delete(containerId);
-                connection.send({ channel: "sync", type: "unsubscribed", containerId, reason: "forbidden" });
+        // Every document of that container, because losing access loses all of them at once.
+        for (const kind of ["content", "tree"] as const) {
+            const key = docKey(containerId, kind);
+            for (const connection of [...(this.subscribers.get(key) ?? [])]) {
+                const permission = await this.acl.resolve(connection.principal.userId, containerId);
+                if (!permission) {
+                    this.remove(key, connection);
+                    connection.subscriptions.delete(key);
+                    connection.send({ channel: "sync", type: "unsubscribed", containerId, kind, reason: "forbidden" });
+                }
             }
         }
     }
 
     // --- internals ---------------------------------------------------------------------------------
 
-    private add(containerId: string, connection: Connection): void {
-        let set = this.subscribers.get(containerId);
+    private add(key: DocKey, connection: Connection): void {
+        let set = this.subscribers.get(key);
         if (!set) {
             set = new Set();
-            this.subscribers.set(containerId, set);
+            this.subscribers.set(key, set);
         }
         set.add(connection);
     }
 
-    private remove(containerId: string, connection: Connection): void {
-        const set = this.subscribers.get(containerId);
+    private remove(key: DocKey, connection: Connection): void {
+        const set = this.subscribers.get(key);
         if (!set) {
             return;
         }
         set.delete(connection);
         if (set.size === 0) {
-            this.subscribers.delete(containerId);
+            this.subscribers.delete(key);
         }
     }
 
@@ -459,19 +506,20 @@ export class SyncHub {
      * other instances. The `origin` is this instance rather than a client id, which is what stops a
      * browser from mistaking the bytes for its own echo and skipping them.
      */
-    publishServerUpdate(containerId: string, payload: Uint8Array): void {
-        this.fanOutUpdate(containerId, payload, `server:${this.bus.instanceId}`, undefined);
-        this.bus.publish(topics.update, { containerId, origin: `server:${this.bus.instanceId}` }, payload);
+    publishServerUpdate(containerId: string, kind: DocKind, payload: Uint8Array): void {
+        this.fanOutUpdate(containerId, kind, payload, `server:${this.bus.instanceId}`, undefined);
+        this.bus.publish(topics.update, { containerId, kind, origin: `server:${this.bus.instanceId}` }, payload);
     }
 
     private fanOutUpdate(
         containerId: string,
+        kind: DocKind,
         payload: Uint8Array,
         origin: string,
         exclude: Connection | undefined
     ): void {
-        const frame = encodeBinaryFrame({ channel: "sync", type: "update", containerId, origin }, payload);
-        for (const connection of this.subscribers.get(containerId) ?? []) {
+        const frame = encodeBinaryFrame({ channel: "sync", type: "update", containerId, kind, origin }, payload);
+        for (const connection of this.subscribers.get(docKey(containerId, kind)) ?? []) {
             if (connection === exclude) {
                 // The sender already has these bytes: it produced them.
                 continue;
@@ -481,7 +529,7 @@ export class SyncHub {
     }
 
     private relayJson(containerId: string, frame: unknown, exclude: Connection | undefined): void {
-        for (const connection of this.subscribers.get(containerId) ?? []) {
+        for (const connection of this.subscribers.get(docKey(containerId, "content")) ?? []) {
             if (connection === exclude) {
                 continue;
             }

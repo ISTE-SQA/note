@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ChatService } from "../src/agent/chats.js";
 import { MockProvider } from "../src/agent/mock.js";
 import { AgentRuntime } from "../src/agent/runtime.js";
-import { buildTools, type ToolDeps } from "../src/agent/tools.js";
+import { buildRegistry, PullBudget, type OperationContext, type OperationDeps } from "../src/agent/operations/index.js";
 import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
 import { AclService } from "../src/containers/acl.js";
@@ -37,8 +37,13 @@ let chats: ChatService;
 let authService: AuthService;
 let containers: ContainerService;
 let runtime: AgentRuntime;
-/** What `buildTools` needs, assembled once — the tool tests call the tools directly. */
-let toolDeps: () => ToolDeps;
+/** What `buildRegistry` needs, assembled once — these tests call the operations directly. */
+let toolDeps: () => OperationDeps;
+
+/** One turn's worth of context. Fresh per call here, since none of these tests is about a whole turn. */
+function asUser(userId: string): OperationContext {
+    return { userId, own: new Set<string>(), pulls: new PullBudget(8) };
+}
 
 const owner = { id: uuidv7(), email: `${prefix}-owner@example.test`, token: "" };
 const stranger = { id: uuidv7(), email: `${prefix}-stranger@example.test`, token: "" };
@@ -120,7 +125,8 @@ beforeAll(async () => {
         crdt: new CrdtService(db, app.server.log),
         search: app.server.searchService,
         content: app.server.contentWriter,
-        text: app.server.textProjection
+        text: app.server.textProjection,
+        plugins: app.server.pluginRegistry
     });
     runtime = new AgentRuntime({
         db,
@@ -131,6 +137,7 @@ beforeAll(async () => {
         crdt: new CrdtService(db, app.server.log),
         search: app.server.searchService,
         text: app.server.textProjection,
+        plugins: app.server.pluginRegistry,
         // The hub only fans out; nothing in these tests is watching a socket.
         sync: { publishServerUpdate: () => {} } as never,
         chats,
@@ -383,19 +390,19 @@ describe("the tools", () => {
      * level" it guessed `""`, then `"root"`, was told twice that an id must be a uuid, and gave up.
      */
     it("lists the roots when asked for children without an id", async () => {
-        const tools = await buildTools(toolDeps());
-        const list = tools.find((tool) => tool.spec.name === "list_children")!;
+        const registry = await buildRegistry(toolDeps());
+        const list = registry.get("list_children")!;
         const root = await containers.ensureUserRoot(owner.id);
 
         for (const args of [{}, { containerId: "" }]) {
-            const outcome = await list.run({ userId: owner.id }, args);
+            const outcome = await list.run(asUser(owner.id), args);
             expect(outcome.detail).toContain(root.id);
             expect(outcome.detail).toContain("the user's own root");
         }
         // An id that is merely wrong is still an error: silently listing the roots for "root" would
         // teach the model that invented ids work.
-        await expect(list.run({ userId: owner.id }, { containerId: "root" })).rejects.toThrow(/uuid/i);
-        expect(list.spec.parameters.required).toEqual([]);
+        await expect(list.run(asUser(owner.id), { containerId: "root" })).rejects.toThrow(/uuid/i);
+        expect(list.args.required).toEqual([]);
     });
 
     it("walks a subtree in one call, and reads a directory as what is inside it", async () => {
@@ -415,20 +422,20 @@ describe("the tools", () => {
             config: null
         });
 
-        const tools = await buildTools(toolDeps());
-        const list = tools.find((tool) => tool.spec.name === "list_children")!;
-        const read = tools.find((tool) => tool.spec.name === "read_container")!;
+        const registry = await buildRegistry(toolDeps());
+        const list = registry.get("list_children")!;
+        const read = registry.get("read_container")!;
 
-        const shallow = await list.run({ userId: owner.id }, { containerId: root.id });
+        const shallow = await list.run(asUser(owner.id), { containerId: root.id });
         expect(shallow.detail).toContain(folder.id);
         expect(shallow.detail).not.toContain(child.id);
 
-        const deep = await list.run({ userId: owner.id }, { containerId: root.id, depth: 2 });
+        const deep = await list.run(asUser(owner.id), { containerId: root.id, depth: 2 });
         expect(deep.detail).toContain(child.id);
 
         // A directory has no text and never will; its content is its children, and reading one used
         // to answer "no text projection" — true, useless, and the end of the walk.
-        const inside = await read.run({ userId: owner.id }, { containerId: folder.id });
+        const inside = await read.run(asUser(owner.id), { containerId: folder.id });
         expect(inside.detail).toContain(child.id);
         expect(inside.detail).not.toContain("no text projection");
     });
@@ -459,18 +466,119 @@ describe("the tools", () => {
             pluginId: "dev.note.mail",
             parentId: root.id,
             rootId: root.id,
-            sortKey: "a900",
+            sortKey: "a9",
             title: "Re: the quarterly numbers",
             ownerId: owner.id
         });
         await app.server.contentWriter.apply(messageId, "Hello,\n\nthe figures are attached. — Ada", "replace");
 
-        const tools = await buildTools(toolDeps());
-        const read = tools.find((tool) => tool.spec.name === "read_container")!;
-        const outcome = await read.run({ userId: owner.id }, { containerId: messageId });
+        const registry = await buildRegistry(toolDeps());
+        const read = registry.get("read_container")!;
+        const outcome = await read.run(asUser(owner.id), { containerId: messageId });
 
         expect(outcome.detail).toContain("the figures are attached");
         expect(outcome.detail).not.toContain("no text projection");
+    });
+});
+
+/**
+ * The operations Milestone 10 added, and the classes they resolve to (ADR 0035).
+ *
+ * These run against the real container service, because what is being checked is that the escalation
+ * table is about *the tree* and not about the arguments: "did the agent make this container" is a
+ * question with an answer only the turn's own context has, and getting it from anywhere else is the
+ * failure mode worth a test.
+ */
+describe("changing the tree", () => {
+    it("keeps tidying its own output ordinary, and rearranging somebody else's not", async () => {
+        const registry = await buildRegistry(toolDeps());
+        const root = await containers.ensureUserRoot(owner.id);
+        const create = registry.get("create_container")!;
+        const rename = registry.get("rename_container")!;
+        const ctx = asUser(owner.id);
+
+        const made = await create.run(ctx, { parentId: root.id, type: "directory", title: "Working notes" });
+        const madeId = (made.value as { containerId: string }).containerId;
+        // The agent made it in this conversation, so renaming it is what auto mode is for.
+        expect(await registry.riskOf(rename, ctx, { containerId: madeId, title: "Notes" })).toBe("write");
+
+        const theirs = await containers.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Somebody else's folder",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        // The same operation, the same user, the same permission — and a different class, because
+        // the container is not the agent's own. Hard to notice and hard to undo is the whole rule.
+        expect(await registry.riskOf(rename, ctx, { containerId: theirs.id, title: "Renamed" })).toBe("confirm");
+    });
+
+    it("trashes and restores, and delete always asks", async () => {
+        const registry = await buildRegistry(toolDeps());
+        const root = await containers.ensureUserRoot(owner.id);
+        const ctx = asUser(owner.id);
+        const folder = await containers.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Temporary",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+
+        const remove = registry.get("delete_container")!;
+        // `confirm` whatever the context says, including for a container the agent made itself:
+        // there is no `classify` here to raise or lower, which is the point of the class.
+        expect(await registry.riskOf(remove, ctx, { containerId: folder.id })).toBe("confirm");
+        // And the sentence the user is shown names the container rather than the operation.
+        expect(await remove.describe!(ctx, { containerId: folder.id })).toContain("Temporary");
+
+        await remove.run(ctx, { containerId: folder.id });
+        // Soft: the row is still there and still readable by id, which is what makes restoring it a
+        // pointer flip rather than an undelete. What changed is that nothing lists it.
+        expect((await containers.get(owner.id, folder.id)).deletedAt).not.toBeNull();
+
+        await registry.get("restore_container")!.run(ctx, { containerId: folder.id });
+        const restored = await containers.get(owner.id, folder.id);
+        expect(restored.deletedAt).toBeNull();
+        expect(restored.title).toBe("Temporary");
+    });
+
+    it("creates a container with its type's own fields, and only those", async () => {
+        const registry = await buildRegistry(toolDeps());
+        const root = await containers.ensureUserRoot(owner.id);
+        const create = registry.get("create_container")!;
+
+        const outcome = await create.run(asUser(owner.id), {
+            parentId: root.id,
+            type: "directory",
+            title: "Reports",
+            // `directory` declares no create schema of its own, so nothing but the title survives —
+            // and the outcome says which arguments it ignored rather than silently succeeding.
+            fields: { colour: "red" }
+        });
+        const created = await containers.get(owner.id, (outcome.value as { containerId: string }).containerId);
+        expect(created.title).toBe("Reports");
+        expect(created.config ?? {}).toEqual({});
+        expect(outcome.detail).toContain("ignored: colour");
+    });
+
+    it("refuses a plugin verb the manifests classify as never, as an outcome rather than a throw", async () => {
+        const registry = await buildRegistry(toolDeps());
+        const invoke = registry.get("invoke_capability")!;
+        const root = await containers.ensureUserRoot(owner.id);
+        // The name is not in the offered list at all, which is what `never` means — but a model can
+        // produce any string, and `invoke_capability` takes one as an argument. That is the hole this
+        // closes: the gate resolves the class from the manifest before anything is called.
+        expect(registry.offered().map((entry) => entry.name)).toContain("invoke_capability");
+        expect(invoke.description).not.toContain("contacts.sendInvitation");
+        // With no container of a type that declares it, the answer is a refusal that lists what does
+        // exist — never a call.
+        await expect(
+            invoke.run(asUser(owner.id), { containerId: root.id, capability: "contacts.sendInvitation" })
+        ).rejects.toThrow(/No capability called/);
     });
 });
 

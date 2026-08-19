@@ -5,8 +5,15 @@ import type { Logger } from "../logger.js";
 import type { SearchService } from "../search/service.js";
 import type { ChatService } from "./chats.js";
 import { buildMessages, contextBlock, finishingInstruction, rootsBlock } from "./prompt.js";
-import { ProviderError, type LlmProvider, type LlmToolCall } from "./provider.js";
-import { buildTools, type AgentTool, type ToolDeps } from "./tools.js";
+import type { OperationRegistry } from "./operations/index.js";
+import {
+    buildRegistry,
+    PullBudget,
+    type Operation,
+    type OperationContext,
+    type OperationDeps
+} from "./operations/index.js";
+import { ProviderError, type LlmProvider, type LlmToolCall, type LlmToolSpec } from "./provider.js";
 
 /**
  * One turn, from the user's message to the settled answer (Note.md §8.1).
@@ -31,6 +38,17 @@ import { buildTools, type AgentTool, type ToolDeps } from "./tools.js";
 /** How many tool rounds one turn may take before the finishing round is forced. */
 const maxRounds = 6;
 
+/**
+ * ADR 0035's pull budget: how many calls into a plugin's service one turn may make before the next
+ * one has to be asked about.
+ *
+ * A bound that can be asked for repeatedly is not a bound. Every individual fetch a mirror offers is
+ * bounded — one wiki page, one more page of a room's history — and eight of them in a row is the
+ * unbounded fetch those bounds were there to prevent, arrived at slowly. Eight is enough for any
+ * research task anybody has described and few enough that a loop is stopped inside one turn.
+ */
+const pullBudget = 8;
+
 export interface TurnRequest {
     userId: string;
     chatId: string;
@@ -51,7 +69,7 @@ export interface TurnControl {
 
 export type TurnSink = (event: AgentEvent) => void;
 
-export interface RuntimeDeps extends ToolDeps {
+export interface RuntimeDeps extends OperationDeps {
     acl: AclService;
     containers: ContainerService;
     chats: ChatService;
@@ -106,8 +124,17 @@ export class AgentRuntime {
         model: string,
         steps: ChatStep[]
     ): Promise<string> {
-        const tools = await buildTools(this.deps);
-        const byName = new Map(tools.map((tool) => [tool.spec.name, tool]));
+        const registry = await buildRegistry(this.deps);
+        const offered = registry.offered();
+        const specs = offered.map(toSpec);
+        // One context for the whole turn, because both things on it are facts about the turn: what
+        // the agent has made so far (so tidying its own output stays ordinary) and what it has spent
+        // (so the ninth fetch asks). A per-call context would reset both and mean neither.
+        const ctx: OperationContext = {
+            userId: request.userId,
+            own: new Set<string>(),
+            pulls: new PullBudget(pullBudget)
+        };
 
         const path = await this.deps.chats.activePath(request.chatId);
         const [roots, context] = await Promise.all([
@@ -140,7 +167,7 @@ export class AgentRuntime {
                 for await (const event of this.deps.provider.stream({
                     model,
                     messages,
-                    tools: finishing ? [] : tools.map((tool) => tool.spec),
+                    tools: finishing ? [] : specs,
                     signal: control.signal
                 })) {
                     if (control.signal.aborted) {
@@ -186,7 +213,7 @@ export class AgentRuntime {
             // that follow are answers to a question the model never sees itself having asked.
             messages.push({ role: "assistant", content: text, toolCalls: calls });
             for (const call of calls) {
-                const result = await this.callTool(byName, request, call, emit, steps);
+                const result = await this.callTool(registry, ctx, call, emit, steps);
                 messages.push({ role: "tool", toolCallId: call.id, content: result });
             }
         }
@@ -202,16 +229,16 @@ export class AgentRuntime {
      * provider failure ends a turn.
      */
     private async callTool(
-        tools: Map<string, AgentTool>,
-        request: TurnRequest,
+        registry: OperationRegistry,
+        ctx: OperationContext,
         call: LlmToolCall,
         emit: TurnSink,
         steps: ChatStep[]
     ): Promise<string> {
         const started = Date.now();
         // A model that produced invalid JSON gets an empty argument object and, a moment later, the
-        // tool's own complaint about what is missing — which it can act on. Refusing the call here
-        // would end the turn over a typo.
+        // operation's own complaint about what is missing — which it can act on. Refusing the call
+        // here would end the turn over a typo.
         const args = parseArguments(call.arguments);
 
         const running: ChatStep = {
@@ -225,45 +252,71 @@ export class AgentRuntime {
         };
         emit({ kind: "tool", step: running });
 
-        const tool = tools.get(call.name);
-        if (!tool) {
-            const step: ChatStep = {
+        const finish = (step: ChatStep): string => {
+            steps.push(step);
+            emit({ kind: "tool", step });
+            return step.kind === "tool" ? step.detail : "";
+        };
+
+        const operation = registry.get(call.name);
+        if (!operation) {
+            return finish({
                 ...running,
                 state: "error",
                 summary: "unknown tool",
                 detail: `There is no tool called ${call.name}.`,
                 seconds: seconds(started)
-            };
-            steps.push(step);
-            emit({ kind: "tool", step });
-            return step.detail;
+            });
+        }
+
+        /**
+         * The class of this call, resolved before it runs and recorded on the step whatever happens.
+         *
+         * `never` is refused here rather than being unreachable, because it is reachable: the *name*
+         * is not offered, but a model can produce any string, and `invoke_capability` takes the name
+         * of a plugin verb as an argument — which is exactly where `mail.send` would arrive. The
+         * refusal is an outcome, not an exception, for the same reason a rejected approval is
+         * (ADR 0035): the turn continues and the model says what it could not do.
+         */
+        const risk = await registry.riskOf(operation, ctx, args);
+        if (risk === "never") {
+            return finish({
+                ...running,
+                risk,
+                state: "error",
+                summary: "not permitted",
+                detail:
+                    `${call.name} is not something the assistant may do${
+                        typeof args.capability === "string" || typeof args.action === "string"
+                            ? ` with those arguments`
+                            : ""
+                    }. It reaches outside this system, or a person has to be the one who did it. ` +
+                    "Say what you would have done and let the user do it.",
+                seconds: seconds(started)
+            });
         }
 
         try {
-            const outcome = await tool.run({ userId: request.userId }, args);
-            const step: ChatStep = {
+            const outcome = await operation.run(ctx, args);
+            return finish({
                 ...running,
+                risk,
                 state: "done",
                 summary: outcome.summary,
                 detail: outcome.detail,
                 seconds: seconds(started)
-            };
-            steps.push(step);
-            emit({ kind: "tool", step });
-            return outcome.detail;
+            });
         } catch (error) {
             const message = describe(error);
-            const step: ChatStep = {
+            this.deps.log.debug({ err: error, tool: call.name }, "an agent tool call failed");
+            return finish({
                 ...running,
+                risk,
                 state: "error",
                 summary: "failed",
                 detail: message,
                 seconds: seconds(started)
-            };
-            steps.push(step);
-            emit({ kind: "tool", step });
-            this.deps.log.debug({ err: error, tool: call.name }, "an agent tool call failed");
-            return `That failed: ${message}`;
+            }).replace(message, `That failed: ${message}`);
         }
     }
 
@@ -308,4 +361,13 @@ function describe(error: unknown): string {
         return error.message;
     }
     return String(error);
+}
+
+/**
+ * An operation as the provider wants it. The two vocabularies are close enough that this is a rename
+ * and far enough apart that it should happen in one place: `result` has no counterpart in a tool
+ * spec at all, because a model reads the prose and a workflow reads the shape (ADR 0037 item 2).
+ */
+function toSpec(operation: Operation): LlmToolSpec {
+    return { name: operation.name, description: operation.description, parameters: operation.args };
 }

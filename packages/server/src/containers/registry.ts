@@ -4,7 +4,7 @@ import { plugins } from "../db/schema.js";
 import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import { manifestOf } from "../plugins/registry.js";
-import type { ContainerAction } from "@note/protocol";
+import type { CapabilityDeclaration, ContainerAction } from "@note/protocol";
 
 /**
  * What container types exist, and where each may be created (Note.md §2.3).
@@ -65,6 +65,21 @@ export interface ContainerTypeDescriptor {
      * floor: the platform's own types have no service to forward an action to.
      */
     actions: ContainerAction[];
+    /**
+     * Capabilities the owning plugin publishes for this type (§2.5). Carried here so that the server
+     * can read them at all: the capability registry is browser-side, and until ADR 0035 nothing on
+     * this side had a reason to know a plugin verb existed. `invoke_capability` is that reason.
+     */
+    capabilities: CapabilityDeclaration[];
+    /**
+     * JSON Schemas for what the **agent** may write when it creates or edits one of these (§5.4).
+     *
+     * This is the agent's only door into a type's own content and configuration, and what a schema
+     * omits the agent cannot write — which is a design tool rather than an oversight. `calendar-event`
+     * offers title, start, end, allDay, location and notes and deliberately no `invitees`, so the
+     * agent can put an appointment in a calendar and cannot address one to anybody (ADR 0035).
+     */
+    agentSchema?: { create?: Record<string, unknown>; edit?: Record<string, unknown> };
 }
 
 /**
@@ -94,7 +109,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: true,
-        actions: []
+        actions: [],
+        capabilities: []
     },
     {
         type: "chat",
@@ -115,7 +131,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: false,
-        actions: []
+        actions: [],
+        capabilities: []
     },
     {
         type: "document.section",
@@ -143,7 +160,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         // Not structural: a section has something to show — the slice of the document under its
         // heading — so clicking one opens it rather than merely expanding it.
         structural: false,
-        actions: []
+        actions: [],
+        capabilities: []
     },
     {
         type: "link",
@@ -161,7 +179,8 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: false,
-        actions: []
+        actions: [],
+        capabilities: []
     }
 ];
 
@@ -231,7 +250,9 @@ export class ContainerTypeRegistry {
                     crdtSchema: declared.crdt?.schema,
                     configSchema: declared.configSchema,
                     secrets: declared.secrets,
-                    actions: declared.actions
+                    actions: declared.actions,
+                    capabilities: declared.capabilities,
+                    agentSchema: declared.agentSchema
                 });
             }
         }

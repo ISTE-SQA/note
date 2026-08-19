@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema } from "./ids.js";
+import { riskSchema } from "./risk.js";
 
 /**
  * The AI agent (Note.md §8) — a **core platform feature**, not a plugin.
@@ -42,6 +43,13 @@ export const chatStepSchema = z.discriminatedUnion("kind", [
         tool: z.string().min(1).max(120),
         /** The arguments as the model produced them, for the expanded row. */
         args: z.record(z.string(), z.unknown()).default({}),
+        /**
+         * Which class this call was in (ADR 0035), resolved for *this* call — so an escalation shows
+         * as one. Stored with the step because it is as much a record of what happened as the
+         * arguments are: "why did it ask about this and not that" should have an answer on screen
+         * rather than in a source file. Absent on steps from before classes existed.
+         */
+        risk: riskSchema.optional(),
         state: z.enum(["running", "done", "error"]).default("done"),
         /** One line: "4 results", "created “Q3 summary”". What the collapsed row says. */
         summary: z.string().max(2000).default(""),

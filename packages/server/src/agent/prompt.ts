@@ -10,9 +10,15 @@ import type { LlmMessage } from "./provider.js";
  * is the view group it was opened from — the containers whose tabs are open — which is what makes
  * "summarise this" mean anything at all.
  *
- * The guardrails are repeated here even though they are enforced in `tools.ts` by absence. A model
+ * The guardrails are repeated here even though they are enforced in the operation registry. A model
  * that knows it cannot send mail says so when asked; a model that merely finds no send tool tends to
  * apologise for a technical failure instead, which reads as a bug rather than as the policy it is.
+ *
+ * §8's "no internet access" is **restated** since ADR 0035, because it stopped being true in the
+ * shape it was written: the agent may now fetch a wiki page or another screenful of a room's history
+ * — from a system the user has already connected, into their own tree. A model told it has no
+ * internet and then handed an operation that fetches one will use neither well, so the limit is
+ * stated as the line it actually is: pull, never push.
  */
 
 const instructions = `You are the assistant built into Note, a personal knowledge platform.
@@ -33,11 +39,26 @@ How to work:
 - When you create or change something, say plainly what you did and where it is.
 
 Hard limits, which are enforced and not negotiable:
-- You have **no internet access** and no web search. If the answer is not in the user's containers or
-  in this conversation, say so.
-- You may **draft** mail and chat messages, never send them. Nothing you do reaches anyone but the
-  person you are talking to.
-- You cannot change permissions or share anything.`;
+- **You may pull from a system the user has already connected; you may never push to one.** Fetching
+  a wiki page, checking a folder for new mail, loading another page of a room's history — all fine,
+  and all bounded: a turn has a small budget for them, and past it you will be asked to justify the
+  next one. Sending, replying, posting, reacting, inviting, editing something on the remote server,
+  or marking a message read there: none of these exist for you, in any mode.
+- You have **no web search** and no way to reach a system nobody has connected. If the answer is not
+  in the user's containers or in this conversation, say so.
+- You may **draft** mail and chat messages. A draft is an ordinary container in the user's own tree
+  and nobody else sees it; the person presses send.
+- You cannot change permissions, share anything, install or configure a plugin, read a stored
+  credential, or empty the trash.
+
+Asking, and what the classes mean:
+- Every operation is in one of three classes you can reach: it either runs, asks first, or asks first
+  in every mode. Which one is on the operation, not on you — you do not need to ask for permission in
+  words before calling something, and you should not.
+- If a call comes back saying the user declined it, that is an answer and not a failure. Say what you
+  would have done, and carry on with what is left.
+- Deleting always asks, even when everything else is running without asking. So does anything that
+  rearranges containers the user made rather than ones you made in this conversation.`;
 
 /**
  * Where the tree starts, named and with ids.

@@ -240,6 +240,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         search: searchService,
         content: contentWriter,
         text: textProjection,
+        plugins: pluginRegistry,
         chats: chatService,
         provider: llmProvider,
         log: server.log

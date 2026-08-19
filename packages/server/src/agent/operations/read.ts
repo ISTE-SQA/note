@@ -1,0 +1,357 @@
+import {
+    asId,
+    asNumber,
+    asStringArray,
+    describeHit,
+    maxTextChars,
+    maxTreeNodes,
+    requireId,
+    walk,
+    ancestry,
+    references
+} from "./helpers.js";
+import type { Operation, OperationDeps } from "./registry.js";
+
+/**
+ * The operations that only look (ADR 0035's `read` class).
+ *
+ * Every one of them runs without asking, in both modes, and the justification is the same for all
+ * four: they go through `requirePermission` as the user, they change nothing anywhere, and they
+ * cannot reach outside this deployment. A person who has decided the assistant may read their tree
+ * has decided this; asking again per container would be a dialog for every step of a search.
+ *
+ * That is a claim about *these four* and not about reading in general. `mail.read` looks like a read
+ * and marks messages seen on somebody else's server, which is why it is `never` and lives nowhere
+ * near this file.
+ */
+export function readOperations(deps: OperationDeps): Operation[] {
+    return [
+        {
+            name: "search_containers",
+            risk: "read",
+            description:
+                "Full-text search across everything the user can read. Returns matching containers with " +
+                "their id, type, title and a snippet. This is the only way to find something whose id you " +
+                "do not already know; there is no web search.",
+            args: {
+                type: "object",
+                properties: {
+                    q: {
+                        type: "string",
+                        description:
+                            "Words to search for. Quoted phrases and -exclusions work. May be empty when " +
+                            "the filters are the whole question — everything changed this week, everything " +
+                            "of a type inside a folder."
+                    },
+                    type: {
+                        type: "array",
+                        items: { type: "string" },
+                        description: 'Restrict to container types, e.g. ["document"].'
+                    },
+                    container: { type: "string", description: "Restrict to this container and everything beneath it." },
+                    from: { type: "string", description: "Only containers changed at or after this ISO instant." },
+                    to: { type: "string", description: "Only containers changed at or before this ISO instant." },
+                    limit: { type: "integer", minimum: 1, maximum: 20 },
+                    offset: { type: "integer", minimum: 0, maximum: 1000, description: "For the next page." }
+                },
+                required: []
+            },
+            result: {
+                type: "object",
+                properties: {
+                    hits: {
+                        type: "array",
+                        items: {
+                            type: "object",
+                            properties: {
+                                containerId: { type: "string" },
+                                type: { type: "string" },
+                                title: { type: "string" },
+                                snippet: { type: "string" },
+                                updatedAt: { type: "string" }
+                            }
+                        }
+                    },
+                    hasMore: { type: "boolean" }
+                }
+            },
+            async run(ctx, args) {
+                const response = await deps.search.search(ctx.userId, {
+                    q: String(args.q ?? ""),
+                    type: asStringArray(args.type),
+                    container: asId(args.container),
+                    from: asIsoDate(args.from),
+                    to: asIsoDate(args.to),
+                    limit: asNumber(args.limit, 8),
+                    offset: asNumber(args.offset, 0)
+                });
+                const value = {
+                    hits: response.hits.map((hit) => ({
+                        containerId: hit.containerId,
+                        type: hit.type,
+                        title: hit.title,
+                        snippet: hit.snippet.replace(/<\/?mark>/g, ""),
+                        updatedAt: hit.updatedAt
+                    })),
+                    hasMore: response.hasMore
+                };
+                if (response.hits.length === 0) {
+                    return { summary: "no matches", detail: "No container matched.", value };
+                }
+                return {
+                    summary: `${response.hits.length} match${response.hits.length === 1 ? "" : "es"}`,
+                    detail:
+                        response.hits.map(describeHit).join("\n") +
+                        (response.hasMore ? "\n[…more matches; ask again with a higher offset]" : ""),
+                    value
+                };
+            }
+        },
+        {
+            name: "list_children",
+            risk: "read",
+            description:
+                "List what is directly inside a container. Use it to walk the tree; a directory's whole " +
+                "content is its children. Omit containerId to list the roots — the top level of the " +
+                "tree, which is where a container with no parent lives. Pass depth to walk further " +
+                "down in one call and get the subtree as an indented listing.",
+            args: {
+                type: "object",
+                properties: {
+                    containerId: {
+                        type: "string",
+                        description: "The container to look inside. Omit it for the top level."
+                    },
+                    depth: {
+                        type: "integer",
+                        minimum: 1,
+                        maximum: 4,
+                        description: "How many levels to descend. 1 (the default) is the direct children."
+                    },
+                    limit: { type: "integer", minimum: 1, maximum: 100 }
+                },
+                required: []
+            },
+            result: {
+                type: "object",
+                properties: {
+                    items: {
+                        type: "array",
+                        items: {
+                            type: "object",
+                            properties: {
+                                id: { type: "string" },
+                                type: { type: "string" },
+                                title: { type: "string" },
+                                hasChildren: { type: "boolean" }
+                            }
+                        }
+                    }
+                }
+            },
+            /**
+             * The roots are reachable *without* an id, and they have to be: they have no parent to be
+             * listed from, so an operation that always demands a container id makes the top level of
+             * the tree the one place the agent cannot go. Asked to create something "on the root
+             * level" it tried `""`, then `"root"`, was told both times that an id must be a uuid, and
+             * ended by asking the user to paste one.
+             *
+             * An *unusable* id is still an error — `"root"` is a wrong answer, not an absent one, and
+             * silently listing the top level for it would teach the model that made-up ids work.
+             */
+            async run(ctx, args) {
+                const given = args.containerId;
+                const asksForRoots = given === undefined || given === null || String(given).trim() === "";
+                const depth = Math.min(4, Math.max(1, asNumber(args.depth, 1)));
+                const limit = Math.min(100, asNumber(args.limit, 50));
+                const budget = { left: maxTreeNodes };
+
+                if (asksForRoots) {
+                    const roots = await deps.containers.roots(ctx.userId);
+                    const lines: string[] = [];
+                    for (const [index, root] of roots.entries()) {
+                        const whose = index === 0 ? " — the user's own root" : "";
+                        lines.push(`- ${root.title || "(untitled)"} [${root.type}] id=${root.id}${whose}`);
+                        if (depth > 1) {
+                            lines.push(...(await walk(deps, ctx, root.id, depth - 1, limit, budget, 1)));
+                        }
+                    }
+                    return {
+                        summary: `${roots.length} root${roots.length === 1 ? "" : "s"}`,
+                        detail: lines.join("\n"),
+                        value: {
+                            items: roots.map((root) => ({
+                                id: root.id,
+                                type: root.type,
+                                title: root.title,
+                                hasChildren: root.hasChildren
+                            }))
+                        }
+                    };
+                }
+
+                const containerId = requireId(given);
+                const page = await deps.containers.children(ctx.userId, containerId, { limit, includeDeleted: false });
+                const lines = await walk(deps, ctx, containerId, depth, limit, budget, 0);
+                if (lines.length === 0) {
+                    return { summary: "empty", detail: "This container has no children.", value: { items: [] } };
+                }
+                const truncated = budget.left <= 0 ? "\n[…more, not listed]" : "";
+                return {
+                    summary: `${lines.length} item${lines.length === 1 ? "" : "s"}`,
+                    detail: lines.join("\n") + truncated,
+                    value: {
+                        items: page.items.map((child) => ({
+                            id: child.id,
+                            type: child.type,
+                            title: child.title,
+                            hasChildren: child.hasChildren
+                        }))
+                    }
+                };
+            }
+        },
+        {
+            name: "read_container",
+            risk: "read",
+            description:
+                "Read a container's text. Every container type has one: a document's markdown, a file's " +
+                "extracted text, an event's date and place, a mail thread's messages, a table's cells. A " +
+                "type whose plugin publishes none says so rather than answering with nothing.",
+            args: {
+                type: "object",
+                properties: { containerId: { type: "string" } },
+                required: ["containerId"]
+            },
+            result: {
+                type: "object",
+                properties: {
+                    containerId: { type: "string" },
+                    type: { type: "string" },
+                    title: { type: "string" },
+                    text: { type: "string" },
+                    /** Which branch of the projection door answered — `title` means there was none. */
+                    source: { type: "string" },
+                    truncated: { type: "boolean" }
+                }
+            },
+            async run(ctx, args) {
+                const containerId = requireId(args.containerId);
+                const container = await deps.containers.get(ctx.userId, containerId);
+                const projection = await deps.text.project(ctx.userId, containerId);
+                const base = { containerId, type: container.type, title: container.title };
+
+                if (projection.source === "children") {
+                    // The door answers a container-of-containers with the titles of what is in it,
+                    // which is right for the index and half of what a *model* needs: it navigates by
+                    // id, and a listing without them is a set of names it then has to search for. So
+                    // the walk is repeated here, with the ids on, rather than putting uuids into
+                    // everybody's search index.
+                    const lines = await walk(deps, ctx, containerId, 1, 50, { left: maxTreeNodes }, 0);
+                    const detail =
+                        `"${container.title}" is a ${container.type}; its content is what is inside it:\n` +
+                        lines.join("\n");
+                    return {
+                        summary: `${container.title || "(untitled)"} — ${lines.length} item${lines.length === 1 ? "" : "s"}`,
+                        detail,
+                        value: { ...base, text: detail, source: "children", truncated: false }
+                    };
+                }
+
+                if (projection.source === "title" || !projection.text.trim()) {
+                    // Not a dead end and not an empty container: the type has no text projection, and
+                    // saying which of the two it is stops a walk being abandoned over a `table`.
+                    return {
+                        summary: `${container.title || "(untitled)"} — no text`,
+                        detail:
+                            `"${container.title}" is a ${container.type} and publishes no text projection. ` +
+                            "Its plugin may not provide one, or its service may be down.",
+                        value: { ...base, text: "", source: "title", truncated: false }
+                    };
+                }
+
+                const text = projection.text;
+                const clipped = text.length > maxTextChars;
+                return {
+                    summary: `${container.title || "(untitled)"} — ${text.length} chars`,
+                    detail:
+                        `# ${container.title} (${container.type})\n\n` +
+                        text.slice(0, maxTextChars) +
+                        (clipped || projection.truncated ? "\n\n[…truncated]" : ""),
+                    value: {
+                        ...base,
+                        text: text.slice(0, maxTextChars),
+                        source: projection.source,
+                        truncated: clipped || projection.truncated
+                    }
+                };
+            }
+        },
+        {
+            name: "container_info",
+            risk: "read",
+            description:
+                "Where a container sits and what it is connected to: its type, its path from the root, " +
+                "the containers it embeds, and the containers that embed it.",
+            args: {
+                type: "object",
+                properties: { containerId: { type: "string" } },
+                required: ["containerId"]
+            },
+            result: {
+                type: "object",
+                properties: {
+                    containerId: { type: "string" },
+                    type: { type: "string" },
+                    title: { type: "string" },
+                    parentId: { type: ["string", "null"] },
+                    updatedAt: { type: "string" },
+                    path: { type: "array", items: { type: "string" } },
+                    embeds: { type: "array", items: { type: "string" } },
+                    embeddedBy: { type: "array", items: { type: "string" } }
+                }
+            },
+            async run(ctx, args) {
+                const containerId = requireId(args.containerId);
+                const container = await deps.containers.get(ctx.userId, containerId);
+                const path = await ancestry(deps, ctx, containerId);
+                const [outgoing, incoming] = await Promise.all([
+                    references(deps, ctx, containerId, "source"),
+                    references(deps, ctx, containerId, "target")
+                ]);
+                const lines = [
+                    `title: ${container.title || "(untitled)"}`,
+                    `type: ${container.type}`,
+                    `id: ${container.id}`,
+                    `updated: ${container.updatedAt}`,
+                    `path: ${path.join(" / ") || "(root)"}`,
+                    `embeds: ${outgoing.join(", ") || "none"}`,
+                    `embedded by: ${incoming.join(", ") || "none"}`
+                ];
+                return {
+                    summary: container.title || container.type,
+                    detail: lines.join("\n"),
+                    value: {
+                        containerId,
+                        type: container.type,
+                        title: container.title,
+                        parentId: container.parentId,
+                        updatedAt: container.updatedAt,
+                        path,
+                        embeds: outgoing,
+                        embeddedBy: incoming
+                    }
+                };
+            }
+        }
+    ];
+}
+
+/** An ISO instant, or nothing. A malformed date is dropped rather than failing the whole search. */
+function asIsoDate(value: unknown): string | undefined {
+    if (typeof value !== "string" || !value.trim()) {
+        return undefined;
+    }
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString();
+}

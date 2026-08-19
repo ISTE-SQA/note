@@ -1,0 +1,161 @@
+import { escalate, type Risk } from "@note/protocol";
+import type { AclService } from "../../containers/acl.js";
+import type { ContentWriter } from "../../containers/content.js";
+import type { DocumentProjection } from "../../containers/projection.js";
+import type { ContainerTypeRegistry } from "../../containers/registry.js";
+import type { ContainerService } from "../../containers/service.js";
+import type { CrdtService } from "../../crdt/service.js";
+import type { Database } from "../../db/index.js";
+import type { PluginRegistry } from "../../plugins/registry.js";
+import type { SearchService } from "../../search/service.js";
+
+/**
+ * The operation registry (ADR 0035, ADR 0037 item 1).
+ *
+ * An operation is one thing the platform can be asked to do, declared once and reachable from more
+ * than one place: the agent binds its tools to it today, and a workflow node names one of these in
+ * ADR 0037. That is the whole reason it is a registry rather than the array of closures it used to
+ * be — "the agent may never send a mail" has to be one sentence with one implementation, not a rule
+ * restated per front end.
+ *
+ * Three things a plain closure did not carry, and each is here because something needs it:
+ *
+ *  - **`risk`**, so the gate is a property of the operation rather than a list somewhere else that
+ *    has to be kept in step with it (ADR 0035).
+ *  - **`classify`**, because the class of a call is sometimes a fact about its arguments rather than
+ *    about its name: moving a container the agent made this turn is ordinary, moving one somebody
+ *    else made is not. It may only ever *raise* — see {@link OperationRegistry.riskOf}.
+ *  - **`result`**, a JSON Schema for the machine-readable half of the outcome. The agent needs only
+ *    prose, because a model reads prose; a workflow edge needs a shape. Declaring it now costs one
+ *    field per operation and cannot be retrofitted once plugins depend on the wire (ADR 0037 item 2).
+ */
+
+/** Everything the operations need to reach. One object, so adding an operation adds no plumbing. */
+export interface OperationDeps {
+    db: Database;
+    acl: AclService;
+    containers: ContainerService;
+    types: ContainerTypeRegistry;
+    projection: DocumentProjection;
+    crdt: CrdtService;
+    search: SearchService;
+    content: ContentWriter;
+    plugins: PluginRegistry;
+    text: TextProjector;
+}
+
+/**
+ * The projection door (ADR 0036), as the operations see it. The implementation lives in
+ * `containers/text.ts`; this is the one method they need and keeps the dependency one-way.
+ */
+export interface TextProjector {
+    project(userId: string, containerId: string): Promise<{ text: string; source: string; truncated: boolean }>;
+}
+
+/**
+ * What one call knows about the turn it belongs to.
+ *
+ * Two of these fields exist only to answer "is *this* call the ordinary case", which is what
+ * {@link Operation.classify} decides:
+ *
+ *  - **`own`** is what the agent has created in this conversation. Tidying its own output is `write`;
+ *    rearranging a tree somebody else built is `confirm`, because it is hard to notice and hard to
+ *    undo.
+ *  - **`pulls`** is ADR 0035's budget. A bound that can be asked for repeatedly is not a bound, so a
+ *    turn gets eight calls into a plugin's service and the ninth asks — otherwise `history` in a loop
+ *    is `fetchAll` spelled slowly.
+ */
+export interface OperationContext {
+    userId: string;
+    /** Containers the agent created in this conversation, by id. Mutated by the create operations. */
+    own: Set<string>;
+    pulls: PullBudget;
+}
+
+/** ADR 0035's per-turn allowance for calls that leave this process. */
+export class PullBudget {
+    private taken = 0;
+
+    constructor(readonly limit: number) {}
+
+    get spent(): number {
+        return this.taken;
+    }
+
+    get exhausted(): boolean {
+        return this.taken >= this.limit;
+    }
+
+    spend(): void {
+        this.taken += 1;
+    }
+}
+
+/**
+ * One call's outcome, in two registers.
+ *
+ * `summary` and `detail` are prose: the collapsed row of the transcript and what the model reads.
+ * `value` is the same answer as data, for a caller that is not a language model. Nothing reads
+ * `value` yet — ADR 0037's runner is what will — and it is populated anyway, because the alternative
+ * is discovering later that every operation has to be revisited.
+ */
+export interface OperationResult {
+    summary: string;
+    detail: string;
+    value?: unknown;
+}
+
+export interface Operation {
+    /** The name the model calls it by, and the name a workflow node will hold. */
+    name: string;
+    description: string;
+    /** JSON Schema for the argument object. Handed to the provider as the tool's parameters. */
+    args: Record<string, unknown>;
+    /** JSON Schema for {@link OperationResult.value}, when the operation produces one. */
+    result?: Record<string, unknown>;
+    /** The class this operation is in when nothing about the call says otherwise (ADR 0035). */
+    risk: Risk;
+    /**
+     * The class of *this* call. Returning something lower than {@link risk} has no effect — the
+     * registry clamps it — so an operation cannot talk itself into being safer than it declared.
+     */
+    classify?(ctx: OperationContext, args: Record<string, unknown>): Promise<Risk> | Risk;
+    /**
+     * One sentence naming what is about to happen, for the approval dialog. "Delete “Q3 notes” and
+     * the 12 containers under it" is a question somebody can answer; "run delete_container" is not.
+     */
+    describe?(ctx: OperationContext, args: Record<string, unknown>): Promise<string> | string;
+    run(ctx: OperationContext, args: Record<string, unknown>): Promise<OperationResult>;
+}
+
+export class OperationRegistry {
+    private readonly byName: Map<string, Operation>;
+
+    constructor(operations: readonly Operation[]) {
+        this.byName = new Map(operations.map((operation) => [operation.name, operation]));
+    }
+
+    /**
+     * Everything that may be offered to a caller. `never` operations are filtered out here rather
+     * than refused later, because ADR 0035's word for them is "not offered": a model that is shown a
+     * tool and told no is a model that will try again with different words.
+     */
+    offered(): Operation[] {
+        return [...this.byName.values()].filter((operation) => operation.risk !== "never");
+    }
+
+    /**
+     * Looked up including the `never` ones. A name the caller should not have is still a name it can
+     * produce, and the gate's refusal is a better answer than "no such operation" — which reads as a
+     * spelling mistake and invites another guess.
+     */
+    get(name: string): Operation | undefined {
+        return this.byName.get(name);
+    }
+
+    /** The declared class, raised by whatever this call turns out to be. Never lowered. */
+    async riskOf(operation: Operation, ctx: OperationContext, args: Record<string, unknown>): Promise<Risk> {
+        const classified = await operation.classify?.(ctx, args);
+        return classified ? escalate(operation.risk, classified) : operation.risk;
+    }
+}

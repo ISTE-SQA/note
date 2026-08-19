@@ -374,6 +374,61 @@ export const readContentResponseSchema = z.object({
 
 export type ReadContentResponse = z.infer<typeof readContentResponseSchema>;
 
+/**
+ * A container's **text projection** — `GET /api/containers/:id/text`, ADR 0036's one door.
+ *
+ * Distinct from `/content` above in what it is *for*: that is the markdown a renderer needs, this is
+ * the prose a reader needs, and for most container types there is no markdown at all. A calendar
+ * event, a table and a drawing all have text and none of them have a document, which is why this is
+ * answered by the owning plugin's service and `/content` is not.
+ *
+ * `source` is here because "no text" and "a title" are different answers and a caller that cannot
+ * tell them apart will read the second as the first. It is what lets the agent say *"this is a table;
+ * its plugin publishes no text projection"* rather than reporting an empty container.
+ */
+export const containerTextSchema = z.object({
+    text: z.string(),
+    source: z.enum(["document", "file", "chat", "children", "plugin", "title"]),
+    /** True when the projection hit its character budget. What was cut is gone, not paged. */
+    truncated: z.boolean()
+});
+
+export type ContainerText = z.infer<typeof containerTextSchema>;
+
+/** Asked by a plugin service composing a projection from another container's (ADR 0036). */
+export const containerTextQuerySchema = z.object({
+    /**
+     * The walk this read belongs to, handed to the service in the `container.toText` payload.
+     *
+     * A service composing an answer spends from the depth and the character budget of the projection
+     * it is part of, and **the platform holds both** — the ticket is how a call says which walk it
+     * belongs to without being trusted to say what is left of it. Absent for an ordinary read.
+     */
+    ticket: z.string().min(1).max(200).optional()
+});
+
+/**
+ * A container's CRDT snapshot, for **the service that owns its type** and nobody else.
+ *
+ * A plugin's service could write content since ADR 0010 and could not read it back, which is the
+ * reason `toText` was impossible for every type with a layout of its own: a table's service needs the
+ * `table@1` snapshot to render cells into a sentence. Base64 rather than a binary body so that the
+ * one thing a service has to get right is `atob`, not content negotiation.
+ */
+export const containerCrdtSchema = z.object({
+    /** The Loro snapshot, base64. Empty when the container has no document of that kind yet. */
+    snapshot: z.string(),
+    /** The layout it is in, from the type's manifest — `table@1`. Absent for a type with no CRDT. */
+    schema: z.string().nullable()
+});
+
+export type ContainerCrdt = z.infer<typeof containerCrdtSchema>;
+
+export const containerCrdtQuerySchema = z.object({
+    /** Which document: a type's own content, or the tree layout. Defaults to `content`. */
+    kind: z.enum(["content", "tree"]).default("content")
+});
+
 /** How many bodies one request may ask for. A page of a transcript is forty; this is room to spare. */
 export const CONTENTS_LIMIT = 100;
 

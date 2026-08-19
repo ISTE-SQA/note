@@ -47,5 +47,12 @@ export {
     safePublicFetch,
     type SafeFetchOptions
 } from "./outbound.js";
+export {
+    serveTextProjection,
+    toTextAction,
+    type ProjectionInput,
+    type TextProjectionOptions,
+    type TextProjectionService
+} from "./projection.js";
 export { serveRpc, type RpcHandler, type RpcServer, type RpcServerOptions } from "./rpc.js";
 export { definePluginService, type PluginService, type PluginServiceOptions } from "./service.js";

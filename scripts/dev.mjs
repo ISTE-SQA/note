@@ -66,6 +66,31 @@ const processes = [
         command: "npm",
         args: ["run", "-w", "@note/plugin-literature", "service"],
         optional: true
+    },
+    // The three projection services (ADR 0036). None of them fetches anything or holds a connection:
+    // each answers `container.toText` for a layout only its own plugin can read — an event's config,
+    // a table's cells, the labels on a drawing. Without them those three types are a title to the
+    // agent and to search, which is what they were before.
+    {
+        name: "cal-svc",
+        color: "[34m",
+        command: "npm",
+        args: ["run", "-w", "@note/plugin-calendar", "service"],
+        optional: true
+    },
+    {
+        name: "table-svc",
+        color: "[34m",
+        command: "npm",
+        args: ["run", "-w", "@note/plugin-table", "service"],
+        optional: true
+    },
+    {
+        name: "draw-svc",
+        color: "[34m",
+        command: "npm",
+        args: ["run", "-w", "@note/plugin-excalidraw", "service"],
+        optional: true
     }
 ];
 

@@ -24,6 +24,7 @@ import { AclService } from "../containers/acl.js";
 import { ContentWriter } from "../containers/content.js";
 import { SecretBox } from "../crypto/secretbox.js";
 import { DocumentProjection } from "../containers/projection.js";
+import { TextProjectionService } from "../containers/text.js";
 import { ContainerTypeRegistry } from "../containers/registry.js";
 import { registerContainerRoutes } from "../containers/routes.js";
 import { ContainerService } from "../containers/service.js";
@@ -114,16 +115,20 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const jobs: Jobs = await BullJobs.connect(config, server.log);
     const storage = new BlobStorage(config, server.log);
     const blobService = new BlobService(db, storage, acl, jobs, config, server.log);
-    const searchService = new SearchService(
+    // ADR 0036's one door. Built before the search service because that is now its only reader of a
+    // container's body — the index and the agent asking different questions is what let a mail be
+    // readable and unfindable at the same time.
+    const textProjection = new TextProjectionService({
         db,
         acl,
-        containerService,
+        containers: containerService,
+        types: containerTypes,
         crdt,
-        blobService,
-        jobs,
-        containerTypes,
-        server.log
-    );
+        blobs: blobService,
+        plugins: pluginRegistry,
+        log: server.log
+    });
+    const searchService = new SearchService(db, acl, containerService, crdt, jobs, textProjection, server.log);
     const exportService = new ExportService(db, acl, blobService, jobs, config, server.log);
     const viewGroupService = new ViewGroupService(db);
     const notificationService = new NotificationService(db, acl, server.log);
@@ -140,6 +145,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("containerService", containerService);
     server.decorate("containerTypes", containerTypes);
     server.decorate("documentProjection", documentProjection);
+    server.decorate("textProjection", textProjection);
     server.decorate("pluginRegistry", pluginRegistry);
     server.decorate("jobs", jobs);
     server.decorate("blobStorage", storage);
@@ -233,6 +239,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         crdt,
         search: searchService,
         content: contentWriter,
+        text: textProjection,
         chats: chatService,
         provider: llmProvider,
         log: server.log
@@ -263,6 +270,10 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // does not consume (the render service is one such process, in reverse).
     blobService.start();
     const stopIndexing = searchService.start();
+    // A container's text is derived from its content, so the moment the content settles the derivation
+    // is stale. The same hook already schedules the index; this drops what the index is about to
+    // re-read, which is the difference between a cache and a stale answer (ADR 0036).
+    const stopForgetting = crdt.onSettled(({ containerId }) => textProjection.forget(containerId));
     if (config.NODE_ENV === "development" || config.NODE_ENV === "test") {
         // A fresh checkout has no bucket. Production provisions one with policies this cannot express.
         await storage.ensureBucket();
@@ -356,6 +367,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             await server.close();
             stopProjection();
             stopIndexing();
+            stopForgetting();
             stopAnnouncing();
             sync.stop();
             notify.stop();

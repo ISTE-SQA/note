@@ -1,4 +1,4 @@
-import { BulkJobs, definePluginService, serveRpc, type Logger } from "@note/plugin-sdk-server";
+import { BulkJobs, definePluginService, serveRpc, toTextAction, type Logger } from "@note/plugin-sdk-server";
 import type { Container, PluginRpcEnvelope } from "@note/protocol";
 import { ChatMirror } from "./mirror.js";
 import { RocketChatSource } from "./rocketchat.js";
@@ -135,11 +135,51 @@ interface OutboundFile {
     contentType: string;
 }
 
+/** How many of a room's messages its projection carries. The last N, not the first N — see below. */
+const maxRoomMessages = 80;
+
 const rpc = serveRpc({
     token,
     port,
     logger,
     handlers: {
+        /**
+         * A room's text (ADR 0036): the messages that have been mirrored, oldest first.
+         *
+         * **The most recent ones**, not the first ones, when there are more than fit. A room is read
+         * to find out what is being said in it now, and a projection that answered with the first
+         * fifty messages of a channel opened two years ago would be reliably useless in a way that is
+         * hard to notice — it *has* content, and the content is wrong.
+         *
+         * What is mirrored is what this reads. It does not fetch: pulling more history is
+         * `rocketchat-channel.refresh` and `fetchAll`, which are operations somebody asks for and
+         * which the agent is bounded on (ADR 0035). A projection that quietly fetched would be a
+         * background job with no budget behind a read.
+         */
+        [toTextAction]: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as { ticket?: string };
+            const messages: Container[] = [];
+            for await (const child of service.client.iterateChildren(envelope.containerId, { limit: 200 })) {
+                if (child.type !== "rocketchat-message") {
+                    continue;
+                }
+                messages.push(child);
+                if (messages.length > maxRoomMessages) {
+                    messages.shift();
+                }
+            }
+            const parts: string[] = [];
+            for (const message of messages) {
+                const body = await service.client
+                    .getContainerText(message.id, payload.ticket)
+                    .then((answer) => answer.text)
+                    .catch(() => "");
+                if (body.trim()) {
+                    parts.push(`${message.title || "(someone)"}: ${body.trim()}`);
+                }
+            }
+            return { text: parts.join("\n") };
+        },
         /**
          * Posts a message to a channel, with whatever the composer could not say in text attached.
          *

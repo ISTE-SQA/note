@@ -13,6 +13,14 @@ export const manifest = {
     name: "Table",
     description: "Tables with editable cells, row and column controls, and containers inside cells.",
     icon: "table",
+    backend: {
+        // Overridden at build time by TABLE_SERVICE_URL; this is where `npm run dev` puts it.
+        // One action, `container.toText`: `table@1` is a layout only this plugin can read, so before
+        // ADR 0036 a table's text was its title (see `service/main.ts`). Nothing is mirrored and
+        // nothing is watched, so no events are asked for.
+        baseUrl: process.env.TABLE_SERVICE_URL ?? "http://127.0.0.1:4315",
+        events: []
+    },
     triggers: [],
     containerTypes: [
         {

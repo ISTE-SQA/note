@@ -3,8 +3,12 @@ import {
     childrenQuerySchema,
     containerAclSchema,
     containerActionSchema,
+    containerCrdtQuerySchema,
+    containerCrdtSchema,
     containerPageSchema,
     containerSchema,
+    containerTextQuerySchema,
+    containerTextSchema,
     contentsQuerySchema,
     CONTENTS_LIMIT,
     copyContainerRequestSchema,
@@ -86,9 +90,19 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
     );
 
     /**
-     * The §5 text projection of a container, from the server's own copy of its CRDT (Note.md D2) —
-     * what the agent reads and what search will tokenise. `view` is enough: it is the same content the
+     * The §5 text projection of a container — **the one door** (ADR 0036). What the agent reads, what
+     * search tokenises, what an export flattens. `view` is enough: it is the same content the
      * container itself discloses, in a plainer shape.
+     *
+     * Answered by the platform for the four layouts the platform owns and by the type's own plugin
+     * service for everything else, which is what makes a calendar event, a table and a mirrored mail
+     * readable at all. A type whose plugin publishes no projection answers with its title and says so
+     * in `source`, because an empty string reads as an empty container.
+     *
+     * A **service** calling this is usually composing: it was asked for a container's text, that text
+     * embeds another container, and no plugin may import another (§2.5). Its `ticket` says which walk
+     * the read belongs to, and the platform — not the service — decides what is left of that walk's
+     * depth and character budget.
      */
     routes.get(
         "/api/containers/:id/text",
@@ -97,10 +111,56 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
             schema: {
                 tags: ["containers"],
                 params: paramsSchema,
-                response: { 200: z.object({ text: z.string() }), 403: apiErrorSchema, 404: apiErrorSchema }
+                querystring: containerTextQuerySchema,
+                response: { 200: containerTextSchema, 400: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
             }
         },
-        async (request) => ({ text: await app.documentProjection.text(actorOf(request), request.params.id) })
+        async (request) => {
+            const service = request.service;
+            if (service && request.query.ticket) {
+                return app.textProjection.projectForService(service.pluginId, request.params.id, request.query.ticket);
+            }
+            if (service) {
+                // A service reading a container outside any projection: its own containers only, by
+                // the same rule as every other service call (ADR 0010).
+                await acl.requireService(service, request.params.id);
+                return app.textProjection.projectForOwnService(request.params.id);
+            }
+            return app.textProjection.project(request.principal!.userId, request.params.id);
+        }
+    );
+
+    /**
+     * A container's CRDT snapshot, for the service whose plugin owns its type (ADR 0036).
+     *
+     * A service could write a container's content since ADR 0010 and could not read it back, which is
+     * why `toText` was impossible for every type with a layout of its own — a table's service cannot
+     * turn cells into a sentence without the cells. `requirePluginService` and nothing else: there is
+     * deliberately no shape of this request a browser can make, because a browser has the document
+     * itself over the sync socket and has no business with somebody else's bytes.
+     */
+    routes.get(
+        "/api/containers/:id/crdt",
+        {
+            preHandler: app.requirePluginService,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                querystring: containerCrdtQuerySchema,
+                response: { 200: containerCrdtSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            const service = request.service!;
+            await acl.requireService(service, request.params.id);
+            const row = await containers.row(request.params.id);
+            const descriptor = await app.containerTypes.describeType(row.type);
+            const snapshot = await app.crdtService.exportFrom(request.params.id, request.query.kind, undefined);
+            return {
+                snapshot: Buffer.from(snapshot).toString("base64"),
+                schema: descriptor.crdtSchema ?? null
+            };
+        }
     );
 
     /**

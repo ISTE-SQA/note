@@ -1,13 +1,11 @@
-import { toPlainText } from "@note/editor-model";
 import { searchQuerySchema, type SearchHit, type SearchQuery, type SearchResponse } from "@note/protocol";
-import { and, eq, sql, type SQL } from "drizzle-orm";
-import type { BlobService } from "../blobs/service.js";
+import { eq, sql, type SQL } from "drizzle-orm";
 import type { AclService } from "../containers/acl.js";
-import type { ContainerTypeRegistry } from "../containers/registry.js";
 import type { ContainerService } from "../containers/service.js";
+import type { TextProjectionService } from "../containers/text.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
-import { blobReferences, chatMessages, containers, searchDocuments, searchTextConfig } from "../db/schema.js";
+import { containers, searchDocuments, searchTextConfig } from "../db/schema.js";
 import type { Jobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
 
@@ -17,18 +15,10 @@ import type { Logger } from "../logger.js";
  * finishes; queried with `websearch_to_tsquery` and filtered by the same ACL walk as every other read.
  */
 
-/** The CRDT layout the platform reads itself — one Loro text named `content` (ADR 0001). */
-const markdownSchema = "document@1";
-/** The container type whose body is its blob's extracted text. */
-const fileType = "file";
-/** The agent's chats (§8.1, ADR 0009): a transcript is text, and a conversation is worth finding. */
-const chatType = "chat";
 /** A second name for something indexed elsewhere; see {@link SearchService.index}. */
 const linkType = "link";
 /** A range of a document, whose words the document itself already carries (ADR 0011). */
 const sectionType = "document.section";
-/** The `blob_reference` role holding a file container's own bytes, as opposed to a thumbnail. */
-const contentRole = "content";
 
 /**
  * How long an `index` job waits before it becomes runnable. The delay *is* the debounce: BullMQ drops
@@ -107,15 +97,16 @@ export class SearchService {
          */
         private readonly containers: ContainerService,
         private readonly crdt: CrdtService,
-        private readonly blobs: BlobService,
         private readonly jobs: Jobs,
         /**
-         * Asked one question: is this type's content markdown the platform can read? The indexer used
-         * to answer it with `type === "document"`, which is why a mirrored mail, a wiki page and a
-         * RocketChat message have been indexed by title alone since M7 — all three declare
-         * `document@1`, and all three were skipped by a test that named a type instead of a layout.
+         * Where a container's body comes from, and the whole of it (ADR 0036).
+         *
+         * The indexer used to derive text itself, from a list of layouts it recognised — which is how
+         * a mirrored mail could be readable by the agent and unfindable by search at the same time,
+         * and why `type === "document"` skipped the five other types that declare `document@1`. There
+         * is one door now and both callers go through it, so the two can no longer disagree.
          */
-        private readonly types: ContainerTypeRegistry,
+        private readonly text: TextProjectionService,
         private readonly log: Logger
     ) {}
 
@@ -353,46 +344,24 @@ export class SearchService {
      */
     private async body(containerId: string, type: string): Promise<string> {
         try {
-            if (await this.markdown(type)) {
-                const doc = await this.crdt.document(containerId, "content");
-                return toPlainText(doc.getText("content").toString());
-            }
-            if (type === fileType) {
-                const [reference] = await this.db
-                    .select({ blobId: blobReferences.blobId })
-                    .from(blobReferences)
-                    .where(and(eq(blobReferences.containerId, containerId), eq(blobReferences.role, contentRole)))
-                    .orderBy(blobReferences.createdAt)
-                    .limit(1);
-                return reference ? await this.blobs.text(reference.blobId) : "";
-            }
-            if (type === chatType) {
-                // Every node, not only the active path: a version somebody switched away from is
-                // still something they said, and "where did I ask about X" must find it.
-                const rows = await this.db
-                    .select({ content: chatMessages.content })
-                    .from(chatMessages)
-                    .where(eq(chatMessages.chatId, containerId))
-                    .orderBy(chatMessages.createdAt);
-                return rows.map((row) => row.content).join("\n\n");
-            }
-            return "";
+            const projection = await this.text.projectForIndex(containerId);
+            // Two of the six sources are deliberately not indexed, for the reason {@link index}
+            // already gives about links and sections: a hit that is really a hit on something else.
+            //
+            // A **title** is already `search_document.title`, matched and ranked; storing it again
+            // as the body would double a container's own name in every ranking it appears in.
+            //
+            // A **listing** is the titles of other containers, each of which is indexed under itself.
+            // Indexing it here would mean every search for a page also returned the folder it is in,
+            // the account above that, and the mailbox above that — one query, four rows, one answer.
+            return projection.source === "title" || projection.source === "children" ? "" : projection.text;
         } catch (error) {
             // An index row with a title and no body beats no index row at all, and beats a job that
-            // retries forever because one PDF cannot be parsed. The next settle tries again.
+            // retries forever because one PDF cannot be parsed or one plugin service is down. The
+            // next settle tries again; the sweep reaches it eventually either way.
             this.log.warn({ err: error, containerId, type }, "could not derive a body for the index");
             return "";
         }
-    }
-
-    /**
-     * Whether this type's content is markdown the platform can read, from the registry rather than
-     * from a list of type names. An unknown type — a plugin uninstalled since its containers were
-     * made — answers no, which indexes the title and leaves the row intact.
-     */
-    private async markdown(type: string): Promise<boolean> {
-        const descriptor = (await this.types.ready()).get(type);
-        return descriptor?.crdtSchema === markdownSchema;
     }
 
     /**

@@ -1,0 +1,378 @@
+import { toPlainText } from "@note/editor-model";
+import { and, eq } from "drizzle-orm";
+import type { BlobService } from "../blobs/service.js";
+import type { CrdtService } from "../crdt/service.js";
+import type { Database } from "../db/index.js";
+import { blobReferences, chatMessages } from "../db/schema.js";
+import { badRequest } from "../http/errors.js";
+import type { Logger } from "../logger.js";
+import type { PluginRegistry } from "../plugins/registry.js";
+import type { AclService } from "./acl.js";
+import type { ContainerTypeRegistry } from "./registry.js";
+import type { ContainerService } from "./service.js";
+
+/**
+ * The projection door (ADR 0036): **a container's text is its plugin's answer**.
+ *
+ * `Note.md` §5.3 has always made `toText()` part of the container contract, and it has always been
+ * browser code — so the server, which is what the agent and the index run in, could never call it.
+ * What the server did instead was textify the handful of layouts it happens to own, and everything
+ * else was a title: a mirrored mail, a wiki page, a calendar event, a table.
+ *
+ * This is the one door every reader now goes through — `read_container`, `SearchService.body`, an
+ * export, a workflow's `read` node — and behind it exactly two kinds of answer:
+ *
+ * ```
+ * document@1        the CRDT, read here          (ADR 0001 makes this layout the platform's)
+ * file              the blob's extracted text    (the extraction pipeline is the platform's)
+ * chat              every node of the transcript (ADR 0009 makes these tables the platform's)
+ * structural type   the listing of what is in it (a folder's content *is* its children)
+ * anything else     RPC `container.toText` to whoever owns the type
+ * no service        the title, saying it is a title
+ * ```
+ *
+ * The four built-ins are built in because the platform genuinely owns those layouts, not because
+ * they were easy. Everything else belongs to whoever wrote it.
+ *
+ * ## Composition, and why it is bounded
+ *
+ * A service answering `toText` may need another container's text — a drawing that embeds a document,
+ * an event whose agenda is a page — and no plugin may import another (§2.5). So it calls the platform
+ * back, the platform dispatches to whichever plugin owns *that* type, and the composition happens
+ * with neither plugin knowing the other exists.
+ *
+ * A recursive fetch over a graph the user controls is a denial of service with good manners, so the
+ * walk carries three bounds — depth, a cycle set and a character budget — and **the platform holds
+ * them, not the service**. A service is handed a {@link ticket}: an opaque id it must present to
+ * spend from the walk it belongs to. A bound the caller passes and the callee trusts is not a bound.
+ */
+
+/** The one CRDT layout the platform reads itself (ADR 0001). */
+const markdownSchema = "document@1";
+const fileType = "file";
+const chatType = "chat";
+const linkType = "link";
+/** The `blob_reference` role holding a file container's own bytes, as opposed to a thumbnail. */
+const contentRole = "content";
+
+/** The RPC action a plugin's service answers to produce a container's text (§5.3). */
+export const toTextAction = "container.toText";
+
+/** Deeper than an event → its notes → an embedded table, and nothing legitimate is that far down. */
+const maxDepth = 4;
+
+/** Shared across a whole walk and spent depth-first, so one huge child cannot starve its siblings. */
+const maxProjectionChars = 40_000;
+
+/** How long a service has to present its ticket before the walk it belongs to is forgotten. */
+const ticketLifetimeMs = 30_000;
+
+/**
+ * How long a projection that was **composed** from other containers stays cached.
+ *
+ * A leaf projection is keyed on its container's own `updatedAt` and is exact: the container changed,
+ * the key changed. A composed one is not, because the parent's `updatedAt` says nothing about the
+ * child that was folded into it, and there is no key that would — tracking every contributor's
+ * timestamp is a dependency graph, which is a great deal of machinery for a paragraph of text. So it
+ * gets a minute, and the index is unaffected either way: a child's own settle re-indexes the child.
+ */
+const composedTtlMs = 60_000;
+
+export interface Projection {
+    text: string;
+    /** Which branch answered. Carried so a caller can say "this is a title" rather than imply text. */
+    source: "document" | "file" | "chat" | "children" | "plugin" | "title";
+    /** True when the character budget cut it short. */
+    truncated: boolean;
+}
+
+/** One in-flight projection tree. Held by the platform; a service spends from it with a ticket. */
+interface Walk {
+    userId: string;
+    /** How many further levels this ticket may descend. */
+    depth: number;
+    /** Everything already visited on this walk, so a link back up cannot loop it. */
+    seen: Set<string>;
+    /**
+     * Shared by reference through every level of one walk — which is what makes it a budget for the
+     * *tree* rather than a limit per container. `truncated` rides along with it for the same reason:
+     * a cut four levels down has to be visible in the answer at the top, and the character count is
+     * the only thing that crosses every level.
+     */
+    budget: Budget;
+    expiresAt: number;
+}
+
+interface Budget {
+    left: number;
+    truncated: boolean;
+}
+
+interface CacheEntry {
+    key: string;
+    projection: Projection;
+    /** Absent for a leaf: it is exact until the container changes, and the settle hook drops it. */
+    expiresAt?: number;
+}
+
+export interface TextProjectionDeps {
+    db: Database;
+    acl: AclService;
+    containers: ContainerService;
+    types: ContainerTypeRegistry;
+    crdt: CrdtService;
+    blobs: BlobService;
+    plugins: PluginRegistry;
+    log: Logger;
+}
+
+export class TextProjectionService {
+    private readonly cache = new Map<string, CacheEntry>();
+    private readonly tickets = new Map<string, Walk>();
+    private nextTicket = 0;
+
+    constructor(private readonly deps: TextProjectionDeps) {}
+
+    /**
+     * Drops a container's cached projection. Wired to the same CRDT settle hook that drives indexing,
+     * because those are the same moment: the content changed, so anything derived from it is stale.
+     */
+    forget(containerId: string): void {
+        for (const [key, entry] of this.cache) {
+            if (entry.key === containerId) {
+                this.cache.delete(key);
+            }
+        }
+    }
+
+    /**
+     * The door, for a person. The ACL check is here as well as inside every branch that does its own
+     * reading, because this is the entry point a route binds to and a projection composed of four
+     * containers must not be reachable by anybody who could only read one of them.
+     */
+    async project(userId: string, containerId: string): Promise<Projection> {
+        await this.deps.acl.require(userId, containerId, "view");
+        return this.start(userId, containerId);
+    }
+
+    /**
+     * The door, for the **indexer**, which has no user.
+     *
+     * It reads at the container's owner's authority, which is the only defensible answer: the row it
+     * produces is filtered by the ACL at query time in any case (§3.6), so what matters here is that
+     * the text is complete rather than that it is somebody's in particular. Reading it as the person
+     * who happened to trigger the settle would make the index a function of who typed last.
+     */
+    async projectForIndex(containerId: string): Promise<Projection> {
+        const row = await this.deps.containers.row(containerId);
+        return this.start(row.ownerId, containerId);
+    }
+
+    /**
+     * The door for a service reading one of **its own** containers outside any projection — an export,
+     * a digest, a mirror deciding whether something changed. Read at the container's owner's
+     * authority for the same reason the indexer is: a service is not a person and has no ACL of its
+     * own, and the caller has already been narrowed to its own container types by `requireService`.
+     */
+    async projectForOwnService(containerId: string): Promise<Projection> {
+        const row = await this.deps.containers.row(containerId);
+        return this.start(row.ownerId, containerId);
+    }
+
+    private start(userId: string, containerId: string): Promise<Projection> {
+        return this.walk(containerId, {
+            userId,
+            depth: maxDepth,
+            seen: new Set([containerId]),
+            budget: { left: maxProjectionChars, truncated: false },
+            expiresAt: Date.now() + ticketLifetimeMs
+        });
+    }
+
+    /**
+     * The door, for a plugin service composing an answer. The ticket is what says which walk this
+     * belongs to — and therefore what is left of its depth and its budget.
+     *
+     * A ticket that has expired, been spent past its depth, or already covered this container is a
+     * refusal rather than a fresh walk: a service that could turn a spent ticket into a new one would
+     * be holding the bound, which is exactly what the ticket exists to prevent.
+     */
+    async projectForService(pluginId: string, containerId: string, ticket: string): Promise<Projection> {
+        const walk = this.tickets.get(ticket);
+        if (!walk || walk.expiresAt < Date.now()) {
+            throw badRequest("That projection ticket is not valid any more");
+        }
+        if (walk.depth <= 0) {
+            throw badRequest("This projection is already as deep as it goes");
+        }
+        if (walk.seen.has(containerId)) {
+            // Not an error the service can act on differently, but an honest one: it asked for
+            // something already in this answer, which is a cycle rather than a mistake.
+            throw badRequest("That container is already part of this projection");
+        }
+        // The user's own permission, not the service's: a projection is something the *person* is
+        // reading, and a service composing one may not reach past what they can see.
+        await this.deps.acl.require(walk.userId, containerId, "view");
+        this.deps.log.debug({ pluginId, containerId }, "a plugin service composed a projection");
+        walk.seen.add(containerId);
+        return this.walk(containerId, { ...walk, depth: walk.depth - 1, expiresAt: walk.expiresAt });
+    }
+
+    // --- internals -----------------------------------------------------------------------------------
+
+    private async walk(containerId: string, walk: Walk): Promise<Projection> {
+        const row = await this.deps.containers.row(containerId);
+
+        // A link is a second name for something else and its text is that something's. Followed here
+        // rather than in `derive` so that the budget is spent once, by whichever call actually
+        // produces the characters.
+        if (row.type === linkType) {
+            if (row.linkTargetId && walk.depth > 0 && !walk.seen.has(row.linkTargetId)) {
+                walk.seen.add(row.linkTargetId);
+                return this.walk(row.linkTargetId, { ...walk, depth: walk.depth - 1 });
+            }
+            return this.spend({ text: row.title, source: "title", truncated: false }, walk);
+        }
+
+        const key = `${containerId}:${row.updatedAt.toISOString()}`;
+        const cached = this.cache.get(key);
+        if (cached && (cached.expiresAt === undefined || cached.expiresAt > Date.now())) {
+            return this.spend(cached.projection, walk);
+        }
+
+        const projection = await this.derive(row.id, row.type, row.title, walk);
+        // A plugin's answer may have been composed and is therefore only approximately keyed; the
+        // platform's own branches are exact. See {@link composedTtlMs}.
+        this.cache.set(key, {
+            key: containerId,
+            projection,
+            ...(projection.source === "plugin" && { expiresAt: Date.now() + composedTtlMs })
+        });
+        return this.spend(projection, walk);
+    }
+
+    /** Takes a projection's length out of the walk's shared budget, cutting it if it does not fit. */
+    private spend(projection: Projection, walk: Walk): Projection {
+        if (projection.text.length <= walk.budget.left) {
+            walk.budget.left -= projection.text.length;
+            return projection;
+        }
+        const text = projection.text.slice(0, Math.max(0, walk.budget.left));
+        walk.budget.left = 0;
+        walk.budget.truncated = true;
+        return { ...projection, text, truncated: true };
+    }
+
+    private async derive(containerId: string, type: string, title: string, walk: Walk): Promise<Projection> {
+        const descriptor = (await this.deps.types.ready()).get(type);
+
+        if (descriptor?.crdtSchema === markdownSchema) {
+            const doc = await this.deps.crdt.document(containerId, "content");
+            return { text: toPlainText(doc.getText("content").toString()), source: "document", truncated: false };
+        }
+
+        if (type === fileType) {
+            const [reference] = await this.deps.db
+                .select({ blobId: blobReferences.blobId })
+                .from(blobReferences)
+                .where(and(eq(blobReferences.containerId, containerId), eq(blobReferences.role, contentRole)))
+                .orderBy(blobReferences.createdAt)
+                .limit(1);
+            const text = reference ? await this.deps.blobs.text(reference.blobId) : "";
+            return { text, source: "file", truncated: false };
+        }
+
+        if (type === chatType) {
+            // Every node, not only the active path: a version somebody switched away from is still
+            // something they said, and "where did I ask about X" must find it.
+            const rows = await this.deps.db
+                .select({ content: chatMessages.content })
+                .from(chatMessages)
+                .where(eq(chatMessages.chatId, containerId))
+                .orderBy(chatMessages.createdAt);
+            return { text: rows.map((row) => row.content).join("\n\n"), source: "chat", truncated: false };
+        }
+
+        if (descriptor?.structural) {
+            return { text: await this.listing(containerId, walk.userId), source: "children", truncated: false };
+        }
+
+        const text = await this.fromService(containerId, type, descriptor?.pluginId, walk);
+        if (text !== undefined && text.trim() !== "") {
+            return { text, source: "plugin", truncated: false };
+        }
+
+        // Nobody to ask, or nothing said. A container that *holds* things still has content — what is
+        // inside it — and answering a mail folder or a chat server with its title would be true and
+        // useless. This is the same fallback `read_container` has always applied to a directory,
+        // moved to where every reader gets it: a listing is a fact, and "no text" read as a dead end
+        // and stopped walks that had every right to continue.
+        const listing = await this.listing(containerId, walk.userId);
+        if (listing) {
+            return { text: listing, source: "children", truncated: false };
+        }
+
+        // Not an error and not an empty string. "This is a table; its plugin publishes no text
+        // projection" is a fact the model can act on, where "" reads as an empty container.
+        return { text: title, source: "title", truncated: false };
+    }
+
+    /** A structural type's content is what is inside it: titles and types, one per line. */
+    private async listing(containerId: string, userId: string): Promise<string> {
+        const page = await this.deps.containers.children(userId, containerId, { limit: 200, includeDeleted: false });
+        return page.items.map((child) => `- ${child.title || "(untitled)"} [${child.type}]`).join("\n");
+    }
+
+    /**
+     * Asks the owning plugin's service for the text, with a ticket to compose from.
+     *
+     * Returns `undefined` — not an empty string — when there is nobody to ask or the answer was not
+     * text, so the caller can fall back to the title and say so. A service that is *down* is reported
+     * as a failure rather than cached as an empty body: an unindexed container is better than one
+     * indexed as blank, which nothing would ever repair.
+     */
+    private async fromService(
+        containerId: string,
+        type: string,
+        pluginId: string | undefined,
+        walk: Walk
+    ): Promise<string | undefined> {
+        if (!pluginId || pluginId === "note.core") {
+            return undefined;
+        }
+        const ticket = `pt_${(this.nextTicket += 1)}_${containerId.slice(0, 8)}`;
+        this.tickets.set(ticket, { ...walk, expiresAt: Date.now() + ticketLifetimeMs });
+        try {
+            const result = await this.deps.plugins.callBackend(pluginId, {
+                containerId,
+                containerType: type,
+                userId: walk.userId,
+                action: toTextAction,
+                permission: "view",
+                payload: { ticket }
+            });
+            return readText(result);
+        } catch (error) {
+            this.deps.log.debug({ err: error, containerId, type, pluginId }, "no text projection from a service");
+            return undefined;
+        } finally {
+            this.tickets.delete(ticket);
+        }
+    }
+}
+
+/**
+ * What a service is allowed to answer with: `{ text }`, or a bare string.
+ *
+ * Anything else is `undefined` rather than `String(result)`, because `"[object Object]"` is worse
+ * than a title in every way — it is unreadable, it is indexed, and it looks like content.
+ */
+function readText(result: unknown): string | undefined {
+    if (typeof result === "string") {
+        return result;
+    }
+    if (typeof result === "object" && result !== null && typeof (result as { text?: unknown }).text === "string") {
+        return (result as { text: string }).text;
+    }
+    return undefined;
+}

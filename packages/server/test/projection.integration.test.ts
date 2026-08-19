@@ -663,3 +663,107 @@ describe("sections hold what is written under them", () => {
         expect(row?.parentId).toBe(doc);
     });
 });
+
+/**
+ * The projection door (ADR 0036) — the part of it the platform answers by itself.
+ *
+ * What is *not* here is the RPC half: dispatching to a plugin service needs an installed plugin with
+ * a backend, which is `plugin-service.integration.test.ts`'s subject. These are the four branches the
+ * platform owns and the two fallbacks around them, which are what every reader gets when no plugin is
+ * involved — and what a fresh instance with no plugins installed gets for everything.
+ */
+describe("the text projection door", () => {
+    async function project(containerId: string, token = owner.token) {
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${containerId}/text`,
+            headers: auth(token)
+        });
+        return { status: response.statusCode, body: response.json() as { text: string; source: string } };
+    }
+
+    it("says which branch answered, so a title is not mistaken for content", async () => {
+        // A type no plugin declares: nobody to ask, nothing inside, so its own name is all there is.
+        // `source` is the whole point — the text is not empty, and a caller that only read `text`
+        // would report a container whose content is the word "Widget".
+        const containerId = await newContainer("gadget", "Widget");
+        const { body } = await project(containerId);
+        expect(body).toMatchObject({ text: "Widget", source: "title" });
+    });
+
+    it("answers a container that holds things with what is in it", async () => {
+        const folder = await newContainer("directory", "Papers");
+        const child = await containerService.create(owner.id, {
+            type: "directory",
+            parentId: folder,
+            title: "Drafts",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        const { body } = await project(folder);
+        expect(body.source).toBe("children");
+        expect(body.text).toContain("Drafts");
+        // Titles and types, not ids: this text is what the index would store and what a person would
+        // read. `read_container` repeats the walk with ids on, because a model navigates by them.
+        expect(body.text).not.toContain(child.id);
+    });
+
+    it("follows a link to what it points at, rather than answering with the link's own name", async () => {
+        const target = await newContainer("document", "Untitled");
+        await edit(target, documentPeer(310), "# Target\n\nthe real body");
+        const link = uuidv7();
+        sortKey += 1;
+        await db.insert(containers).values({
+            id: link,
+            type: "link",
+            pluginId: "note.core",
+            parentId: rootId,
+            rootId,
+            sortKey: `a${sortKey}`,
+            title: "A second name",
+            ownerId: owner.id,
+            linkTargetId: target
+        });
+
+        const { body } = await project(link);
+        expect(body.source).toBe("document");
+        expect(body.text).toContain("the real body");
+    });
+
+    it("re-reads a document after it changes, rather than serving what it cached", async () => {
+        const containerId = await newContainer("document", "Untitled");
+        const peer = documentPeer(311);
+        await edit(containerId, peer, "# First\n\nbefore");
+        expect((await project(containerId)).body.text).toContain("before");
+
+        // The cache is keyed on `updatedAt` and dropped on the settle hook, and this is the assertion
+        // that says so: without either, the second read answers with the first read's text.
+        await edit(containerId, peer, "# Second\n\nafter");
+        const second = await project(containerId);
+        expect(second.body.text).toContain("after");
+        expect(second.body.text).not.toContain("before");
+    });
+
+    it("refuses a reader who may not see the container", async () => {
+        const containerId = await newContainer("document", "Untitled");
+        await edit(containerId, documentPeer(312), "# Private\n\nbody");
+        // 404 rather than 403, as everywhere: `view` is the weakest level, so the guard refuses to
+        // distinguish "not permitted" from "does not exist".
+        expect((await project(containerId, stranger.token)).status).toBe(404);
+    });
+
+    it("refuses a projection ticket that belongs to no walk", async () => {
+        const containerId = await newContainer("document", "Untitled");
+        // A user presenting one is not composing anything, so it is ignored rather than refused —
+        // the ticket is a *service*'s way of spending from a walk the platform is holding, and a
+        // browser has no walk. What must not happen is that presenting one widens anything.
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${containerId}/text?ticket=pt_1_invented`,
+            headers: auth(owner.token)
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json().source).toBe("document");
+    });
+});

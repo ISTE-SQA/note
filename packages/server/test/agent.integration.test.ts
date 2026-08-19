@@ -119,7 +119,8 @@ beforeAll(async () => {
         projection: app.server.documentProjection,
         crdt: new CrdtService(db, app.server.log),
         search: app.server.searchService,
-        content: app.server.contentWriter
+        content: app.server.contentWriter,
+        text: app.server.textProjection
     });
     runtime = new AgentRuntime({
         db,
@@ -129,6 +130,7 @@ beforeAll(async () => {
         projection: app.server.documentProjection,
         crdt: new CrdtService(db, app.server.log),
         search: app.server.searchService,
+        text: app.server.textProjection,
         // The hub only fans out; nothing in these tests is watching a socket.
         sync: { publishServerUpdate: () => {} } as never,
         chats,

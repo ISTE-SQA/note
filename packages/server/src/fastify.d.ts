@@ -8,6 +8,7 @@ import type { BlobStorage } from "./blobs/storage.js";
 import type { Config } from "./config.js";
 import type { AclService } from "./containers/acl.js";
 import type { DocumentProjection } from "./containers/projection.js";
+import type { TextProjectionService } from "./containers/text.js";
 import type { ContainerTypeRegistry } from "./containers/registry.js";
 import type { ContentWriter } from "./containers/content.js";
 import type { SecretStore } from "./containers/secrets.js";
@@ -35,6 +36,7 @@ declare module "fastify" {
         /** Credentials belonging to configured containers. No route returns one to a browser. */
         secrets: SecretStore;
         documentProjection: DocumentProjection;
+        textProjection: TextProjectionService;
         pluginRegistry: PluginRegistry;
         jobs: Jobs;
         blobStorage: BlobStorage;

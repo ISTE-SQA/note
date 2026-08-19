@@ -4,7 +4,9 @@ import type {
     Blob as BlobRecord,
     BlobSafety,
     Container,
+    ContainerCrdt,
     ContainerPage,
+    ContainerText,
     CreateContainerRequest,
     MoveContainerRequest,
     Notification,
@@ -244,6 +246,51 @@ export class PluginServiceClient {
             signal
         });
         return response.written;
+    }
+
+    /**
+     * Another container's **text projection** (ADR 0036), for a service composing an answer.
+     *
+     * The case this exists for: a service is answering `container.toText` for something that embeds
+     * or points at another container — an event whose agenda is a page, a drawing with a document
+     * pinned into it — and no plugin may import another (§2.5). Asking the platform means whichever
+     * plugin owns *that* type answers it, and neither has to know the other exists.
+     *
+     * `ticket` is the one in the `container.toText` payload, and passing it is not optional in that
+     * situation: it is what says which projection this read belongs to, and therefore what is left of
+     * the depth and the character budget the platform is holding for it. Without one, this is an
+     * ordinary read of a container the service's own plugin owns.
+     */
+    async getContainerText(
+        id: string,
+        ticket?: string,
+        signal?: AbortSignal
+    ): Promise<{ text: string; source: string; truncated: boolean }> {
+        const query = ticket ? `?ticket=${encodeURIComponent(ticket)}` : "";
+        return this.request<ContainerText>(`/api/containers/${encodeURIComponent(id)}/text${query}`, { signal });
+    }
+
+    /**
+     * A container's CRDT snapshot, for the service whose plugin owns its type.
+     *
+     * The counterpart of {@link writeContent}, and the thing that was missing: a service could put
+     * markdown into a container and could not read back a layout of its own, so a table's service had
+     * no way to see the cells it is being asked to describe. Decoded from base64 here, so the caller
+     * gets bytes to hand to `LoroDoc.import`.
+     */
+    async getContainerCrdt(
+        id: string,
+        kind: "content" | "tree" = "content",
+        signal?: AbortSignal
+    ): Promise<{ snapshot: Uint8Array; schema: string | null }> {
+        const response = await this.request<ContainerCrdt>(
+            `/api/containers/${encodeURIComponent(id)}/crdt?kind=${kind}`,
+            { signal }
+        );
+        return {
+            snapshot: Uint8Array.from(Buffer.from(response.snapshot, "base64")),
+            schema: response.schema
+        };
     }
 
     /**

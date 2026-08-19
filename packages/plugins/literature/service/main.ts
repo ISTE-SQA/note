@@ -1,6 +1,8 @@
+import { readSource, sourceToText } from "../src/model.js";
 import { attachPdf } from "./attach.js";
 import { lookup, type LookupDeps } from "./sources.js";
-import { PluginServiceClient, serveRpc, type Logger } from "@note/plugin-sdk-server";
+import type { PluginRpcEnvelope } from "@note/protocol";
+import { PluginServiceClient, serveRpc, toTextAction, type Logger } from "@note/plugin-sdk-server";
 
 /**
  * The literature plugin's backend service (D9, §7.10).
@@ -65,6 +67,31 @@ const rpc = serveRpc({
     token,
     logger,
     handlers: {
+        /**
+         * A source's text (ADR 0036): the citation, the abstract, and then what the reader wrote
+         * about it — the same three parts, in the same order, as the browser plugin's own `toText`.
+         *
+         * It exists twice because it has to: the browser copy is what an embed and an export render,
+         * and this one is what the *server* can reach. `model.ts` is shared between them, so the two
+         * cannot drift on what a citation looks like; what is duplicated is only the reading of the
+         * comment, which is a container away in one case and an HTTP call away in the other.
+         */
+        [toTextAction]: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as { ticket?: string };
+            const container = await client.getContainer(envelope.containerId);
+            const source = readSource(container.config, container.title);
+            const record = sourceToText(source, container.title);
+            if (!source.commentId) {
+                return { text: record };
+            }
+            // The comment is a `document` owned by another plugin (§2.5). The platform is the only
+            // way to ask for it, and the ticket is what keeps the whole read inside one bounded walk.
+            const comment = await client
+                .getContainerText(source.commentId, payload.ticket)
+                .then((answer) => answer.text)
+                .catch(() => "");
+            return { text: comment.trim() ? `${record}\n\nComment:\n${comment.trim()}` : record };
+        },
         /**
          * One action. `query` is whatever was pasted — a DOI, an arXiv id, an ISBN, a URL, or a
          * BibTeX entry that needs no lookup at all — and the answer is always BibTeX text, which the

@@ -1,4 +1,4 @@
-import { definePluginService, safePublicFetch, serveRpc, type Logger } from "@note/plugin-sdk-server";
+import { definePluginService, safePublicFetch, serveRpc, toTextAction, type Logger } from "@note/plugin-sdk-server";
 import type { Container, PluginRpcEnvelope } from "@note/protocol";
 import { ImapMailProvider } from "./imap.js";
 import { searchContacts } from "./contacts.js";
@@ -257,6 +257,13 @@ async function sentCopy(accountId: string, messageId: string): Promise<string | 
 }
 
 /**
+ * How many messages of one thread its projection includes. A conversation that has gone on longer
+ * than this is one the shared character budget would have cut anyway; saying so is better than
+ * stopping mid-sentence.
+ */
+const maxThreadMessages = 50;
+
+/**
  * The inbound half (ADR 0010): what the platform forwards when somebody presses Send.
  *
  * Sending is a **platform action**, not something the agent can reach: there is no send tool and no
@@ -267,6 +274,35 @@ const rpc = serveRpc({
     port,
     logger,
     handlers: {
+        /**
+         * A thread's text (ADR 0036): every message in it, in order, one after another.
+         *
+         * This is the projection the M7 promise was about — "the agent can read a thread and draft a
+         * reply" — and it is composed rather than stored. Each message is a `document@1` container the
+         * *platform* can read by itself, so what this adds is the one thing the platform cannot know:
+         * that these particular children are a conversation, and in what order they were said.
+         *
+         * The ticket is passed on every read, which is what keeps a thread of four hundred messages
+         * inside the same character budget as anything else rather than being a way around it.
+         */
+        [toTextAction]: async (envelope: PluginRpcEnvelope) => {
+            const payload = (envelope.payload ?? {}) as { ticket?: string };
+            const parts: string[] = [];
+            let count = 0;
+            for await (const child of service.client.iterateChildren(envelope.containerId, { limit: 100 })) {
+                if (count >= maxThreadMessages) {
+                    parts.push("[…more messages in this thread, not shown]");
+                    break;
+                }
+                count += 1;
+                const body = await service.client
+                    .getContainerText(child.id, payload.ticket)
+                    .then((answer) => answer.text)
+                    .catch(() => "");
+                parts.push(body.trim() ? `## ${child.title || "(no subject)"}\n\n${body.trim()}` : `## ${child.title}`);
+            }
+            return { text: parts.join("\n\n") };
+        },
         /** Sends a new mail, or a reply when the envelope names the message it answers. */
         send: async (envelope: PluginRpcEnvelope) => {
             const payload = (envelope.payload ?? {}) as {

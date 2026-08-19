@@ -7,7 +7,8 @@ import type { ContainerTypeRegistry } from "../containers/registry.js";
 import type { ContainerService } from "../containers/service.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
-import { containerReferences, containers, searchDocuments } from "../db/schema.js";
+import type { TextProjectionService } from "../containers/text.js";
+import { containerReferences, containers } from "../db/schema.js";
 import type { SearchService } from "../search/service.js";
 import type { LlmToolSpec } from "./provider.js";
 
@@ -55,6 +56,8 @@ export interface ToolDeps {
     crdt: CrdtService;
     search: SearchService;
     content: ContentWriter;
+    /** ADR 0036's projection door: the one place a container's text comes from. */
+    text: TextProjectionService;
 }
 
 /** How much of a container's text one tool call may return. Beyond this the model is reading noise. */
@@ -184,8 +187,9 @@ export async function buildTools(deps: ToolDeps): Promise<AgentTool[]> {
             spec: {
                 name: "read_container",
                 description:
-                    "Read a container's text. Documents are returned as their markdown source; for other " +
-                    "types this is the text projection the platform indexes (extracted PDF text, and so on).",
+                    "Read a container's text. Every container type has one: a document's markdown, a " +
+                    "file's extracted text, an event's date and place, a mail thread's messages. A type " +
+                    "whose plugin publishes none says so rather than answering empty.",
                 parameters: {
                     type: "object",
                     properties: { containerId: { type: "string" } },
@@ -195,35 +199,39 @@ export async function buildTools(deps: ToolDeps): Promise<AgentTool[]> {
             async run(ctx, args) {
                 const containerId = requireId(args.containerId);
                 const container = await deps.containers.get(ctx.userId, containerId);
-                const text = await readText(deps, ctx, containerId, container.type);
-                if (!text.trim()) {
-                    // A directory has no text of its own and never will: what is *in* it is its
-                    // children, so reading one hands back the listing rather than the true but
-                    // useless "no text projection" — which read as a dead end and stopped a walk that
-                    // had every right to continue.
-                    if (container.hasChildren) {
-                        const lines = await walk(deps, ctx, containerId, 1, 50, { left: maxTreeNodes }, 0);
-                        return {
-                            summary: `${container.title || "(untitled)"} — ${lines.length} item${lines.length === 1 ? "" : "s"}`,
-                            detail:
-                                `"${container.title}" is a ${container.type}; its content is what is inside it:\n` +
-                                lines.join("\n")
-                        };
-                    }
+                const projection = await deps.text.project(ctx.userId, containerId);
+                if (projection.source === "children") {
+                    // The door answers a container-of-containers with the titles of what is in it,
+                    // which is right for the index and half of what a *model* needs: it navigates by
+                    // id, and a listing without them is a set of names it then has to search for. So
+                    // the walk is repeated here, with the ids on, rather than putting uuids into
+                    // everybody's search index.
+                    const lines = await walk(deps, ctx, containerId, 1, 50, { left: maxTreeNodes }, 0);
+                    return {
+                        summary: `${container.title || "(untitled)"} — ${lines.length} item${lines.length === 1 ? "" : "s"}`,
+                        detail:
+                            `"${container.title}" is a ${container.type}; its content is what is inside it:\n` +
+                            lines.join("\n")
+                    };
+                }
+                if (projection.source === "title" || !projection.text.trim()) {
+                    // Not a dead end and not an empty container: the type has no text projection, and
+                    // saying which of the two it is stops a walk being abandoned over a `table`.
                     return {
                         summary: `${container.title || "(untitled)"} — no text`,
                         detail:
-                            `"${container.title}" is a ${container.type} and has no text projection. ` +
-                            "Its plugin may not provide one, or it may not have been indexed yet."
+                            `"${container.title}" is a ${container.type} and publishes no text ` +
+                            "projection. Its plugin may not provide one, or its service may be down."
                     };
                 }
+                const text = projection.text;
                 const clipped = text.length > maxTextChars;
                 return {
                     summary: `${container.title || "(untitled)"} — ${text.length} chars`,
                     detail:
                         `# ${container.title} (${container.type})\n\n` +
                         text.slice(0, maxTextChars) +
-                        (clipped ? "\n\n[…truncated]" : "")
+                        (clipped || projection.truncated ? "\n\n[…truncated]" : "")
                 };
             }
         },
@@ -403,39 +411,6 @@ async function walk(
         }
     }
     return lines;
-}
-
-/**
- * A container's text, for the model to read.
- *
- * **The first branch tests the CRDT layout, not the type** (2026-08-19). It tested `type ===
- * "document"` until now, and six container types declare `document@1`: a mirrored mail message, a
- * wiki page, a RocketChat message and both kinds of draft are markdown the platform can read, and
- * every one of them fell through to the index — where `SearchService` had made exactly the same
- * mistake, so the fallback held a title and nothing else.
- *
- * The visible effect was that "summarise this thread" answered from subject lines, that §7.8's
- * "mirrored locally for agent access" produced a list of page names, and that the agent could not
- * read back a draft it had just written. One predicate in each place, and none of it knows that mail
- * exists.
- *
- * The index stays as the second branch, because it is where the text of a `file` lives — extracted
- * PDF text and OCR output belong to the platform's extraction pipeline rather than to any CRDT.
- * Anything whose layout is a plugin's own is still a title until ADR 0036's projection door lands,
- * and `read_container` says so rather than answering with an empty string.
- */
-async function readText(deps: ToolDeps, ctx: ToolContext, containerId: string, type: string): Promise<string> {
-    if (await deps.projection.isMarkdown(type)) {
-        return deps.projection.text(ctx.userId, containerId);
-    }
-    // Everything else: the platform's own index is the text projection it has (§3.6) — extracted PDF
-    // text, OCR output, a title. Read after the ACL guard has already passed in `get`.
-    const [row] = await deps.db
-        .select({ body: searchDocuments.body })
-        .from(searchDocuments)
-        .where(eq(searchDocuments.containerId, containerId))
-        .limit(1);
-    return row?.body ?? "";
 }
 
 async function ancestry(deps: ToolDeps, ctx: ToolContext, containerId: string): Promise<string[]> {

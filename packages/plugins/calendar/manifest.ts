@@ -86,6 +86,17 @@ export const manifest = {
     name: "Calendar",
     description: "A local calendar with month, week and day views, and events other plugins can create.",
     icon: "calendar",
+    backend: {
+        // Overridden at build time by CALENDAR_SERVICE_URL; this is where `npm run dev` puts it.
+        //
+        // Milestone 9 shipped this plugin with no service at all, and the comment at the top of this
+        // file said why: a calendar the user owns has nothing to fetch. ADR 0036 gave it the other
+        // reason a plugin needs a backend — an event's content is `container.config`, and only this
+        // plugin knows how to read one. It answers `container.toText` and nothing else, watches no
+        // containers, and therefore asks for no events.
+        baseUrl: process.env.CALENDAR_SERVICE_URL ?? "http://127.0.0.1:4317",
+        events: []
+    },
     triggers: [],
     containerTypes: [
         {

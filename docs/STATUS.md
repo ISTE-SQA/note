@@ -5442,6 +5442,37 @@ Measured the way the paragraph above demanded: **0 failures in 8 full-suite runs
 10 before. The new projection test is the more sensitive detector — it failed 4 runs in 6 under load
 with only the first two fixes in place, which is how the third was found.
 
+### Two e2e flakes, and a container you had just made was not findable (2026-08-19)
+
+Chasing the search flake above turned up two more, both real:
+
+- **"serves plugin assets from the service worker on a second load"** failed about one run in three,
+  naming a different plugin each time — usually a stylesheet reporting `transferSize: 0`, so it _was_
+  served from the worker and simply was not in the list the assertion checked it against. The test
+  read the cache first and the request log second. `sw.js` writes an asset into the cache before it
+  hands the response over, so anything that has finished loading is already there; a plugin that
+  loaded between the two reads appeared in one list and not the other. The reads are now in the order
+  that makes the comparison sound. Nothing was loosened.
+
+- **"walks by typing a path"** failed about one full run in nine and never on its own. Typing a path
+  in the container picker is **a search at every segment**, and `SearchService.start` listened for
+  `updated`, `moved` and `restored` — **not `created`**. Nothing else announces a new container: no
+  CRDT settles when a folder is made, and its title is the whole of what would be indexed for it. So
+  a folder somebody had just made became findable only when the bounded sweep reached it, and the
+  sweep rides on the back of somebody else's edit — immediate on a busy instance, indefinite on a
+  quiet one. It is a product bug, not a test bug: make a folder on an idle instance, search for it,
+  and it is not there. `created` now schedules an index like every other change, with a server test
+  (`search.integration.test.ts` → "makes a container findable as soon as it is created").
+
+  Found by raising `indexDelay` to 20s, which turns that one-in-nine into every run — a much better
+  way to interrogate a race than waiting for it. The spec also waits for its fixtures to be findable
+  now (`waitUntilFindable` in `e2e/fixtures.ts`), because a 500ms debounce is still a debounce and the
+  picker issues its query once per keystroke: retrying the expectation re-reads a list the server was
+  never asked to recompute.
+
+**After all of it:** `npx vitest run` 6 clean full runs in 6 (1293 tests), `npx playwright test` 4
+clean full runs in 4 (61 tests). No known flake remains in either suite.
+
 ## M10 items 1–5, built (2026-08-19)
 
 What changed, beyond what `PLAN.md` records:

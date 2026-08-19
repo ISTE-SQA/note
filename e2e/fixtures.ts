@@ -126,6 +126,27 @@ export async function createContainer(
 }
 
 /**
+ * Waits until a container is findable through `/api/search`, and fails the test if it never is.
+ *
+ * Indexing is a background job with a debounce in front of it, so a container that exists is not yet
+ * a container that a search returns. Most specs do not care — the picker and the tree both answer
+ * from what they already hold — but a test asserting on something *outside* the folder it is
+ * standing in is asserting on the index, and under a loaded machine the job can arrive after the
+ * assertion has already run out of patience. Retried rather than slept on, like the extraction wait
+ * in `files.spec.ts`.
+ */
+export async function waitUntilFindable({ api, token }: Admin, query: string, containerId: string): Promise<void> {
+    await expect(async () => {
+        const response = await api.get(`/api/search?q=${encodeURIComponent(query)}`, {
+            headers: authorized(token)
+        });
+        expect(response.ok()).toBeTruthy();
+        const { hits } = (await response.json()) as { hits: { containerId: string }[] };
+        expect(hits.map((hit) => hit.containerId)).toContain(containerId);
+    }).toPass({ timeout: 30_000, intervals: [250, 500, 1000] });
+}
+
+/**
  * Removes every view group this account has, so a test starts from a shell with nothing open.
  *
  * The layout is server-side (Milestone 5) and so outlives the browser context: without this a test

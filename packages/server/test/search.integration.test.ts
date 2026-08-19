@@ -246,6 +246,37 @@ describe("indexing", () => {
         expect(idsOf(hits)).toEqual([containerId]);
     });
 
+    /**
+     * A folder somebody just made, findable, with nobody asking (2026-08-19).
+     *
+     * `SearchService.start` listened for `updated`, `moved` and `restored` and not for `created`, so
+     * nothing announced a new container at all: no CRDT settles when a directory is made, and its
+     * title is the whole of what would be indexed. It became findable when the bounded sweep reached
+     * it — which rides on somebody else's edit, so it was immediate on a busy instance and indefinite
+     * on a quiet one. It surfaced as an end-to-end test failing about one full run in nine, because
+     * typing a path in the container picker is a search at every segment.
+     *
+     * Created through {@link ContainerService} rather than inserted, because the listener it fires is
+     * the thing under test.
+     */
+    it("makes a container findable as soon as it is created, with nobody asking", async () => {
+        // The app's own service, not this file's: the listener `SearchService.start` subscribed to
+        // belongs to that instance, and a second `ContainerService` over the same database notifies
+        // nobody.
+        const created = await app.server.containerService.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: `Folder ${nonce} coypu`,
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        await app.server.jobs.idle();
+
+        const { hits } = await search(owner.token, `q=${nonce}+coypu`);
+        expect(idsOf(hits)).toEqual([created.id]);
+    });
+
     it("indexes a file container's extracted text, found through its content blob", async () => {
         const containerId = await newContainer("file", "Scan.pdf");
         const blobId = uuidv7();

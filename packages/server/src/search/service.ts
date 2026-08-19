@@ -133,11 +133,24 @@ export class SearchService {
          * is indexed text too, and a rename settles no CRDT. Before this, a renamed container was only
          * matchable by its new name once the bounded {@link sweep} happened to reach it.
          *
+         * **`created` belongs here too, and was missing** (2026-08-19). A new container has a title,
+         * which is the whole of what is indexed for most types, and nothing else was ever going to
+         * announce it: no CRDT settles when a folder is made, and no change event followed. So a
+         * folder somebody had just made was findable only once the bounded {@link sweep} happened to
+         * reach it — which happens on the back of somebody *else's* edit, so it was quick on a busy
+         * instance and indefinite on a quiet one. That is also why it read as a flaky end-to-end test
+         * rather than as the bug it is: the suite is a busy instance.
+         *
          * A deletion needs no entry here — the row goes with the container through its foreign key,
          * and a *soft* delete is what the sweep is still for.
          */
         const stopChanges = this.containers.onChange((event) => {
-            if (event.change === "updated" || event.change === "moved" || event.change === "restored") {
+            if (
+                event.change === "created" ||
+                event.change === "updated" ||
+                event.change === "moved" ||
+                event.change === "restored"
+            ) {
                 void this.schedule(event.containerId);
             }
         });

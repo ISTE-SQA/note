@@ -6,7 +6,8 @@ import {
     createContainer,
     resetLayout,
     testsRoot,
-    testsRootId
+    testsRootId,
+    waitUntilFindable
 } from "./fixtures.js";
 
 /**
@@ -290,8 +291,16 @@ test.describe("the container tree", () => {
         const far = `Report far ${stamp}`;
         const rootId = await testsRootId(admin);
         const placeId = await createContainer(admin, rootId, "directory", place);
-        await createContainer(admin, placeId, "directory", near);
-        await createContainer(admin, rootId, "directory", far);
+        const nearId = await createContainer(admin, placeId, "directory", near);
+        const farId = await createContainer(admin, rootId, "directory", far);
+        // **Typing a path is a search**, every segment of it, and indexing is a background job with a
+        // debounce in front of it. Nothing here can wait for that on its own: the query goes out once
+        // per keystroke, so retrying the expectation re-reads a list the server was never asked to
+        // recompute. Raising `indexDelay` to 20s makes this test fail at the second `/` every time,
+        // which is how it was found — as one full-suite run in nine, on a loaded machine.
+        await waitUntilFindable(admin, place, placeId);
+        await waitUntilFindable(admin, near, nearId);
+        await waitUntilFindable(admin, far, farId);
         await admin.api.dispose();
 
         await signIn(page);

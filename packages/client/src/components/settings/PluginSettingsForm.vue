@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
-import SchemaFields from "@/components/SchemaFields.vue";
-import { parseSettingsSchema } from "@/lib/json-schema-form";
+import { SchemaFields, parseSettingsSchema } from "@note/ui/schema-form";
+import { shellPicking } from "@/state/picking";
+
 import { logger } from "@/lib/logger";
 import { api } from "@/state/auth";
 import type { JsonSchema } from "@note/protocol";
@@ -80,6 +81,7 @@ async function save(): Promise<void> {
 
         <SchemaFields
             ref="fields"
+            :picking="shellPicking"
             :id-prefix="`setting-${scope}-${pluginId}`"
             :schema="schema"
             :values="values"

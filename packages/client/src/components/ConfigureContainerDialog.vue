@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import SchemaFields from "@/components/SchemaFields.vue";
+import { SchemaFields, parseSettingsSchema } from "@note/ui/schema-form";
+import { shellPicking } from "@/state/picking";
 import { Button } from "@note/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
-import { parseSettingsSchema } from "@/lib/json-schema-form";
+
 import { answerConfiguration, pendingConfigure } from "@/state/configure";
 import { createConfigured, reconfigure } from "@/state/containers";
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
@@ -115,6 +116,7 @@ async function submit(): Promise<void> {
 
                 <SchemaFields
                     ref="fields"
+                    :picking="shellPicking"
                     id-prefix="configure"
                     :schema="schema"
                     :values="stored"

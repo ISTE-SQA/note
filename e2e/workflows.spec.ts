@@ -264,6 +264,19 @@ test.describe("the workflow canvas", () => {
         // nine boxes for the two a graph reads is a wall somebody scrolls past.
         await expect(dialog.getByText("Everything else this trigger delivers")).toBeVisible();
 
+        // The container port is a picker rather than a box to paste a uuid into, and what it picked
+        // is shown by name. It is behind the fold because this graph does not read it.
+        await dialog.getByText("Everything else this trigger delivers").click();
+        await dialog.getByTestId("container-field-pick").first().click();
+        const picker = page.locator("[data-slot=container-picker]");
+        await expect(picker).toBeVisible();
+        await picker.getByTestId("picker-input").fill(title);
+        const option = picker.locator("[data-slot=picker-option]").filter({ hasText: title }).first();
+        await expect(option).toBeVisible();
+        await option.click();
+        await expect(picker).toBeHidden();
+        await expect(dialog.getByTestId("container-field-pick").first()).toHaveText(title);
+
         const announcement = `Simulated ${Date.now()}`;
         await dialog.getByTestId("workflow-simulate-title").fill(announcement);
         await dialog.getByTestId("workflow-simulate-run").click();

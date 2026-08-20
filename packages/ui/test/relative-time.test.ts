@@ -1,4 +1,4 @@
-import { shortTimeAgo } from "@/lib/relative-time";
+import { shortTimeAgo } from "../src/components/time/messages";
 import { formatTimeAgo } from "@vueuse/core";
 import { describe, expect, it } from "vitest";
 

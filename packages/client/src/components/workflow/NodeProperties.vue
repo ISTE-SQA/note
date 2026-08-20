@@ -9,8 +9,8 @@ import { Textarea } from "@note/ui/textarea";
 import type { AgentModel, WorkflowNode, WorkflowNodeTemplate, WorkflowPort } from "@note/protocol";
 import { Trash2 } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
-import ContainerField from "@/components/ContainerField.vue";
-import SchemaFields from "@/components/SchemaFields.vue";
+import { ContainerField, SchemaFields } from "@note/ui/schema-form";
+import { shellPicking } from "@/state/picking";
 
 /**
  * The selected node's configuration (Note.md §8.2, ADR 0037).
@@ -204,6 +204,7 @@ function bindingKind(port: WorkflowPort): "container" | "boolean" | "text" {
             <section v-if="node.kind === 'trigger' && template?.configSchema" class="flex flex-col gap-2">
                 <h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">When</h3>
                 <SchemaFields
+                    :picking="shellPicking"
                     :id-prefix="`workflow-trigger-${node.id}`"
                     :schema="template.configSchema"
                     :values="(node.config.config as Record<string, unknown>) ?? {}"
@@ -326,6 +327,7 @@ function bindingKind(port: WorkflowPort): "container" | "boolean" | "text" {
                     <ContainerField
                         v-if="bindingKind(port) === 'container'"
                         :id="`workflow-binding-${port.id}`"
+                        :picking="shellPicking"
                         :value="String(bindings[port.id] ?? '')"
                         container-type=""
                         :label="port.label"

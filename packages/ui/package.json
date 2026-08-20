@@ -18,6 +18,14 @@
             "types": "./src/components/ui/*/index.ts",
             "import": "./src/components/ui/*/index.ts"
         },
+        "./schema-form": {
+            "types": "./src/components/schema-form/index.ts",
+            "import": "./src/components/schema-form/index.ts"
+        },
+        "./time": {
+            "types": "./src/components/time/index.ts",
+            "import": "./src/components/time/index.ts"
+        },
         "./base.css": "./src/base.css",
         "./plugin.css": "./src/plugin.css",
         "./*": {

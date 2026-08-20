@@ -4,7 +4,7 @@ import { ScrollArea } from "@note/ui/scroll-area";
 import type { WorkflowRun } from "@note/protocol";
 import { RotateCw } from "@lucide/vue";
 import { computed } from "vue";
-import RelativeTime from "@/components/RelativeTime.vue";
+import { RelativeTime } from "@note/ui/time";
 
 /**
  * What has happened (ADR 0037: runs store "inputs, per-node outcomes, operation calls and errors").

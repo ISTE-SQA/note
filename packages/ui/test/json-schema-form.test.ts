@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSettingsSchema, toDraft, toSettings, visibleFields } from "../src/lib/json-schema-form";
+import { parseSettingsSchema, toDraft, toSettings, visibleFields } from "../src/components/schema-form/schema";
 
 /**
  * The `container` field kind (`x-note-container`): a setting whose value is another container's id.

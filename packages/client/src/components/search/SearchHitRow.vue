@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import RelativeTime from "@/components/RelativeTime.vue";
+import { RelativeTime } from "@note/ui/time";
 import SearchSnippet from "@/components/search/SearchSnippet.vue";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { describeContainerType } from "@/state/search";

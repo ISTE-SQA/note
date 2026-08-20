@@ -1,31 +1,46 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
-import { containersById, ensureContainer } from "@/state/containers";
-import { requestContainer } from "@/state/picker";
+import type { ContainerPicking } from "./picking.js";
 import { X } from "@lucide/vue";
-import { computed, watch } from "vue";
+import { ref, watch } from "vue";
 
 /**
  * A settings field whose value is **another container's id** (`x-note-container`).
  *
  * The stored value is a plain id; what a person needs is a name and a way to choose one, so this
  * shows the title and opens the shell's own picker filtered to the wanted type. Written as its own
- * component because both places that render a generated form — a container's configuration and a
- * plugin's settings — need exactly this and neither should own it.
+ * component because every place that renders a generated form — a container's configuration, a
+ * plugin's settings, a workflow node's properties — needs exactly this and none of them should own
+ * it. Where the picker and the title come from is the caller's business ({@link ContainerPicking}).
  */
-const props = defineProps<{ id: string; value: string; containerType: string; label: string }>();
+const props = defineProps<{
+    id: string;
+    value: string;
+    containerType: string;
+    label: string;
+    picking: ContainerPicking;
+}>();
 const emit = defineEmits<{ "update:value": [value: string] }>();
 
-/** The chosen container, once the tree has it. Absent while it loads, and for one since deleted. */
-const chosen = computed(() => (props.value ? containersById.get(props.value) : undefined));
+/** The chosen container's title, once it has been looked up. Absent while it loads, and for one
+ * since deleted. */
+const chosen = ref<string>();
 
 watch(
     () => props.value,
     (id) => {
         // A configured id usually names a container this session has never listed — the setting
         // outlives the sidebar's cache, and the dialog would otherwise show a uuid or nothing.
-        if (id && !containersById.get(id)) {
-            void ensureContainer(id).catch(() => undefined);
+        chosen.value = undefined;
+        if (id) {
+            void props.picking
+                .title(id)
+                .then((title) => {
+                    if (props.value === id) {
+                        chosen.value = title;
+                    }
+                })
+                .catch(() => undefined);
         }
     },
     { immediate: true }
@@ -38,7 +53,7 @@ async function pick(): Promise<void> {
     // string — `x-note-container` with no type named, a workflow port whose only promise is "a
     // container" — so it is fixed here rather than at each of them.
     const types = props.containerType ? [props.containerType] : [];
-    const picked = await requestContainer({ title: props.label, types });
+    const picked = await props.picking.pick({ title: props.label, types });
     if (picked) {
         emit("update:value", picked);
     }
@@ -48,7 +63,7 @@ async function pick(): Promise<void> {
 <template>
     <div class="flex items-center gap-2">
         <Button :id="id" type="button" variant="outline" size="sm" data-testid="container-field-pick" @click="pick">
-            {{ chosen?.title || (value ? "Not available" : "Choose…") }}
+            {{ chosen || (value ? "Not available" : "Choose…") }}
         </Button>
         <!-- Clearing is a real answer: "file invitations nowhere" is the default this returns to. -->
         <Button

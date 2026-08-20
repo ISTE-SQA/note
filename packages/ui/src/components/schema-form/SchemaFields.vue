@@ -4,7 +4,8 @@ import { Label } from "@note/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { Switch } from "@note/ui/switch";
 import { Textarea } from "@note/ui/textarea";
-import ContainerField from "@/components/ContainerField.vue";
+import ContainerField from "./ContainerField.vue";
+import type { ContainerPicking } from "./picking.js";
 import {
     parseSettingsSchema,
     toDraft,
@@ -13,7 +14,7 @@ import {
     type FormDraft,
     type SaveResult,
     type SchemaForm
-} from "@/lib/json-schema-form";
+} from "./schema.js";
 import type { JsonSchema } from "@note/protocol";
 import { TriangleAlert } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
@@ -54,8 +55,10 @@ const props = withDefaults(
         storedSecrets?: readonly string[];
         /** Extra classes for the controls — a wide settings page does not want full-width boxes. */
         controlClass?: string;
+        /** How an `x-note-container` field reaches the tree. Required only if the schema has one. */
+        picking?: ContainerPicking;
     }>(),
-    { secrets: () => [], storedSecrets: () => [], controlClass: "" }
+    { secrets: () => [], storedSecrets: () => [], controlClass: "", picking: undefined }
 );
 const emit = defineEmits<{ change: [Record<string, unknown>] }>();
 
@@ -209,15 +212,21 @@ function setFlag(name: string, value: boolean): void {
                     <span v-if="field.required" class="text-destructive">*</span>
                 </Label>
 
+                <!-- Without `picking` there is no tree to reach, so the field says so rather than
+                     drawing a button that opens nothing. -->
                 <ContainerField
-                    v-if="field.kind === 'container'"
+                    v-if="field.kind === 'container' && picking"
                     :id="`${idPrefix}-${field.name}`"
                     :value="text(field.name)"
                     :container-type="field.containerType ?? ''"
                     :label="field.label"
+                    :picking="picking"
                     :class="controlClass"
                     @update:value="setText(field.name, $event)"
                 />
+                <p v-else-if="field.kind === 'container'" class="text-muted-foreground text-xs">
+                    This field names a container, and this form was not given a way to choose one.
+                </p>
 
                 <Select
                     v-else-if="field.kind === 'enum'"

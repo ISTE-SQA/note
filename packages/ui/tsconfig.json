@@ -1,6 +1,6 @@
 {
     "extends": "@vue/tsconfig/tsconfig.dom.json",
-    "include": ["src/**/*", "src/**/*.vue"],
+    "include": ["src/**/*", "src/**/*.vue", "test/**/*"],
     "compilerOptions": {
         "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.ui.tsbuildinfo",
         "types": ["node"],
@@ -11,6 +11,8 @@
             "@note/ui": ["./src/index.ts"],
             "@note/ui/lib/*": ["./src/lib/*"],
             "@note/ui/components/*": ["./src/components/*"],
+            "@note/ui/schema-form": ["./src/components/schema-form/index.ts"],
+            "@note/ui/time": ["./src/components/time/index.ts"],
             "@note/ui/*": ["./src/components/ui/*"]
         }
     }

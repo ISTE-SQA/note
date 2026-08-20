@@ -5,7 +5,8 @@ import { Switch } from "@note/ui/switch";
 import { Textarea } from "@note/ui/textarea";
 import type { WorkflowPort } from "@note/protocol";
 import { computed } from "vue";
-import ContainerField from "@/components/ContainerField.vue";
+import { ContainerField } from "@note/ui/schema-form";
+import { shellPicking } from "@/state/picking";
 
 /**
  * One value of a pretended payload, drawn from the port it will arrive on.
@@ -43,6 +44,7 @@ const text = computed(() => String(props.value ?? ""));
         <ContainerField
             v-if="kind === 'container'"
             :id="id"
+            :picking="shellPicking"
             :value="text"
             container-type=""
             :label="port.label"

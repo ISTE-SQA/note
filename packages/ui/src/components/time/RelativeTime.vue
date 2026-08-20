@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
-import { shortTimeAgo } from "@/lib/relative-time";
+import { shortTimeAgo } from "./messages.js";
 import { useTimeAgo } from "@vueuse/core";
 import { computed, toRef } from "vue";
 
@@ -11,7 +11,7 @@ import { computed, toRef } from "vue";
  * Relative because that is the question people are actually asking of a timestamp on a search hit or
  * a notification — *how fresh is this* — and "12 Aug 2026" makes them do the subtraction. Absolute on
  * hover because the exact moment does matter sometimes, and losing it entirely would be a worse trade.
- * Short because of where these sit; `lib/relative-time.ts` says why, and owns the wording.
+ * Short because of where these sit; `messages.ts` says why, and owns the wording.
  *
  * Live, not computed once on render: `useTimeAgo` keeps a shared clock and re-renders the label as it
  * goes stale, so a list left open does not sit there claiming something happened "just now" an hour

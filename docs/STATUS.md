@@ -76,6 +76,19 @@ belong to. **Secrets (ADR 0010) moved into it**, since three behaviours hang off
 have to agree: a password box, a stored one that is captioned `Unchanged` and stops being required,
 and a blank one sent as `""` — which the server reads as "keep what you have".
 
+**Samples for a development instance** (2026-08-20). `scripts/seed-samples.mjs` writes the two
+container types nothing else seeded — a table and a workflow — into a running instance, over the same
+two protocols `seed-drawings.mjs` uses. Two things it teaches by existing: a table is created _in a
+document_, never in a directory (its `creatableIn`), and both workflows are seeded **off**, because a
+sample that fires against somebody's real mail the moment it is written is not a sample. Re-running is
+safe: nodes and cells are written only where there is nothing, so a canvas somebody rearranged and a
+cell somebody typed into both survive it.
+
+It also found a canvas bug. `fitView` ran on the tick the nodes arrived on — rendered, not yet
+measured — so the bounds were a cluster of points, the fit clamped to `maxZoom` and did nothing, and
+a graph opened unframed at 1:1 from the origin. Invisible until a graph is wider than the pane, which
+no test graph had been. It now waits for `onNodesInitialized`.
+
 **Current milestone:** M0–M7 complete (M6's carried-forward items closed by M10); **M10 complete**; M11 items 1–2 built. **The desktop
 app is in flight** — plan in [`docs/proposals/desktop-electron-and-offline.md`](proposals/desktop-electron-and-offline.md),
 phases 0–8 of eleven are done and verified; 9 (macOS) and 10 (the browser container) are not.

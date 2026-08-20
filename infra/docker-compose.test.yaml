@@ -72,7 +72,7 @@ services:
 
   rocketchat:
     logging: *default-logging
-    image: registry.rocket.chat/rocketchat/rocket.chat:7.4.0
+    image: registry.rocket.chat/rocketchat/rocket.chat:7.10.15
     restart: unless-stopped
     depends_on:
       mongo:

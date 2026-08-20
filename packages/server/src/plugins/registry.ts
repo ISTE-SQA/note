@@ -8,6 +8,7 @@ import {
     type PluginServiceToken
 } from "@note/protocol";
 import { and, eq, sql } from "drizzle-orm";
+import { platformContainerTypes } from "../containers/registry.js";
 import type { ServicePrincipal } from "../auth/principal.js";
 import { generateOpaqueToken, hashOpaqueToken } from "../auth/tokens.js";
 import type { Database } from "../db/index.js";
@@ -128,6 +129,10 @@ export class PluginRegistry {
                 entry: manifest.frontend ? assetUrl(row.id, manifest.frontend.entry) : null,
                 css: (manifest.frontend?.css ?? []).map((path) => assetUrl(row.id, path)),
                 containerTypes: manifest.containerTypes,
+                // Which platform types this bundle draws, and which of the platform's own routes it
+                // may call as the user (ADR 0052). Both are declarations the shell enforces.
+                renders: manifest.renders,
+                platformApi: manifest.platform?.api ?? [],
                 // Published to the client because the desktop app is what reads it: it is the thing
                 // that discovers there is no server, and it needs to know which actions may wait.
                 deferrable: manifest.backend?.deferrable ?? [],
@@ -476,6 +481,17 @@ export class PluginRegistry {
                 details[issue.path.join(".") || "(root)"] = issue.message;
             }
             throw badRequest(`${base}/plugin.json is not a valid plugin manifest`, details);
+        }
+
+        // `renders` is a claim about somebody else's type, so it is checked here rather than by the
+        // schema: only the platform's own types may be drawn by a bundle that did not declare them
+        // (ADR 0052). A plugin naming another plugin's type is refused outright.
+        const platform = new Set(platformContainerTypes());
+        const stolen = result.data.renders.filter((type) => !platform.has(type));
+        if (stolen.length > 0) {
+            throw badRequest(
+                `${base}/plugin.json says it renders ${stolen.join(", ")}, which the platform does not provide`
+            );
         }
         return result.data;
     }

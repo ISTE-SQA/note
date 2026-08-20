@@ -4,18 +4,18 @@ import { defineAsyncComponent, type Component } from "vue";
 /**
  * Container types the **platform itself** renders, as opposed to the ones a plugin provides.
  *
- * There are three, and the bar for a fourth is high. The agent's `chat` (Note.md §8) is a core
- * feature rather than a plugin because its tools are the platform's own API and its authority is the
- * user's whole ACL — the one thing no plugin may ever be handed (§2.4). A `workflow` (§8.2, ADR 0037)
- * clears the same bar for the same reason and not by analogy: its runner calls that same operation
- * registry as the person who owns the graph, so a workflow plugin would need the user's whole ACL to
- * do anything at all. A `document.section` (ADR 0011) is core because the platform *derives* the rows
- * itself, in `DocumentProjection`, with no browser: a type whose containers the server creates cannot
- * depend on a plugin being installed to be readable, or uninstalling the document plugin would take a
- * third of somebody's tree with it.
+ * The list used to have three entries and an argument for each; it is being emptied (ADR 0052),
+ * because the argument was wrong. It ran: a workflow's runner calls the operation registry as the
+ * person who owns the graph, which is the user's whole ACL, and §2.4 says no plugin may ever be
+ * handed that — therefore the canvas belongs in the shell. The second half does not follow from the
+ * first. The *runner* is the platform's and stays there; the **picture** of it acts as the signed-in
+ * user, which is what §2.4.3 says a plugin frontend does anyway. `workflow` left first, and `chat`
+ * follows it for the same reason.
  *
- * Everything else that looks like a candidate is a plugin, and the way to prove it is that the
- * directory, document and file types all are.
+ * What is left is `document.section` (ADR 0011), and it is here on a different argument that does
+ * hold: the platform *derives* those rows itself, in `DocumentProjection`, with no browser. A type
+ * whose containers the server creates cannot depend on a bundle being installed to be readable, or
+ * uninstalling the document plugin would take a third of somebody's tree with it.
  *
  * A core view is mounted **without a shadow root**. The isolation exists to protect the shell from
  * third-party CSS and third-party CSS from the shell; code that ships in this bundle is neither, and
@@ -24,8 +24,6 @@ import { defineAsyncComponent, type Component } from "vue";
 const views: Record<string, () => Component> = {
     // Lazy, because the panel is not open on every session and the markdown renderer is not free.
     chat: () => defineAsyncComponent(() => import("@/components/agent/ChatContainerView.vue")),
-    // Lazier still: the canvas pulls in vue-flow, which nobody who has not opened a workflow needs.
-    workflow: () => defineAsyncComponent(() => import("@/components/workflow/WorkflowView.vue")),
     "document.section": () => defineAsyncComponent(() => import("@/components/section/SectionView.vue"))
 };
 

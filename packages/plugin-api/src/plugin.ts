@@ -118,8 +118,16 @@ export interface ContainerTypeImpl {
      * which is the case for anything whose children are real containers.
      */
     children?(ctx: ContainerContext): AsyncIterable<ContainerRef>;
-    /** Plain-text projection for the AI agent and the search index (Note.md §5). Required. */
-    toText(ctx: ContainerContext): Promise<string>;
+    /**
+     * Plain-text projection for the AI agent and the search index (Note.md §5).
+     *
+     * Required of a type this plugin **declared**, because nothing else can read a layout only it
+     * understands. Omitted by one it merely `renders` — a platform type (ADR 0052) —
+     * because the platform reads its own layout server-side and has answered
+     * `GET /containers/:id/text` for it since ADR 0036. A projection here would be a second, worse
+     * copy of one that already runs without a browser.
+     */
+    toText?(ctx: ContainerContext): Promise<string>;
     /** Static, printable projection used by the render service for PDF/SVG/PNG export. */
     toExportable?(ctx: ContainerContext, format: ExportFormat): Promise<Component>;
     actions?: ContainerAction[];

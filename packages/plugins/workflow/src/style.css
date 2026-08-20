@@ -9,7 +9,16 @@
  *
  * Every value is a design token, so the canvas follows a theme change with no work here and looks
  * like the rest of the shell in both.
+ *
+ * The two lines below are what make the utilities in this plugin's templates exist at all
+ * (`@note/ui/plugin.css` explains the pair). Without them the bundle emits no utilities of its own
+ * and quietly borrows whatever the shared component sheet happens to contain — which is most of what
+ * a template uses, so the canvas renders, and the handful it does not contain simply do nothing. The
+ * toolbar sat below the canvas instead of over it, because `left-2` existed and `top-2` did not.
  */
+@import "@note/ui/plugin.css";
+
+@source "./";
 
 .vue-flow {
     background-color: var(--background);

@@ -4,37 +4,30 @@ import { Button } from "@note/ui/button";
 import { Switch } from "@note/ui/switch";
 import { Label } from "@note/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@note/ui/tabs";
-import type {
-    AgentModel,
-    RenderMode,
-    WorkflowCatalogue,
-    WorkflowNodeTemplate,
-    WorkflowRun,
-    WorkflowRunPage
-} from "@note/protocol";
+import type { AgentModel, WorkflowCatalogue, WorkflowNodeTemplate, WorkflowRun, WorkflowRunPage } from "@note/protocol";
 import { Background } from "@vue-flow/background";
 import { VueFlow, useVueFlow, type Connection, type Edge, type Node, type NodeDragEvent } from "@vue-flow/core";
 import { LayoutGrid, Maximize, Play } from "@lucide/vue";
-import { computed, nextTick, onBeforeUnmount, ref, toRef, watch } from "vue";
-import { toast } from "vue-sonner";
+import type { ContainerContext } from "@note/plugin-api";
+import type { ContainerPicking } from "@note/ui/schema-form";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import NodePicker from "./NodePicker.vue";
 import NodeProperties from "./NodeProperties.vue";
 import RunHistory from "./RunHistory.vue";
 import SimulateTriggerDialog from "./SimulateTriggerDialog.vue";
 import WorkflowNodeCard from "./WorkflowNodeCard.vue";
 import { useWorkflowGraph } from "./useWorkflowGraph";
-import { logger } from "@/lib/logger";
-import { api } from "@/state/auth";
 import "@vue-flow/core/dist/style.css";
-import "./workflow.css";
+import "./style.css";
 
 /**
- * The workflow canvas (Note.md §8.2, ADR 0037).
+ * The workflow canvas (Note.md §8.2, ADR 0037, ADR 0052).
  *
- * A **core view** rather than a plugin's, and the bar for that is high — `core-views.ts` says so. It
- * clears it for the reason the chat does: a workflow's runner calls the operation registry as the
- * person who owns it, which is the user's whole ACL, and that is the one thing §2.4 says no plugin
- * may ever be handed. There is no version of this that lives outside the platform.
+ * A **plugin's** view of a **platform** type. The runner behind it is the platform's and has to be —
+ * it calls the operation registry as the person who owns the graph, which is the user's whole ACL,
+ * and §2.4 says no plugin service may ever hold that. A frontend is not the runner: it acts as the
+ * signed-in user, over routes this plugin's manifest names, and every one of them is checked by the
+ * same guard it was checked by when this file was in the shell.
  *
  * ### There is no save button
  *
@@ -57,7 +50,19 @@ import "./workflow.css";
  * after a reload, a long way from the thing that caused it.
  */
 
-const props = defineProps<{ containerId: string; mode: RenderMode }>();
+const props = defineProps<{ ctx: ContainerContext }>();
+
+const containerId = computed(() => props.ctx.containerId);
+
+/**
+ * The shell's container picker, as a generated form and a simulated payload need it
+ * (`@note/ui/schema-form`). Built from `ctx` here rather than imported, which is the whole difference
+ * between a component in the shell and the same component in a shadow root.
+ */
+const picking: ContainerPicking = {
+    pick: (options) => props.ctx.ui.pickContainer(options),
+    title: async (id) => (await props.ctx.containers.get(id).catch(() => undefined))?.title
+};
 
 const templates = ref<WorkflowNodeTemplate[]>([]);
 const models = ref<AgentModel[]>([]);
@@ -105,11 +110,11 @@ const starting = ref(false);
 const simulating = ref(false);
 const root = ref<HTMLElement>();
 
-const graph = useWorkflowGraph(toRef(props, "containerId"), templates);
+const graph = useWorkflowGraph(props.ctx, containerId, templates);
 const context = computed<NodeContext>(() => ({ templates: templates.value }));
 
 const { onConnect, onNodesInitialized, project, fitView, setCenter, updateNodeInternals, vueFlowRef } = useVueFlow(
-    `workflow-${props.containerId}`
+    `workflow-${containerId.value}`
 );
 
 watch(
@@ -163,29 +168,29 @@ onNodesInitialized(() => {
 
 async function loadCatalogue(): Promise<void> {
     try {
-        const answer = await api.request<WorkflowCatalogue>(
-            `/api/workflows/${encodeURIComponent(props.containerId)}/catalogue`
+        const answer = await props.ctx.core.request<WorkflowCatalogue>(
+            `/api/workflows/${encodeURIComponent(containerId.value)}/catalogue`
         );
         templates.value = answer.templates;
         models.value = answer.models;
     } catch (error) {
-        logger.warn("could not load the workflow catalogue", error);
+        props.ctx.log.warn("could not load the workflow catalogue", { error: describe(error) });
     }
 }
 
 async function loadRuns(): Promise<void> {
     try {
-        const answer = await api.request<WorkflowRunPage>(
-            `/api/workflows/${encodeURIComponent(props.containerId)}/runs?limit=20`
+        const answer = await props.ctx.core.request<WorkflowRunPage>(
+            `/api/workflows/${encodeURIComponent(containerId.value)}/runs?limit=20`
         );
         runs.value = answer.runs;
     } catch (error) {
-        logger.warn("could not load the workflow's runs", error);
+        props.ctx.log.warn("could not load the workflow's runs", { error: describe(error) });
     }
 }
 
 watch(
-    () => props.containerId,
+    containerId,
     () => {
         selectedNodeId.value = undefined;
         selectedRunId.value = undefined;
@@ -403,7 +408,7 @@ function press(): void {
 async function start(body: { nodeId?: string; payload?: Record<string, unknown> }): Promise<void> {
     starting.value = true;
     try {
-        await api.request(`/api/workflows/${encodeURIComponent(props.containerId)}/runs`, {
+        await props.ctx.core.request(`/api/workflows/${encodeURIComponent(containerId.value)}/runs`, {
             method: "POST",
             body
         });
@@ -413,8 +418,8 @@ async function start(body: { nodeId?: string; payload?: Record<string, unknown> 
         window.setTimeout(() => void loadRuns(), 400);
         void loadRuns();
     } catch (error) {
-        logger.warn("could not start the workflow", error);
-        toast.error("That could not be started", { description: describe(error) });
+        props.ctx.log.warn("could not start the workflow", { error: describe(error) });
+        props.ctx.ui.toast("That could not be started", { kind: "error", description: describe(error) });
     } finally {
         starting.value = false;
     }
@@ -550,7 +555,11 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                 @edge-click="graph.disconnect($event.edge.id)"
             >
                 <template #node-workflow="nodeProps">
-                    <WorkflowNodeCard v-bind="nodeProps" :selected="nodeProps.id === selectedNodeId" />
+                    <WorkflowNodeCard
+                        v-bind="nodeProps"
+                        :selected="nodeProps.id === selectedNodeId"
+                        :icon="ctx.ui.icon"
+                    />
                 </template>
 
                 <!--
@@ -681,6 +690,7 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                 <NodeProperties
                     v-else-if="panel === 'step' && selectedNode"
                     :key="selectedNode.id"
+                    :picking="picking"
                     :node="selectedNode"
                     :templates="templates"
                     :models="models"
@@ -694,12 +704,13 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                         panel = 'add';
                     "
                 />
-                <NodePicker v-else :templates="templates" @add="add" />
+                <NodePicker v-else :templates="templates" :icon="ctx.ui.icon" @add="add" />
             </div>
         </aside>
 
         <SimulateTriggerDialog
             v-model:open="simulating"
+            :picking="picking"
             :triggers="graph.plan.value.triggers"
             :templates="templates"
             :edges="graph.graph.value.edges"

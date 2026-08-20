@@ -5830,3 +5830,40 @@ against a fixed clock.
 
 Both were one complaint — "the time info should be short and right-aligned in runs and
 notifications" — and the alignment half was never a layout problem at all.
+
+## The workflow canvas is a plugin (2026-08-20)
+
+ADR 0052. `packages/plugins/workflow` — nine components and a stylesheet moved out of the shell — and
+`core-views.ts` is down to `document.section`. The `workflow` **type** is still the platform's: the
+server creates the runs, a job executes the graph, `workflow_trigger` rows are the subscriptions, and
+`GET /containers/:id/text` reads `workflow@1` without a browser. The manifest says `renders:
+["workflow"]`, which is a claim about the _view_ and nothing else.
+
+Three additions made it possible, and each had been an unstated reason for the canvas to be in the
+shell: `platform.api` in the manifest with `ctx.core.request` behind it (the shell makes the request,
+as the user, over declared path prefixes), `ctx.ui.icon(name)` for a glyph named by the server's
+catalogue, and `ctx.ui.corner(button)` for the bottom right corner — which is what the chat needs and
+is why it is here already.
+
+**Three traps, all found by looking rather than by type-checking**, and all of them will catch the
+next view that moves:
+
+- a plugin bundles **its own reka-ui**, so a component using a provider-based primitive throws inside
+  a shadow root (`TooltipProviderContext not found`). `RelativeTime` uses `data-tip` now (ADR 0018).
+- a plugin's stylesheet must `@import "@note/ui/plugin.css"` and `@source "./"`, or it emits no
+  utilities of its own and borrows whatever `@note/ui` happened to compile. The canvas rendered and
+  the toolbar sat below it: `left-2` existed, `top-2` did not.
+- `SchemaFields`/`ContainerField`/`RelativeTime` had to move to `@note/ui` first, and
+  `ContainerField` had to stop importing the picker (it takes a `ContainerPicking` now).
+
+Wiring for a new plugin, so the next one is a checklist: `scripts/dev.mjs`, `build:plugins` and
+`typecheck:plugins` in the root `package.json`, the `firstParty` list in
+`server/src/cli/sync-plugins.ts`, the same list in `e2e/global-setup.ts`, and
+`server/test/manifests.test.ts`.
+
+`npm run plugins:sync` after building, as always.
+
+**Still to do: the chat.** It is the other half of ADR 0052 and it is the harder half — `state/agent.ts`
+decides where the panel opens, `ApprovalDialog` is mounted in `App.vue`, the turn arrives on the
+`agent` WS channel, and the Shift-Shift binding is the shell's. The corner button it needs is already
+built.

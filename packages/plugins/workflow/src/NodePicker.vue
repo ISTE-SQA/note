@@ -2,8 +2,7 @@
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Input } from "@note/ui/input";
 import type { WorkflowNodeTemplate } from "@note/protocol";
-import { computed, ref } from "vue";
-import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
+import { computed, ref, type Component } from "vue";
 
 /**
  * What can be added to the canvas (Note.md §8.2, ADR 0037).
@@ -25,10 +24,12 @@ import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
  * and `left` keeps it off the list it is describing.
  */
 
-const props = defineProps<{ templates: readonly WorkflowNodeTemplate[] }>();
+const props = defineProps<{
+    templates: readonly WorkflowNodeTemplate[];
+    /** `ctx.ui.icon`: the catalogue names its glyphs at runtime, so they are resolved by the shell. */
+    icon: (name: string) => Component;
+}>();
 const emit = defineEmits<{ add: [template: WorkflowNodeTemplate] }>();
-
-ensureIcons();
 
 const query = ref("");
 
@@ -91,7 +92,7 @@ const groups = computed(() => {
                         @click="emit('add', template)"
                     >
                         <component
-                            :is="resolveIcon(template.icon ?? 'square-function')"
+                            :is="props.icon(template.icon ?? 'square-function')"
                             class="text-muted-foreground size-4 shrink-0"
                         />
                         <span class="min-w-0 truncate text-sm">{{ template.label }}</span>

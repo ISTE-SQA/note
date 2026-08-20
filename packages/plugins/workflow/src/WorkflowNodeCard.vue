@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { Handle, Position } from "@vue-flow/core";
 import type { Risk, WorkflowNodeKind, WorkflowNodeState, WorkflowPort } from "@note/protocol";
-import { computed } from "vue";
-import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
+import { computed, type Component } from "vue";
 
 /**
  * One box on the canvas (Note.md §8.2, ADR 0037).
@@ -36,9 +35,9 @@ const props = defineProps<{
         outcome?: { state: WorkflowNodeState; summary: string };
     };
     selected?: boolean;
+    /** `ctx.ui.icon`: a step's glyph is named by the server's catalogue, not by this bundle. */
+    icon: (name: string) => Component;
 }>();
-
-ensureIcons();
 
 /**
  * The accent for a node's kind.
@@ -128,7 +127,7 @@ const offset = (index: number): string => `${portTop + index * portStep + portSt
         :data-node-kind="data.kind"
     >
         <header class="border-border/60 flex items-center gap-2 border-b px-3 py-2">
-            <component :is="resolveIcon(data.icon)" class="size-4 shrink-0" :class="accent" />
+            <component :is="props.icon(data.icon)" class="size-4 shrink-0" :class="accent" />
             <span class="min-w-0 truncate text-sm font-medium" :title="data.label">{{ data.label }}</span>
             <span v-if="riskLabel" class="ml-auto shrink-0 text-[10px] whitespace-nowrap" :class="riskTone">
                 {{ riskLabel }}

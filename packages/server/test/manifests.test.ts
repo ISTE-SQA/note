@@ -11,6 +11,7 @@ import { manifest as mediawiki } from "../../plugins/mediawiki/manifest.js";
 import { manifest as probe } from "../../plugins/probe/manifest.js";
 import { manifest as rocketchat } from "../../plugins/rocketchat/manifest.js";
 import { manifest as table } from "../../plugins/table/manifest.js";
+import { manifest as workflow } from "../../plugins/workflow/manifest.js";
 
 /**
  * Every operation the first-party plugins publish, and the class each one resolves to (ADR 0035).
@@ -37,7 +38,8 @@ const manifests = {
     mediawiki,
     probe,
     rocketchat,
-    table
+    table,
+    workflow
 };
 
 interface Operation {

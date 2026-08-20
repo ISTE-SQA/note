@@ -16,8 +16,17 @@ import {
 import { portsConnect, type WorkflowGraph, type WorkflowNode, type WorkflowNodeTemplate } from "@note/protocol";
 import { UndoManager } from "loro-crdt";
 import { uuidv7 } from "uuidv7";
+import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from "vue";
-import { documents, type DocumentStatus } from "@/lib/document";
+
+/**
+ * How the document arrived, as far as this canvas needs to say so.
+ *
+ * The shell's document layer has a richer status; a plugin is handed a handle and a `ready` promise,
+ * so the three states below are all that can be told apart from here — and they are the three the
+ * canvas draws differently.
+ */
+export type DocumentStatus = "opening" | "ready" | "forbidden";
 
 /**
  * The seam between the graph document and the canvas (Note.md §8.2, ADR 0037).
@@ -93,18 +102,19 @@ export interface WorkflowGraphBinding {
 const emptyGraph = (): WorkflowGraph => ({ nodes: [], edges: [], enabled: false });
 
 export function useWorkflowGraph(
+    ctx: ContainerContext,
     containerId: Ref<string>,
     templates: Ref<readonly WorkflowNodeTemplate[]>
 ): WorkflowGraphBinding {
     const graph = ref<WorkflowGraph>(emptyGraph());
     const status = ref<DocumentStatus>("opening");
     const loaded = ref(false);
-    const lease = shallowRef<ReturnType<typeof documents.open>>();
+    const handle = shallowRef<DocumentHandle>();
     let stopUpdates: (() => void) | undefined;
     /**
      * The undo history for this document.
      *
-     * Made when the lease is, and thrown away with it: an undo manager is bound to one document and
+     * Made when the document is opened, and dropped with it: an undo manager is bound to one document and
      * to one peer id, so carrying one across a change of container would offer to take back edits to
      * a graph that is no longer on screen.
      *
@@ -123,8 +133,7 @@ export function useWorkflowGraph(
     });
 
     function refresh(): void {
-        const handle = lease.value?.handle;
-        graph.value = handle ? readGraph(handle.doc) : emptyGraph();
+        graph.value = handle.value ? readGraph(handle.value.doc) : emptyGraph();
     }
 
     /**
@@ -141,18 +150,18 @@ export function useWorkflowGraph(
      *   per letter.
      */
     function write(
-        change: (doc: NonNullable<typeof lease.value>["handle"]["doc"]) => void,
+        change: (doc: NonNullable<typeof handle.value>["doc"]) => void,
         merging: "gesture" | "typing" = "gesture"
     ): void {
-        const handle = lease.value?.handle;
-        if (!handle) {
+        const open = handle.value;
+        if (!open) {
             return;
         }
         history?.setMergeInterval(merging === "typing" ? 1000 : 0);
-        change(handle.doc);
+        change(open.doc);
         // Loro batches into a transaction that commits on the microtask; committing here is what
         // makes the change visible to the very next `readGraph` rather than one tick later.
-        handle.doc.commit();
+        open.doc.commit();
         refresh();
     }
 
@@ -160,38 +169,47 @@ export function useWorkflowGraph(
         containerId,
         (id) => {
             stopUpdates?.();
-            lease.value?.release();
-            lease.value = undefined;
+            handle.value = undefined;
             history = undefined;
             graph.value = emptyGraph();
+            status.value = "opening";
             if (!id) {
                 return;
             }
             loaded.value = false;
-            const opened = documents.open(id);
-            lease.value = opened;
-            history = new UndoManager(opened.handle.doc, {});
-            status.value = opened.status.value;
-            watch(opened.status, (value) => (status.value = value));
-            stopUpdates = opened.handle.onRemoteUpdate(() => refresh());
-            void opened.handle.ready
-                .then(() => {
+            // The lease is the platform's to release: `ctx.document` ties it to this view's lifetime,
+            // which is why nothing here has to remember to give it back (`onDispose`).
+            void ctx
+                .document(id)
+                .then((opened) => {
+                    if (containerId.value !== id) {
+                        return;
+                    }
+                    handle.value = opened;
+                    history = new UndoManager(opened.doc, {});
+                    stopUpdates = opened.onRemoteUpdate(() => refresh());
                     refresh();
-                    loaded.value = true;
+                    return opened.ready.then(() => {
+                        if (containerId.value !== id) {
+                            return;
+                        }
+                        status.value = "ready";
+                        refresh();
+                        loaded.value = true;
+                    });
                 })
                 .catch(() => {
                     // A document that cannot be opened still has to stop the canvas waiting for it;
                     // `status` is what says why.
+                    status.value = "forbidden";
                     loaded.value = true;
                 });
-            refresh();
         },
         { immediate: true }
     );
 
     onBeforeUnmount(() => {
         stopUpdates?.();
-        lease.value?.release();
         history = undefined;
     });
 

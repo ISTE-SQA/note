@@ -5,8 +5,7 @@ import { Switch } from "@note/ui/switch";
 import { Textarea } from "@note/ui/textarea";
 import type { WorkflowPort } from "@note/protocol";
 import { computed } from "vue";
-import { ContainerField } from "@note/ui/schema-form";
-import { shellPicking } from "@/state/picking";
+import { ContainerField, type ContainerPicking } from "@note/ui/schema-form";
 
 /**
  * One value of a pretended payload, drawn from the port it will arrive on.
@@ -16,7 +15,7 @@ import { shellPicking } from "@/state/picking";
  * two places is a control that will be fixed in one of them.
  */
 
-const props = defineProps<{ port: WorkflowPort; value: unknown }>();
+const props = defineProps<{ port: WorkflowPort; value: unknown; picking: ContainerPicking }>();
 const emit = defineEmits<{ update: [value: unknown] }>();
 
 /** Text is the fallback; a body is the one thing worth more than a line of. */
@@ -44,7 +43,7 @@ const text = computed(() => String(props.value ?? ""));
         <ContainerField
             v-if="kind === 'container'"
             :id="id"
-            :picking="shellPicking"
+            :picking="picking"
             :value="text"
             container-type=""
             :label="port.label"

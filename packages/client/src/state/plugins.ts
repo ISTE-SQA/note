@@ -24,8 +24,9 @@ import { shellEvents } from "@/lib/shell-events";
 import { theme } from "@/lib/theme";
 import { api, currentUser } from "@/state/auth";
 import { createCommandRegistry, unregisterCommandsOf } from "@/state/commands";
+import { registerCorner, releaseCornersOf } from "@/state/corner";
 import EmbeddedContainer from "@/components/plugin/EmbeddedContainer.vue";
-import { containerIcon } from "@/components/sidebar/icons";
+import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { requestConfirmation } from "@/state/confirm";
 import { openContainer } from "@/components/search/navigate";
 import { containersById, ensureContainer } from "@/state/containers";
@@ -38,6 +39,7 @@ import type {
     BlobApi,
     CapabilityRegistry,
     ContainerApi,
+    CoreApi,
     ContainerContext,
     ContainerTypeImpl,
     DocumentHandle,
@@ -81,7 +83,13 @@ export interface RegisteredContainerType {
     type: string;
     pluginId: string;
     impl: ContainerTypeImpl;
-    manifest: ContainerTypeManifest;
+    /**
+     * The manifest entry that declared the type — absent for one the plugin merely *draws*.
+     *
+     * A platform type named in `renders` (ADR 0052) has no manifest entry anywhere: its containment,
+     * its secrets and its CRDT schema are the platform's, and the plugin is the picture.
+     */
+    manifest?: ContainerTypeManifest;
 }
 
 export interface PluginFailure {
@@ -248,8 +256,10 @@ async function runRefresh(): Promise<void> {
 
     declaredBy.clear();
     for (const runtime of listing) {
-        for (const manifest of runtime.containerTypes) {
-            declaredBy.set(manifest.type, { pluginId: runtime.id, name: runtime.name || runtime.id });
+        // `renders` as well as `containerTypes`: a workflow whose canvas failed to load has to be
+        // able to say *which* bundle failed, and the answer is the same question.
+        for (const type of [...runtime.containerTypes.map((manifest) => manifest.type), ...runtime.renders]) {
+            declaredBy.set(type, { pluginId: runtime.id, name: runtime.name || runtime.id });
         }
     }
 
@@ -319,24 +329,31 @@ async function load(runtime: PluginRuntime): Promise<void> {
         // Container types are indexed only after a successful activation: a plugin that threw on the
         // way up must not be able to render, and half a plugin is worse than none.
         const declared = new Map(runtime.containerTypes.map((manifest) => [manifest.type, manifest]));
+        const rendered = new Set(runtime.renders);
         for (const impl of plugin.containerTypes) {
             const manifest = declared.get(impl.type);
-            if (!manifest) {
+            if (!manifest && !rendered.has(impl.type)) {
                 // The manifest is what the *server* routes container creation by, so an implementation
-                // the manifest never advertised could never receive a container anyway.
+                // the manifest never advertised could never receive a container anyway — unless it is
+                // a platform type this plugin said it draws, which the server checked at install.
                 throw new Error(`it implements the container type "${impl.type}", which its manifest does not declare`);
             }
             const existing = byContainerType.get(impl.type);
             if (existing) {
                 throw new Error(`the container type "${impl.type}" is already provided by ${existing.pluginId}`);
             }
-            byContainerType.set(impl.type, { type: impl.type, pluginId: runtime.id, impl, manifest });
+            byContainerType.set(impl.type, {
+                type: impl.type,
+                pluginId: runtime.id,
+                impl,
+                ...(manifest && { manifest })
+            });
             entry.types.push(impl.type);
             registerCapabilities(runtime.id, impl.type, impl.capabilities ?? []);
         }
-        for (const manifest of runtime.containerTypes) {
-            if (!entry.types.includes(manifest.type)) {
-                logger.warn(`${runtime.id} declares the container type "${manifest.type}" but does not implement it`);
+        for (const type of [...runtime.containerTypes.map((manifest) => manifest.type), ...runtime.renders]) {
+            if (!entry.types.includes(type)) {
+                logger.warn(`${runtime.id} names the container type "${type}" but does not implement it`);
             }
         }
 
@@ -362,6 +379,9 @@ async function unload(pluginId: string, options: { silent?: boolean } = {}): Pro
     }
     unregisterCapabilitiesOf(pluginId);
     unregisterCommandsOf(pluginId);
+    // Belt and braces: the disposers below release these too, and a plugin that threw on the way up
+    // may have none of them registered.
+    releaseCornersOf(pluginId);
     for (const url of entry.runtime.css) {
         sheets.delete(url);
     }
@@ -1057,6 +1077,15 @@ const ui: UiApi = {
     },
     pickContainer: (options) => requestContainer(options),
     containerIcon: (container) => containerIcon(container),
+    icon: (name) => {
+        // The chunk is loaded on demand and the component re-resolves when it lands, so this may be
+        // called straight from a template before lucide is in the page.
+        ensureIcons();
+        return resolveIcon(name);
+    },
+    // Overwritten per plugin in `createPluginContext`: a button has to be attributable to the bundle
+    // that asked for it, so that unloading takes it away.
+    corner: () => () => undefined,
     previewImage: (images, options) => previewImages(images, options),
     tooltip: (element, label, options) => attachTooltip(element, label, options),
     reserve: (element) => reserveSpace(element)
@@ -1123,6 +1152,33 @@ function createSettingsApi(pluginId: string): SettingsApi {
 }
 
 /**
+ * The platform's own API, over the path prefixes this plugin's manifest declared (ADR 0052).
+ *
+ * The **shell** makes the request, with the shell's access token, which is the point: a plugin never
+ * holds a credential, and the server applies `requirePermission` exactly as it does to a click in the
+ * shell's own UI. What the manifest buys is a readable answer to "what can this bundle reach", and a
+ * refusal here rather than a request nobody declared.
+ *
+ * A prefix match on the path, with the boundary checked, so `/api/workflows` grants
+ * `/api/workflows/:id/runs` and never `/api/workflows-admin`. Query strings are part of the path as
+ * written and are matched with it.
+ */
+function createCoreApi(pluginId: string): CoreApi {
+    return {
+        async request<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+            const granted = loaded.get(pluginId)?.runtime.platformApi ?? [];
+            if (!granted.some((prefix) => path === prefix || path.startsWith(prefix.replace(/\/$/, "") + "/"))) {
+                throw new Error(`${pluginId} did not declare the platform route ${path}`);
+            }
+            return api.request<T>(path, {
+                ...(init.method && { method: init.method }),
+                ...(init.body !== undefined && { body: init.body })
+            });
+        }
+    };
+}
+
+/**
  * Opens a document and ties its lease to whoever owns this context. The handle comes back immediately
  * — `ready` is what carries the outcome, and a plugin that wants to render a skeleton needs the handle
  * before the socket has answered. A container the server refuses rejects `ready` with a
@@ -1158,10 +1214,18 @@ function createPluginContext(pluginId: string, containerId?: string, disposers: 
         containers: containerApi,
         blobs: blobApi,
         exports: exportApi,
+        core: createCoreApi(pluginId),
         capabilities: createCapabilityRegistry({ pluginId, containerId }, openContainerContext, whenPluginsSettled),
         commands: createCommandRegistry(pluginId),
         settings: createSettingsApi(pluginId),
-        ui,
+        ui: {
+            ...ui,
+            corner: (button) => {
+                const release = registerCorner(pluginId, button);
+                disposers.push(release);
+                return release;
+            }
+        },
         events: shellEvents,
         log: createPluginLogger(pluginId),
         // The plugin's own service, reached the only way a browser can reach one: through the

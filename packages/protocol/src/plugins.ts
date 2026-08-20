@@ -279,7 +279,37 @@ export const pluginManifestSchema = z.object({
     frontend: pluginFrontendSchema.optional(),
     backend: pluginBackendSchema.optional(),
     containerTypes: z.array(containerTypeManifestSchema).default([]),
+    /**
+     * Container types the **platform** owns that this plugin draws (ADR 0052).
+     *
+     * `containerTypes` declares a type into existence — its containment, its secrets, its CRDT
+     * schema. This declares nothing: it says "the view for that type is in my bundle". The two are
+     * not the same claim, and conflating them is what kept the workflow canvas and the agent's chat
+     * in the shell. Those two types are the platform's because the *server* creates and executes
+     * them — a run is enqueued by a job, a chat's messages are written by a projection, and both
+     * answer `GET /containers/:id/text` without a browser — none of which is a reason for the
+     * **picture** of them to be built into the shell.
+     *
+     * A plugin may only name a type the platform itself provides. Claiming another plugin's is
+     * refused at install: a type is drawn by whoever declared it.
+     */
+    renders: z.array(z.string().min(1).max(120)).default([]),
     triggers: z.array(pluginTriggerSchema).default([]),
+    /**
+     * What this plugin needs from the platform beyond containers, blobs and search (ADR 0052).
+     *
+     * `api` is a list of path prefixes on the platform's own API that the plugin's frontend may call,
+     * **as the signed-in user**. It exists for a plugin that draws a platform feature: the workflow
+     * canvas has to read `/api/workflows/:id/catalogue` and start a run, and neither is a container
+     * operation or a call to a service of its own.
+     *
+     * It is a grant and it is narrow on purpose. A frontend plugin already acts as the user and every
+     * route it could reach goes through `requirePermission` (§2.4.3), so this is not a privilege it
+     * could not otherwise have — it is a *declaration*, so that what a bundle can reach is readable
+     * in its manifest rather than discovered by watching the network tab. The shell refuses a request
+     * outside the prefixes, and the token never crosses into plugin code either way.
+     */
+    platform: z.object({ api: z.array(z.string().min(1).max(200)).default([]) }).optional(),
     /**
      * Rendered as this plugin's section of the settings dialog (§6.4), in two groups.
      *
@@ -386,6 +416,10 @@ export const pluginRuntimeSchema = z.object({
     entry: z.string().nullable(),
     css: z.array(z.string()),
     containerTypes: z.array(containerTypeManifestSchema),
+    /** Platform types this plugin draws. See `pluginManifestSchema.renders`. */
+    renders: z.array(z.string()).default([]),
+    /** Platform API prefixes its frontend may call. See `pluginManifestSchema.platform`. */
+    platformApi: z.array(z.string()).default([]),
     /** Actions the desktop app may queue when there is no server. See `pluginBackendSchema`. */
     deferrable: z.array(z.string()).default([]),
     /** The installation's settings, set by an admin and the same for everybody. */

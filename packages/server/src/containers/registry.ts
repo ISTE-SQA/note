@@ -218,6 +218,18 @@ const builtIn: ContainerTypeDescriptor[] = [
     }
 ];
 
+/**
+ * The types the platform provides itself — the only ones a plugin may say it `renders` (ADR 0052).
+ *
+ * A plugin claiming to draw *another plugin's* type would be a takeover the owner never agreed to,
+ * so the registry refuses it at install. Claiming one of these is the arrangement the workflow canvas
+ * and the agent's chat are built on: the platform creates and executes the container, a bundle draws
+ * it.
+ */
+export function platformContainerTypes(): string[] {
+    return builtIn.map((descriptor) => descriptor.type);
+}
+
 export class ContainerTypeRegistry {
     /**
      * Read on nearly every container write, so it is cached rather than queried each time, and

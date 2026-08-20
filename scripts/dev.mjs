@@ -33,6 +33,7 @@ const processes = [
     { name: "mail", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-mail", "dev"] },
     { name: "chat", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-rocketchat", "dev"] },
     { name: "wiki", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-mediawiki", "dev"] },
+    { name: "workflow", color: "[33m", command: "npm", args: ["run", "-w", "@note/plugin-workflow", "dev"] },
     // The two plugin *services* (D9). Each needs a service token, which an admin issues once
     // (`npm run plugin:token dev.note.mail`) and `.env` carries from then on. Optional because a
     // token nobody has issued yet is the normal state of a fresh checkout, and mail being

@@ -56,7 +56,8 @@ const firstParty = [
     "mediawiki",
     "probe",
     "rocketchat",
-    "table"
+    "table",
+    "workflow"
 ];
 
 async function main(): Promise<void> {

@@ -20,8 +20,12 @@ const chatsRoot = "Chats";
 /** What the assistant writes when it is told to remember something (ADR 0050). */
 const memoryDocument = "Memory";
 
-/** Every first-party plugin, in no particular order: none of them depends on another. */
-const firstParty = ["directory", "document", "file", "probe"];
+/**
+ * Every first-party plugin the suite depends on, in no particular order: none of them depends on
+ * another. `workflow` is here because the canvas is a plugin now (ADR 0052) — without it a workflow
+ * container opens as an unknown type.
+ */
+const firstParty = ["directory", "document", "file", "probe", "workflow"];
 
 /**
  * Three things, before the run starts: make sure every worker has an account of its own, throw away

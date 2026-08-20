@@ -451,6 +451,34 @@ export interface UiApi {
      */
     containerIcon(container: { type: string; icon?: string | null }): Component;
     /**
+     * A lucide glyph by name, as a component to render: `<component :is="…" />`.
+     *
+     * {@link containerIcon} answers "what does the shell draw for this container"; this answers "draw
+     * me a `bell`". A plugin that names its own icons in its own source can import them and should —
+     * this is for the ones it learns at runtime, out of a catalogue the server sent: the workflow
+     * picker draws thirty step types whose icons arrive with the templates, and importing lucide to
+     * resolve a string would bundle all ~1600 of them.
+     *
+     * Unknown names get the shell's fallback rather than nothing, so a catalogue that names an icon
+     * this version has never heard of still draws a row.
+     */
+    icon(name: string | null | undefined): Component;
+    /**
+     * Puts a round button in the **bottom right corner of the panes**, over whatever is open, and
+     * returns the removal.
+     *
+     * That corner is the shell's — it floats above every pane, it is where the eye ends up, and it is
+     * where a product puts the one thing it wants within reach from anywhere. The agent's button has
+     * always been there. It could not be a plugin's until now, and that is the whole of why the chat
+     * had to be built into the shell: not its authority, which is the *server's* problem, but a
+     * button.
+     *
+     * Buttons stack upward in registration order, above anything a plugin has {@link reserve}d, so a
+     * composer's Send stays clickable. Keep the count to one or two — a column of floating circles is
+     * a toolbar that has escaped.
+     */
+    corner(button: CornerButton): () => void;
+    /**
      * "Do not float anything over this." Returns the release.
      *
      * The shell draws chrome on top of the panes — today the agent's button in the bottom right
@@ -468,6 +496,27 @@ export interface UiApi {
      * a corner it might not have been using.
      */
     reserve(element: HTMLElement): () => void;
+}
+
+/**
+ * One button floating over the panes. See {@link UiApi.corner}.
+ */
+export interface CornerButton {
+    /** Stable, for the shell to key on and for a test to find (`data-testid="corner-<id>"`). */
+    id: string;
+    /** A lucide name, resolved the way {@link UiApi.icon} resolves one. */
+    icon: string;
+    /** The accessible name, and the tooltip. A ref, because the meaning may change with the state. */
+    label: string | Ref<string>;
+    /**
+     * While this is true the button is not drawn.
+     *
+     * For the one thing a floating button is bad at: leading where you already are. The agent's
+     * button hides over a blank chat and stays over a finished one, where it means "a new
+     * conversation" instead.
+     */
+    hidden?: Ref<boolean>;
+    onSelect(): void;
 }
 
 /**
@@ -509,9 +558,33 @@ export interface PluginLogger {
     error(message: string, data?: Record<string, unknown>): void;
 }
 
+/**
+ * The platform's own API, for a plugin that draws a platform feature (ADR 0052).
+ *
+ * Most of what a plugin needs is a shape the API already has — containers, blobs, search, its own
+ * service. A few things are not: a workflow's catalogue of steps and its run history are the
+ * platform's routes, because the runner behind them is the platform's, and the canvas that draws them
+ * has to read them.
+ *
+ * The request is made **by the shell, as the signed-in user**: the access token never crosses into
+ * plugin code, and the server answers with the same `requirePermission` guard as for a click in the
+ * shell's own UI. What the plugin gains is not authority — a frontend plugin already has the user's
+ * (§2.4.3) — but reach, and the reach is declared: `platform.api` in the manifest lists the path
+ * prefixes, and anything outside them is refused here rather than sent.
+ */
+export interface CoreApi {
+    /**
+     * `GET` unless `method` says otherwise. Resolves with the parsed body, rejects on any non-2xx
+     * with the platform's error message.
+     */
+    request<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T>;
+}
+
 export interface PluginContext {
     readonly pluginId: string;
     readonly platform: PlatformInfo;
+    /** The platform's own routes, over the prefixes this plugin's manifest declared. */
+    readonly core: CoreApi;
     readonly containers: ContainerApi;
     readonly blobs: BlobApi;
     /** Rendering a container to a file (D13) — what a plugin sends when text will not carry it. */

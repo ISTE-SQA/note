@@ -9,8 +9,7 @@ import { Textarea } from "@note/ui/textarea";
 import type { AgentModel, WorkflowNode, WorkflowNodeTemplate, WorkflowPort } from "@note/protocol";
 import { Trash2 } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
-import { ContainerField, SchemaFields } from "@note/ui/schema-form";
-import { shellPicking } from "@/state/picking";
+import { ContainerField, SchemaFields, type ContainerPicking } from "@note/ui/schema-form";
 
 /**
  * The selected node's configuration (Note.md §8.2, ADR 0037).
@@ -38,6 +37,8 @@ const props = defineProps<{
     /** Which of this node's inputs already have a wire, so the panel offers no binding for them. */
     wiredInputs: Set<string>;
     problems: string[];
+    /** How a container-valued field reaches the tree: the shell's picker, through `ctx`. */
+    picking: ContainerPicking;
 }>();
 
 const emit = defineEmits<{
@@ -204,7 +205,7 @@ function bindingKind(port: WorkflowPort): "container" | "boolean" | "text" {
             <section v-if="node.kind === 'trigger' && template?.configSchema" class="flex flex-col gap-2">
                 <h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">When</h3>
                 <SchemaFields
-                    :picking="shellPicking"
+                    :picking="picking"
                     :id-prefix="`workflow-trigger-${node.id}`"
                     :schema="template.configSchema"
                     :values="(node.config.config as Record<string, unknown>) ?? {}"
@@ -327,7 +328,7 @@ function bindingKind(port: WorkflowPort): "container" | "boolean" | "text" {
                     <ContainerField
                         v-if="bindingKind(port) === 'container'"
                         :id="`workflow-binding-${port.id}`"
-                        :picking="shellPicking"
+                        :picking="picking"
                         :value="String(bindings[port.id] ?? '')"
                         container-type=""
                         :label="port.label"

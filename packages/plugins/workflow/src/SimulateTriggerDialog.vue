@@ -4,6 +4,7 @@ import { Button } from "@note/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
 import { Label } from "@note/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
+import type { ContainerPicking } from "@note/ui/schema-form";
 import type { WorkflowEdge, WorkflowNode, WorkflowNodeTemplate, WorkflowPort } from "@note/protocol";
 import { computed, ref, watch } from "vue";
 import PayloadField from "./PayloadField.vue";
@@ -52,6 +53,8 @@ const props = defineProps<{
     /** The graph's wires, so the ports it actually reads can be offered first. */
     edges: readonly WorkflowEdge[];
     starting?: boolean;
+    /** A trigger that delivers a container needs the shell's picker to pretend one. */
+    picking: ContainerPicking;
 }>();
 
 const emit = defineEmits<{
@@ -164,6 +167,7 @@ function go(): void {
                     :key="port.id"
                     :port="port"
                     :value="values[port.id]"
+                    :picking="picking"
                     @update="set(port.id, $event)"
                 />
 
@@ -177,6 +181,7 @@ function go(): void {
                             :key="port.id"
                             :port="port"
                             :value="values[port.id]"
+                            :picking="picking"
                             @update="set(port.id, $event)"
                         />
                     </div>

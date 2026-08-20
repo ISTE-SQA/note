@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CornerDock from "@/components/CornerDock.vue";
 import LayoutRoot from "@/components/layout/LayoutRoot.vue";
 import PanelResizer from "@/components/layout/PanelResizer.vue";
 import SideRail from "@/components/rail/SideRail.vue";
@@ -241,6 +242,13 @@ watch(
                         {{ agentVisible ? "New chat" : "Agent" }} — double-tap Shift
                     </TooltipContent>
                 </Tooltip>
+
+                <!--
+                    And the same corner, for plugins (ADR 0052). Above the agent's button while that
+                    is drawn, in its place when it is not — one column, whoever asked for a place in
+                    it.
+                -->
+                <CornerDock :bottom="agentBlank ? agentBottom : agentBottom + 56" />
             </div>
         </div>
 

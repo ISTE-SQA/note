@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import { shortTimeAgo } from "./messages.js";
 import { useTimeAgo } from "@vueuse/core";
 import { computed, toRef } from "vue";
@@ -21,19 +20,24 @@ import { computed, toRef } from "vue";
  * `<time>` rather than a span: the machine-readable instant belongs in the markup, and a screen reader
  * announcing "3 min" is reading the same thing the eye is.
  *
- * The hover is the shell's tooltip rather than a `title` attribute. The native one is a different
- * typeface, a different delay and a different corner of the pointer from every other label in the
- * product, and it is the giveaway of a control nobody styled.
+ * ### The hover is `data-tip`
+ *
+ * ADR 0018: one tooltip for the whole product, drawn by the shell, found by a listener that reaches
+ * through shadow roots. It is deliberately *not* reka's `Tooltip` component, and that is not a matter
+ * of taste — this is drawn inside plugin bundles as well as in the shell, and a plugin bundles **its
+ * own copy** of reka, whose `TooltipProvider` injection key is a different Symbol from the shell's.
+ * The component throws while rendering there and takes the whole view down with it. An attribute has
+ * no such problem.
  */
 const props = defineProps<{ value: string }>();
 
 /**
  * The caller's classes go on the `<time>`, by hand.
  *
- * They used to go nowhere at all. The root here is reka's `Tooltip`, which renders no element of its
- * own, so every `class` a caller passed — `ml-auto`, `text-xs`, `shrink-0` — was dropped on the
- * floor: the timestamps in the notification centre and the run list were body-sized, unaligned, and
- * wrapping onto a second line, in four places that all believed they had styled them.
+ * They used to go nowhere at all: the root was reka's `Tooltip`, which renders no element of its own,
+ * so every `class` a caller passed — `ml-auto`, `text-xs`, `shrink-0` — was dropped on the floor. The
+ * timestamps in the notification centre and the run list were body-sized, unaligned, and wrapping
+ * onto a second line, in four places that all believed they had styled them.
  */
 defineOptions({ inheritAttrs: false });
 
@@ -53,11 +57,8 @@ const absolute = computed(() => parsed.value?.toLocaleString() ?? "");
 </script>
 
 <template>
-    <Tooltip v-if="label">
-        <TooltipTrigger as-child>
-            <!-- Never wrapped: "last week" over two lines is what doubled the height of a row. -->
-            <time v-bind="$attrs" :datetime="value" class="whitespace-nowrap">{{ label }}</time>
-        </TooltipTrigger>
-        <TooltipContent>{{ absolute }}</TooltipContent>
-    </Tooltip>
+    <!-- Never wrapped: "last week" over two lines is what doubled the height of a row. -->
+    <time v-if="label" v-bind="$attrs" :datetime="value" :data-tip="absolute" class="whitespace-nowrap">
+        {{ label }}
+    </time>
 </template>

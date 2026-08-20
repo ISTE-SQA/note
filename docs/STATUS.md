@@ -2,6 +2,36 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-21, later: every wire is orthogonal, always.** A wire used to be a bezier until somebody
+bent it, so "curved" meant "nobody has touched this" — a fact about the editing history, drawn as
+though it were a fact about the graph. Three things were wrong at once, all measured on the seeded
+sample before and after:
+
+- **as it opens**: 7 of 7 wires were curves; now 0, and 0 diagonal hops.
+- **after _Tidy_**: one wire stayed a curve (ELK returns no bends for a wire it did not need to bend)
+  and another came back with a genuine 260x64 diagonal across the middle of the graph. Both gone.
+- **after dragging a box**: three wires went heavily diagonal, because a stored route's ends follow
+  their handles while its bends stay where they were. Now none do.
+
+Three changes behind it, in `route.ts` and around it:
+
+- **`defaultRoute`** — the route a wire takes when nobody has bent it: a straight line when the target
+  is level and forwards, a Z when it is forwards, an S when it is behind. **Derived, never stored**,
+  which is the half that matters: an untouched wire has no route to go stale, so moving a box
+  recomputes it rather than leaving it bent around where the box used to be.
+- **`orthogonal`** — squares the drawn line up, inserting the corner a slanted hop is missing. ELK's
+  bends are a route between the ports _it_ was told about, and a stored route's ends move with their
+  handles; squaring at the point of drawing is what makes "every wire is orthogonal" true rather than
+  aspirational.
+- **Moving a box drops the bends of the wires that touch it**, in the same transaction as the move. A
+  stored route is a statement about an arrangement of boxes, and moving one of its ends makes the
+  statement false. Only the wires that touch it — routing a long wire by hand and then nudging
+  something at the far end of it must not undo the work. _Tidy_ now rewrites **every** wire too,
+  including the ones ELK left unbent, for the same reason.
+
+A fresh wire has a grip per segment now, so it can be dragged into shape immediately; dragging one of
+its derived corners is what turns the derived route into a stored one.
+
 **2026-08-21: a port that is answered inside the node has no dot.** A fixed value in the properties
 panel and a wire were two answers to one question with a precedence rule (the wire wins) that nothing
 on screen mentioned — so the canvas offered a dot you could aim at for a value that was set somewhere

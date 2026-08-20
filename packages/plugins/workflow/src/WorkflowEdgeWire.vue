@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { BaseEdge, getBezierPath, Position, useVueFlow, type Position as PositionType } from "@vue-flow/core";
+import { BaseEdge, useVueFlow } from "@vue-flow/core";
 import type { WorkflowWaypoint } from "@note/protocol";
 import { computed, ref } from "vue";
-import { pointsOf, runsOf, slideSegment, type Runs } from "./route";
+import { defaultRoute, orthogonal, pointsOf, runsOf, slideSegment, type Runs } from "./route";
 
 /**
  * One wire, and the bends somebody has put in it (Note.md §8.2, ADR 0054).
@@ -70,8 +70,6 @@ const props = defineProps<{
     sourceY: number;
     targetX: number;
     targetY: number;
-    sourcePosition: PositionType;
-    targetPosition: PositionType;
     selected?: boolean;
     markerEnd?: string;
     data?: {
@@ -90,13 +88,35 @@ const hovered = ref(false);
 /** The route while a pointer is down on it. `undefined` means "read the document". */
 const dragging = ref<WorkflowWaypoint[]>();
 
-const waypoints = computed<WorkflowWaypoint[]>(() => dragging.value ?? props.data?.waypoints ?? []);
+const stored = computed<WorkflowWaypoint[]>(() => dragging.value ?? props.data?.waypoints ?? []);
 
 const source = computed<WorkflowWaypoint>(() => ({ x: props.sourceX, y: props.sourceY }));
 const target = computed<WorkflowWaypoint>(() => ({ x: props.targetX, y: props.targetY }));
 
-/** Every point the line passes through, ends included. The ends are handles and are not draggable. */
-const points = computed(() => pointsOf(source.value, waypoints.value, target.value));
+/**
+ * The bends this wire actually has: the ones somebody put in it, or the ones it takes by default.
+ *
+ * A wire with nothing stored is **not** a straight line between two handles and never was — it used
+ * to be a bezier and it is now a right-angled route, computed from where the two handles are right
+ * now (`defaultRoute`). Derived rather than stored, so it cannot go stale: move either box and the
+ * route is recomputed, which is the difference between a wire that follows its node and one that
+ * stays bent around where the node used to be.
+ */
+const waypoints = computed<WorkflowWaypoint[]>(() =>
+    stored.value.length > 0 ? stored.value : defaultRoute(source.value, target.value)
+);
+
+/**
+ * Every point the line passes through, ends included, **squared up**.
+ *
+ * `orthogonal` is not belt-and-braces. A stored route is a fact about where the boxes were when it
+ * was made — ELK's bends are a route between the ports it was told about, a person's are a route
+ * between two handles that afternoon — and the ends of the line always follow their handles. So the
+ * first and last hop go slanted the moment anything moves, and one of ELK's routes came back with a
+ * long diagonal across the middle of the graph. Squaring the whole line at the point of drawing is
+ * what makes "every wire on this canvas is orthogonal" true rather than aspirational.
+ */
+const points = computed(() => orthogonal(pointsOf(source.value, waypoints.value, target.value)));
 
 /**
  * The corner radius, and why the path is not just `L`-segments.
@@ -146,41 +166,24 @@ function along(from: WorkflowWaypoint, to: WorkflowWaypoint, distance: number): 
     return { x: from.x + ((to.x - from.x) * distance) / total, y: from.y + ((to.y - from.y) * distance) / total };
 }
 
-const bezier = computed(() =>
-    getBezierPath({
-        sourceX: props.sourceX,
-        sourceY: props.sourceY,
-        targetX: props.targetX,
-        targetY: props.targetY,
-        sourcePosition: props.sourcePosition ?? Position.Right,
-        targetPosition: props.targetPosition ?? Position.Left
-    })
-);
-
-/**
- * The drawn path.
- *
- * A wire nobody has routed keeps the bezier it always had — this feature must not change how the
- * ninety per cent of wires that are a short hop between two columns look.
- */
-const path = computed(() => (waypoints.value.length === 0 ? bezier.value[0] : roundedPath(points.value)));
+/** The drawn path: right angles, softened at the corners. */
+const path = computed(() => roundedPath(points.value));
 
 /**
  * A grip per segment: where it sits, which way it lies, and which way it may be pushed.
  *
- * A wire with no corners gets one grip, on the curve's own centre (`getBezierPath` reports it, so the
- * grip is on the line rather than on the straight-line midpoint the curve does not pass through).
- * That grip has no orientation yet — dragging it is what decides one.
+ * Every wire has segments now, including one nobody has touched, so a fresh wire is draggable in the
+ * same way as a routed one — and dragging one of its default corners is what turns the derived route
+ * into a stored one. The only wire with a single grip is a level one, which is a straight line and
+ * has no orientation yet: dragging it is what decides one.
  */
-const grips = computed(() => {
-    if (waypoints.value.length === 0) {
-        return [{ at: 0, x: bezier.value[1], y: bezier.value[2], runs: undefined as Runs | undefined }];
-    }
-    return points.value.slice(0, -1).map((point, at) => {
+const grips = computed(() =>
+    points.value.slice(0, -1).map((point, at) => {
         const next = points.value[at + 1]!;
-        return { at, x: (point.x + next.x) / 2, y: (point.y + next.y) / 2, runs: runsOf(point, next) };
-    });
-});
+        const runs: Runs | undefined = points.value.length === 2 ? undefined : runsOf(point, next);
+        return { at, x: (point.x + next.x) / 2, y: (point.y + next.y) / 2, runs };
+    })
+);
 
 const showGrips = computed(() => props.selected === true || hovered.value || dragging.value !== undefined);
 

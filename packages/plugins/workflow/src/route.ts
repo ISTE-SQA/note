@@ -185,6 +185,105 @@ export function simplify(points: readonly WorkflowWaypoint[]): WorkflowWaypoint[
     return kept.slice(1, -1).slice(0, maxWaypoints);
 }
 
+/**
+ * The route a wire takes when nobody has bent it.
+ *
+ * Every wire on this canvas is orthogonal now, including one drawn a second ago — which is a change
+ * from the bezier that used to be the default, and the reason is that the two were never really
+ * alternatives. A curve and a right-angled route are different *pictures of the same graph*, and a
+ * canvas that drew some wires one way and some the other was asking a reader to notice a distinction
+ * that means nothing: a wire was curved because nobody had touched it, which is not a fact about the
+ * workflow. After a tidy it was worse — ELK returns no bends for a wire it did not need to bend, so
+ * one wire in a freshly tidied graph stayed a curve among six square ones.
+ *
+ * This is derived, never stored. That is the half that matters for a graph somebody is still moving
+ * around: an unbent wire has no route of its own to go stale, so it is simply recomputed from wherever
+ * its two handles now are, and moving a box cannot leave a wire bent around where the box used to be.
+ *
+ * Three shapes, and which one is used depends only on where the ends are:
+ *
+ *  - **level and forwards** — a straight line, and no corners at all;
+ *  - **forwards** — a Z: out of the source, across at the midpoint, into the target;
+ *  - **backwards** — an S, because the target is to the *left* of the source and a Z would run back
+ *    through both boxes: out to the right, along a lane between the two, and in from the left.
+ *
+ * Both ends are assumed to be on the sides they are on everywhere in this editor: outputs on the
+ * right, inputs on the left (`WorkflowNodeCard`).
+ */
+export function defaultRoute(
+    source: WorkflowWaypoint,
+    target: WorkflowWaypoint,
+    options: { gap?: number } = {}
+): WorkflowWaypoint[] {
+    const gap = options.gap ?? 24;
+    const forwards = target.x - source.x;
+    if (forwards > 0 && close(source.y, target.y)) {
+        return [];
+    }
+    if (forwards >= gap * 2) {
+        const x = round((source.x + target.x) / 2);
+        return [
+            { x, y: round(source.y) },
+            { x, y: round(target.y) }
+        ];
+    }
+    const y = round((source.y + target.y) / 2);
+    const out = round(source.x + gap);
+    const back = round(target.x - gap);
+    return [
+        { x: out, y: round(source.y) },
+        { x: out, y },
+        { x: back, y },
+        { x: back, y: round(target.y) }
+    ];
+}
+
+/**
+ * Makes every hop of a route a right angle, by adding the corners it is missing.
+ *
+ * Two things produce a route that is nearly orthogonal and not quite, and both are ordinary rather
+ * than exceptional:
+ *
+ *  - **ELK's bend points.** They are a route between the ports *it* was told about, and the wire is
+ *    drawn between the handles vue-flow has measured. The two agree to within a pixel or so most of
+ *    the time and occasionally do not agree at all — a bend that assumed a different port left one
+ *    wire in a tidied graph with a 260-by-64 diagonal across the middle of it.
+ *  - **A stored route whose node has moved.** The ends follow their handles and the bends do not, so
+ *    the first and last hops go slanted.
+ *
+ * The corner inserted is the one that keeps the turn: after a horizontal hop the route goes vertical
+ * first, and vice versa, so a route that was orthogonal stays the shape it was. The first hop leaves
+ * the source **horizontally** and the last enters the target **horizontally**, because that is the
+ * side both handles are on and a wire arriving at a dot from above reads as missing it.
+ */
+export function orthogonal(points: readonly WorkflowWaypoint[]): WorkflowWaypoint[] {
+    if (points.length < 2) {
+        return points.map((point) => ({ ...point }));
+    }
+    const out: WorkflowWaypoint[] = [{ ...points[0]! }];
+    // The direction the previous hop ran in. The wire leaves its handle sideways, so the first
+    // insertion behaves as though a horizontal hop came before it.
+    let previous: Runs = "horizontal";
+    for (let at = 1; at < points.length; at += 1) {
+        const from = out[out.length - 1]!;
+        const to = points[at]!;
+        const last = at === points.length - 1;
+        if (close(from.x, to.x)) {
+            previous = "vertical";
+        } else if (close(from.y, to.y)) {
+            previous = "horizontal";
+        } else {
+            // The last hop has to arrive horizontally whatever came before it, so its corner is the
+            // one that puts the vertical first.
+            const verticalFirst: boolean = last || previous === "horizontal";
+            out.push(verticalFirst ? { x: from.x, y: to.y } : { x: to.x, y: from.y });
+            previous = verticalFirst ? "horizontal" : "vertical";
+        }
+        out.push({ ...to });
+    }
+    return [out[0]!, ...simplify(out), out[out.length - 1]!];
+}
+
 function midpoint(a: WorkflowWaypoint, b: WorkflowWaypoint): WorkflowWaypoint {
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 }

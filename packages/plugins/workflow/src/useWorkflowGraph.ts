@@ -110,8 +110,18 @@ export interface WorkflowGraphBinding {
      * `routes` is how the automatic layout writes the wires it computed **in the same transaction as
      * the boxes**. It has to be the same one: a graph whose nodes had moved but whose wires still bent
      * around where they used to be is a picture that is briefly wrong, and on a slow socket "briefly"
-     * is long enough for a second window to render it. A drag passes no routes at all, which leaves
-     * every wire exactly as it was.
+     * is long enough for a second window to render it.
+     *
+     * **A drag passes no routes, and that now means "straighten what I moved".** A stored route is a
+     * statement about an arrangement of boxes — these bends, to get round that node, from that handle
+     * — and moving one of its ends makes the statement false. Keeping it left the wire bent around
+     * where the box used to be, which is the thing this parameter's own comment complains about,
+     * arriving by the slower route. So every wire touching a moved node has its bends dropped in the
+     * same transaction, and falls back to the route it derives from wherever its handles now are
+     * (`defaultRoute`) — which is always tidy, because it is computed rather than remembered.
+     *
+     * Only the wires that touch a moved box. Routing a long wire round the middle of the graph by
+     * hand and then nudging something at the other end of it must not undo the work.
      */
     arrange(positions: Map<string, { x: number; y: number }>, routes?: Map<string, readonly WorkflowWaypoint[]>): void;
     configure(nodeId: string, config: Record<string, unknown>): void;
@@ -428,11 +438,23 @@ export function useWorkflowGraph(
         },
 
         arrange(positions, routes) {
+            // A move with no routes of its own straightens the wires it invalidated. See above.
+            const straighten =
+                routes ??
+                new Map(
+                    graph.value.edges
+                        .filter(
+                            (edge) =>
+                                (positions.has(edge.from) || positions.has(edge.to)) &&
+                                (edge.waypoints?.length ?? 0) > 0
+                        )
+                        .map((edge) => [edge.id, [] as WorkflowWaypoint[]])
+                );
             write((doc) => {
                 for (const [nodeId, at] of positions) {
                     moveNode(doc, nodeId, Math.round(at.x), Math.round(at.y));
                 }
-                for (const [edgeId, waypoints] of routes ?? []) {
+                for (const [edgeId, waypoints] of straighten) {
                     routeEdge(doc, edgeId, waypoints);
                 }
             });

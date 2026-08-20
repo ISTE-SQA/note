@@ -138,6 +138,17 @@ test.describe("the workflow canvas", () => {
         await wire(page, port(page, trigger, "time"), port(page, notify, "title"));
         await expect(page.locator(".vue-flow__edge")).toHaveCount(1);
 
+        /*
+         * And it is orthogonal from the moment it exists.
+         *
+         * A wire used to be a bezier until somebody bent it, which made "curved" mean nothing except
+         * "nobody has touched this" — a fact about the editing history rather than about the graph,
+         * drawn as though it were a distinction. `C` is the bezier command; a right-angled route is
+         * lines and quarter-circle corners.
+         */
+        const drawn = await page.locator("path.vue-flow__edge-path").first().getAttribute("d");
+        expect(drawn, "a wire is orthogonal as soon as it is drawn").not.toContain("C");
+
         // Configuration is written straight into the CRDT — there is no save button to press.
         await page.locator('[data-testid^="workflow-node-"]').nth(notify).click();
         await page.getByTestId("workflow-node-label").fill("Tell me");

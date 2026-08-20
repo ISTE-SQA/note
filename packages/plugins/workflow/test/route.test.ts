@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkflowWaypoint } from "@note/protocol";
-import { freeAxis, pointsOf, runsOf, simplify, slideSegment } from "../src/route.js";
+import { defaultRoute, freeAxis, orthogonal, pointsOf, runsOf, simplify, slideSegment } from "../src/route.js";
 
 /**
  * Bending a wire (ADR 0054).
@@ -174,5 +174,144 @@ describe("simplifying a route", () => {
         // Thirty genuine corners: a staircase, so nothing is collinear and nothing is a duplicate.
         const stairs = Array.from({ length: 30 }, (_, at) => ({ x: at * 10, y: at % 2 === 0 ? 0 : 40 }));
         expect(simplify([source, ...stairs, target]).length).toBeLessThanOrEqual(24);
+    });
+});
+
+/**
+ * The route a wire takes before anybody bends it.
+ *
+ * Derived rather than stored, which is the property being tested here as much as the shape: these
+ * are pure functions of two handle positions, so a wire that has not been touched cannot be bent
+ * around where a box used to be — there is nothing remembered to go stale.
+ */
+describe("the default route", () => {
+    it("is a straight line when the target is level and to the right", () => {
+        expect(defaultRoute({ x: 0, y: 100 }, { x: 300, y: 100 })).toEqual([]);
+    });
+
+    it("is a Z with its crossbar halfway, going forwards", () => {
+        expect(defaultRoute({ x: 0, y: 0 }, { x: 300, y: 120 })).toEqual([
+            { x: 150, y: 0 },
+            { x: 150, y: 120 }
+        ]);
+    });
+
+    /**
+     * The case a Z gets wrong: the target is to the *left*, so a crossbar at the midpoint would run
+     * back through both boxes. It goes out, along a lane between them, and in from the left.
+     */
+    it("is an S when the target is behind the source", () => {
+        expect(defaultRoute({ x: 300, y: 0 }, { x: 0, y: 200 }, { gap: 20 })).toEqual([
+            { x: 320, y: 0 },
+            { x: 320, y: 100 },
+            { x: -20, y: 100 },
+            { x: -20, y: 200 }
+        ]);
+    });
+
+    it("takes the S for a target level with it but behind, which a straight line would cross", () => {
+        expect(defaultRoute({ x: 300, y: 50 }, { x: 0, y: 50 })).not.toEqual([]);
+    });
+
+    it("gives every hop a right angle", () => {
+        for (const target of [
+            { x: 300, y: 120 },
+            { x: 0, y: 200 },
+            { x: -50, y: -80 },
+            { x: 20, y: 5 }
+        ]) {
+            const points = pointsOf({ x: 0, y: 0 }, defaultRoute({ x: 0, y: 0 }, target), target);
+            for (let at = 1; at < points.length; at += 1) {
+                const dx = Math.abs(points[at]!.x - points[at - 1]!.x);
+                const dy = Math.abs(points[at]!.y - points[at - 1]!.y);
+                expect(Math.min(dx, dy)).toBeLessThan(1);
+            }
+        }
+    });
+});
+
+/**
+ * Squaring a route up.
+ *
+ * Two things make a nearly-orthogonal route, and both are ordinary: ELK's bends are a route between
+ * the ports *it* was told about rather than between the handles the wire is drawn from, and a stored
+ * route's ends follow their handles when a box moves while its bends stay put.
+ */
+describe("squaring a route up", () => {
+    const square = (points: { x: number; y: number }[]) => {
+        const out = orthogonal(points);
+        for (let at = 1; at < out.length; at += 1) {
+            const dx = Math.abs(out[at]!.x - out[at - 1]!.x);
+            const dy = Math.abs(out[at]!.y - out[at - 1]!.y);
+            expect(Math.min(dx, dy), `hop ${at} of ${JSON.stringify(out)}`).toBeLessThan(1);
+        }
+        return out;
+    };
+
+    it("leaves an already-square route alone", () => {
+        const route = [
+            { x: 0, y: 0 },
+            { x: 50, y: 0 },
+            { x: 50, y: 80 },
+            { x: 120, y: 80 }
+        ];
+        expect(orthogonal(route)).toEqual(route);
+    });
+
+    it("adds the corner a diagonal hop is missing", () => {
+        expect(
+            square([
+                { x: 0, y: 0 },
+                { x: 100, y: 60 }
+            ])
+        ).toEqual([
+            { x: 0, y: 0 },
+            { x: 0, y: 60 },
+            { x: 100, y: 60 }
+        ]);
+    });
+
+    /** The last hop arrives horizontally whatever came before it: the input handle is on the left. */
+    it("arrives horizontally", () => {
+        const out = square([
+            { x: 0, y: 0 },
+            { x: 40, y: 0 },
+            { x: 120, y: 90 }
+        ]);
+        expect(out[out.length - 2]!.y).toBe(90);
+    });
+
+    it("never moves either end", () => {
+        const messy = [
+            { x: 5, y: 7 },
+            { x: 90, y: 40 },
+            { x: 130, y: 41 },
+            { x: 200, y: 130 }
+        ];
+        const out = square(messy);
+        expect(out[0]).toEqual(messy[0]);
+        expect(out[out.length - 1]).toEqual(messy[messy.length - 1]);
+    });
+
+    /**
+     * The case found on the canvas: a tidied route with a 260-by-64 diagonal across the middle of it.
+     * It squares up to a plain Z — and to *four* points rather than five, because the corner the
+     * diagonal was aiming at turns out to be collinear once the route is square, and `simplify` takes
+     * it out. A route with no redundant corners in it is what the grips are placed along.
+     */
+    it("squares up the long diagonal a tidy left behind, and keeps no corner it does not need", () => {
+        expect(
+            square([
+                { x: 0, y: 0 },
+                { x: 40, y: 0 },
+                { x: 300, y: 64 },
+                { x: 340, y: 64 }
+            ])
+        ).toEqual([
+            { x: 0, y: 0 },
+            { x: 40, y: 0 },
+            { x: 40, y: 64 },
+            { x: 340, y: 64 }
+        ]);
     });
 });

@@ -749,7 +749,18 @@ async function arrange(): Promise<void> {
         if (laid.positions.size === 0) {
             return;
         }
-        graph.arrange(laid.positions, laid.routes);
+        /*
+         * Every wire, not only the ones ELK bent.
+         *
+         * `elkLayout` reports bends and says nothing about an edge it decided needed none — so a wire
+         * that had been routed by hand, or by a previous tidy of a different arrangement, kept those
+         * bends while every box around it moved. Tidying is a statement about the whole picture, so
+         * it rewrites the whole picture: an edge with no bends is written as having none.
+         */
+        const routes = new Map(
+            graph.graph.value.edges.map((edge) => [edge.id, laid.routes.get(edge.id) ?? []] as const)
+        );
+        graph.arrange(laid.positions, routes);
     } catch (error) {
         props.ctx.log.warn("the graph could not be laid out with elk; falling back", { error: describe(error) });
         const positions = layoutGraph(graph.graph.value, context.value);

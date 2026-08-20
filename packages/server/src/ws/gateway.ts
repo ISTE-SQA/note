@@ -360,13 +360,13 @@ export async function registerWebSocketGateway(
                         await agent.send(connection, message);
                         return;
                     case "agentAbort":
-                        agent.abort(connection);
+                        await agent.abort(connection, message.chatId);
                         return;
                     case "agentApprove":
                         await agent.approve(connection, message);
                         break;
                     case "agentFinalize":
-                        agent.finalize(connection);
+                        await agent.finalize(connection, message.chatId);
                         return;
                 }
             })();
@@ -378,9 +378,7 @@ export async function registerWebSocketGateway(
             if (connection) {
                 sync.detach(connection);
                 registry.remove(connection);
-                // After `remove`, so "is anybody else of this user still listening" is answered
-                // without counting the socket that is closing.
-                agent.detach(connection);
+                agent.detach();
                 log.debug({ userId: connection.principal.userId }, "socket closed");
             }
             if (service) {

@@ -227,9 +227,14 @@ export class WorkflowRunner {
                 continue;
             }
 
-            // A node that has already been asked about and answered arrives here with its answer in
-            // hand; anything else is being run for the first time.
-            const answered = existing?.state === "awaiting" ? this.approvalOf(runId) : undefined;
+            // A node that has already been asked about arrives here with its answer in hand — read
+            // from the approval row, so a run parked before a restart is answerable after one. A
+            // question that is still pending leaves `answered` undefined and the node parks again,
+            // which is what an approval this run has not been given yet should do.
+            const answered =
+                existing?.state === "awaiting" && run.awaitingApprovalId
+                    ? (await this.deps.approvals.outcomeOf(run.awaitingApprovalId))?.approved
+                    : undefined;
             const outcome = await this.runNode(node, resolved, {
                 run,
                 graph: graph.data,
@@ -712,55 +717,44 @@ export class WorkflowRunner {
                 this.deps.log.warn({ err: error }, "could not notify about a workflow approval")
             );
 
-        void this.deps.approvals
-            .ask({
-                userId: run.userId,
-                // Null, and this is the field ADR 0037 said would be expensive to get wrong: an
-                // approval is addressed to a *person*, so a workflow needs no second mechanism.
-                chatId: null,
-                id: park.approvalId,
-                tool: park.tool,
-                risk: park.risk,
-                question: park.question,
-                args: park.args
-            })
-            .then(async (answer) => {
-                /*
-                 * The node stays `awaiting`, and that is not an oversight: it is how the resumed walk
-                 * knows *which* node the answer belongs to. `execute` consumes the answer only for a
-                 * node it finds in that state, so a run that parked on one step cannot have its
-                 * answer applied to another. `record` overwrites the row when the node re-runs.
-                 *
-                 * Setting it back to `pending` here — the obvious thing, and what this did first —
-                 * meant the resumed walk found no awaiting node, took `answered` as undefined, and
-                 * parked again. The run asked the same question for ever and never moved.
-                 */
-                this.answers.set(runId, answer.approved);
-                await this.deps.db
-                    .update(workflowRuns)
-                    .set({ state: "running", updatedAt: new Date() })
-                    .where(eq(workflowRuns.id, runId));
-                await this.deps.jobs.enqueue("workflow", { runId });
-            })
-            .catch((error: unknown) => {
-                this.deps.log.error({ err: error, runId }, "a workflow approval failed");
-                void this.fail(runId, "The approval could not be delivered.");
-            });
+        await this.deps.approvals.request({
+            userId: run.userId,
+            // Null, and this is the field ADR 0037 said would be expensive to get wrong: an approval
+            // is addressed to a *person*, so a workflow needs no second mechanism.
+            chatId: null,
+            id: park.approvalId,
+            tool: park.tool,
+            risk: park.risk,
+            question: park.question,
+            args: park.args
+        });
     }
 
     /**
-     * How an answer reaches the resumed walk.
+     * An answer arrived. If this run is the one parked on it, walk again.
      *
-     * In memory, and that is honest rather than convenient: the approval service is in memory too
-     * (ADR 0035), so a restart loses a pending question either way. What a restart must *not* do is
-     * leave a run claiming to be waiting for ever, which is what {@link sweep} is for.
+     * The node stays `awaiting`, and that is not an oversight: it is how the resumed walk knows
+     * *which* node the answer belongs to. `execute` consumes the answer only for a node it finds in
+     * that state, so a run that parked on one step cannot have its answer applied to another.
+     *
+     * Setting it back to `pending` here — the obvious thing, and what this did first — meant the
+     * resumed walk found no awaiting node, took `answered` as undefined, and parked again. The run
+     * asked the same question for ever and never moved.
      */
-    private readonly answers = new Map<string, boolean>();
-
-    private approvalOf(runId: string): boolean | undefined {
-        const answer = this.answers.get(runId);
-        this.answers.delete(runId);
-        return answer;
+    async onApprovalAnswered(approvalId: string): Promise<void> {
+        const [run] = await this.deps.db
+            .select({ id: workflowRuns.id })
+            .from(workflowRuns)
+            .where(and(eq(workflowRuns.awaitingApprovalId, approvalId), eq(workflowRuns.state, "awaiting")))
+            .limit(1);
+        if (!run) {
+            return;
+        }
+        await this.deps.db
+            .update(workflowRuns)
+            .set({ state: "running", updatedAt: new Date() })
+            .where(eq(workflowRuns.id, run.id));
+        await this.deps.jobs.enqueue("workflow", { runId: run.id });
     }
 
     private async record(runId: string, node: PlannedNode, outcome: NodeOutcome): Promise<void> {

@@ -1,30 +1,35 @@
 import { approvalAnswers, type ApprovalAnswer, type ApprovalRequest, type Risk } from "@note/protocol";
-import { and, eq } from "drizzle-orm";
+import { and, eq, lte } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Database } from "../db/index.js";
-import { agentGrants } from "../db/schema.js";
+import { agentApprovals, agentGrants, type AgentApprovalRow } from "../db/schema.js";
 import type { Logger } from "../logger.js";
 
 /**
- * Stopping on a person, and waiting for them (ADR 0035; ADR 0037 item 6).
+ * Stopping on a person, and waiting for them (ADR 0035; durable since ADR 0049).
  *
  * A turn used to be a pure function of the conversation: it started, it ran, it settled. This is what
- * breaks that, on purpose — a `confirm` operation blocks until somebody answers — and the shape of
- * the break is the part worth being careful about.
+ * breaks that, on purpose — a `confirm` operation stops until somebody answers — and the shape of the
+ * break is the part worth being careful about.
  *
  * **An approval is addressed to a person, not to a chat.** That is the decision ADR 0037 flagged as
- * expensive to undo, and it is why this service is keyed by `userId` and why `chatId` is optional on
- * every request. A workflow running on a timer at three in the morning has no composer to ask in and
- * still has to be able to stop; building this chat-shaped would have meant rewriting the client half
- * as well as the server half to generalise it later.
+ * expensive to undo, and it is why everything here is keyed by `userId` and why `chatId` is nullable.
+ * A workflow running on a timer at three in the morning has no composer to ask in and still has to be
+ * able to stop.
  *
- * **Every socket of the user sees it, and the first answer wins.** Somebody with two windows open
- * must be able to answer in the one they are looking at, and a request that only reached the window
- * that started the turn would look like a hang everywhere else.
+ * **Every socket of the user sees it, and the first answer wins.** Somebody with two windows open must
+ * be able to answer in the one they are looking at, and a request that only reached the window that
+ * started the turn would look like a hang everywhere else. The first answer wins by an UPDATE with
+ * `state = 'pending'` in its WHERE clause, so two windows racing is one row changing once.
  *
- * **An unanswered request is refused, not left hanging.** Ten minutes, and then it comes back as a
- * rejection with a different sentence. A turn does not survive a restart either way (ADR 0009); this
- * is the same limit, made legible instead of arriving as a socket that goes quiet.
+ * **A question is a row, not a promise.** It was a promise, and the consequence was that a deploy
+ * destroyed every question on every screen: the dialog stayed up and answered nothing, and the turn
+ * behind it was gone. Now the row outlives the process that asked, an instance that never saw the
+ * request can list and answer it, and whoever was waiting is found through {@link onSettled} — which
+ * is how a parked workflow run and a parked chat turn are started again by the same code.
+ *
+ * Nothing here waits. A caller that needs an answer **parks**: it writes down that it is waiting for
+ * this request id and returns, and the answer brings it back.
  */
 
 /** How long a request waits before it is refused on the asker's behalf. */
@@ -43,11 +48,8 @@ export interface AskOptions {
     /** Null for a caller with no conversation — a workflow node. */
     chatId: string | null;
     /**
-     * The id to give the request, for a caller that has to write it down before it is answered.
-     *
-     * A workflow run parks in the database and lets go of its worker (ADR 0037), so the row has to
-     * name the request it is waiting on — and it has to name it *before* `ask` resolves, which is an
-     * hour later. Omitted by the chat, which holds the promise and never needs to find it again.
+     * The id to give the request. A caller has to write down what it is waiting for *before* the
+     * answer arrives, which may be an hour later and in another process.
      */
     id?: string;
     tool: string;
@@ -56,15 +58,10 @@ export interface AskOptions {
     args: Record<string, unknown>;
 }
 
-interface Pending {
-    request: ApprovalRequest;
-    settle(answer: ApprovalAnswer | "expired"): void;
-    timer: NodeJS.Timeout;
-}
+/** Told about every answer, so whoever parked on this request can be started again. */
+export type ApprovalResumer = (approval: AgentApprovalRow, outcome: ApprovalOutcome) => Promise<void>;
 
 export class ApprovalService {
-    private readonly pending = new Map<string, Pending>();
-
     constructor(
         private readonly db: Database,
         private readonly log: Logger
@@ -78,6 +75,19 @@ export class ApprovalService {
      */
     onRequested: (userId: string, request: ApprovalRequest) => void = () => {};
     onAnswered: (userId: string, requestId: string, outcome: ApprovalAnswer | "expired") => void = () => {};
+
+    private readonly resumers: ApprovalResumer[] = [];
+
+    /**
+     * Registers something that may be parked on an approval.
+     *
+     * Every resumer is told about every answer and decides for itself whether the request is one of
+     * its own — a lookup by `awaiting_approval_id`, which is a column both parkers already have. That
+     * is cheaper than a `source` on the request and it cannot get out of step with reality.
+     */
+    onSettled(resumer: ApprovalResumer): void {
+        this.resumers.push(resumer);
+    }
 
     /**
      * Whether this conversation has already been told to stop asking about this operation.
@@ -98,105 +108,190 @@ export class ApprovalService {
         return row !== undefined;
     }
 
-    /** What is still waiting, for a client that has just reconnected into a blocked turn. */
-    outstanding(userId: string): ApprovalRequest[] {
-        return [...this.pending.values()]
-            .filter((entry) => entry.request.id && this.owners.get(entry.request.id) === userId)
-            .map((entry) => entry.request);
-    }
-
-    private readonly owners = new Map<string, string>();
-
-    async ask(options: AskOptions): Promise<ApprovalOutcome> {
-        const request: ApprovalRequest = {
-            id: options.id ?? uuidv7(),
+    /** Asks. The row is the question; the caller parks on the id this answers with. */
+    async request(options: AskOptions): Promise<ApprovalRequest> {
+        const id = options.id ?? uuidv7();
+        const expiresAt = new Date(Date.now() + lifetimeMs);
+        await this.db
+            .insert(agentApprovals)
+            .values({
+                id,
+                userId: options.userId,
+                chatId: options.chatId,
+                tool: options.tool,
+                risk: options.risk,
+                question: options.question,
+                args: options.args,
+                expiresAt
+            })
+            .onConflictDoNothing();
+        const request = describe({
+            id,
             chatId: options.chatId,
             tool: options.tool,
             risk: options.risk,
             question: options.question,
             args: options.args,
-            // The one place the two classes differ in what the person is offered. A "stop asking"
-            // that reached a `confirm` operation would erase the class in a single click.
-            stickable: options.risk === "write",
-            expiresAt: new Date(Date.now() + lifetimeMs).toISOString()
-        };
-
-        return new Promise<ApprovalOutcome>((resolve) => {
-            let settled = false;
-            const settle = (answer: ApprovalAnswer | "expired"): void => {
-                if (settled) {
-                    // First answer wins. A second window answering after the first is not an error
-                    // and must not be reported as one — both people pressed a button in good faith.
-                    return;
-                }
-                settled = true;
-                clearTimeout(timer);
-                this.pending.delete(request.id);
-                this.owners.delete(request.id);
-                this.onAnswered(options.userId, request.id, answer);
-                resolve(outcomeOf(answer, options.tool));
-            };
-
-            const timer = setTimeout(() => settle("expired"), lifetimeMs);
-            // Node keeps the process alive for a pending timer, and a ten-minute one would hold a
-            // shutdown open behind a question nobody is going to answer.
-            timer.unref?.();
-
-            this.pending.set(request.id, { request, settle, timer });
-            this.owners.set(request.id, options.userId);
-            this.onRequested(options.userId, request);
+            expiresAt
         });
+        this.onRequested(options.userId, request);
+        return request;
+    }
+
+    /** What is still waiting, for a client that has just reconnected into a parked turn. */
+    async outstanding(userId: string): Promise<ApprovalRequest[]> {
+        const rows = await this.db
+            .select()
+            .from(agentApprovals)
+            .where(and(eq(agentApprovals.userId, userId), eq(agentApprovals.state, "pending")));
+        return rows.filter((row) => row.expiresAt.getTime() > Date.now()).map((row) => describe(row));
+    }
+
+    /** How a parked caller learns what it was told, on the round that resumes it. */
+    async outcomeOf(requestId: string): Promise<ApprovalOutcome | undefined> {
+        const [row] = await this.db.select().from(agentApprovals).where(eq(agentApprovals.id, requestId)).limit(1);
+        if (!row || row.state === "pending") {
+            return undefined;
+        }
+        return outcomeFor(row);
     }
 
     /**
      * Answers a request, from whichever window the person is in.
      *
-     * The user id is checked rather than trusted: these ids travel to every socket of one account,
-     * and an id from somebody else's account must not resolve to anything at all. Unknown ids are
-     * silently ignored — a request that has already been answered or has lapsed is the ordinary case
-     * for a second window, not an error to report.
+     * The user id is checked rather than trusted: these ids travel to every socket of one account, and
+     * an id from somebody else's account must not resolve to anything at all. Unknown ids are silently
+     * ignored — a request that has already been answered or has lapsed is the ordinary case for a
+     * second window, not an error to report.
      */
     async answer(userId: string, requestId: string, answer: ApprovalAnswer): Promise<void> {
         if (!approvalAnswers.includes(answer)) {
             return;
         }
-        const entry = this.pending.get(requestId);
-        if (!entry || this.owners.get(requestId) !== userId) {
+        const approved = answer === "approve" || answer === "approveAlways";
+        const [row] = await this.db
+            .update(agentApprovals)
+            .set({
+                state: approved ? "approved" : "declined",
+                sticky: answer === "approveAlways",
+                answeredAt: new Date(),
+                updatedAt: new Date()
+            })
+            .where(
+                and(
+                    eq(agentApprovals.id, requestId),
+                    eq(agentApprovals.userId, userId),
+                    // The whole of "the first answer wins": a second window's UPDATE matches nothing.
+                    eq(agentApprovals.state, "pending")
+                )
+            )
+            .returning();
+        if (!row) {
             return;
         }
-        if (answer === "approveAlways" && entry.request.stickable && entry.request.chatId) {
+
+        if (answer === "approveAlways" && row.risk === "write" && row.chatId) {
             await this.db
                 .insert(agentGrants)
-                .values({ chatId: entry.request.chatId, tool: entry.request.tool, grantedBy: userId })
+                .values({ chatId: row.chatId, tool: row.tool, grantedBy: userId })
                 .onConflictDoNothing();
-            this.log.info(
-                { chatId: entry.request.chatId, tool: entry.request.tool },
-                "a chat stopped asking about an operation"
-            );
+            this.log.info({ chatId: row.chatId, tool: row.tool }, "a chat stopped asking about an operation");
         }
-        entry.settle(answer);
+
+        this.onAnswered(userId, requestId, answer);
+        await this.resume(row, outcomeFor(row));
     }
 
     /**
-     * Refuses everything a user has outstanding. Called when their last socket closes with a turn in
-     * flight: the turn is being aborted anyway, and a promise nobody will resolve is a leak.
+     * Takes a question back, because whatever asked it is no longer waiting for the answer.
+     *
+     * A stopped turn is the case: it parked, somebody pressed Stop, and the question on screen now
+     * belongs to nothing. Leaving it would ask a person to decide something that cannot happen —
+     * which is worse than not asking, because they would reasonably expect their answer to matter.
+     * No resumer is told: there is nothing to resume.
      */
-    abandon(userId: string): void {
-        for (const [id, owner] of this.owners) {
-            if (owner === userId) {
-                this.pending.get(id)?.settle("expired");
+    async withdraw(requestId: string): Promise<void> {
+        const [row] = await this.db
+            .update(agentApprovals)
+            .set({ state: "expired", answeredAt: new Date(), updatedAt: new Date() })
+            .where(and(eq(agentApprovals.id, requestId), eq(agentApprovals.state, "pending")))
+            .returning();
+        if (row) {
+            this.onAnswered(row.userId, row.id, "expired");
+        }
+    }
+
+    /**
+     * Refuses everything that has been waiting too long.
+     *
+     * Ten minutes, and then it comes back as a rejection with a different sentence. The turn or the
+     * run that was parked on it is started again and says what is still waiting — which is a far
+     * better outcome than a conversation that is quietly stuck for ever.
+     *
+     * Called from the heartbeat rather than from a per-request timer: a timer dies with the process,
+     * and the request no longer does.
+     */
+    async sweep(now = new Date()): Promise<number> {
+        const expired = await this.db
+            .update(agentApprovals)
+            .set({ state: "expired", answeredAt: now, updatedAt: now })
+            .where(and(eq(agentApprovals.state, "pending"), lte(agentApprovals.expiresAt, now)))
+            .returning();
+        for (const row of expired) {
+            this.onAnswered(row.userId, row.id, "expired");
+            await this.resume(row, outcomeFor(row));
+        }
+        return expired.length;
+    }
+
+    private async resume(row: AgentApprovalRow, outcome: ApprovalOutcome): Promise<void> {
+        for (const resumer of this.resumers) {
+            try {
+                await resumer(row, outcome);
+            } catch (error) {
+                this.log.error({ err: error, approvalId: row.id }, "an approval could not be delivered");
             }
         }
     }
 }
 
-function outcomeOf(answer: ApprovalAnswer | "expired", tool: string): ApprovalOutcome {
-    switch (answer) {
-        case "approve":
-            return { approved: true, reason: "", sticky: false };
-        case "approveAlways":
-            return { approved: true, reason: "", sticky: true };
-        case "reject":
+/** The row as the client sees it. `stickable` is derived, because it is a property of the class. */
+function describe(row: {
+    id: string;
+    chatId: string | null;
+    tool: string;
+    risk: string;
+    question: string;
+    args: Record<string, unknown>;
+    expiresAt: Date;
+}): ApprovalRequest {
+    return {
+        id: row.id,
+        chatId: row.chatId,
+        tool: row.tool,
+        risk: row.risk as Risk,
+        question: row.question,
+        args: row.args,
+        // The one place the two classes differ in what the person is offered. A "stop asking" that
+        // reached a `confirm` operation would erase the class in a single click.
+        stickable: row.risk === "write",
+        expiresAt: row.expiresAt.toISOString()
+    };
+}
+
+/**
+ * What the model is told, from the row.
+ *
+ * A refusal is an **outcome**, not an exception (ADR 0035): the model asked for something the person
+ * said no to, and the useful thing is to tell it so and let it do something else. An expiry says so
+ * in different words, because "nobody answered" and "somebody said no" are different facts and a
+ * model that confuses them apologises for the wrong thing.
+ */
+function outcomeFor(row: AgentApprovalRow): ApprovalOutcome {
+    switch (row.state) {
+        case "approved":
+            return { approved: true, reason: "", sticky: row.sticky };
+        case "declined":
             return {
                 approved: false,
                 reason:
@@ -204,10 +299,10 @@ function outcomeOf(answer: ApprovalAnswer | "expired", tool: string): ApprovalOu
                     "have done and carry on with the rest.",
                 sticky: false
             };
-        case "expired":
+        default:
             return {
                 approved: false,
-                reason: `Nobody answered the request to run ${tool}, so it was not run. Say what is still waiting.`,
+                reason: `Nobody answered the request to run ${row.tool}, so it was not run. Say what is still waiting.`,
                 sticky: false
             };
     }

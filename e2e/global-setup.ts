@@ -113,6 +113,18 @@ async function clearFixtures(admin: Admin): Promise<void> {
             });
         }
     }
+    /*
+     * And the pointer that says where a chat goes, because deleting the folder does not clear it.
+     *
+     * A stale pointer at a folder that still exists — one a tree spec made, or renamed — sends every
+     * chat of the next run somewhere the agent spec does not look, and the failure it produces is
+     * "the sidebar has no Chats row", which reads as a bug in the sidebar. Cleared here rather than
+     * worked around there: the folder is remade on first use, which is the behaviour being tested.
+     */
+    await admin.api.patch("/api/auth/me/settings", {
+        headers: { authorization: `Bearer ${admin.token}` },
+        data: { defaultChatFolderId: null }
+    });
 }
 
 async function installPlugins(admin: Admin): Promise<void> {

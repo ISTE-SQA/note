@@ -81,7 +81,17 @@ export const chatStepSchema = z.discriminatedUnion("kind", [
 
 export type ChatStep = z.infer<typeof chatStepSchema>;
 
-export const chatNodeStatuses = ["done", "error", "aborted"] as const;
+/**
+ * `running` and `awaiting` are states of a turn that has not settled yet (ADR 0049).
+ *
+ * They are on the *node* because the node is what a reload reads: an answer being written is in the
+ * transcript from its first round, so a browser that arrives in the middle of a turn — or after a
+ * restart — shows what there is instead of an empty space under the prompt. `awaiting` says the turn
+ * has stopped on a question the person has not answered yet.
+ */
+export const chatNodeStatuses = ["running", "awaiting", "done", "error", "aborted"] as const;
+
+export type ChatNodeStatus = (typeof chatNodeStatuses)[number];
 
 export const chatNodeSchema = z.object({
     id: idSchema,
@@ -333,6 +343,14 @@ export const agentEventSchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("delta"), text: z.string() }),
     /** A tool call starting, finishing or failing. The same shape the settled node stores. */
     z.object({ kind: z.literal("tool"), step: chatStepSchema }),
+    /**
+     * The turn stopped on a person and gave its worker back (ADR 0049).
+     *
+     * The dialog is announced separately, as an approval addressed to the *user* — this says what
+     * happened to the *turn*, so a second window can stop showing a spinner for something that is
+     * not going to move until somebody answers.
+     */
+    z.object({ kind: z.literal("parked"), node: chatNodeSchema }),
     /** The turn settled. `node` is authoritative — a client that missed deltas can adopt it wholesale. */
     z.object({ kind: z.literal("done"), node: chatNodeSchema }),
     /** The turn failed. The node is stored with `status: "error"` and carries whatever was produced. */

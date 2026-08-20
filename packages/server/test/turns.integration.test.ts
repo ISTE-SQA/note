@@ -1,0 +1,503 @@
+import type { LlmRequest, LlmToolCall, ProviderEvent } from "../src/agent/provider.js";
+import { and, eq, sql } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ApprovalService } from "../src/agent/approvals.js";
+import { ChatService } from "../src/agent/chats.js";
+import type { LlmProvider } from "../src/agent/provider.js";
+import { AgentRuntime } from "../src/agent/runtime.js";
+import { AgentTurns } from "../src/agent/turns.js";
+import { hashPassword } from "../src/auth/passwords.js";
+import { AuthService } from "../src/auth/service.js";
+import { loadConfig, type Config } from "../src/config.js";
+import { AclService } from "../src/containers/acl.js";
+import { ContainerTypeRegistry } from "../src/containers/registry.js";
+import type { ContainerService } from "../src/containers/service.js";
+import { CrdtService } from "../src/crdt/service.js";
+import { createDatabase, type Database } from "../src/db/index.js";
+import { agentApprovals, aclGrants, chatTurns, identities, users } from "../src/db/schema.js";
+import { buildApp, type App } from "../src/http/app.js";
+import { InlineJobs } from "../src/jobs/queue.js";
+
+/**
+ * A turn that survives the process it started in (ADR 0049).
+ *
+ * The interesting cases are all about **interruption**, and none of them can be tested by watching a
+ * turn work: what has to be true is that a turn picked up by something that never started it carries
+ * on correctly. So these tests do the honest version of a restart — they build a *second* set of
+ * services over the same database and hand them the row — and they assert the two properties that
+ * make that safe:
+ *
+ *  - a round that was interrupted between the model's answer and its tool results is **finished**,
+ *    not started again, so nothing the turn already did happens twice;
+ *  - an approval that was asked before the interruption is still on the list afterwards, and
+ *    answering it starts the turn again.
+ *
+ * The provider here is scripted rather than the mock, because every one of these tests is about what
+ * happens between two model calls and needs to say exactly what those calls were.
+ */
+
+const prefix = `turns-${Date.now()}`;
+const password = "test-password-not-secret";
+
+let config: Config;
+let app: App;
+let db: Database;
+let close: () => Promise<void>;
+let containers: ContainerService;
+let chats: ChatService;
+let rootId: string;
+
+const owner = { id: uuidv7(), email: `${prefix}-owner@example.test`, token: "" };
+
+/** One scripted round per entry: what the model says when it is asked for the nth time. */
+type Script = ({ calls: LlmToolCall[] } | { text: string })[];
+
+class ScriptedProvider implements LlmProvider {
+    readonly name = "mock" as const;
+    /** Every request it was given, so a test can assert what the *second* call was asked. */
+    readonly seen: LlmRequest[] = [];
+    private round = 0;
+
+    constructor(private readonly script: Script) {}
+
+    defaultModel(): string {
+        return "scripted";
+    }
+
+    async models() {
+        return [{ id: "scripted", label: "Scripted", isDefault: true }];
+    }
+
+    async *stream(request: LlmRequest): AsyncIterable<ProviderEvent> {
+        this.seen.push(request);
+        const entry = this.script[this.round] ?? { text: "done" };
+        this.round += 1;
+        if ("calls" in entry) {
+            yield { type: "toolCalls", calls: entry.calls };
+            return;
+        }
+        yield { type: "text", delta: entry.text };
+    }
+}
+
+/** A whole set of services over the shared database — which is what "another process" means here. */
+function instance(provider: LlmProvider): { turns: AgentTurns; approvals: ApprovalService; jobs: InlineJobs } {
+    const acl = new AclService(db);
+    const approvals = new ApprovalService(db, app.server.log);
+    const runtime = new AgentRuntime({
+        db,
+        acl,
+        containers,
+        types: new ContainerTypeRegistry(db, app.server.log),
+        projection: app.server.documentProjection,
+        crdt: new CrdtService(db, app.server.log),
+        search: app.server.searchService,
+        text: app.server.textProjection,
+        plugins: app.server.pluginRegistry,
+        approvals,
+        content: app.server.contentWriter,
+        chats,
+        provider,
+        log: app.server.log
+    });
+    const jobs = new InlineJobs(app.server.log);
+    const turns = new AgentTurns({
+        db,
+        chats,
+        runtime,
+        approvals,
+        jobs,
+        search: app.server.searchService,
+        log: app.server.log
+    });
+    turns.register();
+    approvals.onSettled(async (approval) => {
+        await turns.onApprovalAnswered(approval.id);
+    });
+    return { turns, approvals, jobs };
+}
+
+/** Waits for a chat to have no turn in flight — a park makes `jobs.idle()` on its own a lie. */
+async function settled(jobs: InlineJobs, chatId: string): Promise<void> {
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+        await jobs.idle();
+        const [row] = await db.select({ id: chatTurns.id }).from(chatTurns).where(eq(chatTurns.chatId, chatId));
+        if (!row || Date.now() > deadline) {
+            return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+}
+
+async function transcript(chatId: string) {
+    const path = await chats.activePath(chatId);
+    return path.at(-1)!;
+}
+
+beforeAll(async () => {
+    config = loadConfig({
+        ...process.env,
+        NODE_ENV: "test",
+        LOG_LEVEL: "silent",
+        LLM_PROVIDER: "mock",
+        AUTH_SECRET: "test-secret-that-is-long-enough-for-the-checks",
+        DATABASE_URL: process.env.DATABASE_URL ?? "postgres://note:note@127.0.0.1:5432/note"
+    } as NodeJS.ProcessEnv);
+
+    const owned = createDatabase(config);
+    db = owned.db;
+    close = owned.close;
+    app = await buildApp(config, { db });
+    containers = app.server.containerService;
+    chats = new ChatService(
+        db,
+        new AclService(db),
+        containers,
+        new AuthService(db, config, app.server.log),
+        app.server.log
+    );
+
+    await db.insert(users).values({
+        id: owner.id,
+        email: owner.email,
+        displayName: owner.email,
+        role: "member",
+        passwordHash: await hashPassword(password)
+    });
+    await db.insert(identities).values({ id: uuidv7(), userId: owner.id, provider: "local", subject: owner.id });
+    rootId = (await containers.ensureUserRoot(owner.id)).id;
+});
+
+afterAll(async () => {
+    if (db) {
+        const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
+        await db.execute(sql`delete from chat_turn where user_id in ${ids}`);
+        await db.execute(sql`delete from agent_approval where user_id in ${ids}`);
+        await db.execute(
+            sql`delete from chat_message where chat_id in (select id from container where owner_id in ${ids})`
+        );
+        await db.execute(
+            sql`delete from chat where container_id in (select id from container where owner_id in ${ids})`
+        );
+        await db
+            .delete(aclGrants)
+            .where(sql`${aclGrants.containerId} in (select id from container where owner_id in ${ids})`);
+        await db.execute(sql`delete from container where owner_id in ${ids}`);
+        await db.execute(sql`delete from session where user_id in ${ids}`);
+        await db.execute(sql`delete from identity where user_id in ${ids}`);
+        await db.execute(sql`delete from "user" where email like ${`${prefix}%`}`);
+    }
+    await app?.close();
+    await close?.();
+});
+
+describe("a turn is durable", () => {
+    it("writes the answer into the transcript before it has finished it", async () => {
+        const chat = await chats.create(owner.id, {});
+        const { turns, jobs } = instance(new ScriptedProvider([{ text: "the answer" }]));
+
+        await turns.send({
+            userId: owner.id,
+            chatId: chat.containerId,
+            userNodeId: uuidv7(),
+            agentNodeId: uuidv7(),
+            parentId: null,
+            text: "say something",
+            context: []
+        });
+        // `send` returns when the work is durable, not when it is done: the node is already in the
+        // tree, which is what a reload in the middle of a turn reads.
+        const node = await transcript(chat.containerId);
+        expect(node.role).toBe("agent");
+        expect(["running", "done"]).toContain(node.status);
+
+        await settled(jobs, chat.containerId);
+        expect((await transcript(chat.containerId)).status).toBe("done");
+        expect((await transcript(chat.containerId)).content).toBe("the answer");
+    });
+
+    it("finishes an interrupted round instead of starting it again", async () => {
+        const chat = await chats.create(owner.id, {});
+        await chats.update(owner.id, chat.containerId, { mode: "auto" });
+        const call: LlmToolCall = {
+            id: "call_1",
+            name: "create_container",
+            arguments: JSON.stringify({ parentId: rootId, type: "directory", title: `${prefix} once` })
+        };
+
+        // The row as a process that died mid-round leaves it: the model's answer is written down and
+        // the tool it asked for has no result yet.
+        const turnId = uuidv7();
+        const userNodeId = uuidv7();
+        await chats.appendUser(chat.containerId, { id: userNodeId, parentId: null, content: "make it", context: [] });
+        await db.insert(chatTurns).values({
+            id: turnId,
+            chatId: chat.containerId,
+            userId: owner.id,
+            userNodeId,
+            parentId: null,
+            model: "scripted",
+            state: "running",
+            round: 0,
+            messages: [
+                { role: "system", content: "you are a test" },
+                { role: "user", content: "make it" },
+                { role: "assistant", content: "", toolCalls: [call] }
+            ],
+            steps: []
+        });
+
+        // The provider is only asked to *finish*; if the resumed turn asked for the tool again, the
+        // script's first entry would be spent on a second call and the assertion below would fail.
+        const provider = new ScriptedProvider([{ text: "made it" }]);
+        const { turns, jobs } = instance(provider);
+        await turns.advance(turnId);
+        await settled(jobs, chat.containerId);
+
+        const children = await containers.children(owner.id, rootId, { limit: 200, includeDeleted: false });
+        expect(children.items.filter((child) => child.title === `${prefix} once`)).toHaveLength(1);
+        // One model call, and it was given the tool's result — the round was finished, not repeated.
+        expect(provider.seen).toHaveLength(1);
+        expect(provider.seen[0]!.messages.some((message) => message.role === "tool")).toBe(true);
+    });
+
+    it("does not run a tool whose result is already in the conversation", async () => {
+        const chat = await chats.create(owner.id, {});
+        await chats.update(owner.id, chat.containerId, { mode: "auto" });
+        const call: LlmToolCall = {
+            id: "call_1",
+            name: "create_container",
+            arguments: JSON.stringify({ parentId: rootId, type: "directory", title: `${prefix} never` })
+        };
+        const turnId = uuidv7();
+        const userNodeId = uuidv7();
+        await chats.appendUser(chat.containerId, { id: userNodeId, parentId: null, content: "make it", context: [] });
+        await db.insert(chatTurns).values({
+            id: turnId,
+            chatId: chat.containerId,
+            userId: owner.id,
+            userNodeId,
+            parentId: null,
+            model: "scripted",
+            state: "running",
+            messages: [
+                { role: "user", content: "make it" },
+                { role: "assistant", content: "", toolCalls: [call] },
+                { role: "tool", toolCallId: "call_1", content: "created it" }
+            ],
+            steps: []
+        });
+
+        const { turns, jobs } = instance(new ScriptedProvider([{ text: "already done" }]));
+        await turns.advance(turnId);
+        await settled(jobs, chat.containerId);
+
+        const children = await containers.children(owner.id, rootId, { limit: 200, includeDeleted: false });
+        expect(children.items.filter((child) => child.title === `${prefix} never`)).toHaveLength(0);
+    });
+
+    it("stops a turn that keeps being interrupted rather than feeding a worker to it", async () => {
+        const chat = await chats.create(owner.id, {});
+        const turnId = uuidv7();
+        const userNodeId = uuidv7();
+        await chats.appendUser(chat.containerId, { id: userNodeId, parentId: null, content: "hello", context: [] });
+        await db.insert(chatTurns).values({
+            id: turnId,
+            chatId: chat.containerId,
+            userId: owner.id,
+            userNodeId,
+            parentId: null,
+            model: "scripted",
+            state: "running",
+            attempts: 3,
+            answer: "half an answer",
+            messages: [{ role: "user", content: "hello" }],
+            steps: []
+        });
+
+        const { turns } = instance(new ScriptedProvider([{ text: "should never be asked" }]));
+        await turns.advance(turnId);
+
+        const node = await transcript(chat.containerId);
+        expect(node.status).toBe("error");
+        expect(node.error).toContain("interrupted");
+        // What it had is kept. A turn that is given up on is not a turn that is deleted.
+        expect(node.content).toBe("half an answer");
+        expect(await db.select().from(chatTurns).where(eq(chatTurns.id, turnId))).toHaveLength(0);
+    });
+});
+
+describe("a question outlives the process that asked it", () => {
+    it("is still on the list afterwards, and answering it carries the turn on", async () => {
+        const chat = await chats.create(owner.id, {});
+        await chats.update(owner.id, chat.containerId, { mode: "ask" });
+        const title = `${prefix} approved`;
+        const first = instance(
+            new ScriptedProvider([
+                {
+                    calls: [
+                        {
+                            id: "call_1",
+                            name: "create_container",
+                            arguments: JSON.stringify({ parentId: rootId, type: "directory", title })
+                        }
+                    ]
+                },
+                { text: "done" }
+            ])
+        );
+
+        await first.turns.send({
+            userId: owner.id,
+            chatId: chat.containerId,
+            userNodeId: uuidv7(),
+            agentNodeId: uuidv7(),
+            parentId: null,
+            text: "make it",
+            context: []
+        });
+        await first.jobs.idle();
+
+        // Parked: the row says so, the node says so, and the worker is free.
+        const [parked] = await db.select().from(chatTurns).where(eq(chatTurns.chatId, chat.containerId));
+        expect(parked!.state).toBe("awaiting");
+        expect(parked!.awaitingApprovalId).not.toBeNull();
+        expect((await transcript(chat.containerId)).status).toBe("awaiting");
+
+        // Another process entirely — one that never asked the question and has no memory of the turn.
+        const second = instance(new ScriptedProvider([{ text: "done" }]));
+        const outstanding = await second.approvals.outstanding(owner.id);
+        const question = outstanding.find((entry) => entry.id === parked!.awaitingApprovalId);
+        expect(question, "the question survived the process that asked it").toBeTruthy();
+        expect(question!.tool).toBe("create_container");
+
+        await second.approvals.answer(owner.id, question!.id, "approve");
+        await settled(second.jobs, chat.containerId);
+
+        const children = await containers.children(owner.id, rootId, { limit: 200, includeDeleted: false });
+        expect(children.items.filter((child) => child.title === title)).toHaveLength(1);
+        expect((await transcript(chat.containerId)).status).toBe("done");
+    });
+
+    it("is refused on the asker's behalf when nobody answers, and the turn says so", async () => {
+        const chat = await chats.create(owner.id, {});
+        await chats.update(owner.id, chat.containerId, { mode: "ask" });
+        const title = `${prefix} expired`;
+        const { turns, approvals, jobs } = instance(
+            new ScriptedProvider([
+                {
+                    calls: [
+                        {
+                            id: "call_1",
+                            name: "create_container",
+                            arguments: JSON.stringify({ parentId: rootId, type: "directory", title })
+                        }
+                    ]
+                },
+                { text: "I could not do that" }
+            ])
+        );
+
+        await turns.send({
+            userId: owner.id,
+            chatId: chat.containerId,
+            userNodeId: uuidv7(),
+            agentNodeId: uuidv7(),
+            parentId: null,
+            text: "make it",
+            context: []
+        });
+        await jobs.idle();
+
+        const [parked] = await db.select().from(chatTurns).where(eq(chatTurns.chatId, chat.containerId));
+        // Ten minutes on, without waiting ten minutes.
+        await db
+            .update(agentApprovals)
+            .set({ expiresAt: new Date(Date.now() - 1000) })
+            .where(eq(agentApprovals.id, parked!.awaitingApprovalId!));
+        expect(await approvals.sweep()).toBeGreaterThan(0);
+        await settled(jobs, chat.containerId);
+
+        const children = await containers.children(owner.id, rootId, { limit: 200, includeDeleted: false });
+        expect(children.items.filter((child) => child.title === title)).toHaveLength(0);
+        const node = await transcript(chat.containerId);
+        expect(node.status).toBe("done");
+        const step = node.steps.find((entry) => entry.kind === "tool");
+        expect(step).toMatchObject({ state: "error" });
+        expect((await approvals.outstanding(owner.id)).map((entry) => entry.id)).not.toContain(
+            parked!.awaitingApprovalId
+        );
+    });
+});
+
+describe("one turn per chat, not per user", () => {
+    it("refuses a second turn in the same conversation and allows one in another", async () => {
+        const one = await chats.create(owner.id, {});
+        const two = await chats.create(owner.id, {});
+        await chats.update(owner.id, one.containerId, { mode: "ask" });
+
+        // A turn that parks is a turn that is still running, which is what makes this testable
+        // without a slow model: the row stays until somebody answers.
+        const { turns, jobs } = instance(
+            new ScriptedProvider([
+                {
+                    calls: [
+                        {
+                            id: "call_1",
+                            name: "create_container",
+                            arguments: JSON.stringify({ parentId: rootId, type: "directory", title: `${prefix} busy` })
+                        }
+                    ]
+                },
+                { text: "done" }
+            ])
+        );
+        await turns.send({
+            userId: owner.id,
+            chatId: one.containerId,
+            userNodeId: uuidv7(),
+            agentNodeId: uuidv7(),
+            parentId: null,
+            text: "make it",
+            context: []
+        });
+        await jobs.idle();
+
+        await expect(
+            turns.send({
+                userId: owner.id,
+                chatId: one.containerId,
+                userNodeId: uuidv7(),
+                agentNodeId: uuidv7(),
+                parentId: null,
+                text: "and again",
+                context: []
+            })
+        ).rejects.toThrow(/already running/i);
+
+        // The other conversation is not the same conversation.
+        const other = instance(new ScriptedProvider([{ text: "sure" }]));
+        await other.turns.send({
+            userId: owner.id,
+            chatId: two.containerId,
+            userNodeId: uuidv7(),
+            agentNodeId: uuidv7(),
+            parentId: null,
+            text: "something else",
+            context: []
+        });
+        await settled(other.jobs, two.containerId);
+        expect((await transcript(two.containerId)).content).toBe("sure");
+
+        // Clean up the parked one so the suite's own teardown is not the thing that ends it.
+        await turns.abort(owner.id, one.containerId);
+        expect(
+            await db
+                .select()
+                .from(chatTurns)
+                .where(and(eq(chatTurns.chatId, one.containerId)))
+        ).toHaveLength(0);
+    });
+});

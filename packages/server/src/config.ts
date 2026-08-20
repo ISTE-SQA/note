@@ -13,6 +13,16 @@ const booleanish = z
 const configSchema = z
     .object({
         NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+        /**
+         * The Redis key prefix every queue lives under. Defaults to one derived from `NODE_ENV`.
+         *
+         * Set it when **two instances of the same environment** share a Redis — a second dev stack
+         * pointed at a mock model beside the one pointed at the real gateway, say. Without it the two
+         * are one deployment as far as BullMQ is concerned, and a job enqueued by one is as likely to
+         * be run by the other: the symptom is work that completes with the wrong configuration
+         * entirely, which reads as a bug in whatever the work was.
+         */
+        QUEUE_PREFIX: z.string().min(1).max(64).optional(),
         LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 
         PORT: z.coerce.number().int().min(1).max(65535).default(8080),

@@ -277,6 +277,11 @@ const embed: EmbedRenderer = async (containerId, element) => {
             {{ node.error || "The agent could not finish this turn." }}
         </p>
         <p v-else-if="node.status === 'aborted'" class="text-xs text-muted-foreground italic">Stopped.</p>
+        <!-- Parked on a question (ADR 0049). The dialog is elsewhere — this is so the conversation
+             says why nothing is happening, including in a window that was not open when it asked. -->
+        <p v-else-if="node.status === 'awaiting'" class="text-xs text-muted-foreground italic">
+            Waiting for you to answer.
+        </p>
 
         <!-- While it runs: stop, or make it answer from what it already has. Both live here rather
              than in the composer because they are about *this* turn, and the eye is already here. -->

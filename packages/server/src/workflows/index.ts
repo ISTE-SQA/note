@@ -50,6 +50,11 @@ export class Workflows {
             log: deps.log
         });
         this.runner.onFinished((event) => this.subscriptions.onWorkflowFinished(event));
+        // An answer may land on an instance that never asked the question, so the way back into a
+        // parked run is the approval row rather than a promise somebody is holding (ADR 0049).
+        deps.approvals.onSettled(async (approval) => {
+            await this.runner.onApprovalAnswered(approval.id);
+        });
     }
 
     /** What the node picker may offer, right now. Also the editor's and the runner's context. */

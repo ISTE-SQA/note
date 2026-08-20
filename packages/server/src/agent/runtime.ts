@@ -1,4 +1,5 @@
-import type { AgentEvent, AgentMode, ChatNode, ChatStep } from "@note/protocol";
+import type { AgentEvent, AgentMode, ChatNode, ChatStep, Risk } from "@note/protocol";
+import { uuidv7 } from "uuidv7";
 import type { AclService } from "../containers/acl.js";
 import type { ContainerService } from "../containers/service.js";
 import type { Logger } from "../logger.js";
@@ -14,7 +15,7 @@ import {
     type OperationContext,
     type OperationDeps
 } from "./operations/index.js";
-import { ProviderError, type LlmProvider, type LlmToolCall, type LlmToolSpec } from "./provider.js";
+import { ProviderError, type LlmMessage, type LlmProvider, type LlmToolCall, type LlmToolSpec } from "./provider.js";
 
 /**
  * One turn, from the user's message to the settled answer (Note.md §8.1).
@@ -34,6 +35,13 @@ import { ProviderError, type LlmProvider, type LlmToolCall, type LlmToolSpec } f
  *
  * What it never does is act on its own: a turn exists because somebody sent a message, and nothing
  * here runs on a timer.
+ *
+ * Since ADR 0049 the loop is also **resumable**. It does not own the turn: it is handed the state —
+ * the messages so far, the steps the timeline has been shown, the round it is on — advances it, and
+ * asks its caller to write it down at every round boundary. A turn that stops on a person returns
+ * `awaiting` rather than blocking, and the same call arrives again when the answer does. That is what
+ * lets a turn survive a restart and a worker be given back while somebody thinks; `agent/turns.ts`
+ * is the half that owns the row and the job.
  */
 
 /** How many tool rounds one turn may take before the finishing round is forced. */
@@ -61,6 +69,50 @@ export interface TurnRequest {
     context: string[];
 }
 
+/**
+ * Everything a turn is in the middle of, and the whole of what a resumed turn starts from.
+ *
+ * `messages` is the provider-shaped conversation — the one thing that cannot be rebuilt from the
+ * transcript, because it carries the tool calls the model made and the results it was given back.
+ * Everything else here has a column of its own for a reason stated where it is declared.
+ */
+export interface TurnState {
+    /** The agent node being written, which is what every event about this turn is keyed by. */
+    id: string;
+    /** The prompt this answer hangs from, which is the node's parent in the tree. */
+    userNodeId: string;
+    userId: string;
+    chatId: string;
+    model: string;
+    /** Which round the loop is on; `maxRounds` is the last. */
+    round: number;
+    messages: LlmMessage[];
+    steps: ChatStep[];
+    answer: string;
+    /** ADR 0035's `own`: what this turn has made. */
+    created: string[];
+    /** ADR 0035's pull budget, spent across the whole turn rather than reset by a park. */
+    pullsSpent: number;
+    /** The approval this turn stopped on, when it is being resumed into one. */
+    awaitingApprovalId: string | null;
+}
+
+/** What a question looks like on the way out of the loop, before anybody has been asked. */
+export interface TurnQuestion {
+    id: string;
+    callId: string;
+    tool: string;
+    risk: Risk;
+    question: string;
+    args: Record<string, unknown>;
+}
+
+export type TurnOutcome =
+    { state: "done" | "aborted" } | { state: "error"; message: string } | { state: "awaiting"; question: TurnQuestion };
+
+/** Called at every round boundary. The turn's durable spine (ADR 0049) is written here and nowhere else. */
+export type TurnSave = (state: TurnState) => Promise<void>;
+
 /** The two out-of-band controls a running turn listens to. */
 export interface TurnControl {
     signal: AbortSignal;
@@ -83,82 +135,139 @@ export interface RuntimeDeps extends OperationDeps {
 export class AgentRuntime {
     constructor(private readonly deps: RuntimeDeps) {}
 
-    async run(request: TurnRequest, control: TurnControl, emit: TurnSink): Promise<void> {
-        // Writing into a chat is a write. The guard runs here, once, before anything is stored — every
-        // tool the turn goes on to call runs it again for its own container.
+    /**
+     * Prepares a turn: the guard, the model, and the user's message in the tree.
+     *
+     * Separate from advancing it because it happens **once**, before the work is durable, and it is
+     * the only part that can fail in a way there is nothing to attach the failure to — a permission
+     * refusal, an unknown chat, a node id that already exists.
+     */
+    async begin(request: TurnRequest): Promise<{ node: ChatNode; state: TurnState }> {
+        // Writing into a chat is a write. The guard runs here, once, before anything is stored —
+        // every tool the turn goes on to call runs it again for its own container.
         await this.deps.acl.require(request.userId, request.chatId, "edit");
         const chat = await this.deps.chats.ensure(request.userId, request.chatId);
         const model = request.model ?? chat.model ?? this.deps.provider.defaultModel();
 
-        const userNode = await this.deps.chats.appendUser(request.chatId, {
+        const node = await this.deps.chats.appendUser(request.chatId, {
             id: request.userNodeId,
             parentId: request.parentId,
             content: request.text,
             context: request.context
         });
-        emit({ kind: "accepted", node: userNode });
 
-        const steps: ChatStep[] = [];
-        let answer = "";
-        try {
-            answer = await this.converse(request, control, emit, model, steps);
-        } catch (error) {
-            const message = describe(error);
-            this.deps.log.warn({ err: error, chatId: request.chatId }, "agent turn failed");
-            const node = await this.settle(request, steps, answer, "error", model, message);
-            emit({ kind: "error", node, message });
-            return;
-        }
-
-        const status = control.signal.aborted ? "aborted" : "done";
-        const node = await this.settle(request, steps, answer, status, model, null);
-        emit({ kind: "done", node });
-        // The transcript is indexed text like anything else (§3.6), so a chat is findable by what was
-        // said in it. Scheduled rather than written: the index job is debounced per container.
-        await this.deps.search.schedule(request.chatId);
+        return {
+            node,
+            state: {
+                id: request.agentNodeId,
+                userNodeId: request.userNodeId,
+                userId: request.userId,
+                chatId: request.chatId,
+                model,
+                round: 0,
+                messages: [],
+                steps: [],
+                answer: "",
+                created: [],
+                pullsSpent: 0,
+                awaitingApprovalId: null
+            }
+        };
     }
 
-    /** The model/tool loop. Returns the answer text; throws only on a provider failure. */
-    private async converse(
-        request: TurnRequest,
+    /**
+     * Advances a turn until it settles, stops on a person, or is stopped.
+     *
+     * Called with a fresh state the first time and with the stored one on every resume, and it cannot
+     * tell the difference — which is the property that makes a restart cost the round that was in
+     * flight rather than the answer. `save` is called at each round boundary and after each tool
+     * result, because those are the moments where the state is complete.
+     */
+    async advance(
+        state: TurnState,
         control: TurnControl,
         emit: TurnSink,
-        model: string,
-        steps: ChatStep[]
-    ): Promise<string> {
+        save: TurnSave,
+        context: string[]
+    ): Promise<TurnOutcome> {
+        try {
+            return await this.converse(state, control, emit, save, context);
+        } catch (error) {
+            const message = describe(error);
+            this.deps.log.warn({ err: error, chatId: state.chatId }, "agent turn failed");
+            return { state: "error", message };
+        }
+    }
+
+    /** The model/tool loop. */
+    private async converse(
+        state: TurnState,
+        control: TurnControl,
+        emit: TurnSink,
+        save: TurnSave,
+        context: string[]
+    ): Promise<TurnOutcome> {
         const registry = await buildRegistry(this.deps);
         const offered = registry.offered();
         const specs = offered.map(toSpec);
         // One context for the whole turn, because both things on it are facts about the turn: what
         // the agent has made so far (so tidying its own output stays ordinary) and what it has spent
-        // (so the ninth fetch asks). A per-call context would reset both and mean neither.
+        // (so the ninth fetch asks). A per-call context would reset both and mean neither — and both
+        // are columns, so a turn that parks for an hour still knows them when it comes back.
         const ctx: OperationContext = {
-            userId: request.userId,
-            own: new Set<string>(),
+            userId: state.userId,
+            own: new Set<string>(state.created),
             pulls: new PullBudget(pullBudget)
         };
-        const mode = await this.deps.chats.mode(request.chatId);
+        for (let spent = 0; spent < state.pullsSpent; spent += 1) {
+            ctx.pulls.spend();
+        }
+        const mode = await this.deps.chats.mode(state.chatId);
 
-        const path = await this.deps.chats.activePath(request.chatId);
-        const [roots, context] = await Promise.all([
-            rootsBlock(this.deps.containers, request.userId),
-            contextBlock(this.deps.containers, request.userId, request.context)
-        ]);
-        const messages = buildMessages(path, [roots, context]);
+        if (state.messages.length === 0) {
+            const path = await this.deps.chats.activePath(state.chatId);
+            const [roots, opened] = await Promise.all([
+                rootsBlock(this.deps.containers, state.userId),
+                contextBlock(this.deps.containers, state.userId, context)
+            ]);
+            state.messages = buildMessages(path, [roots, opened]);
+        }
 
-        let answer = "";
-        for (let round = 0; round <= maxRounds; round += 1) {
+        const remember = async (): Promise<void> => {
+            state.created = [...ctx.own];
+            state.pullsSpent = ctx.pulls.spent;
+            await save(state);
+        };
+
+        for (; state.round <= maxRounds; state.round += 1) {
             if (control.signal.aborted) {
-                return answer;
+                return { state: "aborted" };
             }
+
+            /*
+             * A round that was interrupted between the model's answer and its tool results — by a
+             * restart, or by a person being asked something — is finished before another is started.
+             * The pending calls are the ones the last assistant message asked for and no `tool`
+             * message has answered, which makes the messages themselves the record of where the turn
+             * had got to. Nothing that already ran is run twice.
+             */
+            const pending = pendingCalls(state.messages);
+            if (pending.length > 0) {
+                const outcome = await this.runCalls(pending, state, ctx, mode, registry, emit, remember);
+                if (outcome) {
+                    return outcome;
+                }
+                continue;
+            }
+
             // The last round, the one after "answer now", and the one a stopped-but-not-aborted turn
             // reaches are all the same thing: no tools, and a nudge to finish.
-            const finishing = round === maxRounds || control.finalizing();
+            const finishing = state.round === maxRounds || control.finalizing();
             if (finishing) {
                 // As the user, not as the system: a chat template that only allows a system message at
                 // index zero rejects the whole request when one arrives at the end, and this nudge has
                 // to land in the position where the model is about to speak anyway.
-                messages.push({ role: "user", content: finishingInstruction });
+                state.messages.push({ role: "user", content: finishingInstruction });
             }
 
             const round0 = Date.now();
@@ -168,8 +277,8 @@ export class AgentRuntime {
 
             try {
                 for await (const event of this.deps.provider.stream({
-                    model,
-                    messages,
+                    model: state.model,
+                    messages: state.messages,
                     tools: finishing ? [] : specs,
                     signal: control.signal
                 })) {
@@ -198,29 +307,71 @@ export class AgentRuntime {
                     throw error;
                 }
                 if (thinking.trim()) {
-                    steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
+                    state.steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
                 }
-                return answer + text;
+                state.answer += text;
+                await remember();
+                return { state: "aborted" };
             }
 
             if (thinking.trim()) {
-                steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
+                state.steps.push({ kind: "thinking", text: thinking, seconds: seconds(round0) });
             }
-            answer += text;
+            state.answer += text;
 
             if (calls.length === 0 || control.signal.aborted) {
-                return answer;
+                await remember();
+                return { state: control.signal.aborted ? "aborted" : "done" };
             }
 
             // The assistant turn that asked for the tools has to be in the history, or the results
-            // that follow are answers to a question the model never sees itself having asked.
-            messages.push({ role: "assistant", content: text, toolCalls: calls });
-            for (const call of calls) {
-                const result = await this.callTool(registry, ctx, request.chatId, mode, call, emit, steps);
-                messages.push({ role: "tool", toolCallId: call.id, content: result });
+            // that follow are answers to a question the model never sees itself having asked. It is
+            // written down *before* the calls run, which is what makes an interrupted round
+            // resumable: the pending calls are read back from here.
+            state.messages.push({ role: "assistant", content: text, toolCalls: calls });
+            await remember();
+
+            const outcome = await this.runCalls(calls, state, ctx, mode, registry, emit, remember);
+            if (outcome) {
+                return outcome;
             }
         }
-        return answer;
+
+        await remember();
+        return { state: "done" };
+    }
+
+    /**
+     * Runs the calls of one round, and stops at the first one that has to ask somebody.
+     *
+     * Returns an outcome only when the turn cannot go on: a park, or an abort. Everything else — a
+     * refusal, an unknown tool, an operation that threw — is a *result* handed back to the model,
+     * because the model asked for something it could not have and the useful thing is to say so.
+     */
+    private async runCalls(
+        calls: LlmToolCall[],
+        state: TurnState,
+        ctx: OperationContext,
+        mode: AgentMode,
+        registry: OperationRegistry,
+        emit: TurnSink,
+        remember: () => Promise<void>
+    ): Promise<TurnOutcome | undefined> {
+        for (const call of calls) {
+            if (state.messages.some((message) => message.role === "tool" && message.toolCallId === call.id)) {
+                continue;
+            }
+            const outcome = await this.callTool(registry, ctx, state, mode, call, emit);
+            if (outcome.kind === "ask") {
+                state.awaitingApprovalId = outcome.question.id;
+                await remember();
+                return { state: "awaiting", question: outcome.question };
+            }
+            state.messages.push({ role: "tool", toolCallId: call.id, content: outcome.content });
+            state.awaitingApprovalId = null;
+            await remember();
+        }
+        return undefined;
     }
 
     /**
@@ -234,12 +385,12 @@ export class AgentRuntime {
     private async callTool(
         registry: OperationRegistry,
         ctx: OperationContext,
-        chatId: string,
+        state: TurnState,
         mode: AgentMode,
         call: LlmToolCall,
-        emit: TurnSink,
-        steps: ChatStep[]
-    ): Promise<string> {
+        emit: TurnSink
+    ): Promise<CallOutcome> {
+        const steps = state.steps;
         const started = Date.now();
         // A model that produced invalid JSON gets an empty argument object and, a moment later, the
         // operation's own complaint about what is missing — which it can act on. Refusing the call
@@ -257,10 +408,17 @@ export class AgentRuntime {
         };
         emit({ kind: "tool", step: running });
 
-        const finish = (step: ChatStep): string => {
+        const finish = (step: ChatStep): CallOutcome => {
+            // A step for this call may already be there: the `awaiting` one this turn parked on. The
+            // timeline shows one row per call, so the answer replaces the question rather than
+            // arriving under it.
+            const held = steps.findIndex((entry) => entry.kind === "tool" && entry.callId === call.id);
+            if (held >= 0) {
+                steps.splice(held, 1);
+            }
             steps.push(step);
             emit({ kind: "tool", step });
-            return step.kind === "tool" ? step.detail : "";
+            return { kind: "result", content: step.kind === "tool" ? step.detail : "" };
         };
 
         const operation = registry.get(call.name);
@@ -314,26 +472,46 @@ export class AgentRuntime {
          * would stop the conversation at the one moment the person is present and engaged.
          */
         const asks = risk === "confirm" || (risk === "write" && mode === "ask");
-        if (asks && !(await this.deps.approvals.granted(chatId, call.name))) {
-            const question = (await operation.describe?.(ctx, args)) ?? `Run ${call.name}`;
-            // The step goes to `awaiting` first, so every window shows what the turn is waiting on
-            // even before the dialog is drawn — and so a window that joins late sees it too.
-            emit({ kind: "tool", step: { ...running, risk, state: "awaiting", summary: question } });
-            const answer = await this.deps.approvals.ask({
-                userId: ctx.userId,
-                chatId,
-                tool: call.name,
-                risk,
-                question,
-                args
-            });
-            if (!answer.approved) {
+        if (asks && !(await this.deps.approvals.granted(state.chatId, call.name))) {
+            /*
+             * The answer, if this is the call the turn already stopped on.
+             *
+             * A resumed turn arrives here with the same call and the same arguments; what has changed
+             * is that there is a row with an answer in it. A question that is still pending gives
+             * `undefined` and the turn parks again — which is correct rather than wasteful: the same
+             * request id is reused, so nobody is asked twice.
+             */
+            const answered = state.awaitingApprovalId
+                ? await this.deps.approvals.outcomeOf(state.awaitingApprovalId)
+                : undefined;
+
+            if (!answered) {
+                const question = (await operation.describe?.(ctx, args)) ?? `Run ${call.name}`;
+                const step: ChatStep = { ...running, risk, state: "awaiting", summary: question };
+                // The step is kept as well as emitted, so a window that joins late — or one that
+                // reloads while the turn is parked — sees what it is waiting on.
+                steps.push(step);
+                emit({ kind: "tool", step });
+                return {
+                    kind: "ask",
+                    question: {
+                        id: state.awaitingApprovalId ?? uuidv7(),
+                        callId: call.id,
+                        tool: call.name,
+                        risk,
+                        question,
+                        args
+                    }
+                };
+            }
+
+            if (!answered.approved) {
                 return finish({
                     ...running,
                     risk,
                     state: "error",
                     summary: "declined",
-                    detail: answer.reason,
+                    detail: answered.reason,
                     seconds: seconds(started)
                 });
             }
@@ -352,35 +530,46 @@ export class AgentRuntime {
         } catch (error) {
             const message = describe(error);
             this.deps.log.debug({ err: error, tool: call.name }, "an agent tool call failed");
-            return finish({
+            finish({
                 ...running,
                 risk,
                 state: "error",
                 summary: "failed",
                 detail: message,
                 seconds: seconds(started)
-            }).replace(message, `That failed: ${message}`);
+            });
+            // The model is told it failed in as many words; the step already carries the detail on
+            // its own, where the row that expands is about what happened rather than about blame.
+            return { kind: "result", content: `That failed: ${message}` };
         }
     }
+}
 
-    private async settle(
-        request: TurnRequest,
-        steps: ChatStep[],
-        answer: string,
-        status: "done" | "error" | "aborted",
-        model: string,
-        error: string | null
-    ): Promise<ChatNode> {
-        return this.deps.chats.appendAgent(request.chatId, {
-            id: request.agentNodeId,
-            parentId: request.userNodeId,
-            content: answer,
-            steps,
-            status,
-            model,
-            error
-        });
+/** What one tool call answers with: a result for the model, or a question for a person. */
+type CallOutcome = { kind: "result"; content: string } | { kind: "ask"; question: TurnQuestion };
+
+/**
+ * The calls of the last assistant message that have no result yet.
+ *
+ * This is the whole of "where had the turn got to": a round is finished when every call it asked for
+ * has a `tool` message, so an interrupted round names its own remaining work and nothing that already
+ * ran can run again.
+ */
+function pendingCalls(messages: LlmMessage[]): LlmToolCall[] {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+        const message = messages[index]!;
+        if (message.role === "assistant") {
+            const calls = message.toolCalls ?? [];
+            const answered = new Set(
+                messages.slice(index + 1).flatMap((later) => (later.role === "tool" ? [later.toolCallId] : []))
+            );
+            return calls.filter((call) => !answered.has(call.id));
+        }
+        if (message.role === "user") {
+            return [];
+        }
     }
+    return [];
 }
 
 function parseArguments(raw: string): Record<string, unknown> {

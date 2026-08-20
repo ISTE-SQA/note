@@ -2,6 +2,7 @@ import {
     chatNodeSchema,
     chatStepSchema,
     type AgentMode,
+    type ChatNodeStatus,
     type Chat,
     type ChatNode,
     type ChatStep,
@@ -61,7 +62,12 @@ export interface AppendAgentNode {
     parentId: string;
     content: string;
     steps: ChatStep[];
-    status: "done" | "error" | "aborted";
+    /**
+     * `running` and `awaiting` are what an unfinished turn is stored as (ADR 0049): the node is
+     * written when the turn starts and updated at every round, so a reload mid-answer shows what
+     * there is so far rather than a prompt with nothing under it.
+     */
+    status: ChatNodeStatus;
     model: string | null;
     error: string | null;
 }

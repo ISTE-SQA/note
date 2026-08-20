@@ -5,6 +5,7 @@ import {
     adminPassword,
     createContainer,
     expandRow,
+    privateRootId,
     resetLayout,
     testsRoot,
     testsRootId,
@@ -367,6 +368,27 @@ test.describe("the agent", () => {
         // cannot make: the sidebar is a different view of the same tree.
         await expect(page.getByRole("treeitem", { name: made, exact: true })).toBeVisible({ timeout: 30_000 });
         await expect(page.getByRole("treeitem", { name: refused, exact: true })).toHaveCount(0);
+
+        /*
+         * And it is taken away again.
+         *
+         * The mock's `create` puts the container in the account's **root** — it reads the root id out
+         * of the system message and has nowhere else to learn one — so this is the only spec that
+         * leaves anything outside `Tests`, which `globalSetup` empties. One directory per run does
+         * not sound like much; sixty of them is a top level the tree specs measure their drags
+         * against, and that is how four of them came to fail for a reason that had nothing to do with
+         * dragging.
+         */
+        const home = await privateRootId(admin);
+        const listed = await admin.api.get(`/api/containers/${home}/children?limit=200`, {
+            headers: { authorization: `Bearer ${admin.token}` }
+        });
+        const children = ((await listed.json()) as { items: { id: string; title: string }[] }).items;
+        for (const child of children.filter((item) => item.title === made)) {
+            await admin.api.delete(`/api/containers/${child.id}`, {
+                headers: { authorization: `Bearer ${admin.token}` }
+            });
+        }
     });
 
     test("opens as a tab from its floating button, and closes like any other tab", async ({ page }) => {

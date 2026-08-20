@@ -1,40 +1,84 @@
 import type { AgentEvent, ApprovalAnswer, ApprovalRequest, ClientAgentApprove, ClientAgentSend } from "@note/protocol";
 import type { ApprovalService } from "../agent/approvals.js";
-import type { AgentRuntime } from "../agent/runtime.js";
+import type { AgentTurns } from "../agent/turns.js";
 import { AppError } from "../http/errors.js";
 import type { Logger } from "../logger.js";
+import type { Bus } from "./bus.js";
 import type { Connection, ConnectionRegistry } from "./gateway.js";
 
 /**
  * The `agent` channel (Note.md §4, §8.1): a turn in flight.
  *
  * Everything here is **ephemeral by design**. Tokens, thinking and tool progress are what a running
- * turn looks like; the node that lands in the transcript when it settles is what it *is*, and that
- * goes through REST like every other read. So this hub deliberately has no persistence, no replay and
- * no cross-instance fan-out: a turn belongs to the process that is running it, and a reconnecting
- * client re-reads the transcript rather than resuming a stream it was in the middle of.
+ * turn looks like; the node that lands in the transcript is what it *is*, and that goes through REST
+ * like every other read. So this hub has no persistence and no replay: a reconnecting client re-reads
+ * the transcript rather than resuming a stream it was in the middle of.
+ *
+ * What it no longer has is the turn itself. Since ADR 0049 a turn is a **job** with a row behind it
+ * (`agent/turns.ts`), so this is a doorway on both sides: frames in become calls on that service, and
+ * its events come back out — from this process or, over the bus, from whichever instance is actually
+ * carrying the work.
  *
  * Events go to **every socket of the same user**, not only the one that asked. Two windows on the
  * same chat is a normal thing to have open, and the second one showing a frozen conversation until
  * the next reload would be a bug people would report as "the agent stopped".
  *
- * One turn per user at a time. Not a resource limit — it is what the UI means: the composer is
- * disabled while an answer is streaming, and a second turn started behind the first would arrive into
- * a conversation whose shape it was not built from.
+ * One turn per **chat** (ADR 0049), which is where the reason for the rule always was: two turns in
+ * one conversation would arrive into a shape neither was built from. Two chats are two conversations,
+ * and a long research turn in one no longer stops a quick question in another.
  */
 export class AgentHub {
-    private readonly running = new Map<string, RunningTurn>();
+    /** The bus topic a turn's events travel on, so an instance with the sockets can show them. */
+    private static readonly topic = "agent";
 
     constructor(
         private readonly registry: ConnectionRegistry,
-        private readonly runtime: AgentRuntime,
+        private readonly turns: AgentTurns,
         private readonly approvals: ApprovalService,
+        private readonly bus: Bus,
         private readonly log: Logger
     ) {
-        // The service knows nothing about sockets and the hub knows nothing about waiting; they meet
-        // here, which is the same wiring every other cross-cutting announcement in this server uses.
-        approvals.onRequested = (userId, request) => this.announce(userId, request);
-        approvals.onAnswered = (userId, requestId, outcome) => this.settled(userId, requestId, outcome);
+        // The services know nothing about sockets and the sockets know nothing about waiting; they
+        // meet here, which is the same wiring every other cross-cutting announcement in this server
+        // uses.
+        approvals.onRequested = (userId, request) => {
+            this.announce(userId, request);
+            this.bus.publish(AgentHub.topic, { what: "approvalRequested", userId, request });
+        };
+        approvals.onAnswered = (userId, requestId, outcome) => {
+            this.settled(userId, requestId, outcome);
+            this.bus.publish(AgentHub.topic, { what: "approvalAnswered", userId, requestId, outcome });
+        };
+        turns.onEvent = (userId, chatId, nodeId, event) => {
+            this.broadcast(userId, chatId, nodeId, event);
+            this.bus.publish(AgentHub.topic, { what: "agentEvent", userId, chatId, nodeId, event });
+        };
+        this.bus.subscribe((message) => {
+            if (message.topic !== AgentHub.topic) {
+                return;
+            }
+            const header = message.header as Record<string, unknown>;
+            switch (header.what) {
+                case "agentEvent":
+                    this.broadcast(
+                        String(header.userId),
+                        String(header.chatId),
+                        String(header.nodeId),
+                        header.event as AgentEvent
+                    );
+                    return;
+                case "approvalRequested":
+                    this.announce(String(header.userId), header.request as ApprovalRequest);
+                    return;
+                case "approvalAnswered":
+                    this.settled(
+                        String(header.userId),
+                        String(header.requestId),
+                        header.outcome as ApprovalAnswer | "expired"
+                    );
+                    return;
+            }
+        });
     }
 
     async send(connection: Connection, message: ClientAgentSend): Promise<void> {
@@ -45,43 +89,26 @@ export class AgentHub {
             this.fail(connection, "This session may only read");
             return;
         }
-        if (this.running.has(userId)) {
-            this.fail(connection, "A turn is already running");
-            return;
-        }
-
-        const controller = new AbortController();
-        const turn: RunningTurn = { controller, finalize: false, chatId: message.chatId };
-        this.running.set(userId, turn);
-
-        const emit = (event: AgentEvent) => {
-            this.broadcast(userId, message.chatId, message.agentNodeId, event);
-        };
 
         try {
-            await this.runtime.run(
-                {
-                    userId,
-                    chatId: message.chatId,
-                    userNodeId: message.userNodeId,
-                    agentNodeId: message.agentNodeId,
-                    parentId: message.parentId,
-                    text: message.text,
-                    model: message.model,
-                    context: message.context
-                },
-                { signal: controller.signal, finalizing: () => turn.finalize },
-                emit
-            );
+            await this.turns.send({
+                userId,
+                chatId: message.chatId,
+                userNodeId: message.userNodeId,
+                agentNodeId: message.agentNodeId,
+                parentId: message.parentId,
+                text: message.text,
+                model: message.model,
+                context: message.context
+            });
         } catch (error) {
-            // Everything the turn itself can fail at is already reported as an `error` event with a
-            // stored node. What reaches here is the turn never starting — a permission refusal, an
-            // unknown chat, a duplicate node id — which has no node to attach itself to.
+            // Everything the turn itself can fail at is reported as an `error` event with a stored
+            // node. What reaches here is the turn never starting — a permission refusal, an unknown
+            // chat, a duplicate node id, a turn already running in this chat — which has no node to
+            // attach itself to.
             const detail = error instanceof AppError ? error.message : "The agent could not start this turn";
             this.log.warn({ err: error, chatId: message.chatId }, "an agent turn could not start");
             this.fail(connection, detail);
-        } finally {
-            this.running.delete(userId);
         }
     }
 
@@ -98,35 +125,30 @@ export class AgentHub {
         await this.approvals.answer(connection.principal.userId, message.requestId, message.answer);
     }
 
-    /** What a client that reconnected into a blocked turn has to be told before it can render it. */
-    outstanding(userId: string): ApprovalRequest[] {
+    /** What a client that reconnected into a parked turn has to be told before it can render it. */
+    async outstanding(userId: string): Promise<ApprovalRequest[]> {
         return this.approvals.outstanding(userId);
     }
 
-    abort(connection: Connection): void {
-        this.running.get(connection.principal.userId)?.controller.abort();
+    async abort(connection: Connection, chatId: string): Promise<void> {
+        await this.turns.abort(connection.principal.userId, chatId);
     }
 
     /** "Answer now": the running turn finishes from what it has instead of taking another round. */
-    finalize(connection: Connection): void {
-        const turn = this.running.get(connection.principal.userId);
-        if (turn) {
-            turn.finalize = true;
-        }
+    async finalize(connection: Connection, chatId: string): Promise<void> {
+        await this.turns.finalize(connection.principal.userId, chatId);
     }
 
-    /** A socket closing must not leave its turn running against nobody. */
-    detach(connection: Connection): void {
-        const userId = connection.principal.userId;
-        if (this.registry.forUser(userId).some((other) => other !== connection)) {
-            // Another window of the same person is still listening; the turn is still wanted.
-            return;
-        }
-        this.running.get(userId)?.controller.abort();
-        // The turn is going; anything it was waiting on has nobody left to answer it, and a promise
-        // nobody will resolve is a leak that holds a database connection open behind it.
-        this.approvals.abandon(userId);
-    }
+    /**
+     * A socket closing no longer stops anything.
+     *
+     * It used to abort the turn and refuse every question the person had outstanding, because both
+     * were held in this process and a promise nobody would resolve was a leak. Since ADR 0049 the
+     * turn is a job and the question is a row: closing the last window of a conversation that is
+     * halfway through an answer should leave the answer to finish, and the question to be there when
+     * somebody comes back. A ten-minute expiry is what ends an unanswered one now.
+     */
+    detach(): void {}
 
     private announce(userId: string, request: ApprovalRequest): void {
         for (const connection of this.registry.forUser(userId)) {
@@ -149,10 +171,4 @@ export class AgentHub {
     private fail(connection: Connection, message: string): void {
         connection.send({ channel: "system", type: "error", code: "agent_failed", message });
     }
-}
-
-interface RunningTurn {
-    controller: AbortController;
-    finalize: boolean;
-    chatId: string;
 }

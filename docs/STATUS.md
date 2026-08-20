@@ -34,6 +34,23 @@ Four things to know before touching it:
   fails in a way that looks impossible — the database says the work happened, the object that did it
   has no memory of it — check that first.
 
+**2026-08-20, later: a turn survives a restart** (M10 item 6, ADR 0049). A chat turn is a BullMQ job
+with a `chat_turn` row behind it, written **once per round** — never per token, which is the cost
+ADR 0009 refused and this still does not pay. Four things to know:
+
+- **An approval is a row** (`agent_approval`), not a promise. That is the point of the whole change:
+  a deploy used to destroy every question on every screen, leaving a dialog that answered nothing and
+  a prompt with no reply. Verified in a browser by killing the server mid-question — the question is
+  still there after a reload, and answering it finishes the turn and runs the operation exactly once.
+- **A parked turn gives its worker back**, exactly as a workflow run has since ADR 0037. Both are now
+  resumed by the same code: `ApprovalService.onSettled` hands the answer to whoever was waiting.
+- **One turn per chat, not per user.** Two conversations are two conversations; the unique index on
+  `chat_turn.chat_id` is what makes that true when two instances accept two frames at once.
+- **`QUEUE_PREFIX` separates two stacks that share a Redis.** The prefix came from `NODE_ENV`, so a
+  second dev stack running the mock model shared every queue with the one running the real gateway —
+  and it ran its turns. The symptom is the agent apparently ignoring its own configuration; the cause
+  is a queue name. Set `QUEUE_PREFIX=note-mock` on any second stack.
+
 **One generated form, three callers** (2026-08-20). `components/SchemaFields.vue` now draws all of
 them — a plugin's settings, the configure dialog and a workflow node's properties — and the two older
 copies of the field markup are gone. It offers both doors, because the callers disagree about what

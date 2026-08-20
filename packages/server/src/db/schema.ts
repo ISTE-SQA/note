@@ -684,7 +684,12 @@ export const chatRole = pgEnum("chat_role", ["user", "agent"]);
  * show what it was running under.
  */
 export const agentMode = pgEnum("agent_mode", ["auto", "ask"]);
-export const chatNodeStatus = pgEnum("chat_node_status", ["done", "error", "aborted"]);
+/**
+ * `running` and `awaiting` are new in ADR 0049: an agent node is written when its turn starts rather
+ * than when it settles, so a reload during a turn shows the answer so far instead of a prompt with
+ * nothing under it. Every node written before that ADR is one of the three settled values.
+ */
+export const chatNodeStatus = pgEnum("chat_node_status", ["running", "awaiting", "done", "error", "aborted"]);
 
 /**
  * A chat's own state (Note.md §8.1, ADR 0009). The transcript is *not* a CRDT document: the agent is
@@ -803,6 +808,116 @@ export const agentGrants = pgTable(
     },
     (table) => [primaryKey({ name: "agent_grant_pk", columns: [table.chatId, table.tool] })]
 );
+
+export const chatTurnState = pgEnum("chat_turn_state", ["running", "awaiting", "done", "error", "aborted"]);
+
+/**
+ * A turn in flight, durably (ADR 0049).
+ *
+ * The transcript says what a turn *was*; this says what it is in the middle of, and it exists so that
+ * a restart costs the round that was running rather than the whole answer. It is written **once per
+ * round** — never per token, which is the cost ADR 0009 refused to pay and this does not.
+ *
+ * A row is deleted when the turn settles. What survives is the `chat_message` the turn was writing
+ * all along, so the tables never disagree about history: this one is only ever about the present.
+ */
+export const chatTurns = pgTable(
+    "chat_turn",
+    {
+        /** The agent node this turn is writing, which is what every event about it is keyed by. */
+        id: uuid("id").primaryKey(),
+        chatId: uuid("chat_id")
+            .notNull()
+            .references(() => chats.containerId, { onDelete: "cascade" }),
+        userId: uuid("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        state: chatTurnState("state").notNull().default("running"),
+        /** The prompt's node, which the answer hangs from. */
+        userNodeId: uuid("user_node_id").notNull(),
+        parentId: uuid("parent_id"),
+        model: text("model").notNull(),
+        /** Which round the loop is on. Bounded by the runtime's `maxRounds`. */
+        round: integer("round").notNull().default(0),
+        /**
+         * How many times this turn has been picked up. A turn that dies mid-round is redelivered by
+         * the queue; one that keeps dying is a crash loop, and the third attempt settles it as an
+         * error instead of feeding a worker to it for ever.
+         */
+        attempts: integer("attempts").notNull().default(0),
+        /** The provider-shaped conversation so far — the one thing a resumed turn cannot rebuild. */
+        messages: jsonb("messages").$type<unknown[]>().notNull().default([]),
+        /** The timeline as the client has been shown it (`ChatStep[]`), so a resume does not repeat it. */
+        steps: jsonb("steps").$type<unknown[]>().notNull().default([]),
+        answer: text("answer").notNull().default(""),
+        /** ADR 0035's `own`: what this turn has made, so tidying its own output stays ordinary. */
+        created: jsonb("created").$type<string[]>().notNull().default([]),
+        /** ADR 0035's pull budget, spent across the whole turn rather than reset by a park. */
+        pullsSpent: integer("pulls_spent").notNull().default(0),
+        /** The approval this turn is parked on, when it is parked on one. */
+        awaitingApprovalId: uuid("awaiting_approval_id"),
+        /**
+         * The two controls, as columns.
+         *
+         * A turn may be running on an instance the browser that pressed the button is not attached
+         * to, so neither can be only an `AbortController`. They are read between rounds; the local
+         * controller is the fast path that also stops a stream mid-token.
+         */
+        cancelled: boolean("cancelled").notNull().default(false),
+        finalizing: boolean("finalizing").notNull().default(false),
+        startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+        createdAt,
+        updatedAt
+    },
+    (table) => [
+        // One turn per chat (ADR 0049): the concurrency rule that used to be per user. A unique index
+        // rather than a check in the hub, because two instances can accept two frames at once.
+        uniqueIndex("chat_turn_chat_idx").on(table.chatId),
+        index("chat_turn_user_idx").on(table.userId, table.startedAt)
+    ]
+);
+
+export const approvalState = pgEnum("approval_state", ["pending", "approved", "declined", "expired"]);
+
+/**
+ * A question waiting for a person (ADR 0035, made durable by ADR 0049).
+ *
+ * It was a `Map` of promises, which meant a deploy destroyed every question on every screen — and a
+ * question that dies silently is worse than one that was never asked, because somebody is waiting for
+ * the answer. As a row it survives the process, it can be listed by an instance that never asked it,
+ * and the first answer wins by an UPDATE rather than by which promise resolved first.
+ *
+ * **Addressed to a person, not to a chat.** `chatId` is null for a workflow, which has no composer to
+ * ask in and still has to be able to stop (ADR 0037).
+ */
+export const agentApprovals = pgTable(
+    "agent_approval",
+    {
+        id: uuid("id").primaryKey(),
+        userId: uuid("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        chatId: uuid("chat_id").references(() => chats.containerId, { onDelete: "cascade" }),
+        /** The operation's name, as the registry knows it. */
+        tool: text("tool").notNull(),
+        /** `write` or `confirm` — the two classes that can ask. */
+        risk: text("risk").notNull(),
+        question: text("question").notNull(),
+        args: jsonb("args").$type<Record<string, unknown>>().notNull().default({}),
+        state: approvalState("state").notNull().default("pending"),
+        /** True when the person also said "stop asking about this here" (`write` only). */
+        sticky: boolean("sticky").notNull().default(false),
+        /** When the question is presumed refused on the asker's behalf. */
+        expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+        answeredAt: timestamp("answered_at", { withTimezone: true }),
+        createdAt,
+        updatedAt
+    },
+    (table) => [index("agent_approval_user_idx").on(table.userId, table.state)]
+);
+
+export type ChatTurnRow = typeof chatTurns.$inferSelect;
+export type AgentApprovalRow = typeof agentApprovals.$inferSelect;
 
 export type ChatRow = typeof chats.$inferSelect;
 export type AgentGrantRow = typeof agentGrants.$inferSelect;

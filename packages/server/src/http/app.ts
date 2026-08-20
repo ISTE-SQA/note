@@ -14,6 +14,7 @@ import type { LlmProvider } from "../agent/provider.js";
 import { registerAgentRoutes } from "../agent/routes.js";
 import { ApprovalService } from "../agent/approvals.js";
 import { AgentRuntime } from "../agent/runtime.js";
+import { AgentTurns } from "../agent/turns.js";
 import { authPlugin } from "../auth/plugin.js";
 import { registerAuthRoutes } from "../auth/routes.js";
 import { AuthService } from "../auth/service.js";
@@ -282,7 +283,31 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         provider: llmProvider,
         log: server.log
     });
-    const agent = new AgentHub(connections, agentRuntime, approvalService, server.log);
+    /*
+     * The durable half of a turn (ADR 0049). The runtime has the conversation; this owns the row, the
+     * job and the park, so a restart costs the round that was in flight rather than the answer.
+     */
+    const agentTurns = new AgentTurns({
+        db,
+        chats: chatService,
+        runtime: agentRuntime,
+        approvals: approvalService,
+        jobs,
+        search: searchService,
+        log: server.log
+    });
+    server.decorate("agentTurns", agentTurns);
+    agentTurns.register();
+    const stopAgentTick = agentTurns.start();
+    void agentTurns.recover().catch((error: unknown) => {
+        server.log.error({ err: error }, "could not pick up the turns a restart interrupted");
+    });
+    // An answer may land on an instance that never asked the question, so the way back into a parked
+    // turn is the approval row rather than a promise somebody is holding (ADR 0049).
+    approvalService.onSettled(async (approval) => {
+        await agentTurns.onApprovalAnswered(approval.id);
+    });
+    const agent = new AgentHub(connections, agentTurns, approvalService, bus, server.log);
 
     /*
      * Workflows (ADR 0037). Built here, beside the agent, and out of exactly the same parts: the
@@ -480,6 +505,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             stopIndexing();
             stopForgetting();
             stopWorkflowTick();
+            stopAgentTick();
             stopSyncingTriggers();
             stopMirroringTree();
             stopAnnouncing();

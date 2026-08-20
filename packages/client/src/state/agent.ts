@@ -145,6 +145,18 @@ function createChatSession(chatId: string): ChatSession {
             .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
     }
 
+    /** The stored node, with whatever this window has watched arrive since it was written. */
+    function overlay(node: ChatNode, running: LiveTurn): ChatNode {
+        const steps = running.thinking.trim()
+            ? [...running.steps, { kind: "thinking" as const, text: running.thinking }]
+            : running.steps;
+        return {
+            ...node,
+            content: running.answer.length > node.content.length ? running.answer : node.content,
+            steps: steps.length >= node.steps.length ? steps : node.steps
+        };
+    }
+
     const turns = computed<ChatTurn[]>(() => {
         const list: ChatTurn[] = [];
         let parentId: string | null = null;
@@ -157,9 +169,19 @@ function createChatSession(chatId: string): ChatSession {
                 break;
             }
             const versions = childrenOf(parentId);
+            const unfinishedNode = node.status === "running" || node.status === "awaiting";
             list.push({
-                node,
-                streaming: false,
+                // The stored node is a **round** old at worst (ADR 0049): the server writes it at
+                // every round boundary, and the tokens between those boundaries only exist on the
+                // socket. So when this window is watching the same turn, what it has seen is laid
+                // over what was stored — and "laid over" means the longer of the two, because a
+                // window that joined late has seen less than the row holds and one that has been
+                // here all along has seen more.
+                node: unfinishedNode && live.value?.nodeId === node.id ? overlay(node, live.value) : node,
+                // A stored node can be unfinished: a window that reloaded mid-turn reads one, and it
+                // should still offer Stop and "answer now" rather than the copy buttons that belong
+                // to a settled answer.
+                streaming: unfinishedNode,
                 versions,
                 version: Math.max(
                     0,
@@ -186,7 +208,7 @@ function createChatSession(chatId: string): ChatSession {
                     steps: running.thinking.trim()
                         ? [...running.steps, { kind: "thinking", text: running.thinking }]
                         : running.steps,
-                    status: "done",
+                    status: "running",
                     model: chat.value?.model ?? null,
                     error: null,
                     context: [],
@@ -199,6 +221,12 @@ function createChatSession(chatId: string): ChatSession {
         }
         return list;
     });
+
+    /** True while the transcript's last word is an answer the server has not finished writing. */
+    function unfinished(): boolean {
+        const last = turns.value.at(-1)?.node;
+        return last?.status === "running" || last?.status === "awaiting";
+    }
 
     async function load(): Promise<void> {
         if (loaded || loading.value) {
@@ -223,7 +251,10 @@ function createChatSession(chatId: string): ChatSession {
 
     function send(text: string, options: { parentId?: string | null; context?: string[] } = {}): void {
         const body = text.trim();
-        if (!body || live.value) {
+        // A turn the server is still carrying counts, whether or not this window can see it stream:
+        // the server refuses a second one in the same chat, and asking for one would be an error the
+        // person never caused.
+        if (!body || live.value || unfinished()) {
             return;
         }
         const parentId = options.parentId !== undefined ? options.parentId : (turns.value.at(-1)?.node.id ?? null);
@@ -418,6 +449,15 @@ function createChatSession(chatId: string): ChatSession {
                 };
                 break;
             }
+            case "parked":
+                // The turn stopped on a question (ADR 0049). The node is authoritative and carries
+                // everything the timeline needs, including the step that says what is being asked;
+                // the live turn goes away because nothing is streaming any more. The composer stays
+                // shut, because the node's own `awaiting` status is what `streaming` reads.
+                put(event.node);
+                link(event.node.parentId, event.node.id);
+                live.value = undefined;
+                break;
             case "done":
             case "error": {
                 put(event.node);
@@ -436,7 +476,15 @@ function createChatSession(chatId: string): ChatSession {
         chat,
         turns,
         loading,
-        streaming: computed(() => live.value !== undefined),
+        /**
+         * Whether this conversation is in the middle of a turn.
+         *
+         * Not only "is a stream arriving": since ADR 0049 the answer is in the transcript from its
+         * first round, so a window that reloaded mid-turn — or one that never saw the stream at all —
+         * finds an agent node with `running` or `awaiting` on it and must keep the composer shut for
+         * the same reason the streaming one does.
+         */
+        streaming: computed(() => live.value !== undefined || unfinished()),
         model: computed(() => chat.value?.model ?? undefined),
         load,
         send,

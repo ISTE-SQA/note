@@ -9,6 +9,7 @@ import type { Config } from "./config.js";
 import type { AclService } from "./containers/acl.js";
 import type { DocumentProjection } from "./containers/projection.js";
 import type { ApprovalService } from "./agent/approvals.js";
+import type { AgentTurns } from "./agent/turns.js";
 import type { TextProjectionService } from "./containers/text.js";
 import type { ContainerTypeRegistry } from "./containers/registry.js";
 import type { ContentWriter } from "./containers/content.js";
@@ -42,6 +43,8 @@ declare module "fastify" {
         documentProjection: DocumentProjection;
         textProjection: TextProjectionService;
         approvals: ApprovalService;
+        /** Turns in flight, and the job that carries them (ADR 0049). */
+        agentTurns: AgentTurns;
         pluginRegistry: PluginRegistry;
         jobs: Jobs;
         blobStorage: BlobStorage;

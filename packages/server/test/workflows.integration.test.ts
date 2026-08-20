@@ -499,9 +499,9 @@ describe("a run can stop on a person and carry on afterwards", () => {
         expect(outcome.state).toBe("awaiting");
         expect(outcome.nodes.find((entry) => entry.nodeId === "q")?.summary).toBe("Shall I?");
 
-        const request = app.server.approvals
-            .outstanding(owner.id)
-            .find((candidate) => candidate.tool === "workflow.ask");
+        const request = (await app.server.approvals.outstanding(owner.id)).find(
+            (candidate) => candidate.tool === "workflow.ask"
+        );
         expect(request, "the question has to be addressed to the person, not to a chat").toBeTruthy();
         expect(request!.chatId).toBeNull();
         return { runId, requestId: request!.id };
@@ -782,7 +782,7 @@ describe("a confirm operation parks the run", () => {
         expect((await containers.get(owner.id, document.id)).id).toBe(document.id);
 
         // And the question is addressed to a person rather than to a conversation (ADR 0037 item 6).
-        const outstanding = app.server.approvals.outstanding(owner.id);
+        const outstanding = await app.server.approvals.outstanding(owner.id);
         expect(outstanding.some((request) => request.tool === "delete_container" && request.chatId === null)).toBe(
             true
         );

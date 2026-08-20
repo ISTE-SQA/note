@@ -32,6 +32,16 @@ export interface JobPayloads {
     workflow: { runId: string };
     /** The periodic sweep: due schedules, expired parks, old delivery keys. */
     "workflow.tick": Record<string, never>;
+    /**
+     * Carry one chat turn as far as it goes (ADR 0049).
+     *
+     * Not keyed, for the same reason a workflow run is not: a turn is enqueued when it starts and
+     * again on every answer that unparks it, and dropping the second because the first is still in
+     * the completed set would strand the conversation.
+     */
+    "agent.turn": { turnId: string };
+    /** The periodic sweep: questions nobody answered, turns nothing is carrying any more. */
+    "agent.tick": Record<string, never>;
 }
 
 export type JobName = keyof JobPayloads;
@@ -42,7 +52,9 @@ export const jobNames = [
     "gc",
     "export",
     "workflow",
-    "workflow.tick"
+    "workflow.tick",
+    "agent.turn",
+    "agent.tick"
 ] as const satisfies readonly JobName[];
 
 /**
@@ -59,9 +71,15 @@ export const jobNames = [
  * Keyed on `NODE_ENV`, because that is exactly the distinction being drawn. Anything more — a random
  * per-process suffix — would break the one thing the prefix is for, which is several instances of the
  * *same* deployment sharing work.
+ *
+ * `QUEUE_PREFIX` overrides it, for the case `NODE_ENV` cannot express: **two dev stacks on one
+ * machine**, one pointed at the real model gateway and one at the mock. They are both `development`,
+ * so they shared every queue — and a chat turn enqueued by the mock stack was run by the other one,
+ * against a real model, which looks like the agent ignoring its configuration rather than like a
+ * queue name.
  */
-export const queuePrefixFor = (config: Pick<Config, "NODE_ENV">): string =>
-    config.NODE_ENV === "test" ? "note-test" : "note";
+export const queuePrefixFor = (config: Pick<Config, "NODE_ENV" | "QUEUE_PREFIX">): string =>
+    config.QUEUE_PREFIX ?? (config.NODE_ENV === "test" ? "note-test" : "note");
 
 export interface EnqueueOptions {
     /**
@@ -77,6 +95,14 @@ export interface EnqueueOptions {
 export type JobHandler<K extends JobName> = (data: JobPayloads[K]) => Promise<void>;
 
 export interface Jobs {
+    /**
+     * Whether a job outlives the process that enqueued it.
+     *
+     * False for {@link InlineJobs}, and the difference matters to exactly one caller: work that has
+     * to be picked up again after a restart asks the queue to redeliver it, and when there is no
+     * queue to remember, somebody has to go and look for what was dropped (ADR 0049).
+     */
+    readonly durable: boolean;
     enqueue<K extends JobName>(name: K, data: JobPayloads[K], options?: EnqueueOptions): Promise<void>;
     /** Registers the handler *and* starts consuming, when this process runs workers at all. */
     register<K extends JobName>(name: K, handler: JobHandler<K>): void;
@@ -90,6 +116,7 @@ export interface Jobs {
  * has no reason to open a connection for the export queue.
  */
 export class BullJobs implements Jobs {
+    readonly durable = true;
     private readonly queues = new Map<JobName, Queue>();
     private readonly workers: Worker[] = [];
 
@@ -209,6 +236,7 @@ export class BullJobs implements Jobs {
  * waits for the ones in flight. Deduplication by key still holds, so debounce semantics are the same.
  */
 export class InlineJobs implements Jobs {
+    readonly durable = false;
     private readonly handlers = new Map<JobName, JobHandler<JobName>>();
     private readonly running = new Set<Promise<void>>();
     private readonly pending = new Set<string>();

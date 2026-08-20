@@ -1,9 +1,12 @@
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ChatService } from "../src/agent/chats.js";
 import { MockProvider } from "../src/agent/mock.js";
 import { AgentRuntime } from "../src/agent/runtime.js";
+import { AgentTurns } from "../src/agent/turns.js";
+import { ApprovalService } from "../src/agent/approvals.js";
+import { InlineJobs } from "../src/jobs/queue.js";
 import { buildRegistry, PullBudget, type OperationContext, type OperationDeps } from "../src/agent/operations/index.js";
 import { hashPassword } from "../src/auth/passwords.js";
 import { loadConfig, type Config } from "../src/config.js";
@@ -13,7 +16,7 @@ import { AuthService } from "../src/auth/service.js";
 import type { ContainerService } from "../src/containers/service.js";
 import { CrdtService } from "../src/crdt/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
-import { aclGrants, containers as containerRows, identities, users } from "../src/db/schema.js";
+import { aclGrants, chatTurns, containers as containerRows, identities, users } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
 import type { AgentEvent, ApprovalRequest, ChatStep } from "@note/protocol";
 import type { LlmProvider } from "../src/agent/provider.js";
@@ -38,6 +41,9 @@ let chats: ChatService;
 let authService: AuthService;
 let containers: ContainerService;
 let runtime: AgentRuntime;
+let turns: AgentTurns;
+let turnJobs: InlineJobs;
+let approvals: ApprovalService;
 /** What `buildRegistry` needs, assembled once — these tests call the operations directly. */
 let toolDeps: () => OperationDeps;
 
@@ -72,7 +78,13 @@ async function login(user: { email: string }): Promise<string> {
 
 const auth = (token: string) => ({ authorization: `Bearer ${token}` });
 
-/** Runs a whole turn and returns the events it emitted, in order. */
+/**
+ * Runs a whole turn and returns the events it emitted, in order.
+ *
+ * A turn is a job now (ADR 0049), so this starts one and waits for the row to go away rather than
+ * awaiting a function that runs the whole conversation. `InlineJobs` runs a job the moment it is
+ * enqueued, which is what makes that a wait of milliseconds here.
+ */
 async function turn(
     chatId: string,
     text: string,
@@ -81,20 +93,39 @@ async function turn(
     const userNodeId = uuidv7();
     const agentNodeId = uuidv7();
     const events: AgentEvent[] = [];
-    await runtime.run(
-        {
-            userId: options.userId ?? owner.id,
-            chatId,
-            userNodeId,
-            agentNodeId,
-            parentId: options.parentId ?? null,
-            text,
-            context: []
-        },
-        { signal: new AbortController().signal, finalizing: () => false },
-        (event) => events.push(event)
-    );
+    turns.onEvent = (_userId, _chatId, _nodeId, event) => events.push(event);
+    await turns.send({
+        userId: options.userId ?? owner.id,
+        chatId,
+        userNodeId,
+        agentNodeId,
+        parentId: options.parentId ?? null,
+        text,
+        context: []
+    });
+    await settled(turnJobs, chatId);
+    turns.onEvent = () => {};
     return { events, userNodeId, agentNodeId };
+}
+
+/**
+ * Waits for a chat to have no turn in flight.
+ *
+ * `jobs.idle()` alone is not enough once a turn can **park**: answering an approval resolves nothing
+ * — it updates a row and enqueues the resume on the microtask after — so the queue can be idle a
+ * moment *before* the work it is about to be given exists. Waiting for the outcome is the honest
+ * version of the same wait.
+ */
+async function settled(jobs: InlineJobs, chatId: string): Promise<void> {
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+        await jobs.idle();
+        const [row] = await db.select({ id: chatTurns.id }).from(chatTurns).where(eq(chatTurns.chatId, chatId));
+        if (!row || Date.now() > deadline) {
+            return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+    }
 }
 
 beforeAll(async () => {
@@ -146,6 +177,19 @@ beforeAll(async () => {
         provider: new MockProvider(),
         log: app.server.log
     });
+
+    turnJobs = new InlineJobs(app.server.log);
+    approvals = app.server.approvals;
+    turns = new AgentTurns({
+        db,
+        chats,
+        runtime,
+        approvals,
+        jobs: turnJobs,
+        search: app.server.searchService,
+        log: app.server.log
+    });
+    turns.register();
 
     for (const user of [owner, stranger]) {
         await createUser(user);
@@ -622,11 +666,20 @@ describe("stopping on a person", () => {
         }
     }
 
+    /**
+     * One scripted turn, carried the way the server carries one (ADR 0049): a row, a job, and a park.
+     *
+     * The approval service is its **own instance** rather than `app.server.approvals`, and that is
+     * load-bearing: the app has a resumer of its own registered on its instance, and it would happily
+     * pick this turn's row up and finish it with the mock provider instead of the scripted one. Two
+     * instances over one table is exactly the arrangement the durable design makes safe.
+     */
     async function runWith(
         provider: LlmProvider,
         chatId: string,
-        onRequest?: (request: ApprovalRequest) => void | Promise<void>
+        onRequest?: (request: ApprovalRequest, approvals: ApprovalService) => void | Promise<void>
     ): Promise<ChatStep[]> {
+        const approvals = new ApprovalService(db, app.server.log);
         const scripted = new AgentRuntime({
             db,
             acl: app.server.aclService,
@@ -637,38 +690,51 @@ describe("stopping on a person", () => {
             search: app.server.searchService,
             text: app.server.textProjection,
             plugins: app.server.pluginRegistry,
-            approvals: app.server.approvals,
+            approvals,
             content: app.server.contentWriter,
             chats,
             provider,
             log: app.server.log
         });
+        const jobs = new InlineJobs(app.server.log);
+        const turns = new AgentTurns({
+            db,
+            chats,
+            runtime: scripted,
+            approvals,
+            jobs,
+            search: app.server.searchService,
+            log: app.server.log
+        });
+        turns.register();
+        approvals.onSettled(async (approval) => {
+            await turns.onApprovalAnswered(approval.id);
+        });
+
         const steps: ChatStep[] = [];
-        // The answer has to come from outside the turn, because the turn is blocked waiting for it.
-        // That is the whole shape of this feature and the reason it is awkward to test.
-        app.server.approvals.onRequested = (_userId, request) => {
-            void Promise.resolve(onRequest?.(request));
+        // The answer comes from outside the turn, because the turn is not there to receive it: it has
+        // parked and given its worker back. That is the whole shape of this feature.
+        approvals.onRequested = (_userId, request) => {
+            void Promise.resolve(onRequest?.(request, approvals));
         };
-        const events: AgentEvent[] = [];
-        await scripted.run(
-            {
-                userId: owner.id,
-                chatId,
-                userNodeId: uuidv7(),
-                agentNodeId: uuidv7(),
-                parentId: null,
-                text: "do the thing",
-                context: []
-            },
-            { signal: new AbortController().signal, finalizing: () => false },
-            (event) => {
-                events.push(event);
-                if (event.kind === "done" || event.kind === "error") {
-                    steps.push(...event.node.steps);
-                }
+        turns.onEvent = (_userId, _chatId, _nodeId, event) => {
+            if (event.kind === "done" || event.kind === "error") {
+                steps.push(...event.node.steps);
             }
-        );
-        app.server.approvals.onRequested = () => {};
+        };
+
+        await turns.send({
+            userId: owner.id,
+            chatId,
+            userNodeId: uuidv7(),
+            agentNodeId: uuidv7(),
+            parentId: null,
+            text: "do the thing",
+            context: []
+        });
+        // Not `jobs.idle()`: the turn parks, and the answer that unparks it is given from outside —
+        // so the queue is idle for a moment before the work that finishes the turn exists.
+        await settled(jobs, chatId);
         return steps;
     }
 
@@ -681,9 +747,9 @@ describe("stopping on a person", () => {
         const steps = await runWith(
             new ScriptedProvider("create_container", { parentId: root.id, type: "directory", title: "Asked for" }),
             chat.containerId,
-            async (request) => {
+            async (request, approvals) => {
                 asked = request;
-                await app.server.approvals.answer(owner.id, request.id, "reject");
+                await approvals.answer(owner.id, request.id, "reject");
             }
         );
 
@@ -736,9 +802,9 @@ describe("stopping on a person", () => {
         await runWith(
             new ScriptedProvider("delete_container", { containerId: doomed.id }),
             chat.containerId,
-            async (request) => {
+            async (request, approvals) => {
                 asked = request;
-                await app.server.approvals.answer(owner.id, request.id, "approve");
+                await approvals.answer(owner.id, request.id, "approve");
             }
         );
 
@@ -758,9 +824,9 @@ describe("stopping on a person", () => {
             await runWith(
                 new ScriptedProvider("create_container", { parentId: root.id, type: "directory", title }),
                 chat.containerId,
-                async (request) => {
+                async (request, approvals) => {
                     asks += 1;
-                    await app.server.approvals.answer(owner.id, request.id, "approveAlways");
+                    await approvals.answer(owner.id, request.id, "approveAlways");
                 }
             );
         }

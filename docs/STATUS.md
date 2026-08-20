@@ -5813,3 +5813,20 @@ A drag now writes through `arrange` — a multi-box drag was several writes, so 
 of Ctrl-Z to take back one gesture. `move` is gone; there was no other caller.
 
 There are **no buttons**. A canvas is direct manipulation and Ctrl-Z is the gesture people have.
+
+## Timestamps are short, and the classes on them now land (2026-08-20)
+
+`RelativeTime.vue` had `inheritAttrs` on with a root that renders no element — reka's `Tooltip` — so
+**every class every caller passed was dropped**. Four call sites believed they had styled these:
+`ml-auto`, `shrink-0`, `text-xs`, `text-muted-foreground`. The result was a body-sized timestamp that
+was neither aligned nor small, and that wrapped: "last week" over two lines made every deduplicated
+notification row twice the height of its neighbours. It is `inheritAttrs: false` with `v-bind="$attrs"`
+on the `<time>` now, plus `whitespace-nowrap`, which is not the caller's business.
+
+The wording is `lib/relative-time.ts` — `now`, `5 min`, `3 h`, `2 d`, `1 wk`, `4 mo`, `2 yr`, and
+`in …` for anything ahead. "ago" is dropped because the tense is carried by the other direction and
+the exact instant is one hover away. `packages/client/test/relative-time.test.ts` pins the wording
+against a fixed clock.
+
+Both were one complaint — "the time info should be short and right-aligned in runs and
+notifications" — and the alignment half was never a layout problem at all.

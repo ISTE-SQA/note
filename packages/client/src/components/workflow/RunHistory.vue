@@ -96,10 +96,7 @@ const empty = computed(() => props.runs.length === 0);
                 >
                     <span class="flex items-baseline justify-between gap-2">
                         <span class="truncate text-sm">{{ run.trigger.label }}</span>
-                        <RelativeTime
-                            :value="run.startedAt"
-                            class="text-muted-foreground shrink-0 text-xs whitespace-nowrap"
-                        />
+                        <RelativeTime :value="run.startedAt" class="text-muted-foreground shrink-0 text-xs" />
                     </span>
                     <span class="text-xs" :class="tone(run.state)">{{ wording(run.state) }}</span>
                     <span v-if="run.error" class="text-muted-foreground line-clamp-2 text-xs">{{ run.error }}</span>

@@ -5728,3 +5728,35 @@ learned at runtime without a plugin bundling all ~1600 lucide icons.
 Any other plugin that lists containers it does not own should use it. `EmbeddedContainer` still
 resolves its caption icon with its own two-layer chain, so a user's per-type override does not reach
 an embed's caption; that is a small inconsistency left alone deliberately, not a decision.
+
+## A chat's messages are documents (2026-08-20)
+
+ADR 0051. Every settled message — question and answer — is written into an ordinary `document`
+container under its chat by `ChatMessageProjection`, and the document's id is recorded on the
+`chat_message` row (`container_id`, migration 0022). The row is still the transcript; the document is
+a one-way copy, written once and never reconciled, so editing the page does not rewrite history.
+
+The first attempt was a derived `chat.message` type in the manner of `document.section`, and it was
+the wrong shape: it needed a core view, a search rule, a text-projection branch and a drag that
+behaved unlike every other row, all to be a worse document than `document`. If a future change wants
+messages to be something other than pages, that is the trap to avoid re-entering.
+
+**Tables are imported, not rendered.** A model answers with pipe syntax, which is an import format
+here (ADR 0001) — so the window that asked the question converts it into a real `table` container
+inside the message when the turn settles (`state/message-tables.ts`), through `table.fromCells` like
+the document plugin's own importer. Two things to know if it ever looks like it does nothing: the
+shell is not a rendered container instance, so a capability invoked through `shellCapabilities` **must
+carry `containerId` in its arguments** or `invoke` throws; and the conversion takes a few seconds
+(create a container, open its CRDT, fill it), so a probe that waits six seconds sees pipes and
+concludes it is broken.
+
+The transcript renders the _page_ rather than the message row (`state/message-documents.ts`, one
+`getContents` for the conversation), which is what makes the imported table appear in the chat.
+
+`npm run chat:backfill` writes the documents for conversations that predate this. It is idempotent.
+
+**It costs a document per message**, so every chat turn now writes two containers, two CRDT documents
+and the settle work behind them. The vitest suites are parallel over one Postgres and this shows: a
+run occasionally fails a timing-sensitive test elsewhere (the approval sweep, the compaction test)
+that passes standalone and on the next run. Nothing has been found wrong beyond load; it is worth
+remembering before chasing one of those as a regression.

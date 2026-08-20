@@ -2,6 +2,29 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-20, later still: the workflow editor was gone over by eye** (ADR 0054). Seven things a
+person using the canvas reported, and the two worth knowing about afterwards:
+
+- **A wire can be routed, and _Tidy_ is ELK now.** `edge.waypoints` is a new optional field on the
+  `workflow@1` document (ADR 0054). `packages/plugins/workflow/src/layout.ts` dynamically imports
+  `elkjs` — a 1.4MB chunk fetched on the first press of the button and never when merely opening a
+  workflow — and hands it the node sizes and handle offsets vue-flow has **measured**, as `FIXED_POS`
+  ports. `layoutGraph` in `container-model` is untouched and is now the fallback and the non-browser
+  path. Waypoints are canvas coordinates, so they go stale when boxes move; _Tidy_ rewrites them.
+- **An operation has a `label` now, and the picker shows it** rather than `create_container`. The
+  registry name is still what a model calls it by and is still on the node's detail line, and the
+  picker's search matches the template **id** as well as the label — otherwise typing "delete" stops
+  finding `delete_container` the moment its label reads "Move to trash". That cost an e2e failure to
+  find; it is the one thing about this change that is not obvious.
+
+Three of the fixes were CSS traps worth not repeating: overriding `transform` on a vue-flow handle
+replaces the library's centring translate (the dot jumps 5px on hover), `scale:` composes with it but
+multiplies it (1.5px, same bug quieter), and `--border` in the dark theme is `oklch(1 0 0 / 10%)` —
+anything mixed from it for a background is invisible. The dot grid mixes from `--muted-foreground`,
+which is opaque and defined against the background in both themes, so there is no `.dark` rule to
+write — which matters, because a descendant selector on a class on `<html>` does not match inside the
+shadow root a plugin is mounted in.
+
 **2026-08-20: workflows are built** (M10 item 9, ADR 0037 — now accepted). A `workflow` is a core
 container type with a vue-flow canvas in the shell, a runner on BullMQ, derived trigger subscriptions,
 and run history that replays onto the canvas. Read

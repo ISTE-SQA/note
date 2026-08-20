@@ -47,6 +47,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
     return [
         {
             name: "create_container",
+            label: "Create container",
             risk: "write",
             description:
                 "Create a container. `fields` carries the type's own content and configuration, and each " +
@@ -124,6 +125,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
         },
         {
             name: "edit_container",
+            label: "Change container",
             risk: "write",
             description:
                 "Change a container's content or configuration. `fields` accepts whatever that type's edit " +
@@ -205,6 +207,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
              * Nik" would teach them to click through dialogs.
              */
             name: "remember",
+            label: "Remember a line",
             risk: "write",
             description:
                 "Remember one short line about this person or how they work, for later conversations " +
@@ -256,6 +259,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
         },
         {
             name: "rename_container",
+            label: "Rename container",
             risk: "write",
             description: "Change a container's title, and nothing else.",
             args: {
@@ -286,6 +290,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
         },
         {
             name: "move_container",
+            label: "Move container",
             risk: "write",
             description:
                 "Move a container to a different parent, or reorder it among its siblings. Containment " +
@@ -330,6 +335,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
         },
         {
             name: "copy_container",
+            label: "Duplicate container",
             risk: "write",
             description:
                 "Duplicate a container. Shallow: the copy has the original's content and none of its " +
@@ -358,6 +364,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
         },
         {
             name: "link_container",
+            label: "File a link",
             risk: "write",
             description:
                 "File a link to a container somewhere else in the tree. The original does not move; a link " +
@@ -398,6 +405,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
         },
         {
             name: "restore_container",
+            label: "Restore from trash",
             risk: "write",
             description: "Bring a container back out of the trash, with everything that went in with it.",
             args: {
@@ -421,6 +429,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
         },
         {
             name: "delete_container",
+            label: "Move to trash",
             /**
              * `confirm`, in both modes, with no "stop asking" — which is the whole difference between
              * this class and `write` (ADR 0035). Recoverable is not the same as noticed: what is under

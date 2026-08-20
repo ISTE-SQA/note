@@ -2,7 +2,8 @@
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Input } from "@note/ui/input";
 import type { WorkflowNodeTemplate } from "@note/protocol";
-import { computed, ref, type Component } from "vue";
+import { computed, onBeforeUnmount, ref, type Component } from "vue";
+import TemplatePreview from "./TemplatePreview.vue";
 
 /**
  * What can be added to the canvas (Note.md §8.2, ADR 0037).
@@ -16,12 +17,17 @@ import { computed, ref, type Component } from "vue";
  * **Triggers first**: a graph with no trigger cannot run, so the first thing somebody needs is the
  * first thing they see.
  *
- * **A row is one line, and the description is on hover.** It used to be two lines with the sentence
- * clamped underneath, which made a list of thirty steps four screens long and — because every row was
- * two-thirds explanation — made scanning for a name into reading. The sentence still matters when you
- * do not know what a step is; it does not matter at all when you are looking for the one you already
- * know. `data-tip` (ADR 0018) is the shell's own label, so it works the same here as everywhere else,
- * and `left` keeps it off the list it is describing.
+ * **A row is one line, and what it will insert is on hover.** It used to be two lines with the
+ * sentence clamped underneath, which made a list of thirty steps four screens long and — because every
+ * row was two-thirds explanation — made scanning for a name into reading. The sentence still matters
+ * when you do not know what a step is; it does not matter at all when you are looking for the one you
+ * already know.
+ *
+ * The hover used to be `data-tip`, the shell's own label, which is right for a control whose meaning
+ * is a sentence and wrong for this: choosing a step is a question about its **ports and its risk**,
+ * and neither fits in a tooltip. `TemplatePreview.vue` draws the box that is about to appear instead.
+ * It is opened on a short delay and closed on one too — a pointer travelling down thirty rows to
+ * reach the search box should not strobe thirty cards on its way past.
  */
 
 const props = defineProps<{
@@ -33,9 +39,65 @@ const emit = defineEmits<{ add: [template: WorkflowNodeTemplate] }>();
 
 const query = ref("");
 
+/**
+ * Which row is being pointed at, and where its card goes.
+ *
+ * The anchor is measured from the row at the moment the pointer settles, in **viewport** coordinates,
+ * because the card is `position: fixed` — see the note in `TemplatePreview.vue` about why it cannot be
+ * absolute. Measured per hover rather than tracked: the list scrolls, and a card that has to follow a
+ * scroll is a card that will lag one frame behind it.
+ */
+const preview = ref<{ template: WorkflowNodeTemplate; at: { left: number; top: number } }>();
+let timer: number | undefined;
+
+/** Wide enough for the card and the gap it stands off by. Agrees with `w-72` in the preview. */
+const previewWidth = 288;
+const gap = 8;
+
+function point(template: WorkflowNodeTemplate, event: Event): void {
+    const row = event.currentTarget as HTMLElement | null;
+    if (!row) {
+        return;
+    }
+    const box = row.getBoundingClientRect();
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+        /*
+         * To the **left** of the row, because the panel is against the right edge of the pane: a card
+         * on the right would be off screen every time. It flips back to the right only when there is
+         * genuinely no room on the left, which is a pane narrower than the card.
+         */
+        const left = box.left - previewWidth - gap;
+        const top = Math.max(gap, Math.min(box.top - 8, window.innerHeight - 260 - gap));
+        preview.value = {
+            template,
+            at: { left: left < gap ? Math.min(box.right + gap, window.innerWidth - previewWidth - gap) : left, top }
+        };
+    }, 220);
+}
+
+function unpoint(): void {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => (preview.value = undefined), 80);
+}
+
+onBeforeUnmount(() => window.clearTimeout(timer));
+
 /** Triggers first, then the hand-written kinds, then everything a plugin contributed, alphabetically. */
 const groupOrder = ["Triggers", "Steps", "Logic", "Text & numbers", "Containers"];
 
+/**
+ * What a query is matched against — and `id` is in the list for a reason that cost a test.
+ *
+ * The rows are labelled for a reader now ("Move a container to the trash") rather than by the name
+ * the operation has in the registry (`delete_container`). That is the right thing on the row and it
+ * silently broke the search: somebody typing **"delete"** — the word for the thing, and the word
+ * anybody who has seen the API types — got "Nothing matches that", because the only place the string
+ * still appears is the id.
+ *
+ * So the id is matched too. It is not shown, it costs nothing, and it means the two vocabularies both
+ * work: the one a person reads off the list, and the one they already know the operation by.
+ */
 const groups = computed(() => {
     const needle = query.value.trim().toLowerCase();
     const matching = props.templates.filter(
@@ -43,7 +105,8 @@ const groups = computed(() => {
             needle === "" ||
             template.label.toLowerCase().includes(needle) ||
             template.description.toLowerCase().includes(needle) ||
-            template.group.toLowerCase().includes(needle)
+            template.group.toLowerCase().includes(needle) ||
+            template.id.toLowerCase().includes(needle)
     );
 
     const byGroup = new Map<string, WorkflowNodeTemplate[]>();
@@ -87,9 +150,11 @@ const groups = computed(() => {
                         type="button"
                         class="hover:bg-accent hover:text-accent-foreground flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left"
                         :data-testid="`workflow-template-${template.id}`"
-                        :data-tip="template.description || undefined"
-                        data-tip-side="left"
                         @click="emit('add', template)"
+                        @pointerenter="point(template, $event)"
+                        @pointerleave="unpoint"
+                        @focus="point(template, $event)"
+                        @blur="unpoint"
                     >
                         <component
                             :is="props.icon(template.icon ?? 'square-function')"
@@ -102,5 +167,7 @@ const groups = computed(() => {
                 <p v-if="groups.length === 0" class="text-muted-foreground p-2 text-sm">Nothing matches that.</p>
             </div>
         </ScrollArea>
+
+        <TemplatePreview v-if="preview" :template="preview.template" :icon="props.icon" :at="preview.at" />
     </div>
 </template>

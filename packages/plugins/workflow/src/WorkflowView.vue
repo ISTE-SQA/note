@@ -15,7 +15,9 @@ import NodePicker from "./NodePicker.vue";
 import NodeProperties from "./NodeProperties.vue";
 import RunHistory from "./RunHistory.vue";
 import SimulateTriggerDialog from "./SimulateTriggerDialog.vue";
+import WorkflowEdgeWire from "./WorkflowEdgeWire.vue";
 import WorkflowNodeCard from "./WorkflowNodeCard.vue";
+import { elkLayout, type MeasuredNode } from "./layout";
 import { useWorkflowGraph } from "./useWorkflowGraph";
 import "@vue-flow/core/dist/style.css";
 import "./style.css";
@@ -70,6 +72,16 @@ const runs = ref<WorkflowRun[]>([]);
 const selectedRunId = ref<string>();
 const selectedNodeId = ref<string>();
 /**
+ * The selected wire, and why there is one at all now.
+ *
+ * Clicking a wire used to **delete** it outright. That was defensible while a wire had no other
+ * behaviour — there was nowhere else for the gesture to go — and it stopped being defensible the
+ * moment a wire could be routed: reaching for a bend and taking the line out instead is destroying
+ * work with the gesture people use to begin it. So a click selects, and Delete removes, which is what
+ * the boxes do and what every canvas anybody has used does.
+ */
+const selectedEdgeId = ref<string>();
+/**
  * Which of the three the side panel is showing.
  *
  * Three rather than two, and that is a correction rather than a preference: with the picker and the
@@ -113,9 +125,8 @@ const root = ref<HTMLElement>();
 const graph = useWorkflowGraph(props.ctx, containerId, templates);
 const context = computed<NodeContext>(() => ({ templates: templates.value }));
 
-const { onConnect, onNodesInitialized, project, fitView, setCenter, updateNodeInternals, vueFlowRef } = useVueFlow(
-    `workflow-${containerId.value}`
-);
+const { onConnect, onNodesInitialized, project, fitView, findNode, setCenter, updateNodeInternals, vueFlowRef } =
+    useVueFlow(`workflow-${containerId.value}`);
 
 watch(
     () => graph.graph.value.nodes.length,
@@ -253,16 +264,43 @@ const nodes = computed<Node[]>(() =>
 const edges = computed<Edge[]>(() =>
     graph.graph.value.edges.map((edge) => ({
         id: edge.id,
+        // Our own edge component rather than the library's bezier, so a wire can carry the bends
+        // somebody has put in it. `WorkflowEdgeWire.vue` falls back to the same bezier when it has
+        // none, which is most wires and must go on looking exactly as it did.
+        type: "workflow",
         source: edge.from,
         sourceHandle: edge.fromPort,
         target: edge.to,
         targetHandle: edge.toPort,
-        // A control wire is drawn dashed, because it carries no value: what it means is "after this",
-        // and a reader should be able to tell that from the line rather than from the port names.
+        selected: edge.id === selectedEdgeId.value,
         animated: false,
+        data: {
+            ...(edge.waypoints && { waypoints: edge.waypoints }),
+            // A control wire is drawn dashed, because it carries no value: what it means is "after
+            // this", and a reader should be able to tell that from the line rather than from the port
+            // names.
+            control: isControlWire(edge.fromPort, edge.toPort),
+            /*
+             * The two things a wire may do to the document, handed to it rather than reached for.
+             *
+             * An edge component rendered in a slot has no route to `graph` — it is not a descendant
+             * of this component in the way `provide` needs — and passing the binding itself would give
+             * a presentational component the whole document. These two closures are the entire surface
+             * it needs, which keeps "the canvas never writes, it asks the binding to" true one level
+             * further down.
+             */
+            route: graph.route,
+            select: selectEdge
+        },
         class: isControlWire(edge.fromPort, edge.toPort) ? "workflow-edge-control" : "workflow-edge-data"
     }))
 );
+
+function selectEdge(edgeId: string): void {
+    selectedEdgeId.value = edgeId;
+    selectedNodeId.value = undefined;
+    focusCanvas();
+}
 
 function isControlWire(fromPort: string, toPort: string): boolean {
     return fromPort === "done" || toPort === "after";
@@ -426,26 +464,110 @@ async function start(body: { nodeId?: string; payload?: Record<string, unknown> 
 }
 
 /**
- * Tidy the boxes — one change to the document, so a second window sees the graph move once.
+ * What vue-flow has measured about each box, which is what the layout is actually asked about.
  *
- * The arithmetic is `layoutGraph` in `container-model`, beside the planner and tested without a
- * browser: "nothing overlaps" and "every wire points right" are claims about numbers, and a canvas is
- * the one place they cannot honestly be checked.
+ * A card's height is its port count, its problem lines and whether a run is being replayed on it; its
+ * handle offsets are whatever the port rows came out at. Constants copied from the card component
+ * agree with all of that until somebody changes a padding, and then the wires are laid out against a
+ * shape that is not on screen. `handleBounds` is the library's own measurement of the same dots the
+ * pointer aims at, so it cannot drift.
+ *
+ * A node the library has not sized yet is simply left out; `elkLayout` falls back to the card's
+ * nominal size for those, which is the right answer for the one case it happens in — a layout asked
+ * for in the same tick the graph arrived in.
+ */
+function measured(): Map<string, MeasuredNode> {
+    const boxes = new Map<string, MeasuredNode>();
+    for (const node of graph.graph.value.nodes) {
+        const found = findNode(node.id);
+        if (!found?.dimensions?.width) {
+            continue;
+        }
+        const ports: MeasuredNode["ports"] = [];
+        for (const [side, bounds] of [
+            ["input", found.handleBounds?.target],
+            ["output", found.handleBounds?.source]
+        ] as const) {
+            for (const handle of bounds ?? []) {
+                if (handle.id) {
+                    // The dot's centre, not its corner: ELK places a port by its top-left, and a
+                    // handle is a 10px circle whose bounds start five pixels above where a wire lands.
+                    ports.push({
+                        id: handle.id,
+                        x: handle.x + handle.width / 2,
+                        y: handle.y + handle.height / 2,
+                        side
+                    });
+                }
+            }
+        }
+        boxes.set(node.id, {
+            id: node.id,
+            width: found.dimensions.width,
+            height: found.dimensions.height,
+            ports
+        });
+    }
+    return boxes;
+}
+
+const arranging = ref(false);
+
+/**
+ * Tidy the boxes and the wires — one change to the document, so a second window sees the graph move
+ * once.
+ *
+ * ### It is ELK, and `layoutGraph` is the parachute
+ *
+ * This used to be `container-model`'s `layoutGraph`, whose own header is candid about what it is not:
+ * "not a graph-drawing library. No dummy nodes for edges that span several layers, no iteration to a
+ * fixed point, no edge routing." Those three absences are precisely what somebody pressing this
+ * button sees — a wire from the first column to the fifth drawn straight through the third, crossings
+ * a second barycentre pass would have removed, and every wire a bezier regardless of what is in the
+ * way. `layout.ts` explains the choice at length.
+ *
+ * `layoutGraph` stays, and stays the fallback: it is synchronous and cannot fail, so a canvas whose
+ * ELK chunk did not load still tidies — worse, but it tidies. The failure is logged rather than
+ * shown, because "the layout you asked for happened, slightly less well" is not a thing to interrupt
+ * somebody with.
+ *
+ * ### The routes are part of the layout
+ *
+ * ELK's bend points become the edges' `waypoints`, in the same write. That is what makes the result
+ * legible rather than merely tidy — and because a waypoint from ELK and a waypoint from a pointer are
+ * the same field, the next thing somebody does is drag one of them.
  *
  * It is destructive of an arrangement somebody made by hand, which is why it is a button and not
  * something that happens on its own — and why the fit that follows shows the result rather than
  * leaving it off screen.
  */
-function arrange(): void {
-    const positions = layoutGraph(graph.graph.value, context.value);
-    if (positions.size === 0) {
+async function arrange(): Promise<void> {
+    if (arranging.value || graph.graph.value.nodes.length === 0) {
         return;
     }
-    graph.arrange(positions);
-    void nextTick(() => {
-        updateNodeInternals();
-        fitView({ padding: 0.25, maxZoom: 1 });
-    });
+    arranging.value = true;
+    try {
+        const laid = await elkLayout(graph.graph.value, measured());
+        if (laid.positions.size === 0) {
+            return;
+        }
+        graph.arrange(laid.positions, laid.routes);
+    } catch (error) {
+        props.ctx.log.warn("the graph could not be laid out with elk; falling back", { error: describe(error) });
+        const positions = layoutGraph(graph.graph.value, context.value);
+        if (positions.size === 0) {
+            return;
+        }
+        // Every wire back to a plain curve: the fallback computes no routes, and keeping the ones ELK
+        // left behind would bend them around boxes that have just moved somewhere else.
+        graph.arrange(positions, new Map(graph.graph.value.edges.map((edge) => [edge.id, []])));
+    } finally {
+        arranging.value = false;
+        void nextTick(() => {
+            updateNodeInternals();
+            void fitView({ padding: 0.25, maxZoom: 1 });
+        });
+    }
 }
 
 /**
@@ -461,11 +583,19 @@ function arrange(): void {
  * step instead would be the editor deciding it knew better.
  */
 function onKeydown(event: KeyboardEvent): void {
-    if (!(event.ctrlKey || event.metaKey) || event.altKey) {
+    const target = event.target as HTMLElement | null;
+    // A field is a field for every shortcut here, not only for undo: Delete in a text box means
+    // "delete a character", and a canvas that removed the selected step instead would be deleting
+    // somebody's work while they edited its name.
+    const typing = target?.closest("input, textarea, select, [contenteditable=true]") !== null;
+    if (typing) {
         return;
     }
-    const target = event.target as HTMLElement | null;
-    if (target?.closest("input, textarea, select, [contenteditable=true]")) {
+    if (event.key === "Delete" || event.key === "Backspace") {
+        removeSelection(event);
+        return;
+    }
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) {
         return;
     }
     const key = event.key.toLowerCase();
@@ -482,10 +612,60 @@ function onKeydown(event: KeyboardEvent): void {
     if (!moved) {
         return;
     }
-    // The graph may have grown a box back or lost the one whose properties are open.
+    // The graph may have grown a box back or lost the one whose properties are open — or lost the
+    // wire that was selected, which would otherwise leave Delete pointed at an id that is not there.
     if (selectedNodeId.value && !graph.graph.value.nodes.some((node) => node.id === selectedNodeId.value)) {
         selectedNodeId.value = undefined;
         panel.value = "add";
+    }
+    if (selectedEdgeId.value && !graph.graph.value.edges.some((edge) => edge.id === selectedEdgeId.value)) {
+        selectedEdgeId.value = undefined;
+    }
+    void nextTick(() => updateNodeInternals());
+}
+
+/**
+ * Delete and Backspace, over the canvas.
+ *
+ * ### Why the library's own key handling is off
+ *
+ * vue-flow has a `deleteKeyCode`, and it is set to `null` — deliberately, and it stays that way. What
+ * it does is remove the elements from **its own store**, which on this canvas is the picture and not
+ * the graph: the document would be untouched, the next `readGraph` would put the box straight back,
+ * and the box would reappear a tick after being deleted. Every change here goes through the binding,
+ * and this is no exception.
+ *
+ * That left the key doing nothing at all, which is what it did until now. A canvas where the only way
+ * to remove a step is to select it, look at the side panel, find the bin icon in the corner of the
+ * properties tab and click that is a canvas that answers the commonest destructive gesture in any
+ * editor with silence — and silence reads as a broken keyboard, not as a missing feature.
+ *
+ * ### Backspace as well as Delete
+ *
+ * Both, because which one is "delete" depends on the keyboard: a Mac laptop has no Delete key at all
+ * and Backspace is what its owner will press. Neither is allowed through to the browser afterwards —
+ * an unhandled Backspace on a page is *Back*, so the one gesture that failed to remove a node would
+ * navigate away from the workflow instead.
+ *
+ * The wire goes first when both are selected, which cannot currently happen — selecting one clears
+ * the other — but is the safe order if that ever changes: removing a node takes its wires with it,
+ * and an edge id resolved afterwards would be an edge that no longer exists.
+ */
+function removeSelection(event: KeyboardEvent): void {
+    const edgeId = selectedEdgeId.value;
+    const nodeId = selectedNodeId.value;
+    if (!edgeId && !nodeId) {
+        return;
+    }
+    event.preventDefault();
+    if (edgeId) {
+        selectedEdgeId.value = undefined;
+        graph.disconnect(edgeId);
+    }
+    if (nodeId) {
+        selectedNodeId.value = undefined;
+        panel.value = "add";
+        graph.remove(nodeId);
     }
     void nextTick(() => updateNodeInternals());
 }
@@ -545,14 +725,16 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                 @node-drag-stop="onNodeDragStop"
                 @node-click="
                     selectedNodeId = $event.node.id;
+                    selectedEdgeId = undefined;
                     panel = 'step';
                     focusCanvas();
                 "
                 @pane-click="
                     selectedNodeId = undefined;
+                    selectedEdgeId = undefined;
                     focusCanvas();
                 "
-                @edge-click="graph.disconnect($event.edge.id)"
+                @edge-click="selectEdge($event.edge.id)"
             >
                 <template #node-workflow="nodeProps">
                     <WorkflowNodeCard
@@ -560,6 +742,14 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                         :selected="nodeProps.id === selectedNodeId"
                         :icon="ctx.ui.icon"
                     />
+                </template>
+
+                <!--
+                    Our own wire, so an edge can carry the bends somebody put in it. It falls back to
+                    the library's bezier when there are none, which is what most wires are.
+                -->
+                <template #edge-workflow="edgeProps">
+                    <WorkflowEdgeWire v-bind="edgeProps" :selected="edgeProps.id === selectedEdgeId" />
                 </template>
 
                 <!--
@@ -572,7 +762,14 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                     what is on it is worse than no background: it removes the only cue that says how
                     far you have gone and how far in you are.
                 -->
-                <Background variant="dots" :gap="20" :size="1.2" color="var(--workflow-dot)" />
+                <!--
+                    A slightly bigger dot than the 1.2 it was, and the size is the smaller half of the
+                    fix: the colour (`style.css`) is what made the grid invisible in both themes. At
+                    1.2 a dot that is *just* visible at 100% disappears the moment somebody zooms out
+                    to see a whole graph, which is exactly when a sense of how far they have panned is
+                    worth having.
+                -->
+                <Background variant="dots" :gap="20" :size="1.6" color="var(--workflow-dot)" />
             </VueFlow>
 
             <!-- The toolbar sits over the canvas so the graph gets the whole pane. -->
@@ -615,7 +812,7 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                     data-tip="Tidy the layout"
                     data-tip-side="bottom"
                     data-testid="workflow-arrange"
-                    :disabled="graph.graph.value.nodes.length === 0"
+                    :disabled="graph.graph.value.nodes.length === 0 || arranging"
                     @click="arrange"
                 >
                     <LayoutGrid class="size-4" />

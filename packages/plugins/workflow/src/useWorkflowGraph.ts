@@ -8,12 +8,19 @@ import {
     readGraph,
     removeEdge,
     removeNode,
+    routeEdge,
     setEnabled,
     shapeOf,
     type NodeContext,
     type Plan
 } from "@note/container-model";
-import { portsConnect, type WorkflowGraph, type WorkflowNode, type WorkflowNodeTemplate } from "@note/protocol";
+import {
+    portsConnect,
+    type WorkflowGraph,
+    type WorkflowNode,
+    type WorkflowNodeTemplate,
+    type WorkflowWaypoint
+} from "@note/protocol";
 import { UndoManager } from "loro-crdt";
 import { uuidv7 } from "uuidv7";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
@@ -73,13 +80,38 @@ export interface WorkflowGraphBinding {
      * One transaction rather than a call per box, for three reasons that happen to agree: the update
      * is smaller, a canvas in a second window sees the graph move once rather than watching the boxes
      * walk to their places one at a time, and one gesture leaves one thing on the undo stack.
+     *
+     * `routes` is how the automatic layout writes the wires it computed **in the same transaction as
+     * the boxes**. It has to be the same one: a graph whose nodes had moved but whose wires still bent
+     * around where they used to be is a picture that is briefly wrong, and on a slow socket "briefly"
+     * is long enough for a second window to render it. A drag passes no routes at all, which leaves
+     * every wire exactly as it was.
      */
-    arrange(positions: Map<string, { x: number; y: number }>): void;
+    arrange(positions: Map<string, { x: number; y: number }>, routes?: Map<string, readonly WorkflowWaypoint[]>): void;
     configure(nodeId: string, config: Record<string, unknown>): void;
     rename(nodeId: string, label: string | undefined): void;
     remove(nodeId: string): void;
+    /**
+     * Draws a wire, and **clears the fixed input it supersedes**.
+     *
+     * A port answers to one of two things: a wire, or the value typed into "Fixed inputs" in the
+     * properties panel. The runner has always preferred the wire (`resolveInputs`), and the panel has
+     * always hidden the box once a wire arrived — so the typed value went on existing, invisibly, in
+     * `config.bindings`. Two answers to one question, one of which nothing on screen mentioned.
+     *
+     * That is not merely untidy. Pulling the wire off again brought the old value back from nowhere,
+     * which reads as the editor inventing one; and a graph exported or read by a person showed a
+     * `parentId` of "Inbox" on a node whose `parentId` came down a wire from somewhere else entirely.
+     * Removing it here makes the wire the *only* answer, in the same transaction that draws it, so
+     * there is no moment where both exist and one Ctrl-Z takes back the pair.
+     */
     connect(edge: { from: string; fromPort: string; to: string; toPort: string }): boolean;
     disconnect(edgeId: string): void;
+    /**
+     * The bends a wire is made to pass through, replaced wholesale. An empty list makes it a plain
+     * curve between its handles again.
+     */
+    route(edgeId: string, waypoints: readonly WorkflowWaypoint[]): void;
     setEnabled(enabled: boolean): void;
     /** Whether a wire from here to there may be drawn. Asked while the pointer is moving. */
     canConnect(from: { node: string; port: string }, to: { node: string; port: string }): boolean;
@@ -230,6 +262,30 @@ export function useWorkflowGraph(
         return moved;
     }
 
+    /**
+     * The node's config without the fixed value for one port, or `undefined` when there was none.
+     *
+     * `undefined` rather than an unchanged copy so the caller can skip the write entirely: wiring a
+     * `control` port, which is most wires, must not rewrite the target node for nothing — that would
+     * put a no-op node update on the socket and an extra entry in every peer's log.
+     */
+    function withoutBinding(node: WorkflowNode | undefined, portId: string): Record<string, unknown> | undefined {
+        if (!node) {
+            return undefined;
+        }
+        const bound = node.config.bindings;
+        if (bound === null || typeof bound !== "object" || Array.isArray(bound)) {
+            return undefined;
+        }
+        const bindings = bound as Record<string, unknown>;
+        if (!(portId in bindings)) {
+            return undefined;
+        }
+        const next = { ...bindings };
+        delete next[portId];
+        return { ...node.config, bindings: next };
+    }
+
     function canConnect(from: { node: string; port: string }, to: { node: string; port: string }): boolean {
         if (from.node === to.node) {
             return false;
@@ -304,10 +360,13 @@ export function useWorkflowGraph(
             return node.id;
         },
 
-        arrange(positions) {
+        arrange(positions, routes) {
             write((doc) => {
                 for (const [nodeId, at] of positions) {
                     moveNode(doc, nodeId, Math.round(at.x), Math.round(at.y));
+                }
+                for (const [edgeId, waypoints] of routes ?? []) {
+                    routeEdge(doc, edgeId, waypoints);
                 }
             });
         },
@@ -328,12 +387,27 @@ export function useWorkflowGraph(
             if (!canConnect({ node: edge.from, port: edge.fromPort }, { node: edge.to, port: edge.toPort })) {
                 return false;
             }
-            write((doc) => putEdge(doc, { id: uuidv7(), ...edge }));
+            const cleared = withoutBinding(
+                graph.value.nodes.find((node) => node.id === edge.to),
+                edge.toPort
+            );
+            write((doc) => {
+                putEdge(doc, { id: uuidv7(), ...edge });
+                // In the same transaction, so the two are one change: one write to the socket, one
+                // step on the undo stack, and no instant at which the port has both answers.
+                if (cleared) {
+                    configureNode(doc, edge.to, cleared);
+                }
+            });
             return true;
         },
 
         disconnect(edgeId) {
             write((doc) => removeEdge(doc, edgeId));
+        },
+
+        route(edgeId, waypoints) {
+            write((doc) => routeEdge(doc, edgeId, waypoints));
         },
 
         setEnabled(enabled) {

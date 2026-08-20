@@ -72,6 +72,7 @@ export function pluginOperations(deps: OperationDeps): Operation[] {
     return [
         {
             name: "invoke_capability",
+            label: "Call a capability",
             /**
              * **`read` as the declared floor, and the manifest raises it.**
              *
@@ -153,6 +154,7 @@ export function pluginOperations(deps: OperationDeps): Operation[] {
         },
         {
             name: "run_action",
+            label: "Run an action",
             /** The same floor, and the same reason: the manifest classifies the call, not this. */
             risk: "read",
             description:

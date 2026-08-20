@@ -118,6 +118,21 @@ export interface OperationResult {
 export interface Operation {
     /** The name the model calls it by, and the name a workflow node will hold. */
     name: string;
+    /**
+     * What a **person** calls it, for the workflow picker (ADR 0037).
+     *
+     * {@link name} is written for a language model — snake_case, verb first, unambiguous against a
+     * hundred sibling tools — and that is right for a tool list and wrong for a menu somebody reads.
+     * The picker showed `name` verbatim, so the largest section in it was fifteen rows of
+     * `search_containers`, `list_children`, `container_info`, `invoke_capability`: identifiers, sorted
+     * by nothing a reader can see, in a list whose whole job is to be scanned.
+     *
+     * Optional because a plugin's verb (`mail.send`) is derived acceptably by
+     * {@link import("../../workflows/catalogue.js")} and a platform operation is not — and because a
+     * label that must be written is a label that will be missing from the next operation somebody
+     * adds. The derivation is the floor, not the ceiling.
+     */
+    label?: string;
     description: string;
     /** JSON Schema for the argument object. Handed to the provider as the tool's parameters. */
     args: Record<string, unknown>;

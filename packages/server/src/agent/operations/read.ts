@@ -28,6 +28,7 @@ export function readOperations(deps: OperationDeps): Operation[] {
     return [
         {
             name: "search_containers",
+            label: "Search everything",
             risk: "read",
             description:
                 "Full-text search across everything the user can read. Returns matching containers with " +
@@ -109,6 +110,7 @@ export function readOperations(deps: OperationDeps): Operation[] {
         },
         {
             name: "list_children",
+            label: "List what is inside",
             risk: "read",
             description:
                 "List what is directly inside a container. Use it to walk the tree; a directory's whole " +
@@ -213,6 +215,7 @@ export function readOperations(deps: OperationDeps): Operation[] {
         },
         {
             name: "read_container",
+            label: "Read container text",
             risk: "read",
             description:
                 "Read a container's text. Every container type has one: a document's markdown, a file's " +
@@ -289,6 +292,7 @@ export function readOperations(deps: OperationDeps): Operation[] {
         },
         {
             name: "container_info",
+            label: "Where it sits",
             risk: "read",
             description:
                 "Where a container sits and what it is connected to: its type, its path from the root, " +

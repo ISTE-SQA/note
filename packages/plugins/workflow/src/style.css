@@ -31,8 +31,23 @@
      * `.vue-flow__transformationpane` inside it — which has no size of its own to paint on. So the
      * dots stayed nailed to the screen while the graph slid over them. The component draws an SVG
      * pattern whose offset and scale come from the viewport, which is the thing that was wanted.
+     *
+     * **Mixed from `--muted-foreground`, not from `--border`, and that is the whole of why it is
+     * visible.** `--border` is a *dark-mode-hostile* token: in the light theme it is a pale grey
+     * (`oklch(0.928 …)`), but in the dark theme it is `oklch(1 0 0 / 10%)` — white at a tenth. Taking
+     * 70% of that left the dot at `oklch(1 0 0 / 0.07)` over a background of `oklch(0.13 …)`, which is
+     * a lightness difference of about six per cent and is, in practice, an empty canvas. The light
+     * theme was no better for the opposite reason: a 0.928 grey at 70% on pure white is the same six
+     * per cent the other way up.
+     *
+     * `--muted-foreground` is opaque in both themes and defined *against* the background it sits on —
+     * 0.551 on white, 0.707 on near-black — so one mix reads at roughly the same strength in both,
+     * with no `.dark` selector to write. That matters here beyond tidiness: this stylesheet is adopted
+     * into a shadow root, and a descendant selector written against a class on `<html>` does not match
+     * from inside one. A custom property inherits through the boundary; a `.dark .vue-flow` rule would
+     * simply never fire.
      */
-    --workflow-dot: color-mix(in oklch, var(--border) 70%, transparent);
+    --workflow-dot: color-mix(in oklch, var(--muted-foreground) 45%, transparent);
 }
 
 .vue-flow__edge-path {
@@ -65,11 +80,74 @@
 /* The library's default handle is a blue circle. Ours are coloured by the node card, per port type. */
 .vue-flow__handle {
     border-radius: 9999px;
-    transition: transform 120ms ease;
+    transition: box-shadow 120ms ease;
 }
 
+/*
+ * The hover moves the dot **not at all**, which is the entire fix.
+ *
+ * This was `transform: scale(1.35)`, and `transform` is exactly what vue-flow is already using to
+ * centre a handle on its port: the library positions the dot with `left`/`top` and then pulls it back
+ * by half its own size with a `translate`. Setting `transform` replaced that translate rather than
+ * composing with it, so the dot **jumped five pixels down and to the left** the instant a pointer
+ * touched it — reliably, on every handle, in the one gesture where the target must not move. Aiming
+ * at a port and watching it dodge reads as the canvas refusing the wire.
+ *
+ * The replacement grows **nothing**. `scale: 1.3` was tried first, on the strength of being the
+ * individual transform property — it composes with `transform` rather than replacing it, so the
+ * library's translate survives. It is still wrong, and by a smaller amount that is harder to notice
+ * and no less annoying: the composition order is `translate ∘ rotate ∘ scale ∘ transform`, so the
+ * scale is applied *after* vue-flow's translate and multiplies it. A handle centred by
+ * `translate(5px, -5px)` moves to `(6.5, -6.5)`, and the dot dodges 1.5px up and to the right.
+ *
+ * So the affordance is a ring and only a ring. `box-shadow` does not participate in layout or in the
+ * transform chain at all: a handle that is 10px is 10px, in the same place, whether or not it is being
+ * pointed at — which is the only property that matters for a target somebody is aiming a wire at. The
+ * ring is what says it is live.
+ */
 .vue-flow__handle:hover {
-    transform: scale(1.35);
+    box-shadow: 0 0 0 4px color-mix(in oklch, var(--brand) 32%, transparent);
+}
+
+/*
+ * A wire's bends (`WorkflowEdgeWire.vue`).
+ *
+ * The hit path is transparent and wide; these two are the visible handles on it. `pointer-events` is
+ * set explicitly because the edge layer turns them off wholesale so that a wire does not eat clicks
+ * meant for the pane.
+ */
+.workflow-wire-hit {
+    pointer-events: stroke;
+    cursor: pointer;
+}
+
+.workflow-wire-bend,
+.workflow-wire-add {
+    pointer-events: all;
+    cursor: grab;
+    transition: opacity 100ms ease;
+}
+
+.workflow-wire-bend {
+    fill: var(--brand);
+    stroke: var(--background);
+    stroke-width: 2;
+}
+
+.workflow-wire-add {
+    fill: var(--background);
+    stroke: var(--brand);
+    stroke-width: 1.5;
+    opacity: 0.5;
+}
+
+.workflow-wire-add:hover {
+    opacity: 1;
+}
+
+.workflow-wire-bend:active,
+.workflow-wire-add:active {
+    cursor: grabbing;
 }
 
 /* The node wrapper must not draw anything: the card inside it is the whole appearance. */

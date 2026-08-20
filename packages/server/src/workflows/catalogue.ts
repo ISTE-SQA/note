@@ -38,6 +38,36 @@ function firstSentence(description: string): string {
     return (description.split(/(?<=\.)\s/)[0] ?? "").slice(0, 300);
 }
 
+/**
+ * What the picker calls an operation.
+ *
+ * An operation's `name` is written for a language model: `search_containers`, `list_children`,
+ * `invoke_capability`. That is the right thing to hand a provider as a tool name and the wrong thing
+ * to put in a menu — the picker's largest section was fifteen rows of snake_case identifiers, in a
+ * list whose entire purpose is to be scanned by eye, next to sections reading "Run by hand" and "Ask
+ * a model". It read as debug output that had been left in.
+ *
+ * A declared {@link Operation.label} wins. Failing that the name is turned into a sentence, which is a
+ * genuine improvement rather than a placeholder — `mail.send` becomes "Send", `create_container`
+ * becomes "Create container" — and, being a derivation, it cannot be the thing somebody forgets when
+ * they add the next operation.
+ *
+ * The name itself is not lost: it is the node's own detail line on the canvas, and the preview card
+ * in the picker shows it under the ports. Which operation a node calls is a fact somebody debugging a
+ * workflow needs exactly, so it stays exact — where a reader has asked for it.
+ */
+function labelOf(operation: Operation): string {
+    if (operation.label) {
+        return operation.label;
+    }
+    const bare = operation.name.slice(operation.name.indexOf(".") + 1);
+    const words = bare
+        .replace(/[._]+/g, " ")
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .trim();
+    return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 const node = (kind: WorkflowNode["kind"], config: Record<string, unknown> = {}): WorkflowNode => ({
     id: "",
     kind,
@@ -87,7 +117,7 @@ export async function buildCatalogue(
         templates.push({
             id: `operate:${operation.name}`,
             kind: "operate",
-            label: operation.name,
+            label: labelOf(operation),
             description: firstSentence(operation.description),
             icon: "square-function",
             group: groupOf(operation),

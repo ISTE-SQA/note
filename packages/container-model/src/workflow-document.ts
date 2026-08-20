@@ -8,7 +8,8 @@ import {
     type WorkflowEdge,
     type WorkflowGraph,
     type WorkflowNode,
-    type WorkflowNodeKind
+    type WorkflowNodeKind,
+    type WorkflowWaypoint
 } from "@note/protocol";
 
 /**
@@ -27,7 +28,7 @@ import {
  *
  * ```
  * nodes : LoroMap<nodeId, { kind, x, y, label?, config }>
- * edges : LoroMap<edgeId, { from, fromPort, to, toPort }>
+ * edges : LoroMap<edgeId, { from, fromPort, to, toPort, waypoints? }>
  * meta  : LoroMap          { enabled }
  * ```
  *
@@ -78,6 +79,32 @@ function num(value: unknown): number {
     return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
+/**
+ * A wire's bends, defensively.
+ *
+ * Read rather than trusted because this is a CRDT: the value on the other side of the socket was
+ * written by a peer, and a peer is a version of this code that may be older than the field. Anything
+ * that is not a finite pair is dropped, and the cap is applied on the way in as well as on the way
+ * out — an edge with ten thousand bends is not a wire anybody drew, and it must not become a path
+ * with ten thousand segments in it.
+ */
+function waypointsOf(value: unknown): WorkflowWaypoint[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    return value
+        .flatMap((entry) => {
+            const point = record(entry);
+            return point && typeof point.x === "number" && typeof point.y === "number" ? [point] : [];
+        })
+        .filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y))
+        .slice(0, maxWaypoints)
+        .map((point) => ({ x: point.x as number, y: point.y as number }));
+}
+
+/** The protocol's cap on a wire's bends, applied on both sides of the document. */
+const maxWaypoints = 24;
+
 /** Every entry of one of the two maps, as plain records, in key order. */
 function entries(map: AnyMap): [string, Record<string, unknown>][] {
     const plain = record(map.toJSON()) ?? {};
@@ -127,7 +154,12 @@ export function readGraph(doc: LoroDoc): WorkflowGraph {
         if (!from || !to || !fromPort || !toPort || !present.has(from) || !present.has(to)) {
             continue;
         }
-        graph.edges.push({ id, from, fromPort, to, toPort });
+        const edge: WorkflowEdge = { id, from, fromPort, to, toPort };
+        const waypoints = waypointsOf(data.waypoints);
+        if (waypoints.length > 0) {
+            edge.waypoints = waypoints;
+        }
+        graph.edges.push(edge);
     }
 
     graph.enabled = metaOf(doc).get("enabled") === true;
@@ -209,7 +241,37 @@ export function removeNode(doc: LoroDoc, nodeId: string): void {
 }
 
 export function putEdge(doc: LoroDoc, edge: WorkflowEdge): void {
-    edgesOf(doc).set(edge.id, { from: edge.from, fromPort: edge.fromPort, to: edge.to, toPort: edge.toPort });
+    edgesOf(doc).set(edge.id, {
+        from: edge.from,
+        fromPort: edge.fromPort,
+        to: edge.to,
+        toPort: edge.toPort,
+        ...(edge.waypoints && edge.waypoints.length > 0 && { waypoints: waypointsOf(edge.waypoints) })
+    });
+}
+
+/**
+ * The route a wire takes, replaced wholesale.
+ *
+ * Wholesale rather than per-point for the reason {@link amend} gives for a node: a route is a handful
+ * of numbers that mean nothing apart from one another, and two people do not drag one wire at once.
+ * An empty list **removes** the field rather than storing `[]`, so "nobody has routed this" stays one
+ * state rather than two that render the same and compare differently.
+ */
+export function routeEdge(doc: LoroDoc, edgeId: string, waypoints: readonly WorkflowWaypoint[]): void {
+    const edges = edgesOf(doc);
+    const data = record(edges.get(edgeId));
+    if (!data) {
+        return;
+    }
+    const next = { ...data };
+    const points = waypointsOf(waypoints);
+    if (points.length === 0) {
+        delete next.waypoints;
+    } else {
+        next.waypoints = points;
+    }
+    edges.set(edgeId, next);
 }
 
 export function removeEdge(doc: LoroDoc, edgeId: string): void {

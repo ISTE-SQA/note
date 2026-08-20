@@ -135,12 +135,36 @@ export const workflowNodeSchema = z.object({
 
 export type WorkflowNode = z.infer<typeof workflowNodeSchema>;
 
+/**
+ * A point a wire is made to pass through.
+ *
+ * Canvas coordinates, the same space a node's `x`/`y` are in, so a bend stays where it was put when
+ * the boxes around it move — which is the only behaviour that makes a hand-routed wire worth having.
+ */
+export const workflowWaypointSchema = z.object({ x: z.number(), y: z.number() });
+
+export type WorkflowWaypoint = z.infer<typeof workflowWaypointSchema>;
+
 export const workflowEdgeSchema = z.object({
     id: z.string().min(1).max(80),
     from: z.string().min(1).max(80),
     fromPort: z.string().min(1).max(80),
     to: z.string().min(1).max(80),
-    toPort: z.string().min(1).max(80)
+    toPort: z.string().min(1).max(80),
+    /**
+     * Where the wire bends, in order from the source end.
+     *
+     * Absent — the ordinary case — means the canvas draws whatever curve it likes between the two
+     * handles, which is what it did before this existed and what a wire nobody has touched should go
+     * on doing. Present means somebody (or the automatic layout) decided the route, and the canvas
+     * has to honour it: a wire that snapped back to a curve after being dragged would read as the
+     * drag not having worked.
+     *
+     * Capped because it is a *route*, not a drawing. Two dozen bends is far past the point where a
+     * wire is easier to follow than the graph it is in, and an uncapped array is an invitation for a
+     * pointermove handler to write one point per frame into a CRDT.
+     */
+    waypoints: z.array(workflowWaypointSchema).max(24).optional()
 });
 
 export type WorkflowEdge = z.infer<typeof workflowEdgeSchema>;

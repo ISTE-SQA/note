@@ -201,11 +201,27 @@ export function shapeOf(node: WorkflowNode, ctx: NodeContext): NodeShape {
     }
 }
 
-/** The default label on a node that has not been renamed. */
+/**
+ * The default label on a node that has not been renamed.
+ *
+ * The template's own label for every kind, `operate` included — which it was not, until the catalogue
+ * had a readable one to give. It used to return `config.operation` verbatim for an operate node, and
+ * that was the right call while the template's label *was* the operation name: printing
+ * `create_container` from the template rather than from the config would have been the same string
+ * fetched further away.
+ *
+ * Now that the catalogue writes for a reader (`workflows/catalogue.ts`), the two differ, and the card
+ * should say the thing a person recognises. The exact name is not lost: it is the card's detail line
+ * directly underneath, which is where somebody debugging a run needs it and where it does not have to
+ * be the first thing anybody reads.
+ *
+ * A node whose operation is not in the catalogue — an uninstalled plugin — still falls through to the
+ * raw name below, because a name is a great deal better than "Operation".
+ */
 export function defaultLabel(node: WorkflowNode, ctx: NodeContext): string {
     const template = templateOf(node, ctx);
     if (template) {
-        return node.kind === "operate" ? str(node.config.operation) : template.label;
+        return template.label;
     }
     switch (node.kind) {
         case "trigger":

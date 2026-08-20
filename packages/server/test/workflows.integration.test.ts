@@ -9,6 +9,7 @@ import type { ContainerService } from "../src/containers/service.js";
 import { createDatabase, type Database } from "../src/db/index.js";
 import { aclGrants, identities, users, workflowRunNodes, workflowRuns, workflowTriggers } from "../src/db/schema.js";
 import { buildApp, type App } from "../src/http/app.js";
+import { nextDue } from "../src/workflows/index.js";
 
 /**
  * Workflows against a real Postgres (Note.md §8.2, ADR 0037).
@@ -102,6 +103,26 @@ async function run(workflowId: string, payload: Record<string, unknown> = {}) {
     const runId = started.json().runId as string;
     await app.server.jobs.idle();
     return readRun(workflowId, runId);
+}
+
+/**
+ * Waits for a run to reach a state it will not leave on its own.
+ *
+ * `jobs.idle()` is not enough after an approval: answering resolves a promise, and the enqueue that
+ * resumes the run happens on the microtask after it — so the queue can be idle a moment *before* the
+ * work it is about to be given exists. That is the runner working as designed (a parked run is a row
+ * and the answer is what starts it again), so the test waits for the outcome rather than for a queue.
+ */
+async function settle(workflowId: string, runId: string) {
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+        await app.server.jobs.idle();
+        const outcome = await readRun(workflowId, runId);
+        if (!["running", "awaiting"].includes(outcome.state) || Date.now() > deadline) {
+            return outcome;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    }
 }
 
 async function readRun(workflowId: string, runId: string) {
@@ -434,6 +455,154 @@ describe("a plugin may only fire its own triggers", () => {
             payload: { triggerId: "container.created", userId: owner.id, payload: {} }
         });
         expect(response.statusCode).toBe(403);
+    });
+});
+
+describe("a run can stop on a person and carry on afterwards", () => {
+    /**
+     * The `ask` node, and the half of parking that is easy to leave broken: **resuming**.
+     *
+     * A run that parks writes what it has to a row and lets go of its worker, so carrying on is not
+     * "the promise resolves" — it is a different pass over the same graph, reading its outputs back
+     * out of the database and finding the answer waiting for it. Nothing else in the suite exercises
+     * that path, and a workflow that could stop and never start again would look exactly like one
+     * that worked.
+     */
+    async function askGraph(): Promise<string> {
+        return makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }, 0),
+                node("q", "ask", { question: "Shall I?" }, 1),
+                node("yes", "transform", { expression: '"went yes"', inputs: ["a"] }, 2),
+                node("no", "transform", { expression: '"went no"', inputs: ["a"] }, 2)
+            ],
+            [
+                { from: "t", fromPort: "time", to: "q", toPort: "value" },
+                { from: "q", fromPort: "then", to: "yes", toPort: "a" },
+                { from: "q", fromPort: "else", to: "no", toPort: "a" }
+            ],
+            { title: "Ask me" }
+        );
+    }
+
+    async function park(workflowId: string): Promise<{ runId: string; requestId: string }> {
+        const started = await app.server.inject({
+            method: "POST",
+            url: `/api/workflows/${workflowId}/runs`,
+            headers: auth(owner.token),
+            payload: {}
+        });
+        const runId = started.json().runId as string;
+        await app.server.jobs.idle();
+
+        const outcome = await readRun(workflowId, runId);
+        expect(outcome.state).toBe("awaiting");
+        expect(outcome.nodes.find((entry) => entry.nodeId === "q")?.summary).toBe("Shall I?");
+
+        const request = app.server.approvals
+            .outstanding(owner.id)
+            .find((candidate) => candidate.tool === "workflow.ask");
+        expect(request, "the question has to be addressed to the person, not to a chat").toBeTruthy();
+        expect(request!.chatId).toBeNull();
+        return { runId, requestId: request!.id };
+    }
+
+    it("takes the yes arm when the answer is yes, and skips the other", async () => {
+        const workflowId = await askGraph();
+        const { runId, requestId } = await park(workflowId);
+
+        await app.server.approvals.answer(owner.id, requestId, "approve");
+
+        const outcome = await settle(workflowId, runId);
+        expect(outcome.state).toBe("done");
+        const byId = new Map(outcome.nodes.map((entry) => [entry.nodeId, entry]));
+        expect(byId.get("yes")?.state).toBe("done");
+        expect(byId.get("yes")?.outputs.value).toBe("went yes");
+        expect(byId.get("no")?.state).toBe("skipped");
+    });
+
+    it("takes the other arm when the answer is no", async () => {
+        const workflowId = await askGraph();
+        const { runId, requestId } = await park(workflowId);
+
+        await app.server.approvals.answer(owner.id, requestId, "reject");
+
+        const outcome = await settle(workflowId, runId);
+        expect(outcome.state).toBe("done");
+        const byId = new Map(outcome.nodes.map((entry) => [entry.nodeId, entry]));
+        expect(byId.get("no")?.outputs.value).toBe("went no");
+        expect(byId.get("yes")?.state).toBe("skipped");
+    });
+});
+
+describe("a schedule fires with no browser open", () => {
+    it("works out when it is next due, in local time", () => {
+        // Local, not UTC, and this is the same decision `format` makes: "every day at nine" means
+        // nine where the person is, and an instance in UTC firing an hour out is a bug somebody would
+        // have to read the source to understand.
+        const monday = new Date(2026, 7, 17, 8, 0, 0);
+
+        const daily = nextDue({ every: "day", at: "09:00" }, monday);
+        expect(daily.getHours()).toBe(9);
+        expect(daily.getDate()).toBe(17);
+
+        // Past today's time, so it rolls to tomorrow rather than firing immediately for ever.
+        const passed = nextDue({ every: "day", at: "07:00" }, monday);
+        expect(passed.getDate()).toBe(18);
+
+        const hourly = nextDue({ every: "hour" }, monday);
+        expect(hourly.getHours()).toBe(9);
+        expect(hourly.getMinutes()).toBe(0);
+
+        const weekly = nextDue({ every: "week", at: "09:00", weekday: "wed" }, monday);
+        expect(weekly.getDay()).toBe(3);
+    });
+
+    it("starts the run and moves the next one on, even when the graph fails", async () => {
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "schedule", config: { every: "day", at: "09:00" } }),
+                // Deliberately broken: the point is that a failing graph still gets rescheduled.
+                node("v", "transform", { expression: "notAFunction(1)", inputs: [] })
+            ],
+            [{ from: "t", fromPort: "done", to: "v", toPort: "after" }],
+            { enabled: true, title: "A daily thing" }
+        );
+
+        // Make it due. The sweeper's query is "a schedule whose `dueAt` has passed".
+        await db
+            .update(workflowTriggers)
+            .set({ dueAt: new Date(Date.now() - 60_000) })
+            .where(sql`workflow_id = ${workflowId}`);
+
+        const { fired } = await app.server.workflows.subscriptions.tick();
+        expect(fired).toBeGreaterThanOrEqual(1);
+        await app.server.jobs.idle();
+
+        const runs = await db
+            .select()
+            .from(workflowRuns)
+            .where(sql`workflow_id = ${workflowId}`);
+        expect(runs).toHaveLength(1);
+        expect(runs[0]!.trigger.id).toBe("schedule");
+
+        // The next time is written **before** the run starts, so a graph that throws is due again
+        // tomorrow rather than retrying in a loop for the rest of the day.
+        const [subscription] = await db
+            .select()
+            .from(workflowTriggers)
+            .where(sql`workflow_id = ${workflowId}`);
+        expect(subscription?.dueAt?.getTime()).toBeGreaterThan(Date.now());
+
+        // And a second tick with nothing due starts nothing.
+        expect((await app.server.workflows.subscriptions.tick()).fired).toBe(0);
+        await app.server.jobs.idle();
+        expect(
+            await db
+                .select()
+                .from(workflowRuns)
+                .where(sql`workflow_id = ${workflowId}`)
+        ).toHaveLength(1);
     });
 });
 

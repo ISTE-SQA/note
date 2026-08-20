@@ -725,18 +725,21 @@ export class WorkflowRunner {
                 args: park.args
             })
             .then(async (answer) => {
-                // Back to `pending`, whichever way they answered: the walk re-runs the node, and the
-                // answer it finds in `answers` decides whether it acts or reports a refusal. A
-                // declined step is an outcome recorded in the history, not an exception (ADR 0035).
-                await this.deps.db
-                    .update(workflowRunNodes)
-                    .set({ state: "pending" })
-                    .where(and(eq(workflowRunNodes.runId, runId), eq(workflowRunNodes.nodeId, node.node.id)));
+                /*
+                 * The node stays `awaiting`, and that is not an oversight: it is how the resumed walk
+                 * knows *which* node the answer belongs to. `execute` consumes the answer only for a
+                 * node it finds in that state, so a run that parked on one step cannot have its
+                 * answer applied to another. `record` overwrites the row when the node re-runs.
+                 *
+                 * Setting it back to `pending` here — the obvious thing, and what this did first —
+                 * meant the resumed walk found no awaiting node, took `answered` as undefined, and
+                 * parked again. The run asked the same question for ever and never moved.
+                 */
+                this.answers.set(runId, answer.approved);
                 await this.deps.db
                     .update(workflowRuns)
                     .set({ state: "running", updatedAt: new Date() })
                     .where(eq(workflowRuns.id, runId));
-                this.answers.set(runId, answer.approved);
                 await this.deps.jobs.enqueue("workflow", { runId });
             })
             .catch((error: unknown) => {

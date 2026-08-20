@@ -95,7 +95,8 @@ async function ensure(type, title, parentId) {
 
 /**
  * Opens the container's document over the `sync` channel, lets `write` change it, and sends what
- * changed.
+ * changed. `write` answers whether it changed anything, and nothing is sent when it did not — an
+ * empty `export` is 22 bytes rather than none, so the bytes cannot be asked.
  *
  * The socket is the only way in: a CRDT document is not a row the API can `PUT`, and the server is
  * the one holding the authoritative copy. So this does exactly what a browser does — hello, subscribe,
@@ -138,12 +139,11 @@ async function editDocument(containerId, write) {
         }
 
         const before = doc.version();
-        write(doc);
-        doc.commit();
-        const update = doc.export({ mode: "update", from: before });
-        if (update.length === 0) {
+        if (!write(doc)) {
             return false;
         }
+        doc.commit();
+        const update = doc.export({ mode: "update", from: before });
         socket.send(encodeFrame({ channel: "sync", type: "update", containerId }, update));
         // Nothing acknowledges an update, by design (§4). A short wait is enough for the server to have
         // read the frame off the socket before it is closed under it.
@@ -214,6 +214,7 @@ function decodeFrame(data) {
  * they add up to a hundred, so narrowing the pane narrows every column by the same fraction.
  */
 function fillTable(doc, { columns, rows, headerRow = true }) {
+    let changed = false;
     const columnList = doc.getMovableList("columns");
     const rowList = doc.getMovableList("rows");
     const cells = doc.getMap("cells");
@@ -228,6 +229,7 @@ function fillTable(doc, { columns, rows, headerRow = true }) {
         if (existingColumns.has(column.id)) {
             return;
         }
+        changed = true;
         const map = columnList.insertContainer(Math.min(index, columnList.length), new LoroMap());
         map.set("id", column.id);
         map.set("width", Math.round((shares[index] / total) * 10000) / 100);
@@ -240,16 +242,21 @@ function fillTable(doc, { columns, rows, headerRow = true }) {
     rows.forEach((row, index) => {
         if (!existingRows.has(row.id)) {
             rowList.insertContainer(Math.min(index, rowList.length), new LoroMap()).set("id", row.id);
+            changed = true;
         }
         columns.forEach((column) => {
             const value = row.cells[column.id];
             if (value !== undefined && value !== "") {
-                fillCell(cells, `${row.id}/${column.id}`, value);
+                changed = fillCell(cells, `${row.id}/${column.id}`, value) || changed;
             }
         });
     });
 
-    doc.getMap("meta").set("headerRow", headerRow);
+    if (doc.getMap("meta").get("headerRow") !== headerRow) {
+        doc.getMap("meta").set("headerRow", headerRow);
+        changed = true;
+    }
+    return changed;
 }
 
 /**
@@ -263,13 +270,14 @@ function fillCell(cells, key, value) {
     for (let index = 0; index < blocks.length; index++) {
         const block = blocks.get(index);
         if (block instanceof LoroMap && block.get("kind") === "text") {
-            return;
+            return false;
         }
     }
     const block = blocks.pushContainer(new LoroMap());
     block.set("id", key.replace("/", "-"));
     block.set("kind", "text");
     block.setContainer("text", new LoroText()).insert(0, value);
+    return true;
 }
 
 const sprintBoard = {
@@ -321,21 +329,26 @@ const pipesAndNewlines = {
 function fillGraph(doc, { nodes, edges, enabled = false }) {
     const nodeMap = doc.getMap("nodes");
     const edgeMap = doc.getMap("edges");
+    let changed = false;
     for (const node of nodes) {
         if (nodeMap.get(node.id) === undefined) {
             const { id, ...value } = node;
             nodeMap.set(id, { config: {}, ...value });
+            changed = true;
         }
     }
     for (const edge of edges) {
         const id = `${edge.from}:${edge.fromPort}->${edge.to}:${edge.toPort}`;
         if (edgeMap.get(id) === undefined) {
             edgeMap.set(id, edge);
+            changed = true;
         }
     }
     if (doc.getMap("meta").get("enabled") === undefined) {
         doc.getMap("meta").set("enabled", enabled);
+        changed = true;
     }
+    return changed;
 }
 
 /**

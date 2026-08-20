@@ -130,6 +130,44 @@ take every plugin backend down.
 - **`/api/internal/` is restricted to the pod network** at the Ingress as well as by the server's own
   allowlist, which is what the server's comment asks for.
 
+## Keeping logs bounded
+
+Three different things write logs here, and they fail in different ways.
+
+**Container logs on the node.** The kubelet rotates these — 10Mi across 5 files per container by
+default, so a pod is capped around 50Mi and nothing is unbounded out of the box. Pin it anyway
+rather than inherit a default a node image is free to change:
+
+```
+# creating the cluster
+k3d cluster create note --servers 1 \
+  --k3s-arg '--kubelet-arg=container-log-max-size=10Mi@server:*' \
+  --k3s-arg '--kubelet-arg=container-log-max-files=3@server:*'
+
+# an existing k3s node: /etc/rancher/k3s/config.yaml, then restart k3s
+kubelet-arg:
+  - container-log-max-size=10Mi
+  - container-log-max-files=3
+```
+
+**The pods' own disk.** Every container in this configuration declares an `ephemeral-storage`
+request and limit. Container logs, the writable layer and any `emptyDir` all count against it, so a
+workload that starts writing in a loop is evicted on its own instead of filling the node. Without a
+limit the node reaches `disk-pressure` and evicts by QoS class — which chooses victims by what they
+requested, not by what actually filled the disk, so the offender is often the one that survives.
+The trade-off is real and worth knowing: a container that legitimately needs more scratch space than
+its limit will be evicted, so raise the limit for that workload rather than removing it everywhere.
+
+**How much the application says.** `log_level` (default `info`) reaches the server, the render
+service and all seven plugin backends. At `info` the server writes two lines per HTTP request, and
+on anything busy that — not the application's own events — is most of the volume. `warn` is the
+right setting for a long-running deployment.
+
+For completeness, the one place with no rotation whatsoever is `docker compose`: the `json-file`
+driver grows a single file forever, and nothing warns you. Both compose files under `infra/` now set
+`max-size` and `max-file` explicitly. That is not a hypothetical — mongo's log reached 387 MB and the
+containers directory 540 MB on the development box before anyone looked.
+
 ## Backups
 
 Not here yet — PLAN.md Milestone 11 item 3. CloudNativePG can do continuous backup to object storage
@@ -143,6 +181,8 @@ k3d gives a real cluster from Docker alone, with no root:
 ```
 k3d cluster create note-test --servers 1 \
   --port "30500:30500@server:0" --port "8088:80@loadbalancer" \
+  --k3s-arg '--kubelet-arg=container-log-max-size=10Mi@server:*' \
+  --k3s-arg '--kubelet-arg=container-log-max-files=3@server:*' \
   --registry-config registries.yaml
 ```
 

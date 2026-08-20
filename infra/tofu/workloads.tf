@@ -59,8 +59,8 @@ resource "kubernetes_deployment" "plugin_origin" {
           }
 
           resources {
-            requests = { cpu = "10m", memory = "32Mi" }
-            limits   = { cpu = "500m", memory = "256Mi" }
+            requests = { cpu = "10m", memory = "32Mi", "ephemeral-storage" = "64Mi" }
+            limits   = { cpu = "500m", memory = "256Mi", "ephemeral-storage" = "512Mi" }
           }
         }
       }
@@ -275,8 +275,8 @@ resource "kubernetes_deployment" "client" {
           }
 
           resources {
-            requests = { cpu = "10m", memory = "32Mi" }
-            limits   = { cpu = "500m", memory = "256Mi" }
+            requests = { cpu = "10m", memory = "32Mi", "ephemeral-storage" = "64Mi" }
+            limits   = { cpu = "500m", memory = "256Mi", "ephemeral-storage" = "512Mi" }
           }
         }
       }
@@ -390,8 +390,8 @@ resource "kubernetes_deployment" "render" {
           }
 
           resources {
-            requests = { cpu = "200m", memory = "512Mi" }
-            limits   = { cpu = "2", memory = "2Gi" }
+            requests = { cpu = "200m", memory = "512Mi", "ephemeral-storage" = "256Mi" }
+            limits   = { cpu = "2", memory = "2Gi", "ephemeral-storage" = "2Gi" }
           }
 
           # Chromium wants more than the 64 MB default /dev/shm and crashes on large pages without it.

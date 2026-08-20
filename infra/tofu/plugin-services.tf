@@ -105,8 +105,8 @@ resource "kubernetes_deployment" "plugin_service" {
           }
 
           resources {
-            requests = { cpu = "25m", memory = "128Mi" }
-            limits   = { cpu = "1", memory = "768Mi" }
+            requests = { cpu = "25m", memory = "128Mi", "ephemeral-storage" = "64Mi" }
+            limits   = { cpu = "1", memory = "768Mi", "ephemeral-storage" = "512Mi" }
           }
         }
       }

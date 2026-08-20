@@ -13,10 +13,22 @@
 # the same provider at the real Exchange host anyway.
 name: note-test
 
+# Container logs are unbounded by default: the json-file driver never rotates, so one chatty
+# container grows a single file until the disk is full. That is not hypothetical here — mongo's log
+# reached 387 MB and the whole containers directory 540 MB before anyone noticed, because nothing
+# reports it and `docker ps` looks perfectly healthy. Three files of 10 MB keeps enough history to
+# debug a container that just died and cannot cost more than 30 MB per service.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   # IMAP on 3143, SMTP on 3025, IMAPS/SMTPS on 3993/3465. The two accounts exist from boot, which is
   # what makes a send-and-receive test possible without an admin API.
   greenmail:
+    logging: *default-logging
     image: greenmail/standalone:2.1.5
     restart: unless-stopped
     environment:
@@ -39,6 +51,7 @@ services:
 
   # RocketChat insists on a replica set even standalone, because it tails the oplog for realtime.
   mongo:
+    logging: *default-logging
     image: mongo:7.0
     restart: unless-stopped
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
@@ -58,6 +71,7 @@ services:
       start_period: 20s
 
   rocketchat:
+    logging: *default-logging
     image: registry.rocket.chat/rocketchat/rocket.chat:7.4.0
     restart: unless-stopped
     depends_on:
@@ -89,6 +103,7 @@ services:
   # same trap as RocketChat. So the first boot runs the CLI installer itself and parks the result in the
   # data volume; every later boot finds it there and goes straight to Apache. `down -v` starts over.
   mediawiki:
+    logging: *default-logging
     image: mediawiki:1.43
     restart: unless-stopped
     ports:

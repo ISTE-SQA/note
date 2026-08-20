@@ -155,8 +155,8 @@ resource "kubernetes_stateful_set" "redis" {
           }
 
           resources {
-            requests = { cpu = "50m", memory = "128Mi" }
-            limits   = { cpu = "1", memory = "1Gi" }
+            requests = { cpu = "50m", memory = "128Mi", "ephemeral-storage" = "64Mi" }
+            limits   = { cpu = "1", memory = "1Gi", "ephemeral-storage" = "512Mi" }
           }
         }
       }
@@ -277,8 +277,8 @@ resource "kubernetes_stateful_set" "rustfs" {
           }
 
           resources {
-            requests = { cpu = "100m", memory = "256Mi" }
-            limits   = { cpu = "2", memory = "2Gi" }
+            requests = { cpu = "100m", memory = "256Mi", "ephemeral-storage" = "64Mi" }
+            limits   = { cpu = "2", memory = "2Gi", "ephemeral-storage" = "1Gi" }
           }
         }
       }

@@ -3,8 +3,20 @@
 # (Milestone 9). Test-integration servers (dovecot, RocketChat, MediaWiki) live in docker-compose.test.yaml.
 name: note-dev
 
+# Container logs are unbounded by default: the json-file driver never rotates, so one chatty
+# container grows a single file until the disk is full. That is not hypothetical here — mongo's log
+# reached 387 MB and the whole containers directory 540 MB before anyone noticed, because nothing
+# reports it and `docker ps` looks perfectly healthy. Three files of 10 MB keeps enough history to
+# debug a container that just died and cannot cost more than 30 MB per service.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
+    logging: *default-logging
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
@@ -24,6 +36,7 @@ services:
       retries: 20
 
   redis:
+    logging: *default-logging
     image: redis:8-alpine
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
@@ -40,6 +53,7 @@ services:
   # S3-compatible blob storage (D: rustfs). The platform is the only client; the browser
   # never sees these credentials, it only gets presigned URLs issued after an ACL check.
   rustfs:
+    logging: *default-logging
     image: rustfs/rustfs:latest
     restart: unless-stopped
     environment:
@@ -63,6 +77,7 @@ services:
   # LLM gateway (D: LiteLLM). The dev config exposes a `mock` model that answers without a GPU
   # or an API key, so nothing in the repo depends on a real provider being reachable.
   litellm:
+    logging: *default-logging
     image: ghcr.io/berriai/litellm:main-latest
     restart: unless-stopped
     command: ["--config", "/app/config.yaml", "--port", "4000"]

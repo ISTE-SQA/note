@@ -200,8 +200,8 @@ variable "server_resources" {
     limits   = map(string)
   })
   default = {
-    requests = { cpu = "200m", memory = "512Mi" }
-    limits   = { cpu = "2", memory = "2Gi" }
+    requests = { cpu = "200m", memory = "512Mi", "ephemeral-storage" = "256Mi" }
+    limits   = { cpu = "2", memory = "2Gi", "ephemeral-storage" = "2Gi" }
   }
 }
 

@@ -92,12 +92,12 @@ async function makeWorkflow(
 }
 
 /** Runs a workflow to completion (or to its park) and answers with the run as the API reports it. */
-async function run(workflowId: string, payload: Record<string, unknown> = {}) {
+async function run(workflowId: string, payload: Record<string, unknown> = {}, nodeId?: string) {
     const started = await app.server.inject({
         method: "POST",
         url: `/api/workflows/${workflowId}/runs`,
         headers: auth(owner.token),
-        payload: { payload }
+        payload: { payload, ...(nodeId && { nodeId }) }
     });
     expect(started.statusCode).toBe(202);
     const runId = started.json().runId as string;
@@ -136,6 +136,7 @@ async function readRun(workflowId: string, runId: string) {
         id: string;
         state: string;
         error: string | null;
+        trigger: { id: string; label: string; payload: Record<string, unknown> };
         nodes: { nodeId: string; state: string; summary: string; outputs: Record<string, unknown> }[];
     };
 }
@@ -746,6 +747,70 @@ describe("a graph that cannot run says so instead of running", () => {
         const outcome = await run(workflowId);
         expect(outcome.state).toBe("error");
         expect(outcome.error).toMatch(/trigger/i);
+    });
+});
+
+/**
+ * Pressing Run on a graph that starts at an event (ADR 0037).
+ *
+ * A graph whose only door is `mail.received` used to be untestable by hand: the run entered at that
+ * trigger — there is nowhere else to enter — with an empty payload, so every step after it was
+ * skipped for want of an input, and the history said the run had finished. The only way to see the
+ * graph work was to send yourself a mail.
+ *
+ * What is asserted here is the whole of the fix: the caller names a **trigger** node, the payload it
+ * hands over comes out of that node's ports, the other trigger is skipped as it would be on a real
+ * delivery, and the run says in its own history that nothing actually arrived.
+ */
+describe("a run can pretend an event happened", () => {
+    it("enters at the named trigger, with the payload it was given", async () => {
+        const workflowId = await makeWorkflow(
+            [
+                node("mail", "trigger", { trigger: "mail.received" }, 0),
+                node("say", "transform", { expression: 'concat("about: ", a)', inputs: ["a"] }, 1)
+            ],
+            [{ from: "mail", fromPort: "subject", to: "say", toPort: "a" }]
+        );
+
+        const outcome = await run(workflowId, { subject: "the roof again" }, "mail");
+        expect(outcome.state).toBe("done");
+        expect(outcome.nodes.find((entry) => entry.nodeId === "say")?.outputs.value).toBe("about: the roof again");
+
+        // And the history says it was a simulation, so a test today is not read as a delivery later.
+        expect(outcome.trigger.id).toBe("mail.received");
+        expect(outcome.trigger.label).toMatch(/simulated/i);
+    });
+
+    it("skips the other doors, exactly as a real delivery would", async () => {
+        const workflowId = await makeWorkflow(
+            [
+                node("byHand", "trigger", { trigger: "manual" }, 0),
+                node("mail", "trigger", { trigger: "mail.received" }, 0),
+                node("say", "transform", { expression: "a", inputs: ["a"] }, 1)
+            ],
+            [{ from: "mail", fromPort: "subject", to: "say", toPort: "a" }]
+        );
+
+        const outcome = await run(workflowId, { subject: "hello" }, "mail");
+        expect(outcome.nodes.find((entry) => entry.nodeId === "byHand")?.state).toBe("skipped");
+        expect(outcome.nodes.find((entry) => entry.nodeId === "say")?.outputs.value).toBe("hello");
+    });
+
+    it("refuses to start in the middle of the graph", async () => {
+        // A run that could be told to begin at a step would skip the filters that decide whether it
+        // should have begun at all. The caller is a dialog reading the same graph, so this is a race
+        // rather than an attack — and still the only correct answer.
+        const workflowId = await makeWorkflow(
+            [
+                node("mail", "trigger", { trigger: "mail.received" }, 0),
+                node("say", "transform", { expression: "a", inputs: ["a"] }, 1)
+            ],
+            [{ from: "mail", fromPort: "subject", to: "say", toPort: "a" }]
+        );
+
+        const outcome = await run(workflowId, {}, "say");
+        expect(outcome.state).toBe("error");
+        expect(outcome.error).toMatch(/not a trigger/i);
     });
 });
 

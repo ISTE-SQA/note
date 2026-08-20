@@ -14,12 +14,16 @@
 .vue-flow {
     background-color: var(--background);
     /*
-     * A dot grid, drawn with a gradient rather than with vue-flow's `<Background>` component. One
-     * fewer dependency, and it scales with the viewport's own transform for free because it is
-     * painted on the pane the transform is applied to.
+     * The dot the `<Background>` component paints, as a token so it follows the theme.
+     *
+     * The grid used to be a CSS gradient right here, on the strength of "it scales with the
+     * viewport's transform for free because it is painted on the pane the transform is applied to".
+     * That was simply wrong: `.vue-flow` is the outer container, and the transform is on
+     * `.vue-flow__transformationpane` inside it — which has no size of its own to paint on. So the
+     * dots stayed nailed to the screen while the graph slid over them. The component draws an SVG
+     * pattern whose offset and scale come from the viewport, which is the thing that was wanted.
      */
-    background-image: radial-gradient(circle, color-mix(in oklch, var(--border) 70%, transparent) 1px, transparent 1px);
-    background-size: 20px 20px;
+    --workflow-dot: color-mix(in oklch, var(--border) 70%, transparent);
 }
 
 .vue-flow__edge-path {

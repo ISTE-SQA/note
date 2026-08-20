@@ -36,6 +36,7 @@
         "vue-tsc": "^3.3.9"
     },
     "dependencies": {
+        "@vue-flow/background": "^1.3.2",
         "@vue-flow/core": "^1.48.2"
     }
 }

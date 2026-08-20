@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { defaultLabel, shapeOf, type NodeContext } from "@note/container-model";
+import { defaultLabel, layoutGraph, shapeOf, type NodeContext } from "@note/container-model";
 import { Button } from "@note/ui/button";
 import { Switch } from "@note/ui/switch";
 import { Label } from "@note/ui/label";
+import { Tabs, TabsList, TabsTrigger } from "@note/ui/tabs";
 import type {
     AgentModel,
     RenderMode,
@@ -11,13 +12,15 @@ import type {
     WorkflowRun,
     WorkflowRunPage
 } from "@note/protocol";
+import { Background } from "@vue-flow/background";
 import { VueFlow, useVueFlow, type Connection, type Edge, type Node, type NodeDragEvent } from "@vue-flow/core";
-import { Maximize, Play, RotateCw } from "@lucide/vue";
+import { LayoutGrid, Maximize, Play } from "@lucide/vue";
 import { computed, nextTick, onBeforeUnmount, ref, toRef, watch } from "vue";
 import { toast } from "vue-sonner";
 import NodePicker from "./NodePicker.vue";
 import NodeProperties from "./NodeProperties.vue";
 import RunHistory from "./RunHistory.vue";
+import SimulateTriggerDialog from "./SimulateTriggerDialog.vue";
 import WorkflowNodeCard from "./WorkflowNodeCard.vue";
 import { useWorkflowGraph } from "./useWorkflowGraph";
 import { logger } from "@/lib/logger";
@@ -72,9 +75,34 @@ const selectedNodeId = ref<string>();
  * So `add` stays put when a step is added (adding three in a row is one gesture each) and clicking a
  * box on the canvas moves to `step`.
  */
-const panel = ref<"add" | "step" | "runs">("add");
+type Panel = "add" | "step" | "runs";
+const panel = ref<Panel>("add");
+
+/**
+ * Switching tabs by hand, which is not the same as the panel changing.
+ *
+ * Both selections are **drawn on the canvas** — a selected step has a ring, a selected run replays its
+ * outcomes onto every box — so leaving a tab has to put the canvas back. Before this there was no way
+ * to stop looking at a run at all: the only way out was to find its row again and click it a second
+ * time, which nothing said and nobody guessed, so a canvas kept showing an hour-old run while its
+ * owner wondered why the boxes were ringed.
+ *
+ * A *programmatic* move is left alone on purpose: adding a step selects the new box while the picker
+ * stays open, and clicking a box opens its properties. Those are the panel following the canvas; this
+ * is the canvas following the panel.
+ */
+function show(next: Panel): void {
+    if (next !== "runs") {
+        selectedRunId.value = undefined;
+    }
+    if (next === "add") {
+        selectedNodeId.value = undefined;
+    }
+    panel.value = next;
+}
 
 const starting = ref(false);
+const simulating = ref(false);
 
 const graph = useWorkflowGraph(toRef(props, "containerId"), templates);
 const context = computed<NodeContext>(() => ({ templates: templates.value }));
@@ -348,14 +376,32 @@ function add(template: WorkflowNodeTemplate): void {
     void nextTick(() => setCenter(focus.x + 130, focus.y + 90, { duration: 200, zoom: 1 }));
 }
 
-async function runNow(): Promise<void> {
+/**
+ * Pressing Run.
+ *
+ * A graph whose only door is *Run by hand* runs. Anything else **asks first**, because "run this
+ * workflow that starts when mail arrives" is not a request anybody can answer without knowing which
+ * mail — the run would enter at the trigger with an empty payload, read nothing, and skip every step
+ * after it while reporting that it had finished. See `SimulateTriggerDialog.vue`.
+ */
+function press(): void {
+    const triggers = graph.plan.value.triggers;
+    if (triggers.length === 1 && triggers[0]!.config.trigger === "manual") {
+        void start({});
+        return;
+    }
+    simulating.value = true;
+}
+
+async function start(body: { nodeId?: string; payload?: Record<string, unknown> }): Promise<void> {
     starting.value = true;
     try {
         await api.request(`/api/workflows/${encodeURIComponent(props.containerId)}/runs`, {
             method: "POST",
-            body: {}
+            body
         });
-        panel.value = "runs";
+        simulating.value = false;
+        show("runs");
         // A run is queued, not finished, so the first read is a moment later and the poll takes over.
         window.setTimeout(() => void loadRuns(), 400);
         void loadRuns();
@@ -365,6 +411,29 @@ async function runNow(): Promise<void> {
     } finally {
         starting.value = false;
     }
+}
+
+/**
+ * Tidy the boxes — one change to the document, so a second window sees the graph move once.
+ *
+ * The arithmetic is `layoutGraph` in `container-model`, beside the planner and tested without a
+ * browser: "nothing overlaps" and "every wire points right" are claims about numbers, and a canvas is
+ * the one place they cannot honestly be checked.
+ *
+ * It is destructive of an arrangement somebody made by hand, which is why it is a button and not
+ * something that happens on its own — and why the fit that follows shows the result rather than
+ * leaving it off screen.
+ */
+function arrange(): void {
+    const positions = layoutGraph(graph.graph.value, context.value);
+    if (positions.size === 0) {
+        return;
+    }
+    graph.arrange(positions);
+    void nextTick(() => {
+        updateNodeInternals();
+        fitView({ padding: 0.25, maxZoom: 1 });
+    });
 }
 
 function describe(error: unknown): string {
@@ -422,6 +491,18 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                 <template #node-workflow="nodeProps">
                     <WorkflowNodeCard v-bind="nodeProps" :selected="nodeProps.id === selectedNodeId" />
                 </template>
+
+                <!--
+                    The dot grid, drawn *inside* the flow so it is subject to the viewport transform.
+
+                    It used to be a CSS gradient on `.vue-flow`, which is the outer container and not
+                    the pane the transform is applied to — so the dots stayed nailed to the screen
+                    while the graph moved over them, and panning felt like dragging a picture across a
+                    fixed grid rather than moving over a surface. A background that does not move with
+                    what is on it is worse than no background: it removes the only cue that says how
+                    far you have gone and how far in you are.
+                -->
+                <Background variant="dots" :gap="20" :size="1.2" color="var(--workflow-dot)" />
             </VueFlow>
 
             <!-- The toolbar sits over the canvas so the graph gets the whole pane. -->
@@ -450,7 +531,7 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                     variant="ghost"
                     :disabled="starting || fatal.length > 0"
                     data-testid="workflow-run"
-                    @click="runNow"
+                    @click="press"
                 >
                     <Play class="size-4" />
                     Run
@@ -460,15 +541,27 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                     type="button"
                     size="icon"
                     variant="ghost"
+                    aria-label="Tidy the layout"
+                    data-tip="Tidy the layout"
+                    data-tip-side="bottom"
+                    data-testid="workflow-arrange"
+                    :disabled="graph.graph.value.nodes.length === 0"
+                    @click="arrange"
+                >
+                    <LayoutGrid class="size-4" />
+                </Button>
+
+                <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
                     aria-label="Fit the graph in the pane"
+                    data-tip="Fit the graph in the pane"
+                    data-tip-side="bottom"
                     data-testid="workflow-fit"
                     @click="fitView({ padding: 0.25, maxZoom: 1 })"
                 >
                     <Maximize class="size-4" />
-                </Button>
-
-                <Button type="button" size="icon" variant="ghost" aria-label="Reload the runs" @click="loadRuns">
-                    <RotateCw class="size-4" />
                 </Button>
             </div>
 
@@ -494,43 +587,35 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
 
         <!-- The side panel: what can be added, what is selected, and what has happened. -->
         <aside class="border-border flex w-80 shrink-0 flex-col border-l">
-            <div class="border-border flex shrink-0 border-b">
-                <button
-                    type="button"
-                    class="flex-1 px-3 py-2 text-sm"
-                    :class="panel === 'add' ? 'text-foreground border-brand border-b-2' : 'text-muted-foreground'"
-                    data-testid="workflow-tab-add"
-                    @click="panel = 'add'"
-                >
-                    Add
-                </button>
-                <button
-                    type="button"
-                    class="flex-1 px-3 py-2 text-sm disabled:opacity-40"
-                    :class="panel === 'step' ? 'text-foreground border-brand border-b-2' : 'text-muted-foreground'"
-                    :disabled="!selectedNode"
-                    data-testid="workflow-tab-step"
-                    @click="panel = 'step'"
-                >
-                    Step
-                </button>
-                <button
-                    type="button"
-                    class="flex-1 px-3 py-2 text-sm"
-                    :class="panel === 'runs' ? 'text-foreground border-brand border-b-2' : 'text-muted-foreground'"
-                    data-testid="workflow-tab-runs"
-                    @click="panel = 'runs'"
-                >
-                    Runs
-                </button>
-            </div>
+            <!--
+                The shell's tabs, not three buttons wearing an underline. They were hand-rolled here
+                and nowhere else in the product, so they were the one tab strip with no roving focus,
+                no arrow keys and no `role="tablist"` — and they did not look like the tabs a person
+                had just used somewhere else. The panels below are rendered outside `TabsContent` on
+                purpose: `runs` has to keep polling, and a `step` panel is keyed to the node so that
+                selecting a different box rebuilds its form.
+            -->
+            <Tabs
+                :model-value="panel"
+                class="shrink-0 gap-0 p-2 pb-0"
+                @update:model-value="show($event as 'add' | 'step' | 'runs')"
+            >
+                <TabsList class="w-full">
+                    <TabsTrigger value="add" data-testid="workflow-tab-add">Add</TabsTrigger>
+                    <TabsTrigger value="step" :disabled="!selectedNode" data-testid="workflow-tab-step">
+                        Step
+                    </TabsTrigger>
+                    <TabsTrigger value="runs" data-testid="workflow-tab-runs">Runs</TabsTrigger>
+                </TabsList>
+            </Tabs>
 
-            <div class="min-h-0 flex-1">
+            <div class="mt-2 min-h-0 flex-1">
                 <RunHistory
                     v-if="panel === 'runs'"
                     :runs="runs"
                     :selected-id="selectedRunId"
                     @select="selectedRunId = $event"
+                    @reload="loadRuns"
                 />
                 <NodeProperties
                     v-else-if="panel === 'step' && selectedNode"
@@ -551,5 +636,14 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                 <NodePicker v-else :templates="templates" @add="add" />
             </div>
         </aside>
+
+        <SimulateTriggerDialog
+            v-model:open="simulating"
+            :triggers="graph.plan.value.triggers"
+            :templates="templates"
+            :edges="graph.graph.value.edges"
+            :starting="starting"
+            @run="start($event)"
+        />
     </div>
 </template>

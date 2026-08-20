@@ -4,6 +4,7 @@ export * from "./tree-document.js";
 export * from "./workflow-document.js";
 export * from "./workflow-expressions.js";
 export * from "./workflow-graph.js";
+export * from "./workflow-layout.js";
 export * from "./workflow-nodes.js";
 export * from "./workflow-ports.js";
 export * from "./workflow-text.js";

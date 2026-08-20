@@ -197,3 +197,33 @@ output** (item 4) and **triggers, delivered** (item 5) — `manifest.triggers` n
 Item 7, the **per-node budget**, is the pull budget spent across a whole run rather than a per-node
 allowance; it is a column on the run so that a run parking on a person and resuming an hour later does
 not get a fresh one.
+
+## The editor, a week later (2026-08-20)
+
+Eight things, from the first serious sitting at the canvas. Two of them changed a contract and the
+rest are the editor learning to behave like the rest of the shell.
+
+**A run can pretend an event happened.** `POST /api/workflows/:id/runs` now takes a `nodeId` as well
+as a `payload`, and it must name a **trigger** node. This closes the hole the Run button had from the
+start: a graph whose only door is `mail.received` entered at that door with an empty payload, read
+nothing, skipped every step after it and reported that it had finished — so the only way to develop
+such a graph was to send yourself a mail and wait. The canvas asks first, and the form is the
+trigger's own output ports, so a plugin that adds a trigger gets the dialog with no client change.
+The run is recorded under the trigger it entered by, labelled `(simulated)`: a test today must not
+read as a delivery next month. Nothing is delivered to any subscription and the trigger's filters are
+not applied — this is the graph walked with values somebody chose, not a fake event.
+
+**An automatic layout, in `container-model` beside the planner.** A layered draw — longest-path
+layering so no wire points backwards, barycentre ordering within a layer, and cards packed against
+their measured heights. It is there rather than in the canvas because "nothing overlaps" and "every
+wire points right" are claims about numbers, and a canvas is the one place they cannot honestly be
+checked; `workflow-layout.test.ts` checks them. It writes every position in one CRDT transaction, so
+a second window sees the graph move once rather than watching the boxes walk.
+
+The other six: the side panel's tabs are the shell's `tabs` primitive rather than three hand-rolled
+buttons; leaving a tab lets go of what it had selected, because both selections are _drawn on the
+canvas_ and there was no way to stop looking at a run at all; the picker's rows are one line with the
+explanation on hover, since a list of thirty two-line rows is four screens of explanation to scan for
+one word; the reload button moved from the canvas toolbar — where nothing said what it reloaded — into
+the run history it belongs to; and the dot grid is `@vue-flow/background` rather than a CSS gradient
+on the outer container, which never moved with the graph at all.

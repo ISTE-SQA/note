@@ -32,7 +32,13 @@ watch(
 );
 
 async function pick(): Promise<void> {
-    const picked = await requestContainer({ title: props.label, types: [props.containerType] });
+    // An empty `containerType` means **any type**, and it has to be passed as no filter at all: a
+    // list of one empty string is a filter for a type called "", which matches nothing, so the picker
+    // opened on an empty list and there was no way to answer it. Every caller can produce the empty
+    // string — `x-note-container` with no type named, a workflow port whose only promise is "a
+    // container" — so it is fixed here rather than at each of them.
+    const types = props.containerType ? [props.containerType] : [];
+    const picked = await requestContainer({ title: props.label, types });
     if (picked) {
         emit("update:value", picked);
     }

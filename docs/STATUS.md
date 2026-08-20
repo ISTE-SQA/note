@@ -89,6 +89,26 @@ measured — so the bounds were a cluster of points, the fit clamped to `maxZoom
 a graph opened unframed at 1:1 from the origin. Invisible until a graph is wider than the pane, which
 no test graph had been. It now waits for `onNodesInitialized`.
 
+**The workflow editor, second pass** (2026-08-20). Eight changes from the first serious sitting at
+the canvas — the list and the reasoning are at the end of
+[ADR 0037](adr/0037-a-workflow-is-a-graph-over-the-same-operations.md). The two that changed a
+contract:
+
+- **Run asks which event to pretend.** `POST /api/workflows/:id/runs` takes a `nodeId` (which must be
+  a trigger) beside its `payload`, and the canvas builds the form out of that trigger's own output
+  ports. Before this, a graph whose only door was `mail.received` could not be tried by hand at all:
+  it entered at the trigger with nothing delivered and skipped everything after it while reporting
+  success. The run is labelled `(simulated)` in the history.
+- **`layoutGraph` lives in `container-model`**, beside the planner, because "nothing overlaps" and
+  "every wire points right" are claims about numbers that a canvas cannot honestly check. The Tidy
+  button writes every position in one CRDT transaction.
+
+One bug found on the way and worth knowing about: **`ContainerField` with an empty `containerType`
+picked nothing.** It passed `types: [""]`, which is a filter for a type called `""` — so the picker
+opened on an empty list. Every caller can produce the empty string (`x-note-container` with no type,
+a workflow port whose only promise is "a container"), so the workflow properties panel's Fixed inputs
+had never been able to choose one.
+
 **Current milestone:** M0–M7 complete (M6's carried-forward items closed by M10); **M10 complete**; M11 items 1–2 built. **The desktop
 app is in flight** — plan in [`docs/proposals/desktop-electron-and-offline.md`](proposals/desktop-electron-and-offline.md),
 phases 0–8 of eleven are done and verified; 9 (macOS) and 10 (the browser container) are not.

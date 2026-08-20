@@ -16,6 +16,13 @@ import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
  * Grouped, because the flat list is a hundred rows once a few plugins are installed, and ordered with
  * **Triggers first**: a graph with no trigger cannot run, so the first thing somebody needs is the
  * first thing they see.
+ *
+ * **A row is one line, and the description is on hover.** It used to be two lines with the sentence
+ * clamped underneath, which made a list of thirty steps four screens long and — because every row was
+ * two-thirds explanation — made scanning for a name into reading. The sentence still matters when you
+ * do not know what a step is; it does not matter at all when you are looking for the one you already
+ * know. `data-tip` (ADR 0018) is the shell's own label, so it works the same here as everywhere else,
+ * and `left` keeps it off the list it is describing.
  */
 
 const props = defineProps<{ templates: readonly WorkflowNodeTemplate[] }>();
@@ -77,20 +84,17 @@ const groups = computed(() => {
                         v-for="template in group.entries"
                         :key="template.id"
                         type="button"
-                        class="hover:bg-accent hover:text-accent-foreground flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left"
+                        class="hover:bg-accent hover:text-accent-foreground flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left"
                         :data-testid="`workflow-template-${template.id}`"
+                        :data-tip="template.description || undefined"
+                        data-tip-side="left"
                         @click="emit('add', template)"
                     >
                         <component
                             :is="resolveIcon(template.icon ?? 'square-function')"
-                            class="text-muted-foreground mt-0.5 size-4 shrink-0"
+                            class="text-muted-foreground size-4 shrink-0"
                         />
-                        <span class="min-w-0">
-                            <span class="block truncate text-sm">{{ template.label }}</span>
-                            <span class="text-muted-foreground line-clamp-2 block text-xs">
-                                {{ template.description }}
-                            </span>
-                        </span>
+                        <span class="min-w-0 truncate text-sm">{{ template.label }}</span>
                     </button>
                 </section>
 

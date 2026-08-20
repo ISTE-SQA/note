@@ -178,7 +178,14 @@ export async function registerWorkflowRoutes(app: FastifyInstance): Promise<void
                 // person's, decided when it was made, and readable off the canvas — a shared graph
                 // that ran as whoever clicked would mean the same picture doing different things.
                 userId: container.ownerId ?? userId,
-                trigger: { id: "manual", label: "Run by hand", payload: request.body.payload ?? {} }
+                trigger: {
+                    id: "manual",
+                    label: "Run by hand",
+                    // Which door to pretend came open, when the canvas offered the choice. The runner
+                    // checks that it is a trigger and renames the run after it — see `name()` there.
+                    ...(request.body.nodeId && { nodeId: request.body.nodeId }),
+                    payload: request.body.payload ?? {}
+                }
             });
             return reply.code(202).send({ runId });
         }

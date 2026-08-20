@@ -102,8 +102,12 @@ test.describe("the workflow canvas", () => {
         await open(page, title);
         await expect(page.getByTestId("workflow-view")).toBeVisible();
 
-        // The picker is the server's catalogue, so its presence is also the route working.
-        await expect(page.getByTestId("workflow-template-trigger:manual")).toBeVisible();
+        // The picker is the server's catalogue, so its presence is also the route working. A row is
+        // the step's **name and nothing else** — the sentence explaining it is on hover, because a
+        // list of thirty two-line rows is four screens of explanation to scan for one word.
+        const manual = page.getByTestId("workflow-template-trigger:manual");
+        await expect(manual).toBeVisible();
+        await expect(manual).toHaveText("Run by hand");
 
         // A graph with no trigger cannot run, and the canvas says so rather than letting Run be
         // pressed and fail somewhere the person cannot see.
@@ -173,6 +177,104 @@ test.describe("the workflow canvas", () => {
         // Selecting the run replays it onto the canvas: the boxes take their own outcomes.
         await page.locator('[data-testid^="workflow-run-"]').first().click();
         await expect(page.locator('[data-node-kind="notify"]')).toContainText(/Tell me|\d{4}-\d{2}-\d{2}|:/);
+
+        // And leaving the tab lets go of it. Both selections are *drawn on the canvas*, so a tab that
+        // kept its selection after being left meant a canvas showing an hour-old run to somebody who
+        // had no way of asking it to stop — the only way out was to find the row and click it again.
+        await page.getByTestId("workflow-tab-add").click();
+        await expect(page.locator(".vue-flow__node .ring-chart-2")).toHaveCount(0);
+        // Add lets go of the step too, so the tab that needs one is disabled again.
+        await expect(page.getByTestId("workflow-tab-step")).toBeDisabled();
+    });
+
+    test("tidies the boxes, left to right, in one change to the document", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Arrange ${Date.now()}`;
+        await createContainer(admin, parent, "workflow", title);
+
+        await signIn(page);
+        await open(page, title);
+        await expect(page.getByTestId("workflow-view")).toBeVisible();
+
+        await addStep(page, "notify", "notify");
+        await addStep(page, "trigger:manual", "hand");
+        await expect(page.locator('[data-testid^="workflow-node-"]')).toHaveCount(2);
+
+        // Nodes are drawn in id order and ids are uuidv7, so the notify is the first of the two — and
+        // it was added *before* the trigger, which is what makes this worth asserting: after tidying,
+        // the trigger has to be to the left of the thing it feeds, whatever order they arrived in.
+        await page.getByTestId("workflow-fit").click();
+        await page.waitForTimeout(300);
+        await wire(page, port(page, 1, "time"), port(page, 0, "title"));
+        await expect(page.locator(".vue-flow__edge")).toHaveCount(1);
+
+        await page.getByTestId("workflow-arrange").click();
+        await page.waitForTimeout(600);
+
+        const left = async (index: number): Promise<number> => {
+            const box = await page.locator('[data-testid^="workflow-node-"]').nth(index).boundingBox();
+            return box!.x;
+        };
+        expect(await left(1)).toBeLessThan(await left(0));
+
+        // It is a change to the *document*, so it survives a reload — a tidy that only moved the
+        // canvas would come back untidy and look like it had not worked.
+        const positions = [await left(0), await left(1)];
+        await page.reload();
+        await expect(page.getByTestId("workflow-view")).toBeVisible();
+        await expect(page.locator('[data-testid^="workflow-node-"]')).toHaveCount(2);
+        expect(await left(1)).toBeLessThan(await left(0));
+        expect(Math.abs((await left(0)) - positions[0]!)).toBeLessThan(4);
+    });
+
+    /**
+     * Running a graph that starts at an event.
+     *
+     * The server's own suite asserts that the payload reaches the trigger's ports and that the other
+     * doors are skipped. What only a browser can answer is whether pressing Run **asks** — a graph
+     * whose only trigger is `container.created` used to run straight away, with nothing delivered, and
+     * report that it had finished having done nothing at all.
+     */
+    test("asks which event to pretend, and runs the graph with it", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Simulate ${Date.now()}`;
+        await createContainer(admin, parent, "workflow", title);
+
+        await signIn(page);
+        await open(page, title);
+        await expect(page.getByTestId("workflow-view")).toBeVisible();
+
+        await addStep(page, "notify", "notify");
+        await addStep(page, "trigger:container.created", "created");
+        await expect(page.locator('[data-testid^="workflow-node-"]')).toHaveCount(2);
+        await page.getByTestId("workflow-fit").click();
+        await page.waitForTimeout(300);
+        await wire(page, port(page, 1, "title"), port(page, 0, "title"));
+        await expect(page.locator(".vue-flow__edge")).toHaveCount(1);
+
+        await page.getByTestId("workflow-run").click();
+        const dialog = page.getByTestId("workflow-simulate");
+        await expect(dialog).toBeVisible();
+
+        // The wired port is the form; the rest of what the trigger delivers is behind a fold, because
+        // nine boxes for the two a graph reads is a wall somebody scrolls past.
+        await expect(dialog.getByText("Everything else this trigger delivers")).toBeVisible();
+
+        const announcement = `Simulated ${Date.now()}`;
+        await dialog.getByTestId("workflow-simulate-title").fill(announcement);
+        await dialog.getByTestId("workflow-simulate-run").click();
+
+        // Answering it moves to the history, and the run says it was a simulation rather than a
+        // delivery — a test today must not read as a real event next month.
+        await expect(page.locator('[data-testid^="workflow-run-"]').first()).toContainText(/simulated/i, {
+            timeout: 15000
+        });
+        await page.locator('[data-testid^="workflow-run-"]').first().click();
+        await expect(page.locator('[data-node-kind="notify"]')).toContainText(announcement, { timeout: 15000 });
     });
 
     test("only offers what the instance has, and never an operation the agent may not do", async ({ page }) => {

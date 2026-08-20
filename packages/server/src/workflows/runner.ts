@@ -6,6 +6,7 @@ import {
     truthy,
     workflowSchemaName,
     type NodeContext,
+    type Plan,
     type PlannedNode
 } from "@note/container-model";
 import { emptyGraph, workflowGraphSchema, type Risk, type WorkflowGraph, type WorkflowNodeState } from "@note/protocol";
@@ -152,8 +153,9 @@ export class WorkflowRunner {
         }
 
         // The trigger node this run entered by, so the other trigger nodes are skipped rather than
-        // all firing at once. Named by the caller when a subscription started it; otherwise the first
-        // node whose configured trigger matches, which is what the Run button wants.
+        // all firing at once. Named by the caller when a subscription started it, or when somebody
+        // pressed Run and chose which door to pretend came open; otherwise the first node whose
+        // configured trigger matches.
         const entry =
             options.trigger.nodeId ??
             planned.triggers.find((node) => node.config.trigger === options.trigger.id)?.id ??
@@ -162,13 +164,48 @@ export class WorkflowRunner {
             await this.fail(id, "Nothing starts this workflow. Add a trigger.");
             return id;
         }
+        // A named entry must be a **trigger**. A run that could be told to start in the middle would
+        // skip the very filters that decide whether it should have started at all — and the caller
+        // that names one is a person pressing a button, so this is a race (the node was deleted while
+        // the dialog was open) rather than an attack. Refusing is still the only correct answer.
+        if (options.trigger.nodeId && !planned.triggers.some((node) => node.id === options.trigger.nodeId)) {
+            await this.fail(id, "That step is not a trigger, so a run cannot start there.");
+            return id;
+        }
         await this.deps.db
             .update(workflowRuns)
-            .set({ trigger: { ...options.trigger, nodeId: entry } })
+            .set({ trigger: { ...this.name(options.trigger, entry, planned, ctx.node), nodeId: entry } })
             .where(eq(workflowRuns.id, id));
 
         await this.deps.jobs.enqueue("workflow", { runId: id });
         return id;
+    }
+
+    /**
+     * What the run history calls this run.
+     *
+     * A run started by hand at a `mail.received` door is not "Run by hand" — it is a *simulation* of a
+     * mail arriving, and a history that called it the former would make a person's own test
+     * indistinguishable from a real delivery weeks later. So the label follows the door that was used,
+     * and says that nothing really happened.
+     */
+    private name(
+        trigger: StartOptions["trigger"],
+        entry: string,
+        planned: Plan,
+        ctx: NodeContext
+    ): { id: string; label: string; payload: Record<string, unknown> } {
+        const node = planned.triggers.find((candidate) => candidate.id === entry);
+        const configured = typeof node?.config.trigger === "string" ? node.config.trigger : undefined;
+        if (trigger.id !== "manual" || !configured || configured === "manual") {
+            return { id: trigger.id, label: trigger.label, payload: trigger.payload };
+        }
+        const template = ctx.templates.find((entry) => entry.id === `trigger:${configured}`);
+        return {
+            id: configured,
+            label: `${template?.label ?? configured} (simulated)`,
+            payload: trigger.payload
+        };
     }
 
     /**

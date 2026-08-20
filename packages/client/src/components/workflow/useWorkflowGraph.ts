@@ -57,6 +57,14 @@ export interface WorkflowGraphBinding {
     problemsByNode: Ref<Map<string, string[]>>;
     addFromTemplate(template: WorkflowNodeTemplate, at: { x: number; y: number }): string;
     move(nodeId: string, x: number, y: number): void;
+    /**
+     * Moves many nodes as **one** change — what the automatic layout writes.
+     *
+     * One transaction rather than a loop of `move`, and not only for the update size: a canvas in a
+     * second window would otherwise watch the boxes walk to their new places one at a time, over as
+     * many renders as there are nodes.
+     */
+    arrange(positions: Map<string, { x: number; y: number }>): void;
     configure(nodeId: string, config: Record<string, unknown>): void;
     rename(nodeId: string, label: string | undefined): void;
     remove(nodeId: string): void;
@@ -219,6 +227,14 @@ export function useWorkflowGraph(
 
         move(nodeId, x, y) {
             write((doc) => moveNode(doc, nodeId, Math.round(x), Math.round(y)));
+        },
+
+        arrange(positions) {
+            write((doc) => {
+                for (const [nodeId, at] of positions) {
+                    moveNode(doc, nodeId, Math.round(at.x), Math.round(at.y));
+                }
+            });
         },
 
         configure(nodeId, config) {

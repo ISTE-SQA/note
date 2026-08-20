@@ -285,7 +285,24 @@ export const startWorkflowRunRequestSchema = z.object({
      * A payload to start with, in place of a trigger's. For the Run button, and for testing a graph
      * against one particular mail without waiting for another to arrive.
      */
-    payload: z.record(z.string(), z.unknown()).optional()
+    payload: z.record(z.string(), z.unknown()).optional(),
+    /**
+     * Which trigger node to enter by — the "pretend this one fired" of the Run button.
+     *
+     * Without it a graph whose only door is `mail.received` cannot usefully be run by hand: the run
+     * enters at that trigger with an empty payload, so the container it was supposed to read is not
+     * there and everything downstream is skipped. Naming the node and handing it a payload is what
+     * makes an event-driven graph testable at all, which is the difference between a canvas somebody
+     * can develop on and one they can only deploy and wait.
+     *
+     * It must be a **trigger** node of this workflow; the runner refuses anything else, because a run
+     * that could start in the middle would skip the very filters that decide whether it should have
+     * started.
+     *
+     * A node id, not a container id — `workflowNodeSchema.id` is any short string, because a graph
+     * written by something other than the canvas (a seed script, an import) names its own nodes.
+     */
+    nodeId: z.string().min(1).max(80).optional()
 });
 
 export type StartWorkflowRunRequest = z.infer<typeof startWorkflowRunRequestSchema>;

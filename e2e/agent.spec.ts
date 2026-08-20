@@ -391,6 +391,91 @@ test.describe("the agent", () => {
         }
     });
 
+    /**
+     * ADR 0051: a message is a **document**, so everything a document does works on one.
+     *
+     * The three assertions are the three halves of the ask — both sides of the turn under the
+     * conversation in the tree, something ordinary to open, and a drag that files it beside the work
+     * it is about. The drag is the one worth spelling out: these are documents, so dropping one on a
+     * folder *moves* it there like any other page, and nothing in the shell knows it came from a chat.
+     */
+    test("writes both sides of a turn into documents, and files one like any other page", async ({ page }) => {
+        await resetLayout(admin);
+        await signIn(page);
+        await openAgent(page);
+
+        const stamp = Date.now();
+        const prompt = `echo ## Answer ${stamp}`;
+        await ask(page, prompt);
+
+        // Under the conversation: the question, then the answer, named by what is in each.
+        await expandRow(page, "Chats");
+        await expandRow(page, prompt);
+        await expect(page.getByRole("treeitem", { name: prompt, exact: true })).toHaveCount(2, { timeout: 15_000 });
+        const answer = page.getByRole("treeitem", { name: `Answer ${stamp}`, exact: true });
+        await expect(answer).toBeVisible({ timeout: 15_000 });
+
+        // Opened, it is an ordinary document holding what was said — the editor, not a viewer of ours.
+        await answer.locator("[data-slot=container-row]").first().click();
+        const editor = page.locator("[data-testid=layout-instance][data-visible] .cm-content");
+        await expect(editor).toBeVisible({ timeout: 15_000 });
+        await expect(editor).toContainText(`Answer ${stamp}`);
+
+        // And filed elsewhere it is where it was put: a move, because a document goes anywhere. Checked
+        // against the tree itself rather than against the sidebar, which shows the row in its new
+        // place only once that level has been opened.
+        await row(page, `Answer ${stamp}`).dragTo(row(page, testsRoot));
+        await expect
+            .poll(
+                async () => {
+                    const listed = await admin.api.get(`/api/containers/${fixtureParent}/children?limit=200`, {
+                        headers: { authorization: `Bearer ${admin.token}` }
+                    });
+                    const items = ((await listed.json()) as { items: { title: string }[] }).items;
+                    return items.map((item) => item.title);
+                },
+                { timeout: 15_000 }
+            )
+            .toContain(`Answer ${stamp}`);
+    });
+
+    /**
+     * A markdown table in a message becomes a **table container**, because a message is a document and
+     * a table is a container in one (ADR 0001, ADR 0051).
+     *
+     * Driven through a *prompt* rather than an answer, which is the same code path and the only half a
+     * test can dictate the exact text of: the mock provider echoes words, not layout. What is being
+     * checked is that pipes stop being pipes — a real container under the message, and a grid in the
+     * conversation instead of a paragraph of `|`.
+     */
+    test("imports a markdown table in a message into a table container", async ({ page }) => {
+        await resetLayout(admin);
+        await signIn(page);
+        await openAgent(page);
+
+        const stamp = `Fruit ${Date.now()}`;
+        await composer(page).click();
+        // Shift+Enter for the line breaks: Enter sends (§8.1), and a table is three lines.
+        await page.keyboard.type(`| ${stamp} | Colour |`);
+        await page.keyboard.press("Shift+Enter");
+        await page.keyboard.type("| --- | --- |");
+        await page.keyboard.press("Shift+Enter");
+        await page.keyboard.type("| Apple | Red |");
+        await page.keyboard.press("Enter");
+        await expect(panel(page).getByTestId("agent-stop")).toHaveCount(0, { timeout: 30_000 });
+
+        // The conversation draws the container rather than the syntax. This is the whole assertion:
+        // nothing in the product renders pipe syntax any more (`dialect.ts`), so a grid on screen can
+        // only be a real `table` container, mounted where the message's document embeds it.
+        const grid = panel(page).locator('[data-role="user"] table').first();
+        await expect(grid).toBeVisible({ timeout: 30_000 });
+        // Its cells are the table plugin's own editors inside a shadow root, so the assertion is the
+        // grid's shape rather than its text: three rows, the header among them.
+        await expect(grid.locator("tr")).toHaveCount(2, { timeout: 15_000 });
+        // And the syntax is gone from the message, which is the half that was broken.
+        await expect(panel(page).locator('[data-role="user"]').first()).not.toContainText("| --- |");
+    });
+
     test("opens as a tab from its floating button, and closes like any other tab", async ({ page }) => {
         await resetLayout(admin);
         await signIn(page);

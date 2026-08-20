@@ -1,4 +1,5 @@
 import { connection } from "@/lib/connection";
+import { importMessageTables } from "@/state/message-tables";
 import { logger } from "@/lib/logger";
 import { api, authStatus } from "@/state/auth";
 import { rootColumns, tabCount } from "@/lib/layout-tree";
@@ -208,6 +209,8 @@ function createChatSession(chatId: string): ChatSession {
                     steps: running.thinking.trim()
                         ? [...running.steps, { kind: "thinking", text: running.thinking }]
                         : running.steps,
+                    // A running turn has no document yet: it is written when the answer settles.
+                    containerId: null,
                     status: "running",
                     model: chat.value?.model ?? null,
                     error: null,
@@ -278,6 +281,8 @@ function createChatSession(chatId: string): ChatSession {
             steps: [],
             status: "done",
             model: null,
+            // Filled in by the stored node a moment later, once the server has written the page.
+            containerId: null,
             error: null,
             context,
             createdAt: new Date().toISOString()
@@ -402,6 +407,24 @@ function createChatSession(chatId: string): ChatSession {
      * that did not start the turn — which is why an `accepted` event can arrive for a turn this
      * session knows nothing about, and is treated as a perfectly ordinary message to adopt.
      */
+    /**
+     * What happens to a message once it has settled and been written into a document: its markdown
+     * tables become table containers, and the transcript is told what the page says now.
+     *
+     * Both halves of the turn, because a table pasted into a question is as much an import as one the
+     * model wrote. Failure is swallowed by `importMessageTables` — the conversation is on screen
+     * either way, and the editor's own importer picks up anything missed the next time the page is
+     * opened.
+     */
+    async function settle(node: ChatNode): Promise<void> {
+        const parent = node.parentId ? nodes.value.get(node.parentId) : undefined;
+        for (const message of [parent, node]) {
+            if (message?.containerId) {
+                await importMessageTables(message.containerId);
+            }
+        }
+    }
+
     function handle(nodeId: string, event: AgentEvent): void {
         switch (event.kind) {
             case "accepted":
@@ -473,6 +496,11 @@ function createChatSession(chatId: string): ChatSession {
                 if (event.kind === "error") {
                     logger.warn("the agent turn failed", event.message);
                 }
+                // The answer is a page now (ADR 0051), and a model answers "compare these three" with
+                // pipe syntax — which is an import format in this product, not a table. Converted here
+                // rather than by every window that sees the answer: this is the one that asked, and two
+                // of them rewriting the same range would make two tables and an unreadable merge.
+                void settle(event.node);
                 break;
             }
         }

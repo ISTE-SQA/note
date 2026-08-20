@@ -2,14 +2,7 @@ import { askForImagePreview, type PreviewImage } from "../preview.js";
 import type { EmbedRenderer } from "../editor/widgets.js";
 import CodeBlock from "./CodeBlock.vue";
 import EmbedHost from "./EmbedHost.vue";
-import {
-    findMarkdownTables,
-    toAst,
-    type Block,
-    type ColumnAlign,
-    type Inline,
-    type MarkdownTable
-} from "@note/editor-model";
+import { toAst, type Block, type Inline } from "@note/editor-model";
 import { h, type VNode } from "vue";
 
 /**
@@ -33,21 +26,6 @@ export interface RenderOptions {
      * was not in the file. Returning undefined is fine and means "call it a container".
      */
     embedLabel?: (containerId: string) => string | undefined;
-    /**
-     * Draw a GFM pipe table as a table (`@note/editor-model`'s `tables.ts`).
-     *
-     * **Off by default, and it belongs off in a document.** A table there is a container (ADR 0001),
-     * and `| a | b |` is an import format that the document plugin converts into one the moment
-     * somebody with a keyboard opens the page — drawing it as a grid in the meantime would be the
-     * product showing two different things called a table and converting one into the other behind
-     * the reader's back.
-     *
-     * It is on where the markdown comes from an author who **cannot** make a container: the agent's
-     * answers (§8.1), which a model writes and the platform stores as text. There is nothing to
-     * convert them into and nobody to do the converting, so the choice there is between a table and a
-     * paragraph of pipes.
-     */
-    tables?: boolean;
 }
 
 /**
@@ -189,90 +167,16 @@ function renderBlock(block: Block, options: RenderContext, key: number): VNode {
 }
 
 /**
- * Markdown source → nodes, which is {@link renderBlocks} plus the one thing that cannot be done from
- * the AST: the pipe table, which this dialect deliberately does not parse.
+ * Markdown source → nodes: parse, then {@link renderBlocks}.
  *
- * The source is cut into the spans that are tables and the spans that are not, and the second kind is
- * parsed and rendered exactly as before. So a table costs nothing anywhere it does not appear, and an
- * answer that is prose, a table, and more prose is three renders rather than one — which is also why
- * the split happens here rather than inside `toAst`: the AST stays the document model, and this stays
- * a rendering concession to markdown somebody else wrote.
+ * The pair exists because a caller usually has the source rather than an AST, and because a *document*
+ * is the only thing this renders — a markdown table is not one of those (ADR 0001). Pipe syntax is an
+ * import format: the document plugin turns it into a real table container the moment somebody opens
+ * the page, and the chat does the same when an answer lands (`state/message-tables.ts`), so nothing
+ * here has to know what a `|` means.
  */
 export function renderMarkdown(source: string, options: RenderOptions = {}): VNode[] {
-    const tables = options.tables ? findMarkdownTables(source) : [];
-    if (tables.length === 0) {
-        return renderBlocks(toAst(source).blocks, options);
-    }
-
-    const context: RenderContext = { ...options, gallery: (options as RenderContext).gallery ?? [] };
-    const nodes: VNode[] = [];
-    let at = 0;
-    for (const table of tables) {
-        const before = source.slice(at, table.from);
-        if (before.trim() !== "") {
-            nodes.push(...renderBlocks(toAst(before).blocks, context));
-        }
-        nodes.push(renderTable(table, context, nodes.length));
-        at = table.to;
-    }
-    const after = source.slice(at);
-    if (after.trim() !== "") {
-        nodes.push(...renderBlocks(toAst(after).blocks, context));
-    }
-    return nodes;
-}
-
-/**
- * A found table, drawn.
- *
- * It scrolls inside its own box for the same reason a table container does (`style.css`): a reply
- * with six columns in a pane half the width of the window must not push the conversation sideways.
- */
-function renderTable(table: MarkdownTable, options: RenderContext, key: number): VNode {
-    const cell = (tag: "th" | "td", text: string, column: number, cellKey: number): VNode =>
-        h(tag, { key: cellKey, class: alignClass(table.align[column] ?? null) }, renderCell(text, options));
-
-    return h("div", { key, class: "note-markdown-table" }, [
-        h("table", [
-            h("thead", [
-                h(
-                    "tr",
-                    table.header.map((text, column) => cell("th", text, column, column))
-                )
-            ]),
-            h(
-                "tbody",
-                table.rows.map((row, rowKey) =>
-                    h(
-                        "tr",
-                        { key: rowKey },
-                        row.map((text, column) => cell("td", text, column, column))
-                    )
-                )
-            )
-        ])
-    ]);
-}
-
-function alignClass(align: ColumnAlign): string | undefined {
-    return align === null ? undefined : `note-align-${align}`;
-}
-
-/**
- * What is inside one cell: markdown, rendered inline.
- *
- * A cell is almost always a phrase, and a phrase is one paragraph — whose `<p>` would put a margin
- * inside a table cell. So the paragraph is unwrapped where there is exactly one, and anything more
- * ambitious (two paragraphs, a list, an embed on its own line) falls back to blocks and keeps its
- * structure.
- */
-function renderCell(text: string, options: RenderContext): (VNode | string)[] {
-    const blocks = toAst(text).blocks;
-    const only = blocks.length === 1 ? blocks[0] : undefined;
-    if (only?.kind === "paragraph") {
-        return renderInlines(only.children, options);
-    }
-    return renderBlocks(blocks, options);
+    return renderBlocks(toAst(source).blocks, options);
 }
 
 function renderInlines(inlines: Inline[], options: RenderContext): (VNode | string)[] {

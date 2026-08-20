@@ -7,8 +7,10 @@ import { Button } from "@note/ui/button";
 import { Textarea } from "@note/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import type { ChatTurn } from "@/state/agent";
+import { messageBody } from "@/state/message-documents";
 import type { EmbedRenderer } from "@note/editor-document";
 import { MarkdownView } from "@note/editor-document/render";
+import { embedRenderer } from "@/state/plugins";
 import {
     Check,
     ChevronLeft,
@@ -48,8 +50,18 @@ const emit = defineEmits<{
 const node = computed(() => props.turn.node);
 const isUser = computed(() => node.value.role === "user");
 
+/**
+ * What this message says — **the document it was written into**, where there is one (ADR 0051).
+ *
+ * The two start identical and come apart the moment anything happens to the page: a markdown table
+ * imported into a real table container, most of all, which is the difference between a reply that
+ * shows a grid and one that shows a wall of pipes. Falls back to the message's own text while the
+ * page is being read, and for a turn that is still streaming and has no page yet.
+ */
+const body = computed(() => messageBody(node.value.containerId) ?? node.value.content);
+
 /** Both halves of a turn are markdown now: a prompt is written in the same editor (§8.1). */
-const answer = computed(() => node.value.content);
+const answer = computed(() => body.value);
 
 const thinkingSteps = computed(() => node.value.steps);
 
@@ -119,18 +131,30 @@ function step(delta: number): void {
 }
 
 /**
- * How an answer's embeds are mounted. The agent is told to write `!embed[id]{mode=link}` when it
- * refers to a container, and a reference you cannot follow is a footnote — so each one becomes a chip
- * that opens the real thing.
+ * How a message's embeds are mounted, and there are two kinds.
  *
- * A small application per chip, mounted imperatively, because that is the contract the markdown
- * renderer offers (`EmbedRenderer`): it hands out an element and expects a disposer back.
+ * A **reference** — what the agent writes when it names a container — becomes a chip that opens the
+ * real thing, because a pointer you cannot follow is a footnote. A small application per chip,
+ * mounted imperatively, because that is the contract the markdown renderer offers: it hands out an
+ * element and expects a disposer back.
+ *
+ * An **embed** is the container itself, drawn by the shell. A message is a document (ADR 0051) and a
+ * document holds containers: the table a model wrote as pipe syntax is a `table` container by the time
+ * this renders, and it should look like one.
  */
-const embed: EmbedRenderer = async (containerId, element) => {
-    // No card, whatever the mode asked for. `EmbedHost` frames what it mounts because an embed is a
-    // window onto another container — but every embed in a chat is a chip, and a border around a chip
-    // is a second border around the one the chip already draws. Said the way the host listens for it
-    // (`data-note-embed-chrome`, read back after this resolves), which is also how a plugin says it.
+const shellEmbed = embedRenderer();
+
+const embed: EmbedRenderer = async (containerId, element, options) => {
+    if (options?.mode !== "reference") {
+        // A real embed, mounted by the shell: this is how a table imported out of the model's pipe
+        // syntax appears in the conversation as the container it became (ADR 0051). It is the same
+        // mounting an embedded container gets anywhere else, `readonly` included — a transcript is a
+        // reading surface, and what is quoted in it is being read too.
+        return shellEmbed(containerId, element, { ...options, readonly: true });
+    }
+    // A **reference** is a chip. The agent is told to write `!embed[id]{mode=link}` when it names a
+    // container, and a border around a chip is a second border around the one the chip already draws.
+    // Said the way the host listens for it (`data-note-embed-chrome`, read back after this resolves).
     element.dataset.noteEmbedChrome = "none";
     const app = createApp(EmbedChip, { containerId });
     app.mount(element);
@@ -165,7 +189,7 @@ const embed: EmbedRenderer = async (containerId, element) => {
             <div
                 class="note-prompt max-w-[85%] rounded-2xl rounded-br-sm bg-secondary px-3 py-2 text-sm text-secondary-foreground"
             >
-                <MarkdownView :source="node.content" :embed="embed" tables />
+                <MarkdownView :source="body" :embed="embed" />
             </div>
 
             <div class="flex h-6 items-center gap-0.5 text-muted-foreground">
@@ -266,15 +290,8 @@ const embed: EmbedRenderer = async (containerId, element) => {
 
         <!-- Wrapped rather than classed directly: `MarkdownView` renders through an inner component,
              so attributes put on it do not reliably reach the element they are meant for. -->
-        <!--
-            `tables` because a model writes pipe tables and cannot write anything else: a table is a
-            container (ADR 0001) and the agent's reply is text in SQL, so there is nothing here to
-            convert one into. Without it the answer to "compare these three" is a paragraph of pipes.
-            The prompt is drawn the same way — a table pasted into a question is somebody else's
-            markdown too, and it should not change shape on its way into the transcript.
-        -->
         <div v-if="answer" class="text-sm" data-testid="chat-answer">
-            <MarkdownView :source="answer" :embed="embed" tables />
+            <MarkdownView :source="answer" :embed="embed" />
         </div>
 
         <p v-if="node.status === 'error'" class="flex items-center gap-1.5 text-xs text-destructive">

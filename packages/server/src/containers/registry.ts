@@ -121,7 +121,10 @@ const builtIn: ContainerTypeDescriptor[] = [
         // folder new chats land in when nobody says is a per-user preference now
         // (`UserSettings.defaultChatFolderId`), not a container type of its own.
         creatableIn: ["directory"],
-        contains: [],
+        // What was said in it, written into ordinary documents (ADR 0051). A `document` names `"*"` in
+        // its `creatableIn`, so this also means a page may be filed inside a conversation by hand,
+        // which is the right answer for the notes somebody takes about one.
+        contains: ["document"],
         offered: true,
         // A conversation is often *about* something, and belongs next to it as well as in the folder
         // it was started from. That second place is a link.

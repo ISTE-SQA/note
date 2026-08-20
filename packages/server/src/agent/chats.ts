@@ -20,6 +20,8 @@ import type { Database } from "../db/index.js";
 import { chatMessages, chats, containers, users, type ChatMessageRow } from "../db/schema.js";
 import { badRequest, conflict, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
+import type { ContentWriter } from "../containers/content.js";
+import { ChatMessageProjection } from "./message-projection.js";
 
 /**
  * The chat transcript: a **tree of messages** hanging off a chat container (Note.md §8.1, ADR 0009).
@@ -81,7 +83,38 @@ export class ChatService {
         // preference now, not a container type.
         private readonly users: AuthService,
         private readonly log: Logger
-    ) {}
+    ) {
+        this.messages = new ChatMessageProjection(db, containers, log);
+    }
+
+    /**
+     * What was said, written into documents (ADR 0051). Constructed here rather than injected: it
+     * needs exactly what this service already holds, and every call site is in this file.
+     */
+    private readonly messages: ChatMessageProjection;
+
+    /**
+     * Hands the projection the one thing this service does not have: the server-side markdown writer
+     * (ADR 0010), which is built after this service because it needs the sync hub. Until it arrives
+     * no documents are written, which is the right behaviour for a half-built process rather than a
+     * reason to make every caller construct one.
+     */
+    attachContent(content: ContentWriter): void {
+        this.messages.attachContent(content);
+    }
+
+    /**
+     * Writes the documents after anything that settles a message, without ever failing the operation
+     * that caused it. A turn that answered is a turn that answered; the document is a second copy of
+     * it in the tree, and the next append or switch tries again anyway.
+     */
+    private async project(containerId: string): Promise<void> {
+        try {
+            await this.messages.reconcile(containerId);
+        } catch (error) {
+            this.log.warn({ err: error, chatId: containerId }, "could not write a chat's messages");
+        }
+    }
 
     /**
      * Creates a chat container and its state row.
@@ -242,6 +275,7 @@ export class ChatService {
                 .update(chats)
                 .set({ activeChildId: childId, updatedAt: new Date() })
                 .where(eq(chats.containerId, containerId));
+            await this.project(containerId);
             return;
         }
         await this.db
@@ -249,6 +283,9 @@ export class ChatService {
             .set({ activeChildId: childId })
             .where(and(eq(chatMessages.chatId, containerId), eq(chatMessages.id, parentId)));
         await this.touch(containerId);
+        // The whole conversation below the switch point is a different conversation now, so the rows
+        // under it are different rows.
+        await this.project(containerId);
     }
 
     /**
@@ -307,6 +344,9 @@ export class ChatService {
             );
         }
         this.log.debug({ from: containerId, to: created.id, at: atNodeId }, "forked a chat");
+        // The copy carries the messages it inherited, and they are copies: a fork's documents are its
+        // own, so filing one of them does not reach back into the conversation it was taken from.
+        await this.project(created.id);
         return this.toDto(row!, created.title);
     }
 
@@ -361,7 +401,12 @@ export class ChatService {
             .returning();
         await this.link(containerId, node.parentId, node.id);
         await this.nameFromFirstPrompt(containerId, node.content);
-        return toNode(row!);
+        // A prompt is a message too, and this is where it lands as a document. Re-read afterwards
+        // rather than returning the inserted row: the projection has just written `container_id` onto
+        // it, and a node that reaches the browser without it is a message with no page — which is what
+        // the transcript renders, and what the table import needs (ADR 0051).
+        await this.project(containerId);
+        return (await this.node(containerId, node.id)) ?? toNode(row!);
     }
 
     /** Stores a settled answer. Called once per turn, when the stream is over. */
@@ -391,6 +436,14 @@ export class ChatService {
             })
             .returning();
         await this.link(containerId, node.parentId, node.id);
+        // Only once the turn has settled. This is called at every round of a running turn (ADR 0049),
+        // and a projection that ran on each of them would go looking for work it cannot do yet — on
+        // the path a person is waiting on.
+        if (node.status !== "running" && node.status !== "awaiting") {
+            await this.project(containerId);
+            // As in `appendUser`: a settled node has to carry the document the projection just wrote.
+            return (await this.node(containerId, node.id)) ?? toNode(row!);
+        }
         return toNode(row!);
     }
 
@@ -546,6 +599,7 @@ function toNode(row: ChatMessageRow): ChatNode {
         model: row.model,
         error: row.error,
         context: row.context,
+        containerId: row.containerId,
         createdAt: row.createdAt.toISOString()
     });
 }

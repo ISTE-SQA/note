@@ -15,14 +15,11 @@ const props = defineProps<{
     embed?: EmbedRenderer;
     /** Names an embed that will not be mounted. See `RenderOptions.embedLabel`. */
     embedLabel?: (containerId: string) => string | undefined;
-    /** Draw pipe tables. Off in a document, on where the markdown is somebody else's — see `RenderOptions.tables`. */
-    tables?: boolean;
 }>();
 
 const options = computed<RenderOptions>(() => ({
     ...(props.embed ? { embed: props.embed } : {}),
-    ...(props.embedLabel ? { embedLabel: props.embedLabel } : {}),
-    ...(props.tables ? { tables: true } : {})
+    ...(props.embedLabel ? { embedLabel: props.embedLabel } : {})
 }));
 
 const Rendered = () =>

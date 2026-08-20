@@ -783,6 +783,20 @@ export const chatMessages = pgTable(
         error: text("error"),
         /** The containers this turn was given as context — the view group's open tabs (§8.1). */
         context: jsonb("context").$type<string[]>().notNull().default([]),
+        /**
+         * The **document** this message was written into (ADR 0051).
+         *
+         * A message is a row here and a container in the tree: the row is the transcript, and the
+         * document is the thing you can link to, embed, drag beside the work it is about and read on
+         * its own. The link is a column rather than a search of the chat's children because a document
+         * is an ordinary container the moment it exists — somebody may move it, and a projection that
+         * located it by looking under the chat would decide it was missing and write a second one.
+         *
+         * No foreign key on purpose: the document may be deleted, and a deleted document must not
+         * take the message it mirrors with it. A dangling id means "there was one, and it is gone",
+         * which is what stops the projection from silently making another.
+         */
+        containerId: uuid("container_id"),
         createdAt
     },
     (table) => [

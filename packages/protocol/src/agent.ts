@@ -111,6 +111,17 @@ export const chatNodeSchema = z.object({
     error: z.string().max(2000).nullable().default(null),
     /** Containers this turn was given as context (the view group's open tabs, §8.1). */
     context: z.array(idSchema).default([]),
+    /**
+     * The **document** this message was written into (ADR 0051), once it has settled.
+     *
+     * A message is a row here and a page in the tree, and this is the link between them. The client
+     * needs it for more than a link: what the transcript renders is the document, so an embed written
+     * into it — a table imported out of the model's pipe syntax — shows in the conversation as the
+     * container it became rather than as the markdown it arrived as.
+     *
+     * Null while a turn is still running, and for a message from before this existed.
+     */
+    containerId: idSchema.nullable().default(null),
     createdAt: z.iso.datetime()
 });
 

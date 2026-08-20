@@ -313,6 +313,7 @@ export class SearchService {
             // are its document's words, so indexing it would answer every search about a page with
             // the page *and* the heading the phrase happened to fall under. The document is the
             // findable thing; the outline is how you move around inside it once you are there.
+
             await this.db.delete(searchDocuments).where(eq(searchDocuments.containerId, containerId));
             return;
         }

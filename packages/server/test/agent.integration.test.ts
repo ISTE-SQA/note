@@ -1,7 +1,7 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ChatService } from "../src/agent/chats.js";
+import type { ChatService } from "../src/agent/chats.js";
 import { MockProvider } from "../src/agent/mock.js";
 import { AgentRuntime } from "../src/agent/runtime.js";
 import { AgentTurns } from "../src/agent/turns.js";
@@ -147,7 +147,9 @@ beforeAll(async () => {
     const types = new ContainerTypeRegistry(db, app.server.log);
     containers = app.server.containerService;
     authService = new AuthService(db, config, app.server.log);
-    chats = new ChatService(db, acl, containers, authService, app.server.log);
+    // The app's own, not a second one: the content writer that turns a message into a document is
+    // attached to it (ADR 0051), and a service built here would quietly write no documents.
+    chats = app.server.chats;
     toolDeps = () => ({
         db,
         acl,
@@ -409,6 +411,110 @@ describe("the message tree", () => {
 
         expect(await chats.activePath(forked.containerId)).toHaveLength(4);
         expect(await chats.activePath(chat.containerId)).toHaveLength(2);
+    });
+});
+
+describe("a message is a document", () => {
+    /** The documents under a chat, in tree order, with the message each one was written from. */
+    async function documents(chatId: string): Promise<{ id: string; title: string; icon: string | null }[]> {
+        const rows = await db
+            .select({ id: containerRows.id, title: containerRows.title, icon: containerRows.icon })
+            .from(containerRows)
+            .where(and(eq(containerRows.parentId, chatId), eq(containerRows.type, "document")))
+            .orderBy(containerRows.sortKey);
+        return rows;
+    }
+
+    it("writes both halves of a turn, in the order they were said", async () => {
+        const chat = await chats.create(owner.id, {});
+        await turn(chat.containerId, "echo the first answer");
+
+        const rows = await documents(chat.containerId);
+        expect(rows.map((row) => row.title)).toEqual(["echo the first answer", "the first answer"]);
+        // A question and an answer, told apart in the tree by their glyph and by nothing else.
+        expect(rows.map((row) => row.icon)).toEqual(["message-square", "sparkles"]);
+    });
+
+    it("puts what was said inside it, as markdown a document can be read from", async () => {
+        const chat = await chats.create(owner.id, {});
+        await turn(chat.containerId, "echo something worth filing");
+        const rows = await documents(chat.containerId);
+        const answer = rows.at(-1)!;
+        const projection = await app.server.textProjection.project(owner.id, answer.id);
+        expect(projection.source).toBe("document");
+        expect(projection.text).toContain("something worth filing");
+    });
+
+    it("names a message that is nothing but a table after its columns", async () => {
+        // The pipes are an import format and the browser turns them into a table container the moment
+        // the message lands (ADR 0001), so a page called `| Name | Diameter |` would be named after
+        // syntax that is no longer in it.
+        const chat = await chats.create(owner.id, {});
+        await turn(chat.containerId, "echo something");
+        const [prompt] = await documents(chat.containerId);
+        expect(prompt?.title).toBe("echo something");
+
+        const second = await chats.create(owner.id, {});
+        await chats.appendUser(second.containerId, {
+            id: uuidv7(),
+            parentId: null,
+            content: "| Name | Diameter |\n| --- | --- |\n| Earth | 12,742 km |",
+            context: []
+        });
+        expect((await documents(second.containerId)).at(-1)?.title).toBe("Name, Diameter");
+    });
+
+    it("prefers a heading the answer gave itself", async () => {
+        const chat = await chats.create(owner.id, {});
+        await turn(chat.containerId, "echo ## Deployment checklist");
+        expect((await documents(chat.containerId)).at(-1)?.title).toBe("Deployment checklist");
+    });
+
+    it("writes each message once, however many times the chat is reconciled", async () => {
+        const chat = await chats.create(owner.id, {});
+        const first = await turn(chat.containerId, "echo once only");
+        await chats.setActive(owner.id, chat.containerId, null, first.userNodeId);
+        await chats.setActive(owner.id, chat.containerId, null, first.userNodeId);
+        expect(await documents(chat.containerId)).toHaveLength(2);
+    });
+
+    it("keeps the documents of a version that was switched away from", async () => {
+        // They are documents by then, and a document may have been edited, filed or embedded. Nothing
+        // the platform wrote for somebody is taken away because they pressed "ask again" (ADR 0051).
+        const chat = await chats.create(owner.id, {});
+        await turn(chat.containerId, "echo the first attempt");
+        await turn(chat.containerId, "echo a reworded question", { parentId: null });
+        expect((await documents(chat.containerId)).map((row) => row.title)).toEqual([
+            "echo the first attempt",
+            "the first attempt",
+            "echo a reworded question",
+            "a reworded question"
+        ]);
+    });
+
+    it("gives a fork its own copies, without touching the chat it came from", async () => {
+        const chat = await chats.create(owner.id, {});
+        const first = await turn(chat.containerId, "echo shared history");
+        const before = await documents(chat.containerId);
+
+        const forked = await chats.fork(owner.id, chat.containerId, first.agentNodeId);
+        const copies = await documents(forked.containerId);
+        expect(copies.map((row) => row.title)).toEqual(["echo shared history", "shared history"]);
+        // Different containers, so filing the fork's copy does not reach into the original.
+        expect(copies.map((row) => row.id)).not.toEqual(before.map((row) => row.id));
+        expect(await documents(chat.containerId)).toHaveLength(2);
+    });
+
+    it("goes with the conversation when the conversation goes", async () => {
+        const chat = await chats.create(owner.id, {});
+        await turn(chat.containerId, "echo throwaway");
+        const [row] = await documents(chat.containerId);
+        await containers.remove(owner.id, chat.containerId);
+        const [after] = await db
+            .select({ deletedAt: containerRows.deletedAt })
+            .from(containerRows)
+            .where(eq(containerRows.id, row!.id));
+        expect(after?.deletedAt).not.toBeNull();
     });
 });
 

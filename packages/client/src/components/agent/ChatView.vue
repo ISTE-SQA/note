@@ -8,6 +8,7 @@ import { useChatDropTarget } from "@/components/agent/chat-drop";
 import { Skeleton } from "@note/ui/skeleton";
 import { agentContext } from "@/lib/agent-context";
 import { agentRequests, chatSession } from "@/state/agent";
+import { loadMessageBodies } from "@/state/message-documents";
 import { agentTab } from "@/state/layout";
 import { ChevronDown, GitBranch } from "@lucide/vue";
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
@@ -32,6 +33,21 @@ const props = defineProps<{
 }>();
 
 const session = computed(() => chatSession(props.chatId));
+
+/**
+ * The documents the messages were written into (ADR 0051), read in one request for the whole
+ * conversation.
+ *
+ * The transcript renders the *page*, not the row it was written from, because the two come apart the
+ * moment a table is imported into the message or somebody corrects their own copy. Read here rather
+ * than per message: forty messages would otherwise be forty round trips to draw one screen, which is
+ * exactly what `getContents` exists to avoid.
+ */
+watch(
+    () => session.value.turns.value.map((turn) => turn.node.containerId).join(","),
+    () => void loadMessageBodies(session.value.turns.value.map((turn) => turn.node.containerId)),
+    { immediate: true }
+);
 
 /**
  * Whether the summary of what was compacted away is expanded (ADR 0050).

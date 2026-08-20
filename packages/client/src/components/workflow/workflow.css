@@ -1,0 +1,82 @@
+/*
+ * The canvas, in the product's colours (Note.md §8.2, ADR 0037).
+ *
+ * vue-flow ships a stylesheet built around its own palette and a white background. What is overridden
+ * here is only what would otherwise look like a different application: the surface, the wires, the
+ * selection and the controls. Everything structural — the transform, the handle positioning, the
+ * viewport — is left exactly as the library computes it, because those are geometry rather than
+ * design and reimplementing them is how a canvas stops being able to zoom.
+ *
+ * Every value is a design token, so the canvas follows a theme change with no work here and looks
+ * like the rest of the shell in both.
+ */
+
+.vue-flow {
+    background-color: var(--background);
+    /*
+     * A dot grid, drawn with a gradient rather than with vue-flow's `<Background>` component. One
+     * fewer dependency, and it scales with the viewport's own transform for free because it is
+     * painted on the pane the transform is applied to.
+     */
+    background-image: radial-gradient(circle, color-mix(in oklch, var(--border) 70%, transparent) 1px, transparent 1px);
+    background-size: 20px 20px;
+}
+
+.vue-flow__edge-path {
+    stroke: var(--muted-foreground);
+    stroke-width: 1.5;
+}
+
+.vue-flow__edge.selected .vue-flow__edge-path,
+.vue-flow__edge:hover .vue-flow__edge-path {
+    stroke: var(--brand);
+    stroke-width: 2;
+}
+
+/*
+ * A control wire carries no value — it means "after this" — so it is dashed. A reader should be able
+ * to tell the two kinds apart from the line, not from remembering which port names are control.
+ */
+.workflow-edge-control .vue-flow__edge-path {
+    stroke-dasharray: 4 4;
+    stroke: color-mix(in oklch, var(--muted-foreground) 70%, transparent);
+}
+
+.vue-flow__connectionline .vue-flow__edge-path,
+.vue-flow__connection-path {
+    stroke: var(--brand);
+    stroke-width: 2;
+    stroke-dasharray: 4 4;
+}
+
+/* The library's default handle is a blue circle. Ours are coloured by the node card, per port type. */
+.vue-flow__handle {
+    border-radius: 9999px;
+    transition: transform 120ms ease;
+}
+
+.vue-flow__handle:hover {
+    transform: scale(1.35);
+}
+
+/* The node wrapper must not draw anything: the card inside it is the whole appearance. */
+.vue-flow__node {
+    background: transparent;
+    border: none;
+    padding: 0;
+    border-radius: 0;
+    box-shadow: none;
+    font-size: inherit;
+    color: inherit;
+    width: auto;
+}
+
+.vue-flow__node.selected {
+    box-shadow: none;
+}
+
+/* Drag-selection, which the library draws as a translucent rectangle. */
+.vue-flow__selection {
+    background: color-mix(in oklch, var(--brand) 12%, transparent);
+    border: 1px solid var(--brand);
+}

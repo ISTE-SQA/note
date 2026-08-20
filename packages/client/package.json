@@ -34,5 +34,8 @@
         "vue-router": "^4.6.4",
         "vue-sonner": "^2.0.9",
         "vue-tsc": "^3.3.9"
+    },
+    "dependencies": {
+        "@vue-flow/core": "^1.48.2"
     }
 }

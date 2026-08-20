@@ -2,6 +2,32 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-21, later still: a tidied wire lands on the right side of the box.** Two reports, one of
+them a real defect in the automatic layout.
+
+- **The port key had no side in it.** ELK addresses an endpoint by port id, and `portKey` was
+  `<node>::<port>` — but a port id is unique per _side_ of a node, not across it. "Read a container"
+  takes a `container` in and hands a `container` back out, so the read node declared two ELK ports
+  with the same name and an edge aimed at that name landed on whichever resolved first. On the
+  `Summarise arriving mail` sample that was the **output**: after _Tidy_ the wire from the trigger
+  arrived at the read box's right-hand edge next to `Text`, and ELK had pushed the trigger 175px out
+  of line to make room for a route round the outside of the box. Dragging the trigger cleared the
+  stored route and it snapped back, so it read as a flaky layout rather than a wrong target. The key
+  is `<node>::<side>::<port>` now, and an end resolves to a port only if that side has one — an
+  output for the source, an input for the target, falling back to the node otherwise.
+  `packages/plugins/workflow/test/layout.test.ts` is new and runs the **real** ELK: with the side
+  taken back out of the key its first assertion fails, which is the only way to know a layout test is
+  testing anything.
+- **The tab strip did not follow the panel.** Clicking a box moves the side panel to `Step`; clicking
+  empty canvas cleared the selection and brought the picker back, and the underline stayed on a `Step`
+  that was by then disabled and could not be clicked off. The panel and the tab naming it disagreed.
+  `shown` derives the tab from the selection rather than each site remembering to set it, so the pane,
+  a wire, Delete and an undo that removes the box all put the strip back. Asserted in
+  `e2e/workflows.spec.ts` → "draws a graph, refuses a wrong wire, and runs it".
+
+_Tidy_ still routes a long wire round the outside of the group — that is ELK's own choice and the
+`elk.spacing.*` options in `layout.ts` are where to tune it if the lanes ever read as too tight.
+
 **2026-08-21, later: every wire is orthogonal, always.** A wire used to be a bezier until somebody
 bent it, so "curved" meant "nobody has touched this" — a fact about the editing history, drawn as
 though it were a fact about the graph. Three things were wrong at once, all measured on the seeded

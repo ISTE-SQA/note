@@ -408,6 +408,18 @@ function detailOf(kind: string, config: Record<string, unknown>, template: Workf
 
 const selectedNode = computed(() => graph.graph.value.nodes.find((node) => node.id === selectedNodeId.value));
 
+/**
+ * Which tab the panel is *on*, as opposed to which one was last asked for.
+ *
+ * `step` with nothing selected is not a state the panel can be in — the content below already falls
+ * back to the picker — so leaving the strip pointing at `Step` was the tab and the panel disagreeing:
+ * clicking empty canvas cleared the selection, the picker came back, and the underline stayed on a tab
+ * that was now disabled and could not be clicked off. Deriving it is what makes that impossible rather
+ * than fixed in one place: every way of losing a selection — the pane, picking a wire, Delete, an undo
+ * that takes the box away — puts the strip back, without each of them having to remember to.
+ */
+const shown = computed<Panel>(() => (panel.value === "step" && !selectedNode.value ? "add" : panel.value));
+
 const wiredInputs = computed(
     () => new Set(graph.graph.value.edges.filter((edge) => edge.to === selectedNodeId.value).map((edge) => edge.toPort))
 );
@@ -1072,7 +1084,7 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                 selecting a different box rebuilds its form.
             -->
             <Tabs
-                :model-value="panel"
+                :model-value="shown"
                 class="shrink-0 gap-0 p-2 pb-0"
                 @update:model-value="show($event as 'add' | 'step' | 'runs')"
             >
@@ -1087,14 +1099,14 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
 
             <div class="mt-2 min-h-0 flex-1">
                 <RunHistory
-                    v-if="panel === 'runs'"
+                    v-if="shown === 'runs'"
                     :runs="runs"
                     :selected-id="selectedRunId"
                     @select="selectedRunId = $event"
                     @reload="loadRuns"
                 />
                 <NodeProperties
-                    v-else-if="panel === 'step' && selectedNode"
+                    v-else-if="shown === 'step' && selectedNode"
                     :key="selectedNode.id"
                     :picking="picking"
                     :node="selectedNode"
@@ -1110,7 +1122,6 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                     @remove="
                         graph.remove(selectedNode.id);
                         selectedNodeId = undefined;
-                        panel = 'add';
                     "
                 />
                 <NodePicker v-else :templates="templates" :icon="ctx.ui.icon" @add="add" />

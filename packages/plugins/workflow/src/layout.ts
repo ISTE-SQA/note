@@ -108,8 +108,26 @@ const layoutOptions: Record<string, string> = {
     "elk.padding": "[top=0,left=0,bottom=0,right=0]"
 };
 
-/** ELK addresses an endpoint by port id, and a port id has to be unique in the whole graph. */
-const portKey = (nodeId: string, portId: string): string => `${nodeId}::${portId}`;
+/**
+ * ELK addresses an endpoint by port id, and a port id has to be unique in the whole graph.
+ *
+ * **The side is part of the key**, which is not belt-and-braces: a port id is unique per *side* of a
+ * node and not across it, and the node where that bites is the commonest one in the product. "Read a
+ * container" takes a `container` in and hands a `container` back out, so keying on the node and the
+ * port alone declared two ELK ports called `<node>::container` — one on the west edge, one on the east
+ * — and an edge pointing at that name landed on whichever ELK resolved first.
+ *
+ * What that looked like is worth writing down, because it does not look like a port-id problem: the
+ * wire from the trigger arrived at the read node's **output** side, so a tidied graph showed mail
+ * arriving into the box's right-hand edge next to `Text`, and ELK had moved the trigger down and out
+ * of line to make room for a route nobody had asked for. Dragging the trigger cleared the stored route
+ * and the wire snapped back, which reads as "the layout is flaky" rather than "the target was wrong".
+ */
+const portKey = (nodeId: string, side: "input" | "output", portId: string): string => `${nodeId}::${side}::${portId}`;
+
+/** Whether a measured box has that port on that side. */
+const has = (box: MeasuredNode | undefined, side: "input" | "output", portId: string): boolean =>
+    (box?.ports ?? []).some((port) => port.side === side && port.id === portId);
 
 /**
  * ELK, loaded the first time it is wanted and kept.
@@ -159,7 +177,7 @@ export async function elkLayout(
         const width = box?.width && box.width > 0 ? box.width : fallbackWidth;
         const height = box?.height && box.height > 0 ? box.height : fallbackHeight;
         const ports = (box?.ports ?? []).map<ElkPort>((port) => ({
-            id: portKey(node.id, port.id),
+            id: portKey(node.id, port.side, port.id),
             // The measured centre, as a zero-sized point: ELK places a port by its top-left and a
             // handle is a 10px dot, so handing it the dot's box would put every wire five pixels
             // above where it lands.
@@ -187,11 +205,16 @@ export async function elkLayout(
     const edges: ElkExtendedEdge[] = graph.edges
         .filter((edge) => known.has(edge.from) && known.has(edge.to) && edge.from !== edge.to)
         .map((edge) => {
-            const source = measured.get(edge.from)?.ports.some((port) => port.id === edge.fromPort)
-                ? portKey(edge.from, edge.fromPort)
+            // An end resolves to a port only if a port of that id is on the side the wire leaves or
+            // arrives at — an output for the source, an input for the target. A node with the same id
+            // on both sides is ordinary, so "a port called `container`" is not a question with one
+            // answer; falling back to the node when the side has none is what the layout already does
+            // for a node it has no measurements for at all.
+            const source = has(measured.get(edge.from), "output", edge.fromPort)
+                ? portKey(edge.from, "output", edge.fromPort)
                 : edge.from;
-            const target = measured.get(edge.to)?.ports.some((port) => port.id === edge.toPort)
-                ? portKey(edge.to, edge.toPort)
+            const target = has(measured.get(edge.to), "input", edge.toPort)
+                ? portKey(edge.to, "input", edge.toPort)
                 : edge.to;
             return { id: edge.id, sources: [source], targets: [target] };
         });

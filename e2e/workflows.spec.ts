@@ -155,6 +155,20 @@ test.describe("the workflow canvas", () => {
         await page.getByTestId("workflow-node-label").blur();
         await expect(page.locator('[data-testid^="workflow-node-"]').nth(notify)).toContainText("Tell me");
 
+        /*
+         * Clicking a box moved the panel to its properties, so clicking away has to move it back.
+         *
+         * The content already did — the picker returns the moment nothing is selected — and the *tab
+         * strip* did not, so the underline stayed on a `Step` that was now disabled and could not be
+         * clicked off. The panel and the tab claiming to name it disagreed, which is the sort of thing
+         * only a browser can be asked.
+         */
+        await expect(page.getByTestId("workflow-tab-step")).toHaveAttribute("data-state", "active");
+        const pane = (await page.locator(".vue-flow__pane").boundingBox())!;
+        await page.mouse.click(pane.x + pane.width - 40, pane.y + pane.height - 40);
+        await expect(page.getByTestId("workflow-tab-add")).toHaveAttribute("data-state", "active");
+        await expect(page.getByTestId("workflow-picker-search")).toBeVisible();
+
         // And it survives a reload, which is what "written into the document" means.
         //
         // The wait is for the *server*, not for the browser: the shell ships a CRDT update over the

@@ -9,6 +9,6 @@ import "../style.css";
  * renderer and its stylesheet and nothing else.
  */
 export { default as MarkdownView } from "./MarkdownView.vue";
-export { renderBlocks, type RenderOptions } from "./nodes.js";
+export { renderBlocks, renderMarkdown, type RenderOptions } from "./nodes.js";
 export { highlightsSettled } from "./CodeBlock.vue";
 export { askForImagePreview, previewEventName, type PreviewEventDetail, type PreviewImage } from "../preview.js";

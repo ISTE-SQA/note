@@ -1,7 +1,7 @@
 import { syntaxTree } from "@codemirror/language";
 import type { EditorState, Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { encodeEmbed } from "@note/editor-model";
+import { encodeEmbed, findMarkdownTables, tableCells, type MarkdownTable } from "@note/editor-model";
 import type { ContainerContext } from "@note/plugin-api";
 
 /**
@@ -28,10 +28,14 @@ import type { ContainerContext } from "@note/plugin-api";
  * ## Why it scans text rather than the syntax tree
  *
  * It used to ask the parser for a `Table` node. The dialect has none any more (`dialect.ts`), which
- * is the whole point: nothing in the product renders pipe syntax, so the only thing that may know
- * about it is the importer. The scan below is therefore the last reader of GFM table syntax, and it
- * is deliberately strict — a header row, a delimiter row with a matching cell count, both at the top
- * level — because a paragraph that merely contains a `|` must stay a paragraph.
+ * is the whole point: nothing in the product *parses* pipe syntax into a document, so the only code
+ * that may know about it is the code that gets rid of it.
+ *
+ * The scan itself lives in `@note/editor-model` (`tables.ts`) rather than here, because there turned
+ * out to be a second place with the same question and no way to convert: the agent's answers, which
+ * are markdown written by a model and rendered read-only. What this file still owns is everything
+ * after the scan — the capability, the container, and the replacement — and the fenced ranges, which
+ * it can answer better than a line scan because it is sitting inside a syntax tree.
  */
 export function tableImport(ctx: ContainerContext): Extension {
     let busy = false;
@@ -59,25 +63,6 @@ export interface FoundTable {
     source: string;
 }
 
-/**
- * A row of a table, as opposed to a line that happens to contain a pipe: at the top level (a quoted
- * or list-indented table converts into an embed in a place the embed cannot live), and with a pipe
- * in it. GFM's three-space tolerance is honoured because a pasted table often has one.
- */
-function isRow(text: string): boolean {
-    return /^ {0,3}\S/.test(text) && !text.startsWith(">") && text.includes("|");
-}
-
-/**
- * `| --- | :--: |`, and it must contain a pipe.
- *
- * Without that last condition `Title` over `-----` — a setext heading, which the dialect does have —
- * would read as a one-column table and be swallowed.
- */
-function isDelimiter(text: string): boolean {
-    return text.includes("|") && /^ {0,3}[\s:|-]*-[\s:|-]*$/.test(text);
-}
-
 /** Fenced code is not markdown. A `| --- |` in a code sample is the sample, not a table. */
 function fencedRanges(state: EditorState): { from: number; to: number }[] {
     const ranges: { from: number; to: number }[] = [];
@@ -93,36 +78,13 @@ function fencedRanges(state: EditorState): { from: number; to: number }[] {
     return ranges;
 }
 
+/** The first table in the document, if there is one. Positions are document offsets. */
 export function firstTable(state: EditorState): FoundTable | null {
-    const doc = state.doc;
-    const fenced = fencedRanges(state);
+    return found(state)[0] ?? null;
+}
 
-    for (let number = 1; number < doc.lines; number++) {
-        const header = doc.line(number);
-        const delimiter = doc.line(number + 1);
-        if (!isRow(header.text) || isDelimiter(header.text) || !isDelimiter(delimiter.text)) {
-            continue;
-        }
-        // GFM's own rule, and the one that keeps prose out: the delimiter says how many columns
-        // there are, and a header that disagrees is not a table header.
-        if (splitRow(header.text).length !== splitRow(delimiter.text).length) {
-            continue;
-        }
-        if (fenced.some((range) => header.from >= range.from && header.from <= range.to)) {
-            continue;
-        }
-
-        let last = delimiter;
-        for (let next = number + 2; next <= doc.lines; next++) {
-            const line = doc.line(next);
-            if (!isRow(line.text)) {
-                break;
-            }
-            last = line;
-        }
-        return { from: header.from, to: last.to, source: doc.sliceString(header.from, last.to) };
-    }
-    return null;
+function found(state: EditorState): MarkdownTable[] {
+    return findMarkdownTables(state.doc.toString(), { skip: fencedRanges(state) });
 }
 
 /**
@@ -146,7 +108,7 @@ async function convertAll(ctx: ContainerContext, view: EditorView): Promise<void
 }
 
 async function convertOne(ctx: ContainerContext, view: EditorView): Promise<boolean> {
-    const table = firstTable(view.state);
+    const table = found(view.state)[0];
     if (!table) {
         return false;
     }
@@ -156,7 +118,7 @@ async function convertOne(ctx: ContainerContext, view: EditorView): Promise<bool
         return false;
     }
 
-    const cells = markdownTableCells(table.source);
+    const cells = tableCells(table);
     if (cells.length === 0) {
         return false;
     }
@@ -179,7 +141,7 @@ async function convertOne(ctx: ContainerContext, view: EditorView): Promise<bool
         return false;
     }
 
-    const still = firstTable(view.state);
+    const still = found(view.state)[0];
     if (!still || still.source !== table.source) {
         ctx.log.warn("the table moved while it was being converted; leaving it alone", {});
         return false;
@@ -194,47 +156,4 @@ async function convertOne(ctx: ContainerContext, view: EditorView): Promise<bool
         userEvent: "input.table.import"
     });
     return true;
-}
-
-/**
- * The cells of a GFM table, unescaped, with the `| --- |` delimiter row dropped.
- *
- * This is the only place a pipe is ever special, and it is the last: after this the text lives in a
- * cell of its own where `|` is a character like any other.
- */
-export function markdownTableCells(source: string): string[][] {
-    const rows: string[][] = [];
-    for (const line of source.split("\n")) {
-        if (line.trim() === "") {
-            continue;
-        }
-        // `| :--- | ---: |` carries alignment, not content.
-        if (/^[\s|:-]+$/.test(line) && line.includes("-")) {
-            continue;
-        }
-        rows.push(splitRow(line));
-    }
-    return rows;
-}
-
-function splitRow(line: string): string[] {
-    const cells: string[] = [];
-    let current = "";
-    let index = line.startsWith("|") ? 1 : 0;
-    for (; index < line.length; index++) {
-        const char = line[index];
-        if (char === "\\" && line[index + 1] === "|") {
-            current += "|";
-            index++;
-        } else if (char === "|") {
-            cells.push(current.trim());
-            current = "";
-        } else {
-            current += char;
-        }
-    }
-    if (current.trim() !== "" || cells.length === 0) {
-        cells.push(current.trim());
-    }
-    return cells;
 }

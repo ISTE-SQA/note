@@ -18,8 +18,7 @@ import {
     GitBranch,
     LoaderCircle,
     Pencil,
-    RotateCcw,
-    Square
+    RotateCcw
 } from "@lucide/vue";
 import { computed, createApp, nextTick, ref, useTemplateRef } from "vue";
 
@@ -43,7 +42,6 @@ const emit = defineEmits<{
     retry: [nodeId: string];
     fork: [nodeId: string];
     switchVersion: [nodeId: string, version: number];
-    stop: [];
     finalize: [];
 }>();
 
@@ -167,7 +165,7 @@ const embed: EmbedRenderer = async (containerId, element) => {
             <div
                 class="note-prompt max-w-[85%] rounded-2xl rounded-br-sm bg-secondary px-3 py-2 text-sm text-secondary-foreground"
             >
-                <MarkdownView :source="node.content" :embed="embed" />
+                <MarkdownView :source="node.content" :embed="embed" tables />
             </div>
 
             <div class="flex h-6 items-center gap-0.5 text-muted-foreground">
@@ -268,8 +266,15 @@ const embed: EmbedRenderer = async (containerId, element) => {
 
         <!-- Wrapped rather than classed directly: `MarkdownView` renders through an inner component,
              so attributes put on it do not reliably reach the element they are meant for. -->
+        <!--
+            `tables` because a model writes pipe tables and cannot write anything else: a table is a
+            container (ADR 0001) and the agent's reply is text in SQL, so there is nothing here to
+            convert one into. Without it the answer to "compare these three" is a paragraph of pipes.
+            The prompt is drawn the same way — a table pasted into a question is somebody else's
+            markdown too, and it should not change shape on its way into the transcript.
+        -->
         <div v-if="answer" class="text-sm" data-testid="chat-answer">
-            <MarkdownView :source="answer" :embed="embed" />
+            <MarkdownView :source="answer" :embed="embed" tables />
         </div>
 
         <p v-if="node.status === 'error'" class="flex items-center gap-1.5 text-xs text-destructive">
@@ -283,13 +288,17 @@ const embed: EmbedRenderer = async (containerId, element) => {
             Waiting for you to answer.
         </p>
 
-        <!-- While it runs: stop, or make it answer from what it already has. Both live here rather
-             than in the composer because they are about *this* turn, and the eye is already here. -->
+        <!--
+            While it runs: make it answer from what it already has. That one belongs here, beside the
+            turn it is about, because "answer now" is a thing you decide while reading what the agent
+            has found so far.
+
+            **Stopping does not** (2026-08-20). The composer's send button is the stop button while a
+            turn runs (`agent-stop`), and a second Stop under the answer was the same action offered
+            twice, a few centimetres apart, one of them looking like the primary control of the turn.
+            There is one place to stop, and it is where the eye already goes to type the next thing.
+        -->
         <div v-if="turn.streaming" class="flex items-center gap-1.5 pt-1">
-            <Button variant="outline" size="xs" data-testid="chat-stop" @click="emit('stop')">
-                <Square />
-                Stop
-            </Button>
             <Button variant="ghost" size="xs" data-testid="chat-finalize" @click="emit('finalize')">
                 Answer now
             </Button>

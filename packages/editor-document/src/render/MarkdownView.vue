@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { EmbedRenderer } from "../editor/widgets";
-import { renderBlocks, type RenderOptions } from "./nodes";
-import { toAst } from "@note/editor-model";
+import { renderMarkdown, type RenderOptions } from "./nodes";
 import { computed, h } from "vue";
 
 /**
@@ -16,17 +15,18 @@ const props = defineProps<{
     embed?: EmbedRenderer;
     /** Names an embed that will not be mounted. See `RenderOptions.embedLabel`. */
     embedLabel?: (containerId: string) => string | undefined;
+    /** Draw pipe tables. Off in a document, on where the markdown is somebody else's — see `RenderOptions.tables`. */
+    tables?: boolean;
 }>();
-
-const ast = computed(() => toAst(props.source));
 
 const options = computed<RenderOptions>(() => ({
     ...(props.embed ? { embed: props.embed } : {}),
-    ...(props.embedLabel ? { embedLabel: props.embedLabel } : {})
+    ...(props.embedLabel ? { embedLabel: props.embedLabel } : {}),
+    ...(props.tables ? { tables: true } : {})
 }));
 
 const Rendered = () =>
-    h("div", { class: "note-markdown", "data-slot": "markdown-view" }, renderBlocks(ast.value.blocks, options.value));
+    h("div", { class: "note-markdown", "data-slot": "markdown-view" }, renderMarkdown(props.source, options.value));
 </script>
 
 <template>

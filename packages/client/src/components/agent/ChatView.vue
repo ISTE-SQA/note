@@ -224,7 +224,6 @@ defineExpose({ focusComposer });
                         @retry="session.retry"
                         @fork="fork"
                         @switch-version="session.switchVersion"
-                        @stop="session.abort"
                         @finalize="session.finalize"
                     />
                 </div>

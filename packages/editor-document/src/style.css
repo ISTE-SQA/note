@@ -1288,6 +1288,57 @@
     color: var(--muted-foreground, inherit);
 }
 
+/*
+ * A pipe table, drawn (`render/nodes.ts`).
+ *
+ * Only markdown the product did not author gets one — an agent's answer, above all — so this is
+ * styled to read like the table *container* rather than to compete with it: the same hairline grid,
+ * the same muted header, and the same promise that a wide one scrolls inside its own box instead of
+ * pushing the column it is in sideways. A conversation is read in a narrow pane, and six columns of
+ * comparison in a reply must not be able to move the composer.
+ *
+ * `width: max-content` with the cap is what makes that true: the table takes what it needs, the
+ * wrapper takes what there is, and the overflow is the wrapper's.
+ */
+.note-markdown-table {
+    overflow-x: auto;
+    max-width: 100%;
+}
+
+.note-markdown-table table {
+    width: max-content;
+    max-width: 100%;
+    border-collapse: collapse;
+    font-size: 0.95em;
+}
+
+.note-markdown-table th,
+.note-markdown-table td {
+    border: 1px solid var(--border, currentColor);
+    padding: 0.35rem 0.6rem;
+    text-align: left;
+    vertical-align: top;
+}
+
+.note-markdown-table th {
+    background: var(--muted, rgb(0 0 0 / 4%));
+    font-weight: 600;
+}
+
+/* A cell's paragraph is the cell. Anything more structural than that keeps its own spacing. */
+.note-markdown-table td > p:only-child,
+.note-markdown-table th > p:only-child {
+    margin: 0;
+}
+
+.note-markdown-table .note-align-center {
+    text-align: center;
+}
+
+.note-markdown-table .note-align-right {
+    text-align: right;
+}
+
 /* As wide as the code, like the editor's own blocks — see the `--cm-note-cols` note above. */
 .note-markdown pre {
     background: var(--muted, rgb(0 0 0 / 4%));

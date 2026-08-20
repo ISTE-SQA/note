@@ -1,4 +1,4 @@
-import { firstTable, markdownTableCells } from "../src/table-import.js";
+import { firstTable } from "../src/table-import.js";
 import { markdown } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
 import { noteMarkdownExtensions } from "@note/editor-model";
@@ -7,12 +7,13 @@ import { describe, expect, it } from "vitest";
 /**
  * The markdown-table importer, which is the only reader of pipe syntax left in the product.
  *
- * Both halves are load-bearing and fail in opposite directions. The *scanner* decides what is a
- * table at all: too eager and it eats a paragraph that happens to contain a pipe, replacing prose
- * with a container the user has to unpick by hand; too shy and a pasted table stays as pipes for
- * ever, because nothing else will ever render it. The *cell reader* decides what lands in the grid,
- * and everything it gets wrong is unrecoverable — the pipes are gone by then, so a dropped column or
- * a split cell cannot be traced back to anything.
+ * What is tested here is the half the importer still owns: which span of a **document** is a table,
+ * given a syntax tree to ask about fenced code. Too eager and it eats a paragraph that happens to
+ * contain a pipe, replacing prose with a container the user has to unpick by hand; too shy and a
+ * pasted table stays as pipes for ever, because the editor will never render it.
+ *
+ * The cells, and the line rules under all of this, are `@note/editor-model`'s (`tables.test.ts`) —
+ * the same scan now also draws the agent's answers, which have no editor and nothing to convert.
  */
 
 function state(doc: string): EditorState {
@@ -65,35 +66,5 @@ describe("firstTable", () => {
 
     it("ignores a quoted table, which has nowhere to put the embed", () => {
         expect(found("> | a | b |\n> | - | - |")).toBeNull();
-    });
-});
-
-describe("markdownTableCells", () => {
-    it("reads a table and drops the alignment row", () => {
-        expect(markdownTableCells("| a | b |\n| --- | --- |\n| 1 | 2 |")).toEqual([
-            ["a", "b"],
-            ["1", "2"]
-        ]);
-    });
-
-    it("drops an alignment row whichever way it is written", () => {
-        expect(markdownTableCells("| a | b | c |\n| :--- | :---: | ---: |\n| 1 | 2 | 3 |")).toHaveLength(2);
-    });
-
-    it("unescapes a pipe, which never needs escaping again", () => {
-        expect(markdownTableCells("| a \\| b | c |\n| --- | --- |")).toEqual([["a | b", "c"]]);
-    });
-
-    it("keeps markdown markup as the literal text it now is", () => {
-        // Cells are plain text, so `**yes**` is four asterisks and a word — not bold, and not a lie
-        // about being bold.
-        expect(markdownTableCells("| bold |\n| --- |\n| **yes** |")).toEqual([["bold"], ["**yes**"]]);
-    });
-
-    it("reads a row written without the outer pipes", () => {
-        expect(markdownTableCells("a | b\n--- | ---\n1 | 2")).toEqual([
-            ["a", "b"],
-            ["1", "2"]
-        ]);
     });
 });

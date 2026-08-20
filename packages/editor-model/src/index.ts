@@ -11,5 +11,6 @@ export * from "./fragment.js";
 export * from "./html.js";
 export * from "./options.js";
 export * from "./sections.js";
+export * from "./tables.js";
 export * from "./text.js";
 export * from "./urls.js";

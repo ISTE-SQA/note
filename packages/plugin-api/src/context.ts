@@ -9,7 +9,7 @@ import type {
     RenderMode
 } from "@note/protocol";
 import type { LoroDoc } from "loro-crdt";
-import type { Ref } from "vue";
+import type { Component, Ref } from "vue";
 
 /**
  * The platform surface a plugin sees. Two scopes:
@@ -433,6 +433,23 @@ export interface UiApi {
      * for pictures a plugin draws itself: a chat attachment, a file's thumbnail, a mail's inline part.
      */
     previewImage(images: PreviewableImage | PreviewableImage[], options?: { index?: number }): void;
+    /**
+     * The glyph the shell draws for a container, as a component to render: `<component :is="…" />`.
+     *
+     * A plugin that lists *other people's* container types cannot answer this itself. The name is
+     * three layers deep — the container's own icon, this user's override for the type, the type's
+     * default from its manifest — and only the first of those is on the container; the other two live
+     * in the shell's registry and this user's settings. Resolving the name to a drawing needs lucide,
+     * and a plugin that imported it for a name it only learns at runtime would bundle all ~1600 icons
+     * rather than the handful it can see in its own source.
+     *
+     * So the shell answers, from the same chain and the same set the sidebar row uses: a folder
+     * somebody put a `sparkles` on is that folder in the tree and in the directory's listing. The
+     * component is the shell's, which is safe because there is one Vue runtime in the page (ADR 0004);
+     * it takes a `class` like any other element, and it re-resolves on its own when the icon chunk
+     * lands, so it may be called straight from a template.
+     */
+    containerIcon(container: { type: string; icon?: string | null }): Component;
     /**
      * "Do not float anything over this." Returns the release.
      *

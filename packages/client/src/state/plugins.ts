@@ -25,6 +25,7 @@ import { theme } from "@/lib/theme";
 import { api, currentUser } from "@/state/auth";
 import { createCommandRegistry, unregisterCommandsOf } from "@/state/commands";
 import EmbeddedContainer from "@/components/plugin/EmbeddedContainer.vue";
+import { containerIcon } from "@/components/sidebar/icons";
 import { requestConfirmation } from "@/state/confirm";
 import { openContainer } from "@/components/search/navigate";
 import { containersById, ensureContainer } from "@/state/containers";
@@ -1055,6 +1056,7 @@ const ui: UiApi = {
         };
     },
     pickContainer: (options) => requestContainer(options),
+    containerIcon: (container) => containerIcon(container),
     previewImage: (images, options) => previewImages(images, options),
     tooltip: (element, label, options) => attachTooltip(element, label, options),
     reserve: (element) => reserveSpace(element)

@@ -3,7 +3,6 @@ import { Button } from "@note/ui/button";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { ref } from "vue";
-import TypeIcon from "./TypeIcon.vue";
 import { loadChildren } from "./children";
 
 /**
@@ -160,7 +159,17 @@ const row = "flex h-9 w-full items-center gap-2 rounded-md px-2 text-left";
                     :data-container-type="child.type"
                     @click="open(child)"
                 >
-                    <TypeIcon :kind="child.type === 'directory' ? 'directory' : 'other'" />
+                    <!--
+                        The shell's glyph for the child, not a shape of this plugin's own: a listing
+                        that drew a folder and a page would rename every calendar, mail account and
+                        drawing in it to "file". `ui.containerIcon` is the sidebar's chain, so a row
+                        here and the same row in the tree are the same picture.
+                    -->
+                    <component
+                        :is="ctx.ui.containerIcon(child)"
+                        class="size-4 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                    />
                     <span class="flex-1 truncate">{{ child.title.trim() || "Untitled" }}</span>
                     <span class="shrink-0 text-xs text-muted-foreground">{{ child.type }}</span>
                 </button>

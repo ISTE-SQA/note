@@ -12,7 +12,7 @@ import {
     ContextMenuTrigger
 } from "@note/ui/context-menu";
 import type { LabelColor } from "@note/protocol";
-import { api, userSettings } from "@/state/auth";
+import { api } from "@/state/auth";
 import { vTooltip } from "@/state/tooltip";
 import { Input } from "@note/ui/input";
 import { Skeleton } from "@note/ui/skeleton";
@@ -71,7 +71,7 @@ import {
 } from "@lucide/vue";
 import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vue";
 import { configureExisting, creatableTypes, createInto } from "./create";
-import { resolveIcon } from "./icons";
+import { containerIconName, resolveIcon } from "./icons";
 import { clearRenameRequest, pointerLeftRecently, renameRequestId, type DropPosition } from "./state";
 import {
     activeDrag,
@@ -129,20 +129,8 @@ const childrenPending = computed(() => loadingChildren.has(treeId.value));
 const expandable = computed(() => isExpandable(subject.value));
 const isSelected = computed(() => selectedContainerId.value === props.container.id);
 const canEdit = computed(() => permissionAtLeast(props.container.permission, "edit"));
-/**
- * Which glyph this row shows, most specific first: the row's own icon, then this user's override for
- * the *type*, then the type's default from its manifest.
- *
- * The middle layer is a personal preference and the outer two are not — a row's icon is shared with
- * everyone who can see the row, exactly like its title, and the descriptor belongs to the plugin.
- */
-const iconName = computed(
-    () =>
-        subject.value.icon ??
-        userSettings.value.typeIcons?.[subject.value.type] ??
-        describeType(subject.value.type)?.icon ??
-        null
-);
+/** Which glyph this row shows — {@link containerIconName}, for the container the row stands for. */
+const iconName = computed(() => containerIconName(subject.value));
 const icon = computed(() => resolveIcon(iconName.value));
 
 /** The row's colour, on the glyph rather than the row: hover, selection and the drop line own the background. */

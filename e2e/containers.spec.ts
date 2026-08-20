@@ -226,6 +226,14 @@ test.describe("the container tree", () => {
         const listing = page.getByTestId("directory-view").first();
         await expect(listing).toBeVisible({ timeout: 15_000 });
         await expect(listing).toContainText(inside);
+
+        // And the row is drawn with the *shell's* glyph for that container, which is the third thing
+        // that matters: the plugin cannot resolve an icon name itself, so it asks through
+        // `ui.containerIcon` and gets what the sidebar row gets. The listing used to have two shapes
+        // of its own — a folder and a page — so every calendar, mail account and drawing in a folder
+        // was drawn as a file. Lucide puts the name of the drawing in the svg's class, which is how
+        // this can assert *which* icon arrived rather than that some icon did.
+        await expect(listing.locator('button[data-container-type="document"] svg')).toHaveClass(/lucide-file-text/);
     });
 
     /**

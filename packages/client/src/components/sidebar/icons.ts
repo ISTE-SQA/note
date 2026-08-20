@@ -1,4 +1,6 @@
 import { logger } from "@/lib/logger";
+import { userSettings } from "@/state/auth";
+import { describeType } from "@/state/container-types";
 import { File as FileIcon } from "@lucide/vue";
 import { shallowRef, type Component } from "vue";
 
@@ -97,4 +99,34 @@ export function resolveIcon(name: string | null | undefined): Component {
         return candidate as Component;
     }
     return fallbackIcon;
+}
+
+/** As much of a container as picking its glyph depends on. A {@link Container} satisfies it. */
+export interface IconSubject {
+    type: string;
+    icon?: string | null;
+}
+
+/**
+ * Which glyph a container shows, most specific first: its own icon, then this user's override for
+ * the *type*, then the type's default from its manifest.
+ *
+ * The middle layer is a personal preference and the outer two are not — a row's icon is shared with
+ * everyone who can see the row, exactly like its title, and the descriptor belongs to the plugin.
+ *
+ * It is one function because a container has one glyph wherever it is drawn. The sidebar row asks
+ * this, and so does the directory plugin's listing through `ui.containerIcon`: a folder somebody put
+ * a `sparkles` on is that folder in the tree and in the pane, and two chains would drift apart the
+ * first time a layer was added to one of them.
+ */
+export function containerIconName(container: IconSubject): string | null {
+    return (
+        container.icon ?? userSettings.value.typeIcons?.[container.type] ?? describeType(container.type)?.icon ?? null
+    );
+}
+
+/** {@link containerIconName}, resolved. Starts the icon set loading, so a caller needs nothing else. */
+export function containerIcon(container: IconSubject): Component {
+    ensureIcons();
+    return resolveIcon(containerIconName(container));
 }

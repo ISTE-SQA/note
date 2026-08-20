@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { containerTypeManifestSchema, resolveRisk, type Risk } from "@note/protocol";
 import { manifest as calendar } from "../../plugins/calendar/manifest.js";
+import { manifest as chat } from "../../plugins/chat/manifest.js";
 import { manifest as directory } from "../../plugins/directory/manifest.js";
 import { manifest as document } from "../../plugins/document/manifest.js";
 import { manifest as excalidraw } from "../../plugins/excalidraw/manifest.js";
@@ -29,6 +30,7 @@ import { manifest as workflow } from "../../plugins/workflow/manifest.js";
 
 const manifests = {
     calendar,
+    chat,
     directory,
     document,
     excalidraw,

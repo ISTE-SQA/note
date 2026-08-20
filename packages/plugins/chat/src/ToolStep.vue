@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import StepRow from "@/components/agent/StepRow.vue";
+import StepRow from "./StepRow.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
 import type { ChatStep } from "@note/protocol";
 import {

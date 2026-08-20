@@ -744,26 +744,49 @@ export function setTabContainer(tabId: string, containerId: string | null): void
     mutate(activeId.value, (layout) => tree.setTabContainer(layout, tabId, containerId));
 }
 
-/** The agent's tab in the active group, if it has one open. */
-export const agentTab: ComputedRef<{ paneId: string; tabId: string; containerId: string | null } | undefined> =
-    computed(() => {
+/**
+ * The tab holding a plugin's own view in the active group, if it has one open (ADR 0052).
+ *
+ * `visible` is the difference between open and on screen: a tab behind another is neither hidden nor
+ * shown, and a plugin's floating button reads it to decide whether it would be leading somewhere the
+ * person already is.
+ */
+export function tabOfKind(
+    kind: string
+): ComputedRef<{ paneId: string; tabId: string; containerId: string | null; visible: boolean } | undefined> {
+    return computed(() => {
         const layout = activeLayout.value;
-        const found = layout ? tree.findAgentTab(layout) : undefined;
-        return found ? { paneId: found.pane.id, tabId: found.tab.id, containerId: found.tab.containerId } : undefined;
+        const found = layout ? tree.findTabOfKind(layout, kind) : undefined;
+        return found
+            ? {
+                  paneId: found.pane.id,
+                  tabId: found.tab.id,
+                  containerId: found.tab.containerId,
+                  visible: found.pane.activeTabId === found.tab.id
+              }
+            : undefined;
     });
+}
 
 /**
- * Whether the agent is actually on screen — its tab exists *and* is the one its pane is showing.
+ * Every container the active group has open, in layout order and without repeats.
  *
- * The shell hides the floating button while this is true. The button is a door, and a door drawn on
- * top of the room it opens is in the way: it floats over the bottom right corner of the pane area,
- * which once the agent has a column of its own is the agent's own composer.
+ * "What am I looking at", which is what the agent is shown before every turn (§8.1) and what any
+ * plugin asking the same question gets through `ctx.ui.openContainers`. Computed on demand rather
+ * than held: tabs open and close between one question and the next, and the answer is only ever
+ * wanted at the moment it is asked.
  */
-export const agentVisible: ComputedRef<boolean> = computed(() => {
+export function openContainerIds(): string[] {
     const layout = activeLayout.value;
-    const found = layout ? tree.findAgentTab(layout) : undefined;
-    return found !== undefined && found.pane.activeTabId === found.tab.id;
-});
+    if (!layout) {
+        return [];
+    }
+    const ids = tree
+        .leaves(layout)
+        .flatMap((pane) => pane.tabs.map((tab) => tab.containerId))
+        .filter((id): id is string => id !== null);
+    return [...new Set(ids)];
+}
 
 export function closeTab(paneId: string, tabId: string): void {
     mutate(activeId.value, (layout) => tree.closeTab(layout, paneId, tabId));

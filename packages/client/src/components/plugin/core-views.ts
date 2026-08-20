@@ -9,8 +9,8 @@ import { defineAsyncComponent, type Component } from "vue";
  * person who owns the graph, which is the user's whole ACL, and §2.4 says no plugin may ever be
  * handed that — therefore the canvas belongs in the shell. The second half does not follow from the
  * first. The *runner* is the platform's and stays there; the **picture** of it acts as the signed-in
- * user, which is what §2.4.3 says a plugin frontend does anyway. `workflow` left first, and `chat`
- * follows it for the same reason.
+ * user, which is what §2.4.3 says a plugin frontend does anyway. `workflow` left first and `chat`
+ * followed it, for the same reason.
  *
  * What is left is `document.section` (ADR 0011), and it is here on a different argument that does
  * hold: the platform *derives* those rows itself, in `DocumentProjection`, with no browser. A type
@@ -22,8 +22,6 @@ import { defineAsyncComponent, type Component } from "vue";
  * putting it behind the boundary anyway would cost it the shell's own components for no benefit.
  */
 const views: Record<string, () => Component> = {
-    // Lazy, because the panel is not open on every session and the markdown renderer is not free.
-    chat: () => defineAsyncComponent(() => import("@/components/agent/ChatContainerView.vue")),
     "document.section": () => defineAsyncComponent(() => import("@/components/section/SectionView.vue"))
 };
 

@@ -309,7 +309,37 @@ export const pluginManifestSchema = z.object({
      * in its manifest rather than discovered by watching the network tab. The shell refuses a request
      * outside the prefixes, and the token never crosses into plugin code either way.
      */
-    platform: z.object({ api: z.array(z.string().min(1).max(200)).default([]) }).optional(),
+    platform: z
+        .object({
+            api: z.array(z.string().min(1).max(200)).default([]),
+            /**
+             * Channels on the platform's socket this plugin's frontend may send and listen on.
+             *
+             * `sync` is not one of them and never will be — a CRDT document is reached through
+             * `ctx.document`, which is where the leases, the presence and the codec live. This is for
+             * a channel that carries something *other* than a document: `agent` carries a turn as it
+             * happens, which is the only way a transcript can be drawn while the model is still
+             * writing it.
+             *
+             * The shell owns the socket and filters by this list in both directions. Every message is
+             * authorised server-side per user exactly as it was when the shell sent it.
+             */
+            channels: z.array(z.string().min(1).max(60)).default([]),
+            /**
+             * Keys of the **signed-in user's platform preferences** this plugin may read and write.
+             *
+             * A last resort, and named one key at a time for that reason. A preference belongs in a
+             * plugin's own `settings.userSchema` unless the **server** reads it — and two of the
+             * agent's do: which folder new chats are filed in, and whether the assistant asks before
+             * it changes anything. Those are read where a turn is created, so they are platform
+             * settings, and the view that offers them has to be able to reach them.
+             *
+             * The shell answers from the copy it already holds, so a change made here and a change
+             * made in the settings dialog are the same value, reactively, in both places.
+             */
+            preferences: z.array(z.string().min(1).max(80)).default([])
+        })
+        .optional(),
     /**
      * Rendered as this plugin's section of the settings dialog (§6.4), in two groups.
      *
@@ -420,6 +450,10 @@ export const pluginRuntimeSchema = z.object({
     renders: z.array(z.string()).default([]),
     /** Platform API prefixes its frontend may call. See `pluginManifestSchema.platform`. */
     platformApi: z.array(z.string()).default([]),
+    /** Socket channels its frontend may use. See `pluginManifestSchema.platform`. */
+    platformChannels: z.array(z.string()).default([]),
+    /** User-preference keys it may read and write. See `pluginManifestSchema.platform`. */
+    platformPreferences: z.array(z.string()).default([]),
     /** Actions the desktop app may queue when there is no server. See `pluginBackendSchema`. */
     deferrable: z.array(z.string()).default([]),
     /** The installation's settings, set by an admin and the same for everybody. */

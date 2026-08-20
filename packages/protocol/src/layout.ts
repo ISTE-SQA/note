@@ -36,18 +36,21 @@ export const layoutTabSchema = z.object({
      */
     containerId: idSchema.nullable().default(null),
     /**
-     * What a **container-less** tab is showing: the new-tab page, or the agent.
+     * What a **container-less** tab is showing: the new-tab page, or a view a plugin provides.
      *
-     * The agent lives in an ordinary tab like everything else (§8.1), and a conversation that has not
-     * been started yet has no container to name — the first message is what creates it. `chat` is what
-     * says the empty tab is the agent's rather than the start page's.
+     * `start` is the shell's own new-tab page. Anything else names a **plugin view** (ADR 0052) as
+     * `"<pluginId>:<viewId>"` — a surface a plugin draws that is not a container, because there is no
+     * container yet. The agent is the case that needed it: a conversation that has not been started
+     * has nothing to name, since the first message is what creates it.
      *
-     * It stays on the tab once the conversation exists, where it means "this is the agent's tab": it
-     * is how *new chat* knows which tab to empty and how the agent's button finds its way back to a
-     * conversation already on screen. A tab that merely happens to show a chat container — a fork, a
-     * chat opened from the sidebar — is not that, and does not carry it.
+     * It stays on the tab once the container exists, where it means "this is that plugin's tab": it is
+     * how *new chat* knows which tab to empty and how the agent's button finds its way back to a
+     * conversation already on screen. A tab that merely happens to show a chat container — a fork, one
+     * opened from the sidebar — is not that, and does not carry it.
+     *
+     * A bare `chat` is what stored layouts written before this said, and still means the agent's.
      */
-    kind: z.enum(["start", "chat"]).default("start"),
+    kind: z.string().min(1).max(120).default("start"),
     /**
      * A preview tab (VS Code's italic tab) is the one a single click opens: the next preview replaces
      * it instead of accumulating beside it. Editing, double-clicking or dragging it makes it permanent.

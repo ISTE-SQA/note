@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import ChatBlurb from "@/components/agent/ChatBlurb.vue";
-import ChatComposer from "@/components/agent/ChatComposer.vue";
-import ChatMessage from "@/components/agent/ChatMessage.vue";
-import { openContainer } from "@/components/search/navigate";
+import ChatBlurb from "./ChatBlurb.vue";
+import ChatComposer from "./ChatComposer.vue";
+import ChatMessage from "./ChatMessage.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
-import { useChatDropTarget } from "@/components/agent/chat-drop";
+import { useChatDropTarget } from "./chat-drop.js";
 import { Skeleton } from "@note/ui/skeleton";
-import { agentContext } from "@/lib/agent-context";
-import { agentRequests, chatSession } from "@/state/agent";
-import { loadMessageBodies } from "@/state/message-documents";
-import { agentTab } from "@/state/layout";
+import { agentContext } from "./agent-context.js";
+import { agentRequests, chatSession } from "./state.js";
+import { loadMessageBodies } from "./message-documents.js";
+import { platform } from "./context.js";
+import type { ViewStateApi } from "@note/plugin-api";
 import { ChevronDown, GitBranch } from "@lucide/vue";
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
 
@@ -29,7 +29,7 @@ const props = defineProps<{
     /** A quoted conversation rather than one you are having — see `ChatContainerView`'s embed mode. */
     readonly?: boolean;
     /** The view this conversation is open in; what the composer keeps its draft under. */
-    stateKey?: string;
+    view?: ViewStateApi;
 }>();
 
 const session = computed(() => chatSession(props.chatId));
@@ -124,7 +124,7 @@ async function fork(nodeId: string): Promise<void> {
     if (forked) {
         // The fork is a container of its own, so opening it is the ordinary "open a container" —
         // which also means it lands wherever the user's layout says chats land.
-        await openContainer(forked);
+        await platform().ui.open(forked);
     }
 }
 
@@ -163,7 +163,7 @@ function focusComposer(): void {
  * is a check on identity rather than on visibility.
  */
 watch(agentRequests, () => {
-    if (agentTab.value?.containerId === props.chatId) {
+    if (platform().ui.views.tab("chat").value?.containerId === props.chatId) {
         void nextTick(focusComposer);
     }
 });
@@ -203,7 +203,7 @@ defineExpose({ focusComposer });
                         type="button"
                         class="flex items-center gap-1.5 self-center rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent"
                         data-testid="chat-fork-notice"
-                        @click="openContainer(session.chat.value.forkOf.containerId)"
+                        @click="platform().ui.open(session.chat.value.forkOf.containerId)"
                     >
                         <GitBranch class="size-3" />
                         Forked from “{{ session.chat.value.forkOf.title }}”
@@ -250,7 +250,7 @@ defineExpose({ focusComposer });
             v-if="!readonly && !empty"
             ref="composer"
             v-model:model="model"
-            :state-key="stateKey"
+            :view="view"
             :busy="session.streaming.value"
             :context-count="contextCount"
             @send="send"
@@ -267,7 +267,7 @@ defineExpose({ focusComposer });
                     v-if="!readonly"
                     ref="composer"
                     v-model:model="model"
-                    :state-key="stateKey"
+                    :view="view"
                     :busy="session.streaming.value"
                     :context-count="contextCount"
                     :docked="false"

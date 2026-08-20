@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import ApprovalDialog from "@/components/agent/ApprovalDialog.vue";
+import ApprovalDialog from "@/components/ApprovalDialog.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import ConfigureContainerDialog from "@/components/ConfigureContainerDialog.vue";
 import ContainerPickerDialog from "@/components/ContainerPickerDialog.vue";

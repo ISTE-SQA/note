@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import ChatBlurb from "@/components/agent/ChatBlurb.vue";
-import ChatComposer from "@/components/agent/ChatComposer.vue";
-import ChatToolbar from "@/components/agent/ChatToolbar.vue";
-import { useChatDropTarget } from "@/components/agent/chat-drop";
-import { agentContext } from "@/lib/agent-context";
-import { agentRequests, chatSession, draftChatPending, startDraftChat } from "@/state/agent";
-import { tabViewKey, viewScope } from "@/state/view-state";
+import ChatBlurb from "./ChatBlurb.vue";
+import ChatComposer from "./ChatComposer.vue";
+import ChatToolbar from "./ChatToolbar.vue";
+import { useChatDropTarget } from "./chat-drop.js";
+import { agentContext } from "./agent-context.js";
+import { agentRequests, chatSession, draftChatPending, startDraftChat } from "./state.js";
+import type { ViewStateApi } from "@note/plugin-api";
 import { computed, nextTick, onMounted, useTemplateRef, watch } from "vue";
 
 /**
@@ -25,11 +25,12 @@ const props = defineProps<{
     tabId: string;
     /** Whether this is the tab in front, in the pane with the focus — the one the caret belongs to. */
     active?: boolean;
+    /** This tab's own state, so a half-typed first message outlives a pane being split. */
+    view: ViewStateApi;
 }>();
 
-/** Both of these belong to the tab rather than to this component — see `state/view-state.ts`. */
-const view = viewScope(tabViewKey(props.tabId));
-const model = view.ref<string | null>("model", null);
+/** Both of these belong to the tab rather than to this component — see `ViewStateApi`. */
+const model = props.view.ref<string | null>("model", null);
 const composer = useTemplateRef<InstanceType<typeof ChatComposer>>("composer");
 
 const contextCount = computed(() => agentContext().length);
@@ -59,7 +60,7 @@ watch(agentRequests, () => {
  * it.
  */
 async function send(text: string): Promise<void> {
-    const containerId = await startDraftChat(props.tabId);
+    const containerId = await startDraftChat();
     if (!containerId) {
         return;
     }
@@ -102,7 +103,7 @@ defineExpose({ focusComposer });
                 <ChatComposer
                     ref="composer"
                     v-model:model="model"
-                    :state-key="view.key"
+                    :view="view"
                     :busy="false"
                     :pending="draftChatPending"
                     :context-count="contextCount"

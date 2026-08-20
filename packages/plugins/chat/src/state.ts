@@ -1,33 +1,53 @@
-import { connection } from "@/lib/connection";
-import { importMessageTables } from "@/state/message-tables";
-import { logger } from "@/lib/logger";
-import { api, authStatus } from "@/state/auth";
-import { rootColumns, tabCount } from "@/lib/layout-tree";
-import {
-    activateTab,
-    activeLayout,
-    agentTab,
-    agentVisible,
-    ensureViewGroupsLoaded,
-    openBlankTab,
-    openBlankTabAside,
-    setTabContainer
-} from "@/state/layout";
-import { paneAreaWidth } from "@/state/shell";
+import { bound, describeError, logger, platform } from "./context.js";
+import { importMessageTables } from "./message-tables.js";
+import type { PlatformChannel, PluginContext } from "@note/plugin-api";
 import type {
     AgentEvent,
     AgentMode,
     AgentModel,
-    ApprovalAnswer,
-    ApprovalRequest,
+    AgentModelsResponse,
     Chat,
     ChatNode,
     ChatStep,
-    ChatSummary
+    ChatSummary,
+    ChatTranscript
 } from "@note/protocol";
 import { useLocalStorage, type RemovableRef } from "@vueuse/core";
-import { computed, nextTick, ref, shallowRef, triggerRef, watch, type ComputedRef, type Ref } from "vue";
-import { toast } from "vue-sonner";
+import { computed, nextTick, ref, shallowRef, triggerRef, type ComputedRef, type Ref } from "vue";
+
+let channel: PlatformChannel | undefined;
+
+/**
+ * The platform routes this plugin reads and writes, as methods.
+ *
+ * A shim over `ctx.core.request` rather than a call at each site, because the paths are the same
+ * paths the shell's own client used and spelling them inline would spread `/api/chats/${…}` through
+ * six files. `platform.api` in the manifest is what permits them; anything else is refused by the
+ * shell before it is sent.
+ */
+const api = {
+    chatTranscript: (containerId: string): Promise<ChatTranscript> =>
+        platform().core.request<ChatTranscript>(`/api/chats/${encodeURIComponent(containerId)}`),
+    createChat: (body: Record<string, unknown> = {}): Promise<Chat> =>
+        platform().core.request<Chat>("/api/chats", { method: "POST", body }),
+    updateChat: (containerId: string, patch: Record<string, unknown>): Promise<Chat> =>
+        platform().core.request<Chat>(`/api/chats/${encodeURIComponent(containerId)}`, {
+            method: "PATCH",
+            body: patch
+        }),
+    setActiveChatNode: (containerId: string, body: Record<string, unknown>): Promise<void> =>
+        platform().core.request<void>(`/api/chats/${encodeURIComponent(containerId)}/active`, {
+            method: "POST",
+            body
+        }),
+    forkChat: (containerId: string, body: Record<string, unknown>): Promise<Chat> =>
+        platform().core.request<Chat>(`/api/chats/${encodeURIComponent(containerId)}/fork`, {
+            method: "POST",
+            body
+        }),
+    listChats: (): Promise<ChatSummary[]> => platform().core.request<ChatSummary[]>("/api/chats"),
+    agentModels: (): Promise<AgentModelsResponse> => platform().core.request<AgentModelsResponse>("/api/agent/models")
+};
 
 /**
  * The agent's chats, client side (Note.md §8.1).
@@ -297,8 +317,7 @@ function createChatSession(chatId: string): ChatSession {
             startedAt: Date.now()
         };
 
-        connection.send({
-            channel: "agent",
+        socket().send({
             type: "agentSend",
             chatId,
             userNodeId,
@@ -361,13 +380,13 @@ function createChatSession(chatId: string): ChatSession {
 
     function abort(): void {
         if (live.value) {
-            connection.send({ channel: "agent", type: "agentAbort", chatId });
+            socket().send({ type: "agentAbort", chatId });
         }
     }
 
     function finalize(): void {
         if (live.value) {
-            connection.send({ channel: "agent", type: "agentFinalize", chatId });
+            socket().send({ type: "agentFinalize", chatId });
         }
     }
 
@@ -541,7 +560,13 @@ function createChatSession(chatId: string): ChatSession {
 
 function report(message: string, error: unknown): void {
     logger.warn(message, error);
-    toast.error(message, { description: error instanceof Error ? error.message : undefined });
+    platform().ui.toast(message, { kind: "error", description: describeError(error) });
+}
+
+/** The `agent` channel, opened on first use so that a session built before `activate` still works. */
+function socket(): PlatformChannel {
+    channel ??= platform().core.channel("agent");
+    return channel;
 }
 
 // --- the agent's tab ---------------------------------------------------------------------------------
@@ -602,47 +627,32 @@ async function askAgain(): Promise<void> {
 }
 
 /**
- * Where a *new* agent tab goes: a column of its own at the right-hand edge of the layout, beside
- * everything that is open, so that asking about what you are reading does not cover it up.
+ * The agent's tab, through the platform (ADR 0052).
  *
- * A tab in the pane that is already there is the fallback, and only that — the window is too narrow
- * to hold both, and a conversation squeezed into 300 pixels beside a document squeezed into 300 more
- * is worse than either of them alone. The numbers are the point at which that becomes true:
- * {@link agentColumnMin} is where the composer stops being a place to write a paragraph, and
- * {@link paneMinWidth} is what the panes already open have to keep for the split to be an
- * improvement rather than a squeeze.
+ * `VIEW` is this plugin's own view — the draft, the conversation that has not started — and the tab
+ * holding it is the agent's tab whether or not there is a container in it yet. That is the whole of
+ * what used to be `layout.kind === "chat"`, and it is the shell's to store, find, activate and put a
+ * container into, because it is the shell's layout.
+ *
+ * `placement: "column"` is a request rather than an instruction: the shell decides whether the window
+ * can afford a pane of its own beside everything that is open, and gives a tab in the pane already
+ * there when it cannot. Those numbers moved with it — they are about how wide a pane may get, which
+ * is not a thing a bundle can know.
  */
-const agentColumnShare = 0.32;
-const agentColumnMin = 380;
-const agentColumnMax = 560;
-const paneMinWidth = 420;
+const VIEW = "chat";
 
-/** The fraction of the window a new agent column should take, or `undefined` if it does not fit. */
-function agentColumn(): number | undefined {
-    const layout = activeLayout.value;
-    const width = paneAreaWidth.value;
-    if (!layout || width === 0 || tabCount(layout) === 0) {
-        // Nothing is open yet, so there is nothing to open *beside*: the pane that is there is
-        // showing the start page, and halving it would leave a blank page next to the conversation.
-        return undefined;
-    }
-    const column = Math.min(agentColumnMax, Math.max(agentColumnMin, width * agentColumnShare));
-    return width - column >= rootColumns(layout) * paneMinWidth ? column / width : undefined;
-}
-
-/** Makes the agent's tab, in its own column when the window can afford one. */
-async function openAgentTab(): Promise<string | undefined> {
-    const share = agentColumn();
-    return share === undefined ? openBlankTab("chat") : openBlankTabAside("chat", { share });
-}
+const agentTab = (): ComputedRef<{ tabId: string; containerId: string | null; visible: boolean } | undefined> =>
+    platform().ui.views.tab(VIEW) as ComputedRef<
+        { tabId: string; containerId: string | null; visible: boolean } | undefined
+    >;
 
 /**
  * The agent on screen with **nothing in it** — nothing said yet, waiting for a first question.
  *
- * This, and not {@link agentVisible}, is when the shell's floating button has nothing left to offer:
- * the door is open and the room behind it is empty. With a conversation on screen the button still
- * means something — *ask something else* — and hiding it there left the one place where a new chat is
- * the obvious next thing to want as the one place with no button for it.
+ * This, and not merely "open", is when the floating button has nothing left to offer: the door is
+ * open and the room behind it is empty. With a conversation on screen the button still means
+ * something — *ask something else* — and hiding it there left the one place where a new chat is the
+ * obvious next thing to want as the one place with no button for it.
  *
  * Empty is emptiness, not the absence of a container: a chat with no messages and a draft with no
  * chat are the same screen (`ChatView` draws one template for both), so they answer the same here.
@@ -650,8 +660,8 @@ async function openAgentTab(): Promise<string | undefined> {
  * moment longer is the cheaper mistake.
  */
 export const agentBlank: ComputedRef<boolean> = computed(() => {
-    const open = agentTab.value;
-    if (!open || !agentVisible.value) {
+    const open = bound() ? agentTab().value : undefined;
+    if (!open || !open.visible) {
         return false;
     }
     if (!open.containerId) {
@@ -660,6 +670,16 @@ export const agentBlank: ComputedRef<boolean> = computed(() => {
     const session = sessions.get(open.containerId);
     return session !== undefined && !session.loading.value && session.turns.value.length === 0;
 });
+
+/**
+ * What the corner button means right now.
+ *
+ * Over a finished conversation it is not "the agent" — you are in it — it is *ask something else*.
+ * The word on the tooltip has to say which, or the button is a shrug.
+ */
+export const agentButtonLabel: ComputedRef<string> = computed(() =>
+    bound() && agentTab().value?.visible ? "New chat" : "Agent"
+);
 
 /**
  * Opens the agent: its tab if the group has one, the conversation it was last in if not, and a draft
@@ -672,17 +692,15 @@ export const agentBlank: ComputedRef<boolean> = computed(() => {
  * row in the sidebar and one entry in the recent list away.
  */
 export async function openAgent(): Promise<void> {
-    await ensureViewGroupsLoaded();
-
-    const open = agentTab.value;
+    const open = agentTab().value;
     if (open) {
-        if (agentVisible.value && !agentBlank.value) {
+        if (open.visible && !agentBlank.value) {
             await newChat();
             return;
         }
         // Open but behind another tab, or already blank: bring it forward as it is. Wiping a
         // conversation the user cannot currently see would be a surprise, not a shortcut.
-        activateTab(open.paneId, open.tabId);
+        await platform().ui.views.open(VIEW);
         await askAgain();
         return;
     }
@@ -699,22 +717,24 @@ export async function openAgent(): Promise<void> {
             lastChatId.value = null;
         }
     }
-    await openAgentTab();
+    await platform().ui.views.open(VIEW, { placement: "column" });
+    // Said even for a tab that has just been made. The view is mounted in a shadow root of its own
+    // now (ADR 0052), so "was I on screen when I was created" is a question with a less certain
+    // answer than it used to have — and "put the cursor in the box" is what opening the agent means
+    // however it got there.
+    await askAgain();
 }
 
 /** Puts a conversation in the agent's tab, making that tab if the group has not got one. */
 async function openChatTab(containerId: string): Promise<void> {
     lastChatId.value = containerId;
-    const open = agentTab.value;
-    if (open) {
-        setTabContainer(open.tabId, containerId);
-        activateTab(open.paneId, open.tabId);
-        return;
+    const views = platform().ui.views;
+    if (!agentTab().value) {
+        await views.open(VIEW, { placement: "column" });
+    } else {
+        await views.open(VIEW);
     }
-    const tabId = await openAgentTab();
-    if (tabId) {
-        setTabContainer(tabId, containerId);
-    }
+    views.setContainer(VIEW, containerId);
 }
 
 /** The recent-chats menu: show one of them where the agent already is. */
@@ -730,14 +750,15 @@ export function showChat(containerId: string): void {
  */
 export async function newChat(): Promise<void> {
     lastChatId.value = null;
-    const open = agentTab.value;
-    if (open) {
-        setTabContainer(open.tabId, null);
-        activateTab(open.paneId, open.tabId);
+    const views = platform().ui.views;
+    if (agentTab().value) {
+        views.setContainer(VIEW, null);
+        await views.open(VIEW);
         await askAgain();
         return;
     }
-    await openAgentTab();
+    await views.open(VIEW, { placement: "column" });
+    await askAgain();
 }
 
 /**
@@ -767,13 +788,15 @@ export const draftChatPending: Ref<boolean> = ref(false);
  * Called by the draft's composer *as it sends*, so the round trip happens between pressing Enter and
  * the message appearing rather than when the tab was opened.
  */
-export async function startDraftChat(tabId: string): Promise<string | undefined> {
+export async function startDraftChat(): Promise<string | undefined> {
     draftChatPending.value = true;
     try {
         const containerId = await createChat();
         if (containerId) {
             lastChatId.value = containerId;
-            setTabContainer(tabId, containerId);
+            // The same tab, now showing the conversation it just made. Not an open and not a close:
+            // the draft *became* the chat, and the tab strip should not blink.
+            platform().ui.views.setContainer(VIEW, containerId);
         }
         return containerId;
     } finally {
@@ -790,9 +813,8 @@ export const agentProvider: Ref<"mock" | "litellm" | undefined> = ref(undefined)
 let modelsLoad: Promise<void> | undefined;
 
 export function ensureAgentModelsLoaded(): Promise<void> {
-    if (authStatus.value !== "authenticated") {
-        return Promise.resolve();
-    }
+    // No sign-in check: a plugin's bundle is only ever loaded behind the router's auth guard, so
+    // there is a session by the time anything here can be called.
     modelsLoad ??= api
         .agentModels()
         .then((response) => {
@@ -811,82 +833,27 @@ export const defaultModel: ComputedRef<string | undefined> = computed(
     () => agentModels.value.find((model) => model.isDefault)?.id ?? agentModels.value[0]?.id
 );
 
-/**
- * Everything the assistant is waiting to be told (ADR 0035).
- *
- * A list rather than one, and **not keyed by chat**: an approval belongs to the *person*, which is
- * what makes the same mechanism work for a workflow that has no conversation to ask in (ADR 0037).
- * The dialog shows the oldest one and the rest queue behind it, because two questions on screen at
- * once is two questions nobody reads.
- *
- * Held here rather than in a session, so a request that arrives while the panel is closed is not
- * lost — the turn behind it is blocked either way, and a question nobody can see is how a blocked
- * turn becomes "the agent stopped".
- */
-export const pendingApprovals: Ref<ApprovalRequest[]> = ref([]);
-
-/** The one being asked. The rest wait; a queue of dialogs is a queue nobody answers carefully. */
-export const currentApproval: ComputedRef<ApprovalRequest | undefined> = computed(() => pendingApprovals.value[0]);
-
-export function answerApproval(requestId: string, answer: ApprovalAnswer): void {
-    // Removed optimistically. The server confirms with `approvalAnswered`, and a second window that
-    // answered first sends the same frame — which is why the service ignores an id it has settled
-    // rather than reporting it as an error.
-    pendingApprovals.value = pendingApprovals.value.filter((request) => request.id !== requestId);
-    connection.send({ channel: "agent", type: "agentApprove", requestId, answer });
-}
+// --- the socket ------------------------------------------------------------------------------------
 
 /**
- * What is outstanding, from the server.
+ * Turns as they happen, over the platform's `agent` channel (ADR 0052).
  *
- * Called on connect, because an approval is pushed over the socket and a window that was opened,
- * reloaded or unsuspended after the push has no other way to learn that a turn is blocked on it. The
- * symptom otherwise is a conversation that appears to have stopped, with the answer in another tab.
+ * The channel is declared in this plugin's manifest and handed over by the shell, which owns the one
+ * socket the page has. Approvals ride the same channel and are **not** read here: they are the
+ * platform's (`client/src/state/approvals.ts`), because a workflow raises one with no conversation
+ * anywhere near it.
  */
-export async function refreshApprovals(): Promise<void> {
-    try {
-        pendingApprovals.value = await api.pendingApprovals();
-    } catch (error) {
-        logger.debug("could not load pending approvals", error);
-    }
-}
-
-// --- the one socket listener -------------------------------------------------------------------------
-
-/**
- * A socket that has just come up may be joining a turn that is already blocked on a question.
- *
- * Watched rather than called once at startup, because the interesting case is the *reconnect*: a
- * laptop that slept through the request, a tab restored an hour later, a second window opened after
- * the fact. The push only reaches sockets that were listening when it happened; this closes the gap.
- */
-watch(connection.state, (state) => {
-    if (state === "open" && authStatus.value === "authenticated") {
-        void refreshApprovals();
-    }
-});
-
-connection.on((message) => {
-    if (message.channel !== "agent") {
-        return;
-    }
-    if (message.type === "approvalRequested") {
-        // Appended rather than replacing: a turn can stop twice, and a second window is watching the
-        // same queue. Ids are unique, so a duplicate push (a reconnect racing the fetch) is dropped.
-        if (!pendingApprovals.value.some((request) => request.id === message.request.id)) {
-            pendingApprovals.value = [...pendingApprovals.value, message.request];
+export function listenForTurns(ctx: PluginContext): () => void {
+    channel = ctx.core.channel("agent");
+    return channel.on((message) => {
+        if (message.type !== "agentEvent") {
+            return;
         }
-        return;
-    }
-    if (message.type === "approvalAnswered") {
-        pendingApprovals.value = pendingApprovals.value.filter((request) => request.id !== message.requestId);
-        return;
-    }
-    if (message.type !== "agentEvent") {
-        return;
-    }
-    // Only for chats somebody is looking at: a turn started in another window of the same account
-    // streams to this one too, and adopting it into a session nobody has open would build a
-    // transcript in memory that no view will ever read.
-    sessions.get(message.chatId)?.handle(message.nodeId, message.event);
-});
+        // Only for chats somebody is looking at: a turn started in another window of the same account
+        // streams to this one too, and adopting it into a session nobody has open would build a
+        // transcript in memory that no view will ever read.
+        sessions
+            .get(message.chatId as string)
+            ?.handle(message.nodeId as string, message.event as unknown as AgentEvent);
+    });
+}

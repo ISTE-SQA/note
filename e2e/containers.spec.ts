@@ -257,7 +257,7 @@ test.describe("the container tree", () => {
         await admin.api.dispose();
 
         await signIn(page);
-        await page.getByTestId("shell-agent-button").click();
+        await page.getByTestId("corner-agent").click();
         await page.getByTestId("agent-settings").click();
         await page.getByTestId("chat-folder-choose").click();
 
@@ -312,7 +312,7 @@ test.describe("the container tree", () => {
         await admin.api.dispose();
 
         await signIn(page);
-        await page.getByTestId("shell-agent-button").click();
+        await page.getByTestId("corner-agent").click();
         await page.getByTestId("agent-settings").click();
         await page.getByTestId("chat-folder-choose").click();
 

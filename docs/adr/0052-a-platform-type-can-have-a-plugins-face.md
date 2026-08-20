@@ -64,7 +64,9 @@ Rules, enforced at install (`PluginRegistry.fetchManifest`):
 
 ## What a plugin gained
 
-Three things, each of which existed as an unstated dependency of the two views being in the shell.
+Six things, each of which existed as an unstated dependency of the two views being in the shell. The
+first three were what the **workflow** canvas needed; the rest are the **chat**'s, and the chat is the
+harder half because it is not only a container view.
 
 **`platform.api` in the manifest, and `ctx.core.request`.** A list of path prefixes on the platform's
 own API that this plugin's frontend may call.
@@ -95,6 +97,49 @@ the whole of what made "the chat must be in the shell" true. Buttons are drawn i
 not the bundle's: the corner is the product's, and a corner of mismatched circles reads as a page
 decorated by four people.
 
+**`platform.channels` in the manifest, and `ctx.core.channel`.** One named channel of the platform's
+socket, sent and listened on through the shell, which owns the connection. `sync` is not reachable
+this way and never will be — a CRDT document is `ctx.document`, where the leases, the presence and the
+frame codec live. This is for a channel carrying something _other_ than a document: `agent` carries a
+turn **as it is being written**, and a transcript that showed an answer only once it had finished
+would be a worse product with no polling that fixes it.
+
+**`NotePlugin.views`, and `ui.views`.** A tab may hold a surface a plugin draws that is **not a
+container**, because the container does not exist yet. The agent is why: its tab is opened and the
+_first message_ creates the conversation, so between those two moments there is nothing to name. The
+layout stores which view a tab holds in its `kind` — `"<pluginId>:<viewId>"`, with the bare `chat`
+kept as the spelling every layout written before this used — so it survives a reload and can be moved,
+split and closed like any other tab. `ui.views` is what a plugin does with it: `open` (asking for a
+column of its own, which the shell grants only if the window can afford one), `tab` (reactive: is
+mine open, is it in front, what is in it), and `setContainer` — which is how the first message turns
+the draft into a conversation **in the same tab**, without the strip blinking.
+
+A view says what its tab is called, what icon it wears, and whether it wants the middle of the pane
+for a dropped container. All three used to be `tab.kind === "chat"` in the shell.
+
+**`platform.preferences` in the manifest, and `ctx.core.preferences`.** The signed-in user's own
+platform settings, over keys the manifest names one at a time. A last resort, and not the same thing
+as `settings.userValues`, which is where a plugin's own per-person settings belong. It exists for a
+preference the **server** reads: which folder new chats are filed in, and whether the assistant asks
+before it changes anything, are both read where a turn is created. It is the same reactive value the
+shell's settings dialog writes, so a change in either place is a change in both.
+
+**`ui.openContainers` and `ui.drag`.** What the person has open right now — which is what the agent is
+shown before every turn (§8.1), read at send time because tabs open and close between one question and
+the next — and what is on the pointer, which a `dragover` handler cannot get from the event because
+browsers hide `getData` outside the drop itself.
+
+## What stayed in the shell, and why
+
+**Approvals.** ADR 0035 makes one a question addressed to the _person_, blocking a job wherever they
+happen to be looking, and a **workflow** raises one with no conversation anywhere near it. So
+`state/approvals.ts` and the dialog `App.vue` mounts over everything are the platform's, and the
+`agent` channel has two listeners: the plugin reads the turns, the shell reads the approvals.
+
+**Where a column goes.** How wide a pane may get and whether a window can afford another one is not
+something a bundle can know. A plugin _asks_ for a column; the shell decides, and hands back a tab in
+the pane that is already there when there is no room.
+
 ## What did not change
 
 - **The runners.** The workflow job, the agent's turn runner, the trigger subscriptions, the
@@ -122,6 +167,14 @@ down, because each of them was found by looking at a screenshot rather than by a
   `@source "./"` a bundle emits no utilities of its own and silently borrows whatever the shared
   component sheet happens to contain — which is most of what a template uses. The canvas rendered;
   the toolbar sat _below_ it, because `left-2` existed and `top-2` did not.
+
+## What it costs
+
+The agent's button and its Shift-Shift shortcut now **arrive with a bundle** rather than with the
+shell — a second or so, on a cold load, behind the plugin registry. That is the honest price of the
+change and it is the same price every other plugin's UI pays. It is visible in the e2e suite, which
+waits for the corner button before pressing the shortcut; that wait is not a workaround, it is the
+test being specific about what it is waiting for.
 
 ## The remaining core view
 

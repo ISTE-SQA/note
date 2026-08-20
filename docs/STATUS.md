@@ -5867,3 +5867,58 @@ Wiring for a new plugin, so the next one is a checklist: `scripts/dev.mjs`, `bui
 decides where the panel opens, `ApprovalDialog` is mounted in `App.vue`, the turn arrives on the
 `agent` WS channel, and the Shift-Shift binding is the shell's. The corner button it needs is already
 built.
+
+## The agent's chat is a plugin (2026-08-20)
+
+The other half of ADR 0052. `packages/plugins/chat` — the transcript, the composer, the toolbar, the
+message rendering, the session and turn machinery — and `core-views.ts` is down to `document.section`
+alone. The `chat` **type** is still the platform's: the server creates the container, a job runs the
+turn, every settled message becomes a document (ADR 0051), and `:id/text` answers from the transcript
+rows with no browser.
+
+**What the shell kept**, and it is worth knowing which half is which:
+
+- **Approvals** (`state/approvals.ts`, `components/ApprovalDialog.vue`). ADR 0035 makes one a question
+  addressed to the person, blocking a job wherever they are looking — and a _workflow_ raises one with
+  no conversation near it. The `agent` channel therefore has two listeners: the plugin reads the turns,
+  the shell reads the approvals.
+- **Where a column goes.** A plugin asks for one; the shell decides whether the window can afford it.
+
+**Four more plugin capabilities**, all in ADR 0052: `platform.channels` + `ctx.core.channel` (a turn
+arrives a word at a time; there is no polling that fixes that), `NotePlugin.views` + `ctx.ui.views` (a
+tab holding a surface with no container behind it — the draft), `platform.preferences` +
+`ctx.core.preferences` (two settings the _server_ reads: which folder chats go in, and whether the
+assistant asks first), and `ctx.ui.openContainers` / `ctx.ui.drag`.
+
+`layoutTabSchema.kind` is a string now, `"<pluginId>:<viewId>"`. **The bare `chat` is still accepted**
+and means the agent's tab; rewriting stored layouts for a string is not worth a migration.
+
+### Things that will catch the next view that moves
+
+- **A plugin bundles its own reka-ui.** Anything using a provider-based primitive throws inside a
+  shadow root — `TooltipProviderContext not found`, and the whole view goes with it. Every tooltip in
+  the chat is `data-tip` now (ADR 0018), which is what that ADR is _for_.
+- **The pane asks what its middle is for.** It used to read `tab.kind === "chat"` and
+  `type === "chat"`; it reads `acceptsEmbeds` on the container type and on the plugin view now. Miss
+  it and a container dropped into the conversation opens a tab instead — with no error anywhere.
+- **`dataTransfer.getData` is not guaranteed even on `drop`.** A synthetic drag sets the type without
+  the payload, so the drop needs `ctx.ui.drag.active` as a fallback, exactly as the shell's own
+  `dragPayload` did.
+- **A plugin view needs the tab's view state**, handed to it as a `view` prop by `PluginViewHost`. A
+  `ctx.view` does not exist for something with no container.
+
+### What it costs
+
+The agent's button and its Shift-Shift shortcut **arrive with a bundle** now — a second or so behind
+the shell, like every other plugin's UI. `e2e/shell.spec.ts` waits for `corner-agent` before pressing
+the shortcut, and that wait is the honest one.
+
+### Testing
+
+`e2e/agent.spec.ts` is 9/9 against a mock-provider stack (see the memory note: `PORT=8085
+LLM_PROVIDER=mock QUEUE_PREFIX=note-mock`, client on 4243). The rest of the e2e suite is 62 passed / 9
+skipped against the dev stack, and the unit suite is 1539 passed.
+
+**Running the mock stack while `vitest` runs exhausts Postgres connections** — 37 unrelated failures
+with `53300`, all green again once it is stopped. Worth remembering before chasing one as a
+regression.

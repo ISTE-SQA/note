@@ -1,7 +1,5 @@
-import { documents } from "@/lib/document";
-import { logger } from "@/lib/logger";
-import { setMessageBody } from "@/state/message-documents";
-import { shellCapabilities } from "@/state/plugins";
+import { logger, platform } from "./context.js";
+import { setMessageBody } from "./message-documents.js";
 import { documentText } from "@note/editor-document";
 import { encodeEmbed, findMarkdownTables, tableCells } from "@note/editor-model";
 
@@ -33,17 +31,19 @@ import { encodeEmbed, findMarkdownTables, tableCells } from "@note/editor-model"
 const maxTables = 20;
 
 export async function importMessageTables(documentId: string): Promise<void> {
-    const lease = documents.open(documentId);
     try {
-        await lease.handle.ready;
-        const text = documentText(lease.handle.doc);
+        // The lease is the platform's: `ctx.document` ties it to this plugin's activation and gives
+        // it back when the bundle is unloaded, which is why nothing here has to remember to.
+        const handle = await platform().document(documentId);
+        await handle.ready;
+        const text = documentText(handle.doc);
         for (let converted = 0; converted < maxTables; converted += 1) {
             if (!(await convertFirst(documentId, text))) {
                 break;
             }
-            // Committed per table rather than at the end: a commit is what `subscribeLocalUpdates`
-            // fires on, and it is what sends this to the server and to the other windows.
-            lease.handle.doc.commit();
+            // Committed per table rather than at the end: a commit is what the document layer sends
+            // on, and it is what reaches the server and the other windows.
+            handle.doc.commit();
         }
         // The transcript renders the page, and this window has just rewritten it. Telling the cache
         // directly is what makes the table appear now rather than after the flush and a re-read.
@@ -51,9 +51,7 @@ export async function importMessageTables(documentId: string): Promise<void> {
     } catch (error) {
         // Never worth surfacing: the answer is on screen either way, and the pipes are still the
         // table they describe. The importer in the editor gets it when the page is opened.
-        logger.debug("could not import a table from a message", documentId, error);
-    } finally {
-        lease.release();
+        logger.debug(`could not import a table from the message ${documentId}`, error);
     }
 }
 
@@ -62,7 +60,7 @@ async function convertFirst(documentId: string, text: ReturnType<typeof document
     if (!table) {
         return false;
     }
-    const capability = await shellCapabilities.get("table.fromCells");
+    const capability = await platform().capabilities.get("table.fromCells");
     if (!capability) {
         // No table plugin on this instance. The pipes stay pipes, which is what they were.
         return false;
@@ -84,7 +82,7 @@ async function convertFirst(documentId: string, text: ReturnType<typeof document
         .catch((error: unknown) => {
             // A capability that refuses — no permission, a plugin mid-reload — leaves the pipes as
             // they are, which is exactly what an instance without the table plugin gets.
-            logger.debug("table.fromCells refused a message's table", documentId, error);
+            logger.debug(`table.fromCells refused a table in ${documentId}`, error);
             return null;
         })) as { containerId?: string } | null;
     const containerId = result?.containerId;

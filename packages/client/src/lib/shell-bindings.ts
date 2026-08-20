@@ -5,7 +5,6 @@ import { closeActiveTab, newWorkspacePage } from "@/state/layout";
 import { centreOpen } from "@/state/notifications";
 import { paletteOpen } from "@/state/search";
 import { openSettings } from "@/state/settings";
-import { openAgent } from "@/state/agent";
 import { toggleSidebar } from "@/state/shell";
 import { openStartPage } from "@/state/start";
 
@@ -74,19 +73,6 @@ const actions: ShellAction[] = [
         label: "New tab",
         keys: ["Alt+T", "Mod+T"],
         run: () => openStartPage()
-    },
-    {
-        /**
-         * §6.1's agent shortcut: double-tap Shift, IntelliJ style.
-         *
-         * It opens and focuses, and never closes — unlike the rail's button, which is a door and
-         * toggles like one. Somebody who taps Shift twice wants to type a question; answering that
-         * by closing the panel they were looking at would be the wrong half of a toggle.
-         */
-        id: "agent",
-        label: "Open the agent",
-        keys: ["Shift Shift"],
-        run: () => void openAgent()
     },
     {
         id: "toggleSidebar",

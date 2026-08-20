@@ -5,13 +5,11 @@ import PanelResizer from "@/components/layout/PanelResizer.vue";
 import SideRail from "@/components/rail/SideRail.vue";
 import SettingsDialog from "@/components/settings/SettingsDialog.vue";
 import ContainerTree from "@/components/sidebar/ContainerTree.vue";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import { connection } from "@/lib/connection";
 import { openContainer } from "@/components/search/navigate";
-import { activeGroup, agentVisible, ensureViewGroupsLoaded } from "@/state/layout";
+import { activeGroup, ensureViewGroupsLoaded } from "@/state/layout";
 import { ensurePluginsLoaded } from "@/state/plugins";
 import { clearanceAbove, observeLayout, remeasureReserved, reservedBoxes } from "@/state/reserved";
-import { agentBlank, openAgent } from "@/state/agent";
 import {
     paneAreaWidth,
     resizeSidebar,
@@ -21,7 +19,6 @@ import {
     sidebarWidth,
     toggleSidebar
 } from "@/state/shell";
-import { Sparkles } from "@lucide/vue";
 import { useElementSize } from "@vueuse/core";
 import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch, watchEffect } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -109,11 +106,11 @@ const { width, height } = useElementSize(paneArea);
 watchEffect(() => (paneAreaWidth.value = Math.round(width.value)));
 
 /**
- * Where the agent's button sits, given what the panes have reserved (ADR 0016).
+ * Where the lowest floating button sits, given what the panes have reserved (ADR 0016).
  *
- * It wants the bottom right corner. A container that has drawn something there — a composer, a canvas's
- * help button — says so with `ctx.ui.reserve`, and the button climbs above it rather than sitting on
- * top of a control nobody can then click. Recomputed from the boxes, which are measured; the transition
+ * They want the bottom right corner. A container that has drawn something there — a composer, a
+ * canvas's help button — says so with `ctx.ui.reserve`, and the column climbs above it rather than
+ * sitting on top of a control nobody can then click. Recomputed from the boxes, which are measured; the transition
  * on `bottom` is what turns "it is somewhere else now" into a movement the eye can follow.
  *
  * `gap` is what it keeps once it has climbed, and it is deliberately larger than `inset`: resting in
@@ -121,22 +118,22 @@ watchEffect(() => (paneAreaWidth.value = Math.round(width.value)));
  * below it, and the same distance that reads as a margin against the frame reads as touching against
  * a box.
  */
-const AGENT_BUTTON = { width: 44, height: 44, inset: 16, gap: 20 };
+const CORNER_BUTTON = { width: 44, height: 44, inset: 16, gap: 20 };
 
-const agentBottom = computed(() => {
+const cornerBottom = computed(() => {
     const element = paneArea.value;
     // `width`/`height` are read so this recomputes when the pane area changes shape, not only when a
     // reservation does.
     void width.value;
     void height.value;
     if (!element) {
-        return AGENT_BUTTON.inset;
+        return CORNER_BUTTON.inset;
     }
     const box = element.getBoundingClientRect();
     return clearanceAbove(
         { top: box.top, right: box.right, bottom: box.bottom, left: box.left },
         reservedBoxes.value,
-        AGENT_BUTTON
+        CORNER_BUTTON
     );
 });
 
@@ -198,57 +195,19 @@ watch(
             />
 
             <!--
-                The panes, and the agent's button floating over their bottom right corner.
+                The panes, and whatever a plugin has floated over their bottom right corner.
 
-                It used to be a tile in the rail, which put the door to a conversation as far from the
-                conversation as the window allows — top left, in a column of unrelated global things.
-                Floating in the corner it is beside what it summons. What it summons is a **column**
-                (§8.1, §6.3): a pane of its own at the right-hand edge of the layout, full height and
-                beside everything that is open, because a question about what you are reading should
-                not cover up what you are reading. It is still an ordinary tab in an ordinary pane —
-                movable, splittable, closable like any other — and in a window too narrow to hold both
-                it is a tab in the pane that is already there, which is `state/agent.ts`'s decision.
-
-                The button hides only while the agent is on screen **and empty** — a blank draft, the
-                one state where it would lead where you already are. Over a finished conversation it
-                stays, and means the next thing there is to want: a new chat, the way it would give
-                you one from any other tab. Double-tap Shift is the same door.
-            -->
-            <!--
-                The button floats over the panes, so whatever a plugin has drawn in the bottom right
-                corner is underneath it — a control nobody can click, and the first one was the chat
-                composer's Send. A plugin says which of its elements must stay clear (`ctx.ui.reserve`,
-                ADR 0016) and the button climbs above them. Plugins used to pad themselves by a
-                variable the shell set instead, which made every one of them pay for a button they
-                cannot see, in a corner they might not have been using.
+                That corner used to hold one hard-coded button — the agent's — and the argument for
+                building it in was never examined until the chat became a plugin (ADR 0052): a door to
+                a conversation is not more the shell's than a door to anything else. `CornerDock` draws
+                whatever asked for a place, in the shell's own style, above whatever a plugin has said
+                must stay clear (`ctx.ui.reserve`, ADR 0016) — which is how a composer's Send stays
+                clickable underneath it.
             -->
             <div ref="paneArea" class="relative flex min-h-0 min-w-0 flex-1">
                 <LayoutRoot class="min-h-0 min-w-0 flex-1" />
 
-                <Tooltip v-if="!agentBlank">
-                    <TooltipTrigger as-child>
-                        <button
-                            type="button"
-                            class="absolute right-4 flex size-11 items-center justify-center rounded-xl bg-brand text-brand-foreground shadow-[0_10px_28px_-6px_rgb(0_0_0/0.45),0_4px_10px_-3px_rgb(0_0_0/0.35)] transition-[bottom,transform] duration-200 ease-out hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none active:scale-95 motion-reduce:transition-none"
-                            :style="{ bottom: `${agentBottom}px` }"
-                            :aria-label="agentVisible ? 'New chat' : 'Agent'"
-                            data-testid="shell-agent-button"
-                            @click="openAgent"
-                        >
-                            <Sparkles class="size-5" />
-                        </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="left">
-                        {{ agentVisible ? "New chat" : "Agent" }} — double-tap Shift
-                    </TooltipContent>
-                </Tooltip>
-
-                <!--
-                    And the same corner, for plugins (ADR 0052). Above the agent's button while that
-                    is drawn, in its place when it is not — one column, whoever asked for a place in
-                    it.
-                -->
-                <CornerDock :bottom="agentBlank ? agentBottom : agentBottom + 56" />
+                <CornerDock :bottom="cornerBottom" />
             </div>
         </div>
 

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import DraftChat from "@/components/agent/DraftChat.vue";
+import PluginViewHost from "@/components/plugin/PluginViewHost.vue";
 import TabStrip from "@/components/layout/TabStrip.vue";
 import ContainerHost from "@/components/plugin/ContainerHost.vue";
 import { activeDrag, dragPayload, endDrag, isContainerDrag } from "@/state/drag";
 import { minPaneSize } from "@/lib/layout-tree";
 import { acceptsEmbeds } from "@/state/plugins";
+import { pluginViewAcceptsEmbeds } from "@/state/plugin-views";
 import { containersById } from "@/state/containers";
 import StartPage from "@/components/start/StartPage.vue";
 import {
@@ -95,21 +96,18 @@ const zone = ref<DropZone | undefined>(undefined);
  */
 const embedding = computed(() => {
     const active = props.pane.tabs.find((tab) => tab.id === props.pane.activeTabId);
-    // The agent before its first message has no container at all, and still wants the middle: a
-    // container dropped into a draft is the same reference it would be in a saved conversation.
-    if (active?.kind === "chat") {
-        return true;
-    }
-    const id = active?.containerId;
-    if (!id) {
+    if (!active) {
         return false;
     }
-    const container = containersById.get(id);
+    // A tab holding a plugin's own view has no container to ask about, and still may want the middle:
+    // the agent before its first message takes a dropped container as the same reference it would in
+    // a conversation that has already started. The plugin says so (ADR 0052).
+    if (active.containerId === null) {
+        return pluginViewAcceptsEmbeds(active.kind);
+    }
+    const container = containersById.get(active.containerId);
     const type = container?.linkTo ? containersById.get(container.linkTo)?.type : container?.type;
-    // A chat takes one too, and takes it as a *reference* in its composer (ADR 0012). It is not a
-    // plugin, so `acceptsEmbeds` — which reads the plugin registry — cannot know that; what the pane
-    // needs to decide is only "does what is open here want the middle", and both answers are yes.
-    return acceptsEmbeds(type) || type === "chat";
+    return acceptsEmbeds(type);
 });
 
 /**
@@ -287,6 +285,16 @@ const zoneClass = computed(() => {
             return "inset-0";
     }
 });
+/**
+ * What a tab is showing, for the DOM and for a test to find it by: the *view* half of a plugin view's
+ * kind, and nothing at all for the shell's own start page.
+ *
+ * The stored kind is `"<pluginId>:<viewId>"` (ADR 0052), and the plugin id is not what anybody looking
+ * at the page means — `data-kind="chat"` is, and it is what it said before any of this.
+ */
+function viewIdOf(kind: string): string | undefined {
+    return kind === "start" ? undefined : (kind.split(":").pop() ?? kind);
+}
 </script>
 
 <template>
@@ -337,7 +345,7 @@ const zoneClass = computed(() => {
                 :aria-hidden="tab.id === pane.activeTabId ? undefined : 'true'"
                 data-testid="layout-instance"
                 :data-tab-id="tab.id"
-                :data-kind="tab.kind === 'chat' ? 'chat' : undefined"
+                :data-kind="viewIdOf(tab.kind)"
                 :data-visible="tab.id === pane.activeTabId || undefined"
             >
                 <!--
@@ -353,10 +361,15 @@ const zoneClass = computed(() => {
                     mode="full"
                     :view-key="tabViewKey(tab.id)"
                 />
-                <!-- The agent, before its first message: a tab with no container behind it yet, which
-                     the first thing said in it creates (§8.1). -->
-                <DraftChat
-                    v-else-if="tab.kind === 'chat'"
+                <!--
+                    A view a plugin draws, with no container behind it (ADR 0052). The agent is the
+                    case that needed it: the tab is opened and the first thing said in it creates the
+                    conversation (§8.1), so between those two moments there is nothing to name.
+                -->
+                <PluginViewHost
+                    v-else-if="tab.kind !== 'start'"
+                    class="h-full"
+                    :kind="tab.kind"
                     :tab-id="tab.id"
                     :active="focused && tab.id === pane.activeTabId"
                 />

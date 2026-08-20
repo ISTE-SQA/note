@@ -8,7 +8,7 @@ import {
     AlertDialogTitle
 } from "@note/ui/alert-dialog";
 import { Button } from "@note/ui/button";
-import { answerApproval, currentApproval, pendingApprovals } from "@/state/agent";
+import { answerApproval, currentApproval, pendingApprovals } from "@/state/approvals";
 import { ShieldAlert } from "@lucide/vue";
 import { computed } from "vue";
 

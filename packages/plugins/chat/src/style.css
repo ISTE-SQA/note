@@ -1,0 +1,12 @@
+/*
+ * The chat's stylesheet.
+ *
+ * Almost everything the transcript and the composer draw is Tailwind utilities in the templates;
+ * `@note/ui/plugin.css` documents that contract, and the two lines below are what make those
+ * utilities exist in this bundle at all. Without them a plugin emits none of its own and silently
+ * borrows whatever the shared component sheet happens to contain — most of what a template uses, so
+ * it renders, and the handful it does not contain simply do nothing (ADR 0052).
+ */
+@import "@note/ui/plugin.css";
+
+@source "./";

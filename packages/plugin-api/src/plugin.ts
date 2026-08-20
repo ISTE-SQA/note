@@ -14,12 +14,58 @@ export interface NotePlugin {
     /** Must equal the manifest's `id`; the loader refuses a mismatch. */
     id: string;
     containerTypes: ContainerTypeImpl[];
+    /**
+     * Surfaces this plugin draws that are **not** a container, by id (ADR 0052).
+     *
+     * A tab can hold one of these instead of a container, which is what the agent needed: the tab is
+     * opened, the first message creates the conversation, and until then there is nothing to name. The
+     * component is handed `{ ctx, tabId }` — a {@link PluginContext}, not a container's, because there
+     * is no container — and reaches its tab through `ctx.ui.views`.
+     *
+     * The bar is the same as for a container type: if the thing has an id and outlives the tab, it is
+     * a container and belongs in `containerTypes`. This is for the state *before* it does.
+     */
+    views?: Record<string, PluginView>;
     /** Rendered as this plugin's section in the settings dialog, in place of the generated form. */
     settingsComponent?: Component;
     /** Called once, after the module loads and before any container of its types is rendered. */
     activate?(ctx: PluginContext): void | Promise<void>;
     /** Called when the plugin is disabled or upgraded. Release timers, sockets, observers. */
     deactivate?(): void | Promise<void>;
+}
+
+/** One of {@link NotePlugin.views}. */
+export interface PluginView {
+    /**
+     * Handed `{ ctx, tabId, active, view }`.
+     *
+     * A {@link PluginContext}, not a container's, because there is no container. `view` is the tab's
+     * own {@link ViewStateApi} — what a container view gets as `ctx.view` — so a half-typed first
+     * message survives the pane being split around it. `active` is whether this is the tab in front,
+     * in the pane with the focus.
+     */
+    component: Component;
+    /**
+     * What the tab is called while it holds this view.
+     *
+     * The shell has no other way to name it. A tab showing a container is named after the container;
+     * one showing a plugin's own surface is named after what the plugin says it is, and "New chat" is
+     * a better answer than "New tab" for the same reason a blank page is a bad name for a
+     * conversation about to start.
+     */
+    title: string;
+    /** Lucide name for the tab's icon. Defaults to the compass the start page wears. */
+    icon?: string;
+    /**
+     * Whether this view takes a **container dropped into its middle**, the way
+     * {@link ContainerTypeImpl.acceptsEmbeds} says a container view does.
+     *
+     * The pane asks before it decides what its own body is for: a view that wants the middle keeps
+     * it, and only a border strip splits the pane; a view that does not gives the whole body up, and
+     * a drop anywhere in it opens a tab. The agent's draft wants it — a container dropped into a
+     * conversation that has not started is the same reference it would be in one that has.
+     */
+    acceptsEmbeds?: boolean;
 }
 
 export type ExportFormat = "pdf" | "svg" | "png" | "html" | "markdown";

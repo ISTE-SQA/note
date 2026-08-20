@@ -1,5 +1,4 @@
-import { api } from "@/state/auth";
-import { logger } from "@/lib/logger";
+import { logger, platform } from "./context.js";
 import { shallowRef, triggerRef } from "vue";
 
 /**
@@ -11,8 +10,8 @@ import { shallowRef, triggerRef } from "vue";
  * correction somebody made to their own copy. The conversation should show what the page says, or
  * "open it in a tab" and "read it here" are two different documents with one name.
  *
- * Read with {@link api.getContents} — one request for a whole conversation, which is what that
- * endpoint exists for — and cached here rather than in a component, because the panel and a chat open
+ * Read with `ctx.containers.contents` — one request for a whole conversation, which is what that
+ * door exists for — and cached here rather than in a component, because the panel and a chat open
  * in a tab are two views of one transcript and must not each hold their own copy.
  *
  * A body that has not arrived is *absent*, not empty: the caller falls back to the message's own text,
@@ -38,7 +37,7 @@ export async function loadMessageBodies(containerIds: readonly (string | null | 
         return;
     }
     try {
-        const read = await api.getContents(wanted);
+        const read = await platform().containers.contents(wanted);
         for (const [id, text] of read) {
             bodies.value.set(id, text);
         }

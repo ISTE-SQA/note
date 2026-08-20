@@ -478,6 +478,23 @@ export interface UiApi {
      * a toolbar that has escaped.
      */
     corner(button: CornerButton): () => void;
+    /** This plugin's own tabs, for the surfaces it draws that are not a container (ADR 0052). */
+    readonly views: PluginViewApi;
+    /**
+     * Every container the person has open right now, in the view group on screen.
+     *
+     * "What am I looking at" is a question a plugin cannot answer for itself — the tabs are the
+     * shell's — and it is exactly the question the agent asks before every turn: a conversation is
+     * *about* whatever is on the other half of the window (§8.1), and that is read at send time
+     * rather than held, because tabs open and close between one question and the next.
+     *
+     * Ids only, in the order the panes are laid out, deduplicated. Nothing about permission is
+     * implied: they are ids the *user* has open, and whatever is done with them is checked the way
+     * everything else is.
+     */
+    openContainers(): string[];
+    /** What is being dragged across the page. */
+    readonly drag: DragApi;
     /**
      * "Do not float anything over this." Returns the release.
      *
@@ -496,6 +513,75 @@ export interface UiApi {
      * a corner it might not have been using.
      */
     reserve(element: HTMLElement): () => void;
+}
+
+/**
+ * The drag in flight, for a plugin that is a drop target (§2.3, ADR 0012).
+ *
+ * A `drop` handler can read the payload out of the event; a `dragover` handler **cannot** — browsers
+ * hide `dataTransfer.getData` outside the drop itself, which is precisely when a target has to decide
+ * whether to light up. So the shell keeps what it started, and this is the reading of it.
+ *
+ * A plugin that drags something *out* needs no API: it writes `CONTAINER_DRAG_TYPE` from
+ * `@note/protocol` onto the event, and the shell reads it like any other.
+ */
+export interface DragApi {
+    /**
+     * What is on the pointer, or `undefined`. Reactive, so a target can light up while the drag is
+     * still moving.
+     */
+    readonly active: Ref<{ containerId: string | null } | undefined>;
+    /**
+     * Says the drag is over, for a plugin that has handled the drop itself.
+     *
+     * The shell also clears on `dragend`, which a completed drop does not always fire — a drop
+     * handler that stops propagation is the usual reason — and a drag that is over but still
+     * "active" leaves every other target in the page lit up.
+     */
+    end(): void;
+}
+
+/**
+ * A tab holding one of this plugin's named views (ADR 0052).
+ *
+ * Some things a plugin draws are not a container and cannot be, because the container does not exist
+ * yet. A conversation is the case that needed this: the agent's tab is opened, and the *first message*
+ * is what creates the chat — so between those two moments there is a surface with nothing behind it.
+ *
+ * The tab is an ordinary tab. It is reordered, moved between panes, closed and restored like every
+ * other, and the shell stores which view it holds in the layout, so it comes back after a reload. When
+ * the container does come into existence the plugin calls {@link PluginViewApi.setContainer} and the
+ * same tab becomes a container view, without moving.
+ */
+export interface PluginViewTab {
+    tabId: string;
+    /** The container that tab has been given, or `null` while it is still the plugin's own view. */
+    containerId: string | null;
+    /** Whether it is the tab in front of its pane. A tab behind another is open but not on screen. */
+    visible: boolean;
+}
+
+export interface PluginViewApi {
+    /**
+     * Opens the tab for `viewId`, or brings it forward if the group already has one.
+     *
+     * `placement: "column"` asks for a pane of its own at the right-hand edge of the layout, beside
+     * everything that is open rather than over it — which is what a conversation about what you are
+     * reading needs (§8.1, §6.3). The shell decides whether there is room: in a window too narrow for
+     * both it is a tab in the pane that is already there, and that decision is the shell's because
+     * only the shell knows how wide the panes are.
+     */
+    open(viewId: string, options?: { placement?: "tab" | "column" }): Promise<PluginViewTab | undefined>;
+    /** The tab holding this view in the group on screen, reactive, or `undefined` if there is none. */
+    tab(viewId: string): Ref<PluginViewTab | undefined>;
+    /**
+     * Puts a container into that tab, or takes it out again — `null` puts the plugin's own view back.
+     *
+     * Both directions matter: the first message of a conversation turns the draft into a chat, and
+     * *new chat* turns it back, in place. Neither opens or closes anything, which is what makes the
+     * agent's tab feel like one tab rather than a series of them.
+     */
+    setContainer(viewId: string, containerId: string | null): void;
 }
 
 /**
@@ -578,6 +664,45 @@ export interface CoreApi {
      * with the platform's error message.
      */
     request<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T>;
+    /**
+     * One channel of the platform's socket, over the names the manifest declared.
+     *
+     * The shell owns the connection — one socket for the whole page, reconnecting, re-authorising —
+     * and hands out a filtered view of a channel: this sends on it, and hears only it.
+     *
+     * `sync` is not reachable this way and never will be: a CRDT document is {@link
+     * PluginContext.document}, which is where the leases, the presence and the frame codec live. What
+     * this is for is a channel carrying something other than a document — `agent` carries a turn as it
+     * is being written, which is the only way a transcript can show an answer arriving.
+     */
+    channel(name: string): PlatformChannel;
+    /**
+     * The signed-in user's **platform** preferences, over the keys the manifest declared.
+     *
+     * A last resort, and not the same thing as {@link SettingsApi.userValues}, which is where a
+     * plugin's own per-person settings belong. This is for a preference the **server** reads: the
+     * agent's "which folder do new chats go in" is read where a chat is created, so it cannot live in
+     * a plugin's settings row without the server learning to look there.
+     *
+     * Reactive, and the same object the shell's settings dialog writes: a change in either place is a
+     * change in both.
+     */
+    readonly preferences: PreferencesApi;
+}
+
+export interface PreferencesApi {
+    /** The declared keys, and nothing else. Reactive. */
+    readonly values: Ref<Record<string, unknown>>;
+    /** Merges a patch. Keys the manifest did not declare are dropped rather than sent. */
+    set(patch: Record<string, unknown>): Promise<void>;
+}
+
+/** A named channel on the platform's socket. See {@link CoreApi.channel}. */
+export interface PlatformChannel {
+    /** Queued while the socket is down and sent when it comes back, like the shell's own traffic. */
+    send(message: Record<string, unknown>): void;
+    /** Every message on this channel. Returns the unsubscribe. */
+    on(listener: (message: Record<string, unknown>) => void): () => void;
 }
 
 export interface PluginContext {

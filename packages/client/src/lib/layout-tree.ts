@@ -332,15 +332,17 @@ export function setTabContainer(layout: Layout, tabId: string, containerId: stri
 }
 
 /**
- * The agent's tab, wherever it is in the group and whether or not its conversation exists yet.
+ * The tab holding a plugin's own view, wherever it is in the group (ADR 0052).
  *
- * `kind` rather than "a tab showing a chat container": a fork opened from a transcript and a chat
- * clicked in the sidebar are chats in tabs, not *the agent*, and neither should be emptied by the
- * next press of "new chat".
+ * `kind` rather than "a tab showing a container of that type", and the agent is why: a fork opened
+ * from a transcript and a chat clicked in the sidebar are chats in tabs, not *the agent's tab*, and
+ * neither should be emptied by the next press of "new chat". The kind stays on the tab once the
+ * container exists, which is what makes it the plugin's tab rather than a tab that happens to show
+ * one of its containers.
  */
-export function findAgentTab(layout: Layout): { pane: LayoutNode; tab: LayoutTab } | undefined {
+export function findTabOfKind(layout: Layout, kind: string): { pane: LayoutNode; tab: LayoutTab } | undefined {
     for (const pane of leaves(layout)) {
-        const tab = pane.tabs.find((candidate) => candidate.kind === "chat");
+        const tab = pane.tabs.find((candidate) => candidate.kind === kind);
         if (tab) {
             return { pane, tab };
         }
@@ -812,9 +814,16 @@ function activePaneIn(draft: Draft): LayoutNode | undefined {
     return named ?? draft.nodes.find((node) => node.direction === null);
 }
 
-/** True while this pane is showing the agent — its own tab, not a chat that merely sits in one. */
-function showsAgent(pane: LayoutNode): boolean {
-    return pane.tabs.some((tab) => tab.id === pane.activeTabId && tab.kind === "chat");
+/**
+ * True while this pane is showing a **plugin's own tab** — the agent's, not a chat that merely sits
+ * in one.
+ *
+ * Any kind other than `start` is such a tab (ADR 0052). Today the agent is the only one, and the rule
+ * generalises the way the agent's does: a plugin that asked for a column of its own asked for it to
+ * hold that plugin's thing.
+ */
+function showsPluginView(pane: LayoutNode): boolean {
+    return pane.tabs.some((tab) => tab.id === pane.activeTabId && tab.kind !== "start");
 }
 
 /**
@@ -830,10 +839,10 @@ function showsAgent(pane: LayoutNode): boolean {
  */
 function targetPaneIn(draft: Draft): LayoutNode | undefined {
     const pane = activePaneIn(draft);
-    if (!pane || !showsAgent(pane)) {
+    if (!pane || !showsPluginView(pane)) {
         return pane;
     }
-    return draft.nodes.find((node) => node.direction === null && !showsAgent(node)) ?? pane;
+    return draft.nodes.find((node) => node.direction === null && !showsPluginView(node)) ?? pane;
 }
 
 function findTabIn(draft: Draft, tabId: string): { pane: LayoutNode; tab: LayoutTab } | undefined {

@@ -14,6 +14,7 @@ import {
     uploadBlob
 } from "@/lib/blobs";
 import { connection } from "@/lib/connection";
+import type { ClientMessage } from "@note/protocol";
 import { documents } from "@/lib/document";
 import { logger } from "@/lib/logger";
 // Importing the runtime module here is load-bearing, not decorative: evaluating it publishes
@@ -22,9 +23,12 @@ import { logger } from "@/lib/logger";
 import { pluginRuntime } from "@/lib/plugin-runtime";
 import { shellEvents } from "@/lib/shell-events";
 import { theme } from "@/lib/theme";
-import { api, currentUser } from "@/state/auth";
+import { api, currentUser, updateUserSettings, userSettings } from "@/state/auth";
 import { createCommandRegistry, unregisterCommandsOf } from "@/state/commands";
 import { registerCorner, releaseCornersOf } from "@/state/corner";
+import { activeDrag, endDrag } from "@/state/drag";
+import { openContainerIds } from "@/state/layout";
+import { createViewApi, registerPluginViews, releasePluginViewsOf } from "@/state/plugin-views";
 import EmbeddedContainer from "@/components/plugin/EmbeddedContainer.vue";
 import { containerIcon, ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { requestConfirmation } from "@/state/confirm";
@@ -40,6 +44,7 @@ import type {
     CapabilityRegistry,
     ContainerApi,
     CoreApi,
+    PlatformChannel,
     ContainerContext,
     ContainerTypeImpl,
     DocumentHandle,
@@ -324,6 +329,10 @@ async function load(runtime: PluginRuntime): Promise<void> {
         // command during activation finds the platform already able to answer.
         loaded.set(runtime.id, entry);
 
+        // Views before `activate`, so a plugin that opens its own tab while starting up finds the
+        // shell already able to draw it.
+        registerPluginViews(runtime.id, plugin.views);
+
         await plugin.activate?.(createPluginContext(runtime.id, undefined, entry.disposers));
 
         // Container types are indexed only after a successful activation: a plugin that threw on the
@@ -382,6 +391,7 @@ async function unload(pluginId: string, options: { silent?: boolean } = {}): Pro
     // Belt and braces: the disposers below release these too, and a plugin that threw on the way up
     // may have none of them registered.
     releaseCornersOf(pluginId);
+    releasePluginViewsOf(pluginId);
     for (const url of entry.runtime.css) {
         sheets.delete(url);
     }
@@ -1083,9 +1093,22 @@ const ui: UiApi = {
         ensureIcons();
         return resolveIcon(name);
     },
-    // Overwritten per plugin in `createPluginContext`: a button has to be attributable to the bundle
-    // that asked for it, so that unloading takes it away.
+    // Both are overwritten per plugin in `createPluginContext`: a button and a tab have to be
+    // attributable to the bundle that asked for them, so that unloading takes them away.
     corner: () => () => undefined,
+    views: {
+        open: () => Promise.resolve(undefined),
+        tab: () => computed(() => undefined),
+        setContainer: () => undefined
+    },
+    openContainers: () => openContainerIds(),
+    drag: {
+        // The shell's own drag record has more in it — where the drag started, which tab, which block
+        // of which document — and none of that is a plugin's business. Narrowed to the one thing a
+        // drop target asks: is there a container on the pointer.
+        active: computed(() => (activeDrag.value ? { containerId: activeDrag.value.containerId } : undefined)),
+        end: () => endDrag()
+    },
     previewImage: (images, options) => previewImages(images, options),
     tooltip: (element, label, options) => attachTooltip(element, label, options),
     reserve: (element) => reserveSpace(element)
@@ -1174,6 +1197,54 @@ function createCoreApi(pluginId: string): CoreApi {
                 ...(init.method && { method: init.method }),
                 ...(init.body !== undefined && { body: init.body })
             });
+        },
+
+        preferences: {
+            values: computed(() => {
+                const declared = new Set(loaded.get(pluginId)?.runtime.platformPreferences ?? []);
+                return Object.fromEntries(
+                    Object.entries(userSettings.value).filter(([key]) => declared.has(key))
+                ) as Record<string, unknown>;
+            }),
+            async set(patch: Record<string, unknown>): Promise<void> {
+                const declared = new Set(loaded.get(pluginId)?.runtime.platformPreferences ?? []);
+                const allowed = Object.fromEntries(Object.entries(patch).filter(([key]) => declared.has(key)));
+                for (const key of Object.keys(patch)) {
+                    if (!declared.has(key)) {
+                        logger.warn(`${pluginId} did not declare the preference ${key}`);
+                    }
+                }
+                if (Object.keys(allowed).length > 0) {
+                    await updateUserSettings(allowed as Parameters<typeof updateUserSettings>[0]);
+                }
+            }
+        },
+
+        channel(name: string): PlatformChannel {
+            const granted = (): boolean => (loaded.get(pluginId)?.runtime.platformChannels ?? []).includes(name);
+            return {
+                send(message) {
+                    if (!granted()) {
+                        logger.warn(`${pluginId} did not declare the socket channel ${name}`);
+                        return;
+                    }
+                    // Cast because the union of client messages is the *shell's* vocabulary and a
+                    // plugin's channel is deliberately outside it: what may be said on a channel is
+                    // the server's business, and it validates every frame it receives.
+                    connection.send({ ...message, channel: name } as unknown as ClientMessage);
+                },
+                on(listener) {
+                    if (!granted()) {
+                        logger.warn(`${pluginId} did not declare the socket channel ${name}`);
+                        return () => undefined;
+                    }
+                    return connection.on((message) => {
+                        if ((message as { channel?: string }).channel === name) {
+                            listener(message as unknown as Record<string, unknown>);
+                        }
+                    });
+                }
+            };
         }
     };
 }
@@ -1194,7 +1265,11 @@ function openDocument(containerId: string, disposers: (() => void)[]): Promise<D
     return Promise.resolve(lease.handle);
 }
 
-function createPluginContext(pluginId: string, containerId?: string, disposers: (() => void)[] = []): PluginContext {
+export function createPluginContext(
+    pluginId: string,
+    containerId?: string,
+    disposers: (() => void)[] = []
+): PluginContext {
     return {
         pluginId,
         platform: {
@@ -1224,7 +1299,8 @@ function createPluginContext(pluginId: string, containerId?: string, disposers: 
                 const release = registerCorner(pluginId, button);
                 disposers.push(release);
                 return release;
-            }
+            },
+            views: createViewApi(pluginId)
         },
         events: shellEvents,
         log: createPluginLogger(pluginId),

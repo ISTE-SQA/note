@@ -1,16 +1,14 @@
 <script setup lang="ts">
-import ModelSelect from "@/components/agent/ModelSelect.vue";
+import ModelSelect from "./ModelSelect.vue";
 import { Button } from "@note/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
-import { chatDrop } from "@/components/agent/chat-drop";
+import { chatDrop } from "./chat-drop.js";
 import { encodeEmbed } from "@note/editor-model";
-import { embedRenderer } from "@/state/plugins";
+import { platform } from "./context.js";
+import type { ViewStateApi } from "@note/plugin-api";
 import { NoteEditor } from "@note/editor-document";
 import { ArrowUp, Loader2, Square } from "@lucide/vue";
 import { keymap } from "@codemirror/view";
 import { Prec } from "@codemirror/state";
-import { reserveSpace } from "@/state/reserved";
-import { viewScope } from "@/state/view-state";
 import { computed, nextTick, ref, useTemplateRef, watch, watchPostEffect } from "vue";
 
 /**
@@ -42,14 +40,20 @@ const props = withDefaults(
         contextCount: number;
         placeholder?: string;
         /**
+         * Where a half-typed message is kept, when there is somewhere for it to live.
+         *
+         * A view's own state, not this component's: splitting a pane rebuilds the instance and the
+         * text has to survive it (`ViewStateApi`). A composer with nowhere to put it — an embed, an
+         * export — keeps it in a local ref and loses it, which is the right answer there.
+         */
+        view?: ViewStateApi;
+        /**
          * Docked at the bottom of a conversation (the default), or laid out by whoever is centring it
          * on an empty one. Only the frame differs — the divider and the padding of a bottom bar.
          */
         docked?: boolean;
-        /** The view this composer belongs to, so what is typed in it outlives the component. */
-        stateKey?: string;
     }>(),
-    { placeholder: undefined, pending: false, docked: true, stateKey: undefined }
+    { placeholder: undefined, pending: false, docked: true, view: undefined }
 );
 
 const model = defineModel<string | null>("model", { required: true });
@@ -74,27 +78,26 @@ const card = useTemplateRef<HTMLElement>("card");
 
 watchPostEffect((onCleanup) => {
     if (card.value) {
-        onCleanup(reserveSpace(card.value));
+        onCleanup(platform().ui.reserve(card.value));
     }
 });
 
 /**
- * The half-written prompt, kept in the **view's** state rather than this component's
- * (`state/view-state.ts`).
+ * The half-written prompt, kept in the **view's** state rather than this component's (`ViewStateApi`).
  *
  * A composer is rebuilt more often than anybody typing into it would guess — splitting the pane is
  * enough, because the layout tree changes shape and Vue reconstructs the subtree — and a sentence
  * disappearing because a window was rearranged around it is the worst kind of loss: silent, and
- * caused by something unrelated. `stateKey` is the tab; without one (an embed, a test mounting this
- * on its own) it falls back to an ordinary ref and behaves as it always did.
+ * The scope is the tab's; without one (an embed, a test mounting this on its own) it falls back to an
+ * ordinary ref and behaves as it always did.
  */
-const text = props.stateKey ? viewScope(props.stateKey).ref("draft", "") : ref("");
+const text = props.view ? props.view.ref<string>("draft", "") : ref("");
 const box = useTemplateRef<InstanceType<typeof NoteEditor>>("box");
 
 const empty = computed(() => text.value.trim() === "");
 
 /** The shell mounts what a reference in a half-written prompt names. */
-const embed = embedRenderer();
+const embed = platform().ui.embed;
 
 function submit(): void {
     const body = text.value.trim();
@@ -196,20 +199,14 @@ watch(
             <div class="flex items-center gap-1.5 px-2 pb-2">
                 <ModelSelect v-model="model" />
 
-                <Tooltip v-if="contextCount > 0">
-                    <TooltipTrigger as-child>
-                        <span
-                            class="rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground"
-                            data-testid="agent-context"
-                        >
-                            {{ contextCount }} open
-                        </span>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                        The agent can see the {{ contextCount }} container{{ contextCount === 1 ? "" : "s" }} open in
-                        this view group.
-                    </TooltipContent>
-                </Tooltip>
+                <span
+                    v-if="contextCount > 0"
+                    class="rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground"
+                    data-testid="agent-context"
+                    :data-tip="`The agent can see the ${contextCount} container${contextCount === 1 ? '' : 's'} open in this view group.`"
+                >
+                    {{ contextCount }} open
+                </span>
 
                 <div class="flex-1" />
 

@@ -1,6 +1,6 @@
-import { activeDrag, dragPayload, endDrag, isContainerDrag } from "@/state/drag";
+import { platform } from "./context.js";
 import { encodeEmbed } from "@note/editor-model";
-import { CONTAINER_DRAG_TYPE } from "@note/protocol";
+import { CONTAINER_DRAG_TYPE, decodeContainerDrag } from "@note/protocol";
 import { EditorView } from "@codemirror/view";
 import type { Extension } from "@codemirror/state";
 import { ref, type Ref } from "vue";
@@ -32,7 +32,8 @@ export function chatDrop(): Extension {
             }
             // Nothing to say about a drag with no container behind it — a start page, or the agent
             // before its first message.
-            if (activeDrag.value && !activeDrag.value.containerId) {
+            const dragged = platform().ui.drag.active.value;
+            if (dragged && !dragged.containerId) {
                 return false;
             }
             event.preventDefault();
@@ -41,7 +42,7 @@ export function chatDrop(): Extension {
             return true;
         },
         drop(event, view) {
-            const containerId = dragPayload(event)?.containerId;
+            const containerId = payloadOf(event)?.containerId;
             if (!containerId) {
                 return false;
             }
@@ -53,7 +54,7 @@ export function chatDrop(): Extension {
             // badge, and quietly fatal to the click that comes next, which lands on it and opens the
             // container instead of putting the caret after it.
             event.stopPropagation();
-            endDrag();
+            platform().ui.drag.end();
 
             const at = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
             // A space after it, because a reference is a word in a sentence and the next thing typed
@@ -104,7 +105,7 @@ export function useChatDropTarget(
         onDragOver(event: DragEvent): void {
             // A drag carrying no container — a start page, or the agent before its first message —
             // has nothing to reference, and claiming it would only deaden the pane's own handling.
-            if (disabled?.() || !isContainerDrag(event) || !activeDrag.value?.containerId) {
+            if (disabled?.() || !carriesContainer(event) || !platform().ui.drag.active.value?.containerId) {
                 return;
             }
             event.preventDefault();
@@ -123,14 +124,38 @@ export function useChatDropTarget(
             if (disabled?.()) {
                 return;
             }
-            const containerId = dragPayload(event)?.containerId;
+            const containerId = payloadOf(event)?.containerId;
             if (!containerId) {
                 return;
             }
             event.preventDefault();
             event.stopPropagation();
-            endDrag();
+            platform().ui.drag.end();
             insert(containerId);
         }
     };
+}
+
+/**
+ * The container on a drop.
+ *
+ * `dataTransfer` first, because it is the only source a drag from **another window** has — and the
+ * shell's own record of the drag second, because `getData` is not guaranteed to answer even on
+ * `drop`: a synthetic drag (a test, an accessibility tool) sets the type without the payload, and
+ * without the fallback the drop silently does nothing.
+ *
+ * The *hover* half of this file has no such choice: `getData` never answers during `dragover`, which
+ * is exactly why the shell keeps what it started (`ctx.ui.drag.active`).
+ */
+function payloadOf(event: DragEvent): { containerId: string | null } | undefined {
+    const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
+    if (data) {
+        return decodeContainerDrag(data) ?? undefined;
+    }
+    return carriesContainer(event) ? platform().ui.drag.active.value : undefined;
+}
+
+/** Whether this drag is carrying a container at all — answerable during `dragover`. */
+function carriesContainer(event: DragEvent): boolean {
+    return event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE) === true;
 }

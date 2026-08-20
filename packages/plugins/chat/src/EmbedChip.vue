@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { openContainer } from "@/components/search/navigate";
-import { containersById, ensureContainer } from "@/state/containers";
+import { platform } from "./context.js";
 import { FileText } from "@lucide/vue";
-import { computed, onMounted } from "vue";
+import { onMounted, ref } from "vue";
 
 /**
  * A container the agent referred to, inside one of its answers.
@@ -17,13 +16,16 @@ import { computed, onMounted } from "vue";
  */
 const props = defineProps<{ containerId: string }>();
 
-const container = computed(() => containersById.get(props.containerId));
+const title = ref<string>();
 
 onMounted(() => {
-    void ensureContainer(props.containerId).catch(() => {
-        // Deleted since, or never readable: the chip keeps its fallback label and still opens, which
-        // is where the user finds out. A missing title is not worth a message of its own.
-    });
+    void platform()
+        .containers.get(props.containerId)
+        .then((container) => (title.value = container.title))
+        .catch(() => {
+            // Deleted since, or never readable: the chip keeps its fallback label and still opens,
+            // which is where the user finds out. A missing title is not worth a message of its own.
+        });
 });
 </script>
 
@@ -39,9 +41,9 @@ onMounted(() => {
         class="inline-flex max-w-[22em] items-center gap-[0.3em] rounded-[0.5em] border bg-muted/60 px-[0.45em] py-[0.05em] align-baseline text-[0.9em] leading-normal transition-colors hover:bg-accent"
         data-testid="agent-embed"
         :data-container-id="containerId"
-        @click="openContainer(containerId)"
+        @click="platform().ui.open(containerId)"
     >
         <FileText class="size-[0.9em] shrink-0 text-muted-foreground" />
-        <span class="min-w-0 truncate">{{ container?.title || "Open container" }}</span>
+        <span class="min-w-0 truncate">{{ title || "Open container" }}</span>
     </button>
 </template>

@@ -51,7 +51,7 @@ function panel(page: Page) {
 
 /** Opens the agent on a chat of this test's own, so no run inherits the last one's conversation. */
 async function openAgent(page: Page): Promise<void> {
-    await page.getByTestId("shell-agent-button").click();
+    await page.getByTestId("corner-agent").click();
     await expect(panel(page)).toBeVisible();
     await panel(page).getByTestId("agent-new").click();
     await expect(panel(page).getByTestId("chat-message")).toHaveCount(0);
@@ -235,7 +235,7 @@ test.describe("the agent", () => {
         await page.goto(`/c/${document}`);
         await expect(page.getByTestId("layout-pane")).toHaveCount(1);
 
-        await page.getByTestId("shell-agent-button").click();
+        await page.getByTestId("corner-agent").click();
 
         // Two panes now, the agent in the right-hand one, and the document still in the left.
         const panes = page.getByTestId("layout-pane");
@@ -247,7 +247,7 @@ test.describe("the agent", () => {
         // The button is a door, and it floats over exactly the corner the composer's send button is
         // in. With the agent on screen it gets out of the way — which is a thing a click can prove:
         // the send button has to be reachable.
-        await expect(page.getByTestId("shell-agent-button")).toHaveCount(0);
+        await expect(page.getByTestId("corner-agent")).toHaveCount(0);
         await panes.nth(1).getByTestId("agent-composer").locator(".cm-content").click();
         await page.keyboard.type("echo beside");
         await expect(panes.nth(1).getByTestId("agent-send")).toBeEnabled();
@@ -259,7 +259,7 @@ test.describe("the agent", () => {
 
         // Narrow enough that a second column would leave two unreadable ones, and it is a tab again.
         await page.setViewportSize({ width: 860, height: 720 });
-        await page.getByTestId("shell-agent-button").click();
+        await page.getByTestId("corner-agent").click();
         await expect(page.getByTestId("layout-pane")).toHaveCount(1);
         await expect(page.getByTestId("layout-tab")).toHaveCount(2);
         await expect(panel(page)).toBeVisible();
@@ -485,7 +485,7 @@ test.describe("the agent", () => {
         await expect(page.getByTestId("start-page")).toBeVisible();
         await expect(page.getByTestId("layout-tab")).toHaveCount(0);
 
-        await page.getByTestId("shell-agent-button").click();
+        await page.getByTestId("corner-agent").click();
         const tab = page.getByTestId("layout-tab").filter({ hasText: "New chat" });
         await expect(tab).toHaveCount(1);
         await expect(composer(page)).toBeFocused();
@@ -494,7 +494,7 @@ test.describe("the agent", () => {
         // first, so that the button has to find the tab rather than already being on it.
         await page.getByTestId("layout-tab-new").click();
         await expect(page.getByTestId("layout-tab")).toHaveCount(2);
-        await page.getByTestId("shell-agent-button").click();
+        await page.getByTestId("corner-agent").click();
         await expect(tab).toHaveCount(1);
         await expect(composer(page)).toBeFocused();
 

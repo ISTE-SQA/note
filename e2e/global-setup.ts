@@ -22,10 +22,11 @@ const memoryDocument = "Memory";
 
 /**
  * Every first-party plugin the suite depends on, in no particular order: none of them depends on
- * another. `workflow` is here because the canvas is a plugin now (ADR 0052) — without it a workflow
- * container opens as an unknown type.
+ * another. `chat` and `workflow` are here because the agent and the canvas are plugins now (ADR 0052)
+ * — without them those containers open as unknown types and the agent's button is not drawn at all.
+ * `table` because a chat imports a markdown table into one (ADR 0051).
  */
-const firstParty = ["directory", "document", "file", "probe", "workflow"];
+const firstParty = ["chat", "directory", "document", "file", "probe", "table", "workflow"];
 
 /**
  * Three things, before the run starts: make sure every worker has an account of its own, throw away

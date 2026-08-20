@@ -1,16 +1,15 @@
 <script setup lang="ts">
-import EmbedChip from "@/components/agent/EmbedChip.vue";
-import StepRow from "@/components/agent/StepRow.vue";
-import ThinkingStep from "@/components/agent/ThinkingStep.vue";
-import ToolStep from "@/components/agent/ToolStep.vue";
+import EmbedChip from "./EmbedChip.vue";
+import StepRow from "./StepRow.vue";
+import ThinkingStep from "./ThinkingStep.vue";
+import ToolStep from "./ToolStep.vue";
 import { Button } from "@note/ui/button";
 import { Textarea } from "@note/ui/textarea";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
-import type { ChatTurn } from "@/state/agent";
-import { messageBody } from "@/state/message-documents";
+import type { ChatTurn } from "./state.js";
+import { messageBody } from "./message-documents.js";
 import type { EmbedRenderer } from "@note/editor-document";
 import { MarkdownView } from "@note/editor-document/render";
-import { embedRenderer } from "@/state/plugins";
+import { platform } from "./context.js";
 import {
     Check,
     ChevronLeft,
@@ -142,7 +141,7 @@ function step(delta: number): void {
  * document holds containers: the table a model wrote as pipe syntax is a `table` container by the time
  * this renders, and it should look like one.
  */
-const shellEmbed = embedRenderer();
+const shellEmbed = platform().ui.embed;
 
 const embed: EmbedRenderer = async (containerId, element, options) => {
     if (options?.mode !== "reference") {
@@ -196,45 +195,38 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
                 <div
                     class="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
                 >
-                    <Tooltip>
-                        <TooltipTrigger as-child>
-                            <Button variant="ghost" size="icon-xs" aria-label="Copy" @click="copy">
-                                <Check v-if="copied" class="text-brand" />
-                                <Copy v-else />
-                            </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>{{ copied ? "Copied" : "Copy" }}</TooltipContent>
-                    </Tooltip>
-                    <Tooltip>
-                        <TooltipTrigger as-child>
-                            <Button
-                                variant="ghost"
-                                size="icon-xs"
-                                aria-label="Edit"
-                                :disabled="busy"
-                                data-testid="chat-edit"
-                                @click="startEdit"
-                            >
-                                <Pencil />
-                            </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>Edit — asks again as a new version</TooltipContent>
-                    </Tooltip>
-                    <Tooltip>
-                        <TooltipTrigger as-child>
-                            <Button
-                                variant="ghost"
-                                size="icon-xs"
-                                aria-label="Ask again"
-                                :disabled="busy"
-                                data-testid="chat-retry"
-                                @click="emit('retry', node.id)"
-                            >
-                                <RotateCcw />
-                            </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>Ask again</TooltipContent>
-                    </Tooltip>
+                    <Button
+                        :data-tip="copied ? 'Copied' : 'Copy'"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label="Copy"
+                        @click="copy"
+                    >
+                        <Check v-if="copied" class="text-brand" />
+                        <Copy v-else />
+                    </Button>
+                    <Button
+                        data-tip="Edit — asks again as a new version"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label="Edit"
+                        :disabled="busy"
+                        data-testid="chat-edit"
+                        @click="startEdit"
+                    >
+                        <Pencil />
+                    </Button>
+                    <Button
+                        data-tip="Ask again"
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label="Ask again"
+                        :disabled="busy"
+                        data-testid="chat-retry"
+                        @click="emit('retry', node.id)"
+                    >
+                        <RotateCcw />
+                    </Button>
                 </div>
 
                 <!-- The version switcher stays put rather than appearing on hover: it is state, not
@@ -325,44 +317,37 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
             v-else-if="answer || node.status !== 'done'"
             class="flex items-center gap-0.5 text-muted-foreground opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
         >
-            <Tooltip>
-                <TooltipTrigger as-child>
-                    <Button variant="ghost" size="icon-xs" aria-label="Copy" @click="copy">
-                        <Check v-if="copied" class="text-brand" />
-                        <Copy v-else />
-                    </Button>
-                </TooltipTrigger>
-                <TooltipContent>{{ copied ? "Copied" : "Copy" }}</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-                <TooltipTrigger as-child>
-                    <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label="Ask again"
-                        :disabled="busy"
-                        @click="emit('retry', node.id)"
-                    >
-                        <RotateCcw />
-                    </Button>
-                </TooltipTrigger>
-                <TooltipContent>Ask again</TooltipContent>
-            </Tooltip>
-            <Tooltip>
-                <TooltipTrigger as-child>
-                    <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label="New chat from here"
-                        :disabled="busy"
-                        data-testid="chat-fork"
-                        @click="emit('fork', node.id)"
-                    >
-                        <GitBranch />
-                    </Button>
-                </TooltipTrigger>
-                <TooltipContent>New chat from here</TooltipContent>
-            </Tooltip>
+            <Button
+                :data-tip="copied ? 'Copied' : 'Copy'"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Copy"
+                @click="copy"
+            >
+                <Check v-if="copied" class="text-brand" />
+                <Copy v-else />
+            </Button>
+            <Button
+                data-tip="Ask again"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Ask again"
+                :disabled="busy"
+                @click="emit('retry', node.id)"
+            >
+                <RotateCcw />
+            </Button>
+            <Button
+                data-tip="New chat from here"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="New chat from here"
+                :disabled="busy"
+                data-testid="chat-fork"
+                @click="emit('fork', node.id)"
+            >
+                <GitBranch />
+            </Button>
         </div>
     </div>
 </template>

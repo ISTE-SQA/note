@@ -47,6 +47,7 @@ import { RedisBus } from "../ws/bus.js";
 /** The first-party plugins, and where `scripts/serve-plugins.mjs` puts them. */
 const firstParty = [
     "calendar",
+    "chat",
     "directory",
     "document",
     "excalidraw",

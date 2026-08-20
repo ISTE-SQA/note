@@ -8,16 +8,14 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger
 } from "@note/ui/dropdown-menu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
-import { chatSession, newChat, recentChats, refreshRecentChats, showChat } from "@/state/agent";
-import { updateUserSettings, userSettings } from "@/state/auth";
-import { containersById, ensureContainer } from "@/state/containers";
-import { requestContainer } from "@/state/picker";
-import { vTooltip } from "@/state/tooltip";
+import { chatSession, newChat, recentChats, refreshRecentChats, showChat } from "./state.js";
+import { platform } from "./context.js";
 import { Check, FolderCog, History, MessageSquare, Plus, Settings2, Zap } from "@lucide/vue";
 import type { AgentMode } from "@note/protocol";
-import { computed } from "vue";
-import { toast } from "vue-sonner";
+import { computed, ref } from "vue";
+
+/** The two platform preferences this plugin declared (`manifest.ts`), reactive. */
+const preferences = platform().core.preferences.values;
 
 /**
  * The four things the agent's tab can do that are not "say something": start a new conversation, go
@@ -44,7 +42,10 @@ const session = computed(() => (props.chatId ? chatSession(props.chatId) : undef
  * happens rather than being a checkbox called "auto".
  */
 const mode = computed<AgentMode>(
-    () => session.value?.chat.value?.effectiveMode ?? userSettings.value.defaultAgentMode ?? "ask"
+    () =>
+        session.value?.chat.value?.effectiveMode ??
+        (preferences.value.defaultAgentMode as AgentMode | undefined) ??
+        "ask"
 );
 
 const modes: { value: AgentMode; label: string; hint: string }[] = [
@@ -58,7 +59,7 @@ async function chooseMode(value: AgentMode): Promise<void> {
         return;
     }
     // No conversation yet: the same choice, made about the ones that come next.
-    await updateUserSettings({ defaultAgentMode: value });
+    await platform().core.preferences.set({ defaultAgentMode: value });
 }
 
 async function showRecent(open: boolean): Promise<void> {
@@ -75,9 +76,9 @@ async function showRecent(open: boolean): Promise<void> {
  * it from everybody who was actually in a conversation and wondering where it had been filed. It is
  * a setting, and this is the only surface that is about chats, so it lives here.
  */
-const chatFolderId = computed(() => userSettings.value.defaultChatFolderId ?? null);
-const chatFolder = computed(() => (chatFolderId.value ? containersById.get(chatFolderId.value) : undefined));
-const chatFolderName = computed(() => chatFolder.value?.title ?? "a folder called Chats");
+const chatFolderId = computed(() => (preferences.value.defaultChatFolderId as string | undefined) ?? null);
+const chatFolder = ref<string>();
+const chatFolderName = computed(() => chatFolder.value ?? "a folder called Chats");
 
 /**
  * The tree only holds what has been expanded, so the chosen folder is usually a stranger to it. Ask
@@ -87,18 +88,25 @@ const chatFolderName = computed(() => chatFolder.value?.title ?? "a folder calle
 async function loadChatFolder(open: boolean): Promise<void> {
     const id = chatFolderId.value;
     if (open && id && !chatFolder.value) {
-        await ensureContainer(id).catch(() => undefined);
+        chatFolder.value = (
+            await platform()
+                .containers.get(id)
+                .catch(() => undefined)
+        )?.title;
     }
 }
 
 async function chooseChatFolder(): Promise<void> {
-    const picked = await requestContainer({ title: "Where new chats go", types: ["directory"] });
+    const picked = await platform().ui.pickContainer({ title: "Where new chats go", types: ["directory"] });
     if (!picked) {
         return;
     }
-    await updateUserSettings({ defaultChatFolderId: picked });
-    const container = await ensureContainer(picked).catch(() => undefined);
-    toast.success(`New chats go to “${container?.title ?? "that folder"}”`);
+    await platform().core.preferences.set({ defaultChatFolderId: picked });
+    const container = await platform()
+        .containers.get(picked)
+        .catch(() => undefined);
+    chatFolder.value = container?.title;
+    platform().ui.toast(`New chats go to “${container?.title ?? "that folder"}”`, { kind: "success" });
 }
 
 /*
@@ -111,14 +119,16 @@ async function chooseChatFolder(): Promise<void> {
 
 <template>
     <div class="absolute top-1 right-1 z-10 flex items-center gap-0.5" data-testid="chat-toolbar">
-        <Tooltip>
-            <TooltipTrigger as-child>
-                <Button variant="ghost" size="icon-sm" aria-label="New chat" data-testid="agent-new" @click="newChat">
-                    <Plus />
-                </Button>
-            </TooltipTrigger>
-            <TooltipContent>New chat</TooltipContent>
-        </Tooltip>
+        <Button
+            data-tip="New chat"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="New chat"
+            data-testid="agent-new"
+            @click="newChat"
+        >
+            <Plus />
+        </Button>
 
         <DropdownMenu @update:open="showRecent">
             <!-- One trigger on the button, and the label is the directive: two `as-child` primitives
@@ -126,7 +136,7 @@ async function chooseChatFolder(): Promise<void> {
                  window (`ViewGroupButton`). -->
             <DropdownMenuTrigger as-child>
                 <Button
-                    v-tooltip="'Recent chats'"
+                    data-tip="Recent chats"
                     variant="ghost"
                     size="icon-sm"
                     aria-label="Recent chats"
@@ -153,7 +163,7 @@ async function chooseChatFolder(): Promise<void> {
         <DropdownMenu @update:open="loadChatFolder">
             <DropdownMenuTrigger as-child>
                 <Button
-                    v-tooltip="'Chat settings'"
+                    data-tip="Chat settings"
                     variant="ghost"
                     size="icon-sm"
                     aria-label="Chat settings"

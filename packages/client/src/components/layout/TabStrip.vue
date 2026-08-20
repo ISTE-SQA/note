@@ -12,7 +12,8 @@ import { topRightLeaf } from "@/lib/layout-tree";
 import { activeLayout } from "@/state/layout";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@note/ui/tooltip";
 import type { LayoutNode, LayoutTab } from "@note/protocol";
-import { Compass, Plus, Sparkles, X } from "@lucide/vue";
+import { pluginViewLabel } from "@/state/plugin-views";
+import { Compass, Plus, X } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 
 /**
@@ -92,19 +93,26 @@ watch(
     { immediate: true, deep: true }
 );
 
-/** An empty tab has no container to be named after, and is named after what it is instead. */
+/**
+ * An empty tab has no container to be named after, and is named after what it is instead.
+ *
+ * A tab holding a plugin's own view is named by that plugin (ADR 0052) — the agent's empty tab says
+ * "New chat" because the chat plugin says so, not because this file knows what a chat is.
+ */
 function titleOf(tab: LayoutTab): string {
     if (tab.containerId === null) {
-        return tab.kind === "chat" ? "New chat" : "New tab";
+        return pluginViewLabel(tab.kind)?.title ?? "New tab";
     }
     return containersById.get(tab.containerId)?.title || "Untitled";
 }
 
 function iconOf(tab: LayoutTab) {
     if (tab.containerId === null) {
-        // A compass for the start page, which is a place to set off from rather than a document. The
-        // agent's empty tab wears the same spark as the button that opened it.
-        return tab.kind === "chat" ? Sparkles : Compass;
+        // A compass for the start page, which is a place to set off from rather than a document. A
+        // plugin's own tab wears whatever that plugin asked for — the agent's, the same spark as the
+        // button that opened it.
+        const label = pluginViewLabel(tab.kind);
+        return label?.icon ? resolveIcon(label.icon) : Compass;
     }
     return resolveIcon(containersById.get(tab.containerId)?.icon);
 }

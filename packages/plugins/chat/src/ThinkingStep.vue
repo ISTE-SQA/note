@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import StepRow from "@/components/agent/StepRow.vue";
+import StepRow from "./StepRow.vue";
 import type { ChatStep } from "@note/protocol";
 import { Brain, ChevronRight } from "@lucide/vue";
 import { computed, ref } from "vue";

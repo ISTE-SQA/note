@@ -223,6 +223,10 @@ test.describe("the shell", () => {
         await row(page, doc).click();
         await expect(page.getByTestId("layout-tab")).toHaveCount(1);
 
+        // The agent is a plugin now (ADR 0052), so its shortcut exists once its bundle has loaded —
+        // a second or so after the shell. Its button in the corner is the visible half of the same
+        // fact, and waiting for it is waiting for the right thing rather than for a duration.
+        await expect(page.getByTestId("corner-agent")).toBeVisible();
         await page.keyboard.press("Shift");
         await page.keyboard.press("Shift");
         await expect(page.getByTestId("layout-pane")).toHaveCount(2);
@@ -523,6 +527,9 @@ test.describe("the shell", () => {
     test("opens the agent on a double-tap of Shift, and puts the cursor in it", async ({ page }) => {
         await signIn(page);
 
+        // The binding is the chat plugin's (ADR 0052) and arrives with its bundle; the corner button
+        // is the same arrival, visible.
+        await expect(page.getByTestId("corner-agent")).toBeVisible();
         await page.keyboard.press("Shift");
         await page.keyboard.press("Shift");
 

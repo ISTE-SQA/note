@@ -133,6 +133,8 @@ export class PluginRegistry {
                 // may call as the user (ADR 0052). Both are declarations the shell enforces.
                 renders: manifest.renders,
                 platformApi: manifest.platform?.api ?? [],
+                platformChannels: manifest.platform?.channels ?? [],
+                platformPreferences: manifest.platform?.preferences ?? [],
                 // Published to the client because the desktop app is what reads it: it is the thing
                 // that discovers there is no server, and it needs to know which actions may wait.
                 deferrable: manifest.backend?.deferrable ?? [],

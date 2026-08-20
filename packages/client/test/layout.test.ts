@@ -6,7 +6,7 @@ import {
     leaves,
     moveTab,
     normalize,
-    findAgentTab,
+    findTabOfKind,
     openBlankTab,
     setTabContainer,
     openTab,
@@ -226,7 +226,7 @@ describe("setTabContainer", () => {
         expect(containersIn(started, "pane-root")).toEqual([container(7)]);
         // Still the agent's tab: that is what "new chat" looks for, and what the button comes back to.
         expect(tabFor(started, chat.tabId).kind).toBe("chat");
-        expect(findAgentTab(started)?.tab.id).toBe(chat.tabId);
+        expect(findTabOfKind(started, "chat")?.tab.id).toBe(chat.tabId);
     });
 
     it("empties the tab again for a new chat, keeping it where it was", () => {
@@ -247,13 +247,13 @@ describe("setTabContainer", () => {
         // The tab that was already showing it went; the agent's tab is the one left holding it.
         expect(containersIn(moved, "pane-root")).toEqual([container(7)]);
         expect(findTab(moved, already.tabId)).toBeUndefined();
-        expect(findAgentTab(moved)?.tab.id).toBe(chat.tabId);
+        expect(findTabOfKind(moved, "chat")?.tab.id).toBe(chat.tabId);
     });
 
     /** A fork, or a chat clicked in the sidebar: a chat in a tab is not *the agent's* tab. */
     it("does not make an ordinary tab the agent's just because it shows a chat", () => {
         const opened = open(emptyLayout("pane-root"), 7);
-        expect(findAgentTab(opened.layout)).toBeUndefined();
+        expect(findTabOfKind(opened.layout, "chat")).toBeUndefined();
     });
 });
 

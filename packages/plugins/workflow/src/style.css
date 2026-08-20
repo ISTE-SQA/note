@@ -121,33 +121,25 @@
     cursor: pointer;
 }
 
-.workflow-wire-bend,
-.workflow-wire-add {
+/*
+ * The grip on a segment: a bar lying along it, in the brand colour, outlined against whatever it
+ * happens to be over. There is one kind — the corner handles are gone, because a corner has no
+ * direction it can be dragged in without taking the right angles with it (`WorkflowEdgeWire.vue`).
+ *
+ * The cursor is set per element rather than here: it depends on which way the segment runs, which is
+ * a fact about the route and not about the class.
+ */
+.workflow-wire-grip {
     pointer-events: all;
-    cursor: grab;
+    fill: var(--brand);
+    stroke: var(--background);
+    stroke-width: 1.5;
+    opacity: 0.75;
     transition: opacity 100ms ease;
 }
 
-.workflow-wire-bend {
-    fill: var(--brand);
-    stroke: var(--background);
-    stroke-width: 2;
-}
-
-.workflow-wire-add {
-    fill: var(--background);
-    stroke: var(--brand);
-    stroke-width: 1.5;
-    opacity: 0.5;
-}
-
-.workflow-wire-add:hover {
+.workflow-wire-grip:hover {
     opacity: 1;
-}
-
-.workflow-wire-bend:active,
-.workflow-wire-add:active {
-    cursor: grabbing;
 }
 
 /* The node wrapper must not draw anything: the card inside it is the whole appearance. */

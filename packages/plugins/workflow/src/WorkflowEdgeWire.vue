@@ -2,9 +2,10 @@
 import { BaseEdge, getBezierPath, Position, useVueFlow, type Position as PositionType } from "@vue-flow/core";
 import type { WorkflowWaypoint } from "@note/protocol";
 import { computed, ref } from "vue";
+import { pointsOf, runsOf, slideSegment, type Runs } from "./route";
 
 /**
- * One wire, and the bends somebody has put in it (Note.md §8.2, ADR 0037).
+ * One wire, and the bends somebody has put in it (Note.md §8.2, ADR 0054).
  *
  * ### Why a wire needs to be reroutable at all
  *
@@ -19,16 +20,24 @@ import { computed, ref } from "vue";
  * and they are deliberately the *same* field — `edge.waypoints` in the document. Tidying writes them,
  * a pointer edits them, and neither knows which put them there.
  *
- * ### Three gestures, and the third is the one people look for
+ * ### One gesture: slide a segment
  *
- *  - **Drag a bend** to move it.
- *  - **Drag the hollow dot** in the middle of a segment to make a new bend there.
- *  - **Double-click a bend** to take it out. The alternative was a modifier-click, which is a thing
- *    that has to be told to somebody; a double-click on the handle you are already pointing at is the
- *    gesture people try first.
+ * The handles are on the **segments**, not on the corners, and there is nothing else to grab. The
+ * first version had it the other way round — a dot on each corner, draggable anywhere, plus a hollow
+ * dot on each segment that added one. It worked and it was wrong: a corner dragged freely takes its
+ * two segments off the axis with it, so the first thing anybody did to a tidy orthogonal route was
+ * turn it into a diagonal scribble, and there was no way to drag a corner that *kept* the right
+ * angles. A corner is where two constraints meet; it has no free direction.
  *
- * The handles are drawn only when the wire is selected or hovered, because a canvas with a dot on
- * every segment of every wire is a canvas of dots.
+ * A segment has exactly one, and it is the one worth having. A vertical segment slides sideways, a
+ * horizontal one up and down, the corners at each end follow, and the route is still orthogonal
+ * afterwards — because each neighbour was already perpendicular, so moving a corner along the
+ * neighbour's own direction cannot tilt it. The grip is drawn as a bar across the segment, oriented
+ * with it, and the cursor is the resize arrow for the axis it can actually move in: the handle looks
+ * like what it does before it is touched.
+ *
+ * The arithmetic — including what happens at the two ends, which cannot move — is `route.ts`, tested
+ * without a browser.
  *
  * ### Writing on release, not per frame
  *
@@ -37,6 +46,23 @@ import { computed, ref } from "vue";
  * steps on the undo stack. So a drag in flight is local state ({@link dragging}) that the path reads
  * in preference to the document, and the document is written once on `pointerup`.
  */
+
+/**
+ * A wire is three sibling elements — the drawn path, the fat one behind it, and the grips — so this
+ * component has no single root for Vue to put stray attributes on.
+ *
+ * vue-flow hands an edge component its whole descriptor: twenty-odd props of which this one declares
+ * the eight it uses. The rest have nowhere to land on a fragment, and Vue says so — once per edge, per
+ * render, in the console:
+ *
+ * > Extraneous non-props attributes (sourceNode, targetNode, source, target, …) were passed to
+ * > component but could not be automatically inherited because component renders fragment or text or
+ * > teleport root nodes.
+ *
+ * It is a warning about a thing that is deliberate. `inheritAttrs: false` says so, and quiets a
+ * console that a person debugging their own workflow has to read.
+ */
+defineOptions({ inheritAttrs: false });
 
 const props = defineProps<{
     id: string;
@@ -66,19 +92,18 @@ const dragging = ref<WorkflowWaypoint[]>();
 
 const waypoints = computed<WorkflowWaypoint[]>(() => dragging.value ?? props.data?.waypoints ?? []);
 
-/** Every point the line passes through, ends included. The ends are the handles and are not editable. */
-const points = computed<WorkflowWaypoint[]>(() => [
-    { x: props.sourceX, y: props.sourceY },
-    ...waypoints.value,
-    { x: props.targetX, y: props.targetY }
-]);
+const source = computed<WorkflowWaypoint>(() => ({ x: props.sourceX, y: props.sourceY }));
+const target = computed<WorkflowWaypoint>(() => ({ x: props.targetX, y: props.targetY }));
+
+/** Every point the line passes through, ends included. The ends are handles and are not draggable. */
+const points = computed(() => pointsOf(source.value, waypoints.value, target.value));
 
 /**
  * The corner radius, and why the path is not just `L`-segments.
  *
- * A route that turns a right angle at every bend is legible but reads as a schematic; the rest of the
- * canvas is rounded, and a wire with hard corners looks like it belongs to a different program. Eight
- * pixels is small enough to keep an orthogonal route obviously orthogonal.
+ * A route that turns a right angle at every corner is legible but reads as a schematic; the rest of
+ * the canvas is rounded, and a wire with hard corners looks like it belongs to a different program.
+ * Eight pixels is small enough to keep an orthogonal route obviously orthogonal.
  *
  * Clamped to half the shorter of the two segments it joins, because a radius larger than the segment
  * turns the arc inside out — which happens constantly on the short jogs ELK produces around a box.
@@ -94,9 +119,7 @@ function roundedPath(all: WorkflowWaypoint[]): string {
         const previous = all[at - 1]!;
         const corner = all[at]!;
         const next = all[at + 1]!;
-        const into = length(previous, corner);
-        const out = length(corner, next);
-        const r = Math.min(radius, into / 2, out / 2);
+        const r = Math.min(radius, length(previous, corner) / 2, length(corner, next) / 2);
         if (r < 0.5) {
             parts.push(`L ${corner.x},${corner.y}`);
             continue;
@@ -123,69 +146,87 @@ function along(from: WorkflowWaypoint, to: WorkflowWaypoint, distance: number): 
     return { x: from.x + ((to.x - from.x) * distance) / total, y: from.y + ((to.y - from.y) * distance) / total };
 }
 
+const bezier = computed(() =>
+    getBezierPath({
+        sourceX: props.sourceX,
+        sourceY: props.sourceY,
+        targetX: props.targetX,
+        targetY: props.targetY,
+        sourcePosition: props.sourcePosition ?? Position.Right,
+        targetPosition: props.targetPosition ?? Position.Left
+    })
+);
+
 /**
  * The drawn path.
  *
  * A wire nobody has routed keeps the bezier it always had — this feature must not change how the
  * ninety per cent of wires that are a short hop between two columns look.
  */
-const path = computed(() => {
-    if (waypoints.value.length === 0) {
-        return getBezierPath({
-            sourceX: props.sourceX,
-            sourceY: props.sourceY,
-            targetX: props.targetX,
-            targetY: props.targetY,
-            sourcePosition: props.sourcePosition ?? Position.Right,
-            targetPosition: props.targetPosition ?? Position.Left
-        })[0];
-    }
-    return roundedPath(points.value);
-});
-
-/** Where a new bend would go: the middle of each segment. */
-const midpoints = computed(() =>
-    points.value.slice(0, -1).map((point, at) => {
-        const next = points.value[at + 1]!;
-        return { at, x: (point.x + next.x) / 2, y: (point.y + next.y) / 2 };
-    })
-);
-
-const showHandles = computed(() => props.selected === true || hovered.value || dragging.value !== undefined);
+const path = computed(() => (waypoints.value.length === 0 ? bezier.value[0] : roundedPath(points.value)));
 
 /**
- * One drag, for both gestures.
+ * A grip per segment: where it sits, which way it lies, and which way it may be pushed.
  *
- * `insertAt` is what makes them one: moving bend *n* is a drag whose starting route is the one that is
- * there, and making a new bend in segment *n* is a drag whose starting route is the one that is there
- * *with a point spliced in at n*. After that first frame the two are identical, which is why there is
- * no second handler.
- *
- * The delta is divided by the zoom rather than projected, because a delta needs no origin: at 40% zoom
- * a pointer that has moved 100 screen pixels has moved 250 canvas ones, and that is the whole
- * conversion. Projecting would need the pane's rectangle, which is one more thing to be wrong.
+ * A wire with no corners gets one grip, on the curve's own centre (`getBezierPath` reports it, so the
+ * grip is on the line rather than on the straight-line midpoint the curve does not pass through).
+ * That grip has no orientation yet — dragging it is what decides one.
  */
-function startDrag(event: PointerEvent, index: number, insertAt?: { x: number; y: number }): void {
+const grips = computed(() => {
+    if (waypoints.value.length === 0) {
+        return [{ at: 0, x: bezier.value[1], y: bezier.value[2], runs: undefined as Runs | undefined }];
+    }
+    return points.value.slice(0, -1).map((point, at) => {
+        const next = points.value[at + 1]!;
+        return { at, x: (point.x + next.x) / 2, y: (point.y + next.y) / 2, runs: runsOf(point, next) };
+    });
+});
+
+const showGrips = computed(() => props.selected === true || hovered.value || dragging.value !== undefined);
+
+/** A bar lying along the segment, so the handle looks like the thing it slides. */
+const gripSize = (runs: Runs | undefined): { width: number; height: number } =>
+    runs === "vertical"
+        ? { width: 5, height: 18 }
+        : runs === "horizontal"
+          ? { width: 18, height: 5 }
+          : { width: 11, height: 11 };
+
+/** The arrow for the axis the segment can actually move in. */
+const gripCursor = (runs: Runs | undefined): string =>
+    runs === "vertical" ? "ew-resize" : runs === "horizontal" ? "ns-resize" : "move";
+
+/**
+ * Sliding a segment.
+ *
+ * The delta is divided by the zoom rather than projected, because a delta needs no origin: at 40%
+ * zoom a pointer that has moved 100 screen pixels has moved 250 canvas ones, and that is the whole
+ * conversion. Projecting would need the pane's rectangle, which is one more thing to be wrong.
+ *
+ * `middleRuns` is fixed on the **first** frame that moves far enough to have a direction, and then
+ * never re-read. It only matters for a wire that has no corners yet, where the drag is what decides
+ * which way the Z it becomes lies: pulled sideways, its crossbar is vertical; pulled up or down, it is
+ * horizontal. Deciding that afresh on every frame would flip the route end to end while a pointer
+ * wandered near the diagonal.
+ */
+function startDrag(event: PointerEvent, segment: number): void {
     event.stopPropagation();
     event.preventDefault();
     const target = event.currentTarget as SVGElement;
-    const base = props.data?.waypoints ?? [];
-    const initial = insertAt ? [...base.slice(0, index), { x: insertAt.x, y: insertAt.y }, ...base.slice(index)] : base;
-    if (initial.length > 24) {
-        return;
-    }
     const from = { x: event.clientX, y: event.clientY };
-    const anchor = initial[index]!;
-    dragging.value = initial.map((point) => ({ ...point }));
+    const base = points.value.map((point) => ({ ...point }));
+    let middleRuns: Runs | undefined;
 
     const move = (moved: PointerEvent): void => {
         const zoom = getViewport().zoom || 1;
-        const next = [...dragging.value!];
-        next[index] = {
-            x: Math.round(anchor.x + (moved.clientX - from.x) / zoom),
-            y: Math.round(anchor.y + (moved.clientY - from.y) / zoom)
-        };
-        dragging.value = next;
+        const delta = { x: (moved.clientX - from.x) / zoom, y: (moved.clientY - from.y) / zoom };
+        middleRuns ??=
+            Math.hypot(delta.x, delta.y) < 3
+                ? undefined
+                : Math.abs(delta.x) >= Math.abs(delta.y)
+                  ? "vertical"
+                  : "horizontal";
+        dragging.value = slideSegment(base, segment, delta, { ...(middleRuns && { middleRuns }) });
     };
     const stop = (): void => {
         window.removeEventListener("pointermove", move);
@@ -208,16 +249,16 @@ function startDrag(event: PointerEvent, index: number, insertAt?: { x: number; y
      *
      * Tracking on the handle alone needs the capture to have succeeded, and `setPointerCapture`
      * throws `InvalidStateError` more readily than its name suggests: the pointer has to be in the
-     * active-buttons state *for that element*, and these dots are conjured into existence by the very
-     * hover that precedes the press — so a pointer that went down a frame before the circle existed
-     * gets a capture request for an id the element never saw. It threw, the throw came out of a Vue
-     * event handler, and the whole canvas unmounted with "plugin failed to render". One dropped frame
-     * on a hover took the workflow off the screen.
+     * active-buttons state *for that element*, and these grips are conjured into existence by the
+     * very hover that precedes the press — so a pointer that went down a frame before the grip
+     * existed gets a capture request for an id the element never saw. It threw, the throw came out of
+     * a Vue event handler, and the whole canvas unmounted with "plugin failed to render". One dropped
+     * frame on a hover took the workflow off the screen.
      *
      * Listening on the window needs none of that and is what makes a fast drag work anyway: the moves
-     * arrive wherever the pointer goes, including off the 8px dot it started on. The capture is still
-     * worth asking for — it stops the pane from starting a selection rectangle underneath — so it is
-     * asked for, and its failure is now the non-event it always should have been.
+     * arrive wherever the pointer goes, including off the small bar it started on. The capture is
+     * still worth asking for — it stops the pane from starting a selection rectangle underneath — so
+     * it is asked for, and its failure is now the non-event it always should have been.
      */
     try {
         target.setPointerCapture(event.pointerId);
@@ -228,23 +269,9 @@ function startDrag(event: PointerEvent, index: number, insertAt?: { x: number; y
     window.addEventListener("pointerup", stop);
     window.addEventListener("pointercancel", stop);
 }
-
-function removeBend(event: MouseEvent, index: number): void {
-    event.stopPropagation();
-    const base = props.data?.waypoints ?? [];
-    props.data?.route?.(
-        props.id,
-        base.filter((_, at) => at !== index)
-    );
-}
 </script>
 
 <template>
-    <!--
-        `pointer-events: visibleStroke` on the drawn path and a fat transparent one behind it: a
-        1.5px line is not something anybody can reliably click, and vue-flow's own interaction path
-        is what every other edge in the library gets for the same reason.
-    -->
     <BaseEdge
         :id="id"
         :path="path"
@@ -252,45 +279,52 @@ function removeBend(event: MouseEvent, index: number): void {
         :class="['workflow-wire', data?.control ? 'workflow-edge-control' : 'workflow-edge-data']"
     />
 
-    <path
-        :d="path"
-        fill="none"
-        stroke="transparent"
-        stroke-width="18"
-        class="workflow-wire-hit"
-        @pointerenter="hovered = true"
-        @pointerleave="hovered = false"
-        @click.stop="data?.select?.(id)"
-    />
+    <!--
+        The hit path and the grips share **one** hover, on the group around them, and that is not
+        tidiness.
 
-    <g v-if="showHandles" class="workflow-wire-handles" @pointerleave="hovered = false">
-        <!-- Where a new bend would go. Hollow, so it reads as an offer rather than as a thing. -->
-        <circle
-            v-for="mid in midpoints"
-            :key="`add-${mid.at}`"
-            :cx="mid.x"
-            :cy="mid.y"
-            r="4"
-            class="workflow-wire-add"
-            :data-testid="`workflow-wire-add-${id}-${mid.at}`"
-            @pointerenter="hovered = true"
-            @pointerdown="startDrag($event, mid.at, { x: mid.x, y: mid.y })"
+        They used to have their own: `pointerenter`/`pointerleave` on the fat path, and a second
+        `pointerenter` on each grip so that moving onto one did not immediately dismiss it. Moving from
+        the path to a grip therefore fired *leave* on the path and *enter* on the grip, in that order,
+        against two handlers that disagreed — and the wire could be left with `hovered` stuck true
+        after the pointer had gone. The visible result is grips on wires nobody is pointing at,
+        accumulating one wire at a time until something forces a re-render.
+
+        `pointerenter`/`pointerleave` on a `<g>` are exactly the right primitive: they fire when the
+        pointer enters *any* descendant and when it leaves *all* of them, so the path and the grips are
+        one hover target and moving between them is not an event at all.
+    -->
+    <g @pointerenter="hovered = true" @pointerleave="hovered = false">
+        <!--
+            A fat transparent path behind the drawn one: a 1.5px line is not something anybody can
+            reliably click, and vue-flow's own edges carry an interaction path for the same reason.
+        -->
+        <path
+            :d="path"
+            fill="none"
+            stroke="transparent"
+            stroke-width="18"
+            class="workflow-wire-hit"
+            @click.stop="data?.select?.(id)"
         />
 
-        <!-- The bends themselves. Filled, and draggable. -->
-        <circle
-            v-for="(point, at) in waypoints"
-            :key="`bend-${at}`"
-            :cx="point.x"
-            :cy="point.y"
-            r="5"
-            class="workflow-wire-bend"
-            :data-testid="`workflow-wire-bend-${id}-${at}`"
-            @pointerenter="hovered = true"
-            @pointerdown="startDrag($event, at)"
-            @dblclick="removeBend($event, at)"
-        >
-            <title>Drag to move this bend, double-click to remove it</title>
-        </circle>
+        <g v-if="showGrips" class="workflow-wire-grips">
+            <rect
+                v-for="grip in grips"
+                :key="grip.at"
+                :x="grip.x - gripSize(grip.runs).width / 2"
+                :y="grip.y - gripSize(grip.runs).height / 2"
+                :width="gripSize(grip.runs).width"
+                :height="gripSize(grip.runs).height"
+                rx="2.5"
+                class="workflow-wire-grip"
+                :style="{ cursor: gripCursor(grip.runs) }"
+                :data-testid="`workflow-wire-grip-${id}-${grip.at}`"
+                :data-runs="grip.runs ?? 'free'"
+                @pointerdown="startDrag($event, grip.at)"
+            >
+                <title>Drag to move this part of the wire</title>
+            </rect>
+        </g>
     </g>
 </template>

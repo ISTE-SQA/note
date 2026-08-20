@@ -26,8 +26,7 @@ import TemplatePreview from "./TemplatePreview.vue";
  * The hover used to be `data-tip`, the shell's own label, which is right for a control whose meaning
  * is a sentence and wrong for this: choosing a step is a question about its **ports and its risk**,
  * and neither fits in a tooltip. `TemplatePreview.vue` draws the box that is about to appear instead.
- * It is opened on a short delay and closed on one too — a pointer travelling down thirty rows to
- * reach the search box should not strobe thirty cards on its way past.
+ * See {@link point} for the delay, which is the part that had to be got right twice.
  */
 
 const props = defineProps<{
@@ -50,6 +49,23 @@ const query = ref("");
 const preview = ref<{ template: WorkflowNodeTemplate; at: { left: number; top: number } }>();
 let timer: number | undefined;
 
+/**
+ * How long a pointer has to rest on a row before its card appears.
+ *
+ * The delay exists so that a pointer travelling down thirty rows to reach the search box does not
+ * strobe thirty cards on its way past. It was 220ms, which is what a *tooltip* wants and far too long
+ * here: this card is not an afterthought attached to a control, it is the answer to the question the
+ * list is being read to settle, so a person hovering a row is already waiting for it. A fifth of a
+ * second of nothing reads as the card not existing, and the row gets clicked instead.
+ *
+ * `again` is the other half, and it matters more than the number. Once a card is up, moving to the
+ * next row swaps it **immediately**: the pointer is plainly reading the list rather than crossing it,
+ * and re-serving the delay per row would make comparing two steps feel like wading. It is the same
+ * rule every menu with submenus uses, and the reason a tooltip group has a "skip" delay at all.
+ */
+const openDelay = 70;
+const againDelay = 0;
+
 /** Wide enough for the card and the gap it stands off by. Agrees with `w-72` in the preview. */
 const previewWidth = 288;
 const gap = 8;
@@ -61,24 +77,35 @@ function point(template: WorkflowNodeTemplate, event: Event): void {
     }
     const box = row.getBoundingClientRect();
     window.clearTimeout(timer);
-    timer = window.setTimeout(() => {
-        /*
-         * To the **left** of the row, because the panel is against the right edge of the pane: a card
-         * on the right would be off screen every time. It flips back to the right only when there is
-         * genuinely no room on the left, which is a pane narrower than the card.
-         */
-        const left = box.left - previewWidth - gap;
-        const top = Math.max(gap, Math.min(box.top - 8, window.innerHeight - 260 - gap));
-        preview.value = {
-            template,
-            at: { left: left < gap ? Math.min(box.right + gap, window.innerWidth - previewWidth - gap) : left, top }
-        };
-    }, 220);
+    timer = window.setTimeout(
+        () => {
+            /*
+             * To the **left** of the row, because the panel is against the right edge of the pane: a card
+             * on the right would be off screen every time. It flips back to the right only when there is
+             * genuinely no room on the left, which is a pane narrower than the card.
+             */
+            const left = box.left - previewWidth - gap;
+            const top = Math.max(gap, Math.min(box.top - 8, window.innerHeight - 260 - gap));
+            preview.value = {
+                template,
+                at: { left: left < gap ? Math.min(box.right + gap, window.innerWidth - previewWidth - gap) : left, top }
+            };
+        },
+        preview.value ? againDelay : openDelay
+    );
 }
 
+/**
+ * Leaving a row.
+ *
+ * Deferred rather than immediate, and by longer than {@link openDelay} on purpose: moving between two
+ * rows fires `pointerleave` on the first before `pointerenter` on the second, so closing at once would
+ * blink the card out and back on every row a pointer crosses. The pending close is cancelled by the
+ * next `point`, which is what makes the swap look like one card moving rather than two appearing.
+ */
 function unpoint(): void {
     window.clearTimeout(timer);
-    timer = window.setTimeout(() => (preview.value = undefined), 80);
+    timer = window.setTimeout(() => (preview.value = undefined), 120);
 }
 
 onBeforeUnmount(() => window.clearTimeout(timer));

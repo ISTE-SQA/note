@@ -265,9 +265,18 @@ test.describe("the workflow canvas", () => {
         // Now both ends are known, so the rule can be applied without running anything: a folder does
         // not go inside a page.
         await create.click();
+        // `type` is an ordinary text input with a dot on the box, until it is answered in the panel.
+        await expect(create.locator('[data-port="type"].target')).toHaveCount(1);
         await page.getByTestId("workflow-create-type").click();
         await page.getByRole("option", { name: "Directory", exact: true }).click();
         await expect(create).toContainText("A Directory cannot be created in a Document.");
+
+        // And then it has none: a value set inside the node is not a thing to aim a wire at, which is
+        // what makes "one answer per port" a property of the picture rather than a rule that fires
+        // after somebody has drawn a second one.
+        await expect(create.locator('[data-port="type"].target')).toHaveCount(0);
+        // The row survives, so the input has not silently vanished — it is greyed instead.
+        await expect(create).toContainText("Type");
 
         // ...and a page does, so the line goes away. The check is a fact about the graph, not a
         // warning that sticks.

@@ -562,7 +562,14 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
                         </SelectContent>
                     </Select>
 
-                    <template v-if="createSchema">
+                    <!--
+                        Wired `fields` wins over anything typed here, exactly as a wired `type` does,
+                        so the form stands aside for the same reason the type list does.
+                    -->
+                    <p v-if="wiredInputs.has('fields')" class="text-muted-foreground text-xs">
+                        The fields are wired in from the canvas.
+                    </p>
+                    <template v-else-if="createSchema">
                         <SchemaFields
                             :picking="picking"
                             :id-prefix="`workflow-create-${node.id}`"
@@ -680,6 +687,14 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
             -->
             <section v-if="bindable.length > 0" class="flex flex-col gap-2">
                 <h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">Fixed inputs</h3>
+                <!--
+                    Said here because here is where somebody is when they want the other one. A value
+                    typed in takes that input's dot off the box — the two are alternatives, not a
+                    value and an override — so the way back to a wire is to empty the box.
+                -->
+                <p class="text-muted-foreground text-xs">
+                    A value set here takes that input's dot off the box. Clear it to wire the input instead.
+                </p>
                 <div v-for="port in bindable" :key="port.id" class="flex flex-col gap-1">
                     <Label class="text-xs" :for="`workflow-binding-${port.id}`">
                         {{ port.label }}

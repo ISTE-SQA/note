@@ -33,6 +33,21 @@ const props = defineProps<{
          * Only the required ones are drawn differently for it; see the star below.
          */
         answered?: Set<string>;
+        /**
+         * The input ports answered by the node's **own configuration**, with no wire on them.
+         *
+         * These get **no handle**. A dot invites a wire, and a wire into a port that is already
+         * answered here is a second answer to a question that has one — which is the thing the canvas
+         * then has to resolve behind somebody's back (`connect` used to clear the value the wire
+         * superseded). Take the dot away and the situation cannot arise: a value set in the panel and
+         * a value on a wire become alternatives you choose between, in one place, rather than two
+         * answers with a precedence rule nobody can see.
+         *
+         * The **row stays**, greyed. It is what tells a reader that the input exists and is dealt
+         * with — the alternative is a port that silently vanishes, which is the same confusion the
+         * other way round.
+         */
+        fixed?: Set<string>;
         inputs: WorkflowPort[];
         outputs: WorkflowPort[];
         problems: string[];
@@ -149,8 +164,17 @@ const offset = (index: number): string => `${portTop + index * portStep + portSt
                 :style="{ height: `${portStep}px` }"
             >
                 <span
-                    class="text-muted-foreground min-w-0 truncate text-[11px]"
-                    :title="data.inputs[row - 1]?.description"
+                    class="min-w-0 truncate text-[11px]"
+                    :class="
+                        data.fixed?.has(data.inputs[row - 1]?.id ?? '')
+                            ? 'text-muted-foreground/50 italic'
+                            : 'text-muted-foreground'
+                    "
+                    :title="
+                        data.fixed?.has(data.inputs[row - 1]?.id ?? '')
+                            ? 'Set in this step, in the side panel.'
+                            : data.inputs[row - 1]?.description
+                    "
                 >
                     {{ data.inputs[row - 1]?.label ?? "" }}
                     <!--
@@ -164,7 +188,7 @@ const offset = (index: number): string => `${portTop + index * portStep + portSt
                         the colour is what says whether anybody has answered it yet.
                     -->
                     <span
-                        v-if="data.inputs[row - 1]?.required"
+                        v-if="data.inputs[row - 1]?.required && !data.fixed?.has(data.inputs[row - 1]!.id)"
                         :class="
                             data.answered?.has(data.inputs[row - 1]!.id)
                                 ? 'text-muted-foreground/60'
@@ -179,18 +203,20 @@ const offset = (index: number): string => `${portTop + index * portStep + portSt
                 </span>
             </div>
 
-            <Handle
-                v-for="(port, index) in data.inputs"
-                :id="port.id"
-                :key="`in-${port.id}`"
-                type="target"
-                :position="Position.Left"
-                class="!border-background !size-2.5 !border-2"
-                :class="port.type === 'control' ? '!bg-muted-foreground' : '!bg-brand'"
-                :style="{ top: offset(index) }"
-                :data-port="port.id"
-                :data-tip="`${port.label} — ${port.type}`"
-            />
+            <!-- No dot where the value is set inside the node. See `fixed` above. -->
+            <template v-for="(port, index) in data.inputs" :key="`in-${port.id}`">
+                <Handle
+                    v-if="!data.fixed?.has(port.id)"
+                    :id="port.id"
+                    type="target"
+                    :position="Position.Left"
+                    class="!border-background !size-2.5 !border-2"
+                    :class="port.type === 'control' ? '!bg-muted-foreground' : '!bg-brand'"
+                    :style="{ top: offset(index) }"
+                    :data-port="port.id"
+                    :data-tip="`${port.label} — ${port.type}`"
+                />
+            </template>
             <Handle
                 v-for="(port, index) in data.outputs"
                 :id="port.id"

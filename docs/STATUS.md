@@ -2,6 +2,29 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-21: a port that is answered inside the node has no dot.** A fixed value in the properties
+panel and a wire were two answers to one question with a precedence rule (the wire wins) that nothing
+on screen mentioned — so the canvas offered a dot you could aim at for a value that was set somewhere
+else. Now an input answered by the node's own configuration is drawn **without a handle**: the row
+stays, greyed and italic, so a reader can see the input exists and is dealt with, and there is no
+gesture that can put a second answer on it. "Fixed inputs" says the other half — clear the box and the
+dot comes back.
+
+That makes the clearing-on-connect logic dead, and it is gone: with no dot there is no connect to
+clear. The invariant is a property of what the canvas offers rather than a handler that fires
+afterwards, which is the better place for it. `withoutBinding` survives for `promote`, the one
+remaining path where a wire supersedes a value.
+
+Two smaller things that came out of it: the guided create form stands aside when `type` **or**
+`fields` is wired (a wired value wins, and a list beside it would be the picker that silently did
+nothing); and the required star is red only while the requirement is unmet.
+
+A watcher that re-measured handles whenever a node's ports changed was written for this and then
+**removed**: no case could be constructed where it changed anything. vue-flow re-measures on its own
+when a handle mounts, unmounts or moves — measured both ways, with the fix disabled, on a wire whose
+endpoint shifts 22px when an agent node grows its `Inside` port. The `nodes.length` watcher stays; its
+failure (edges dropped on first load) is real and documented where it is.
+
 **2026-08-20, last: a container is a box on the canvas** (ADR 0056). Two halves of one decision:
 
 - **`container` is a tenth node kind.** Drag a container from the sidebar onto a workflow and it

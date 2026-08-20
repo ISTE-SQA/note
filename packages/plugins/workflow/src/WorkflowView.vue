@@ -298,6 +298,7 @@ const nodes = computed<Node[]>(() =>
                 // `resolveInputs` accepts, so the star on the card goes out exactly when the runner
                 // would find something there.
                 answered: answersOf(node, shape),
+                fixed: fixedOn(node, shape),
                 inputs: shape.inputs,
                 outputs: shape.outputs,
                 problems: graph.problemsByNode.value.get(node.id) ?? [],
@@ -346,6 +347,18 @@ function answersOf(node: WorkflowNode, shape: { inputs: WorkflowPort[] }): Set<s
     const wired = wiredByNode.value.get(node.id);
     return new Set(
         shape.inputs.filter((port) => wired?.has(port.id) || configuredInstead(node, port.id)).map((port) => port.id)
+    );
+}
+
+/**
+ * The inputs answered by the node's own configuration and by no wire — the ones the card draws
+ * without a dot (ADR 0054's "one answer per port", enforced by the shape of the box rather than by a
+ * rule that fires afterwards).
+ */
+function fixedOn(node: WorkflowNode, shape: { inputs: WorkflowPort[] }): Set<string> {
+    const wired = wiredByNode.value.get(node.id);
+    return new Set(
+        shape.inputs.filter((port) => !wired?.has(port.id) && configuredInstead(node, port.id)).map((port) => port.id)
     );
 }
 

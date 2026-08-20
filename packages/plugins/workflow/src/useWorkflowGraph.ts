@@ -118,18 +118,15 @@ export interface WorkflowGraphBinding {
     rename(nodeId: string, label: string | undefined): void;
     remove(nodeId: string): void;
     /**
-     * Draws a wire, and **clears the fixed input it supersedes**.
+     * Draws a wire.
      *
-     * A port answers to one of two things: a wire, or the value typed into "Fixed inputs" in the
-     * properties panel. The runner has always preferred the wire (`resolveInputs`), and the panel has
-     * always hidden the box once a wire arrived — so the typed value went on existing, invisibly, in
-     * `config.bindings`. Two answers to one question, one of which nothing on screen mentioned.
-     *
-     * That is not merely untidy. Pulling the wire off again brought the old value back from nowhere,
-     * which reads as the editor inventing one; and a graph exported or read by a person showed a
-     * `parentId` of "Inbox" on a node whose `parentId` came down a wire from somewhere else entirely.
-     * Removing it here makes the wire the *only* answer, in the same transaction that draws it, so
-     * there is no moment where both exist and one Ctrl-Z takes back the pair.
+     * It used to also **clear the fixed input it superseded**, and the reason that is gone is worth
+     * keeping: a port with a value set in the panel no longer has a dot on the box (see
+     * `WorkflowNodeCard`'s `fixed`), so there is no gesture that can put a wire on one. The rule that
+     * a port has exactly one answer is now a property of what the canvas *offers* rather than
+     * something a handler undoes afterwards — which is the better place for it, because a rule that
+     * fires after the fact has to be remembered by everything that writes an edge, and a dot that is
+     * not there has to be remembered by nobody.
      */
     connect(edge: { from: string; fromPort: string; to: string; toPort: string }): boolean;
     disconnect(edgeId: string): void;
@@ -296,9 +293,9 @@ export function useWorkflowGraph(
     /**
      * The node's config without the fixed value for one port, or `undefined` when there was none.
      *
-     * `undefined` rather than an unchanged copy so the caller can skip the write entirely: wiring a
-     * `control` port, which is most wires, must not rewrite the target node for nothing — that would
-     * put a no-op node update on the socket and an extra entry in every peer's log.
+     * One caller left: {@link WorkflowGraphBinding.promote}, which turns a container picked in the
+     * panel before ADR 0056 into a box wired to the port it was answering — the one remaining way a
+     * wire and a fixed value meet, and it resolves them in a single transaction.
      */
     function withoutBinding(node: WorkflowNode | undefined, portId: string): Record<string, unknown> | undefined {
         if (!node) {
@@ -457,18 +454,7 @@ export function useWorkflowGraph(
             if (!canConnect({ node: edge.from, port: edge.fromPort }, { node: edge.to, port: edge.toPort })) {
                 return false;
             }
-            const cleared = withoutBinding(
-                graph.value.nodes.find((node) => node.id === edge.to),
-                edge.toPort
-            );
-            write((doc) => {
-                putEdge(doc, { id: uuidv7(), ...edge });
-                // In the same transaction, so the two are one change: one write to the socket, one
-                // step on the undo stack, and no instant at which the port has both answers.
-                if (cleared) {
-                    configureNode(doc, edge.to, cleared);
-                }
-            });
+            write((doc) => putEdge(doc, { id: uuidv7(), ...edge }));
             return true;
         },
 

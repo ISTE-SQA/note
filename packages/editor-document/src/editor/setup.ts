@@ -38,23 +38,23 @@ import { toggleTask } from "./tasks.js";
  * noise in prose. What is kept is the part every text field needs and nobody should reimplement:
  * history, a drawn selection that can span widgets, IME-safe input handling, and the default keymap.
  *
- * Collaboration is deliberately *not* here. `loro-codemirror`'s plugins are passed in by the caller,
+ * Collaboration is deliberately *not* here. The CRDT binding (`crdt.ts`) is passed in by the caller,
  * because a mail draft or a chat composer uses this editor with no CRDT behind it at all.
  */
 export interface EditorSetupOptions {
     readonly?: boolean;
     placeholder?: string;
     /**
-     * CodeMirror's own undo history. Off when a CRDT is behind the editor: `loro-codemirror`'s undo
-     * manager is the one that knows not to revert another peer's edits, and two histories fighting
-     * over the same keys would make Ctrl-Z mean whichever one ran first.
+     * CodeMirror's own undo history. Off when a CRDT is behind the editor: Loro's undo manager is the
+     * one that knows not to revert another peer's edits, and two histories fighting over the same keys
+     * would make Ctrl-Z mean whichever one ran first.
      */
     nativeHistory?: boolean;
     /** Mounts an embedded container; supplied by the shell. */
     embed?: EmbedRenderer;
     /** Appended to {@link defaultSlashCommands}. Host commands — "Embed a container", "Upload". */
     commands?: SlashCommand[];
-    /** `loro-codemirror` plugins, or anything else the host wants to layer on. */
+    /** The CRDT binding, the presence plugin, or anything else the host wants to layer on. */
     extra?: Extension[];
 }
 

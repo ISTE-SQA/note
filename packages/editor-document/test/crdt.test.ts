@@ -1,0 +1,134 @@
+// @vitest-environment jsdom
+import { CONTENT, documentText } from "../src/editor/collab";
+import { loroCollab } from "../src/editor/crdt";
+import { EditorView } from "@codemirror/view";
+import { LoroDoc } from "loro-crdt";
+import { afterEach, describe, expect, it } from "vitest";
+
+/**
+ * Undo over the CRDT, and where it leaves the caret.
+ *
+ * A view rather than a bare state, because the binding is a `ViewPlugin` and the whole question is
+ * what one transaction carries. jsdom measures nothing, and nothing here asks it to: the assertions
+ * are the document's text, the CRDT's text, and the selection — the three things that were wrong.
+ */
+
+const MERGE = { mergeInterval: 0 };
+
+let view: EditorView | undefined;
+
+function open(text: string): { view: EditorView; doc: LoroDoc } {
+    const doc = new LoroDoc();
+    doc.getText(CONTENT).insert(0, text);
+    doc.commit();
+    view?.destroy();
+    view = new EditorView({ doc: text, extensions: [loroCollab(doc, documentText, MERGE)] });
+    return { view, doc };
+}
+
+/** Both halves have to agree; a test that only reads the view would pass with a divorced CRDT. */
+function textOf(view: EditorView, doc: LoroDoc): string {
+    expect(doc.getText(CONTENT).toString()).toBe(view.state.doc.toString());
+    return view.state.doc.toString();
+}
+
+afterEach(() => {
+    view?.destroy();
+    view = undefined;
+});
+
+describe("undo over a Loro document", () => {
+    it("takes back an insertion and puts the caret where it started", () => {
+        const { view, doc } = open("one two three");
+        view.dispatch({ selection: { anchor: 7 } });
+        view.dispatch({ changes: { from: 7, insert: " and a half" }, selection: { anchor: 18 } });
+        expect(textOf(view, doc)).toBe("one two and a half three");
+
+        undo(view);
+        expect(textOf(view, doc)).toBe("one two three");
+        expect(view.state.selection.main).toMatchObject({ anchor: 7, head: 7 });
+    });
+
+    it("redoes it and puts the caret after what came back", () => {
+        const { view, doc } = open("one two three");
+        view.dispatch({ selection: { anchor: 7 } });
+        view.dispatch({ changes: { from: 7, insert: " and a half" }, selection: { anchor: 18 } });
+        undo(view);
+
+        redo(view);
+        expect(textOf(view, doc)).toBe("one two and a half three");
+        expect(view.state.selection.main).toMatchObject({ anchor: 18, head: 18 });
+    });
+
+    it("puts back a deleted selection, selected", () => {
+        const { view, doc } = open("one two three");
+        view.dispatch({ selection: { anchor: 4, head: 7 } });
+        view.dispatch({ changes: { from: 4, to: 7 }, selection: { anchor: 4 } });
+        expect(textOf(view, doc)).toBe("one  three");
+
+        undo(view);
+        expect(textOf(view, doc)).toBe("one two three");
+        expect(view.state.selection.main).toMatchObject({ anchor: 4, head: 7 });
+    });
+
+    it("steps back through several edits, one at a time", () => {
+        const { view, doc } = open("");
+        view.dispatch({ changes: { from: 0, insert: "first" }, selection: { anchor: 5 } });
+        view.dispatch({ changes: { from: 5, insert: " second" }, selection: { anchor: 12 } });
+        view.dispatch({ changes: { from: 12, insert: " third" }, selection: { anchor: 18 } });
+
+        undo(view);
+        expect(textOf(view, doc)).toBe("first second");
+        undo(view);
+        expect(textOf(view, doc)).toBe("first");
+        undo(view);
+        expect(textOf(view, doc)).toBe("");
+        // And nothing left to take back: the empty document is where it started.
+        undo(view);
+        expect(textOf(view, doc)).toBe("");
+    });
+
+    it("leaves somebody else's paragraph alone", () => {
+        const { view, doc } = open("mine\n");
+        view.dispatch({ changes: { from: 5, insert: "and more of mine\n" }, selection: { anchor: 22 } });
+
+        // A colleague, arriving over the socket.
+        const other = new LoroDoc();
+        other.import(doc.export({ mode: "snapshot" }));
+        other.getText(CONTENT).insert(other.getText(CONTENT).length, "theirs\n");
+        other.commit();
+        doc.import(other.export({ mode: "update" }));
+
+        expect(textOf(view, doc)).toBe("mine\nand more of mine\ntheirs\n");
+        undo(view);
+        expect(textOf(view, doc)).toBe("mine\ntheirs\n");
+    });
+
+    it("carries a remote edit into the view without writing it back", () => {
+        const { view, doc } = open("hello");
+        const other = new LoroDoc();
+        other.import(doc.export({ mode: "snapshot" }));
+        other.getText(CONTENT).insert(5, " world");
+        other.commit();
+        doc.import(other.export({ mode: "update" }));
+
+        expect(textOf(view, doc)).toBe("hello world");
+        // Written back once, it would be "hello world world".
+        expect(doc.getText(CONTENT).toString()).toBe("hello world");
+    });
+});
+
+function undo(view: EditorView): void {
+    press(view, "z");
+}
+
+function redo(view: EditorView): void {
+    press(view, "y");
+}
+
+/** The keymap is part of what is under test: nothing else reaches these commands. */
+function press(view: EditorView, key: string): void {
+    view.contentDOM.dispatchEvent(
+        new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, cancelable: true })
+    );
+}

@@ -738,4 +738,63 @@ test.describe("the document editor", () => {
             await api.dispose();
         }
     });
+
+    /**
+     * Ctrl-Z, and where it leaves the caret.
+     *
+     * The assertion is the *next character typed*, not a measurement of the cursor: a caret is a
+     * position in a document, and the only way to read one out of a browser without asking the
+     * editor's own internals is to put something at it. It is also exactly what a person notices —
+     * they undo, they carry on typing, and the letters land in the wrong word.
+     *
+     * The pauses are not padding. Loro merges commits made within a second into one undo step, which
+     * is what makes Ctrl-Z take back a burst of typing rather than a letter; without the wait there
+     * would be one step where the test needs two.
+     */
+    test("takes back an edit and carries on typing where it was", async ({ page }) => {
+        await signIn(page);
+        await createDocument(page, `Undo ${Date.now()}`);
+        await typeInTheMiddle(page);
+
+        await page.keyboard.press("Control+z");
+        await expect(content(page)).toContainText("one two three");
+        await expect(content(page)).not.toContainText("and a half");
+
+        await page.keyboard.type("!");
+        await expect(content(page)).toContainText("one two! three");
+    });
+
+    /** The other direction, which used to put the caret where the *undo* had left it. */
+    test("puts it back on redo, with the caret after what returned", async ({ page }) => {
+        await signIn(page);
+        await createDocument(page, `Redo ${Date.now()}`);
+        await typeInTheMiddle(page);
+
+        await page.keyboard.press("Control+z");
+        await expect(content(page)).not.toContainText("and a half");
+        await page.keyboard.press("Control+y");
+        await expect(content(page)).toContainText("one two and a half three");
+
+        await page.keyboard.type("!");
+        await expect(content(page)).toContainText("one two and a half! three");
+    });
 });
+
+/**
+ * Writes a line, waits out the merge window, and then inserts into the middle of it.
+ *
+ * Two undo steps, the second of them somewhere other than the end of the document — which is the
+ * only place a misplaced caret is visible at all.
+ */
+async function typeInTheMiddle(page: Page): Promise<void> {
+    await type(page, "one two three");
+    await page.waitForTimeout(1200);
+    // Back to just after "two", the way somebody would: to the start of the line, then across.
+    await page.keyboard.press("Home");
+    for (let step = 0; step < 7; step += 1) {
+        await page.keyboard.press("ArrowRight");
+    }
+    await page.keyboard.type(" and a half");
+    await expect(content(page)).toContainText("one two and a half three");
+    await page.waitForTimeout(1200);
+}

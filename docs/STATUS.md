@@ -5760,3 +5760,38 @@ and the settle work behind them. The vitest suites are parallel over one Postgre
 run occasionally fails a timing-sensitive test elsewhere (the approval sweep, the compaction test)
 that passes standalone and on the next run. Nothing has been found wrong beyond load; it is worth
 remembering before chasing one of those as a regression.
+
+## Undo in a document is the repository's own binding now (2026-08-20)
+
+`packages/editor-document/src/editor/crdt.ts` replaces `loro-codemirror`'s sync and undo plugins.
+Only its **presence** plugin (`LoroEphemeralPlugin`) is still used, and that half is fine.
+
+The reported symptom was that the caret lands in the wrong place after undo or redo. Two causes, and
+the second is why the package could not simply be patched around:
+
+- **Redo restored the undo's caret.** The position saved for a redo step was read out of the view
+  _after_ the undo had already moved it, so redoing an insertion left the caret where the insertion
+  had started rather than after what came back. That is what the e2e test catches in a browser:
+  `one two! and a half three` instead of `one two and a half! three`.
+- **Undo ran inside a `StateField.update`.** `loro-codemirror` handles undo as a `StateEffect`, so
+  Loro applies the inverse operations while CodeMirror is computing its next state; Loro's subscriber
+  fires synchronously and calls `view.dispatch` from inside that. A transaction opened inside another
+  transaction is not a thing CodeMirror defines. In jsdom it drops the undo's text changes and then
+  corrupts the view (`Cannot destructure property 'tile'`); in Chromium it happens to survive.
+
+The binding therefore runs the operation from a **command**, collects the diff Loro produces rather
+than dispatching it, and puts the changes and the restored selection into the editor as **one**
+transaction — which is also the only arrangement where the caret can be right, because a selection
+dispatched after the changes has already been mapped through them.
+
+Caret positions are Loro `Cursor`s, not offsets, so an undo still lands correctly after a colleague
+has typed above you. When the CRDT cannot resolve one, the caret is derived from the change itself
+(end of what was written, start of what was taken away).
+
+**It applies everywhere a document is edited**, because every CRDT-backed editor in the product is
+the same `NoteEditor` with a `:doc` — the document plugin, the mail draft, the RocketChat composer.
+The agent's composer has no container behind it and keeps CodeMirror's own history.
+
+`packages/editor-document/test/crdt.test.ts` is the unit half (6 tests, jsdom); putting
+`loro-codemirror`'s plugins back fails 4 of them. `e2e/documents.spec.ts` is the browser half, and it
+asserts the caret by typing the next character rather than by measuring anything.

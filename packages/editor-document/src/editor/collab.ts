@@ -3,7 +3,7 @@ import { EphemeralStore, type LoroDoc, type LoroText } from "loro-crdt";
 import { watch } from "vue";
 
 /**
- * The seam between `loro-codemirror` and the platform's `presence` channel.
+ * The seam between `loro-codemirror`'s presence plugin and the platform's `presence` channel.
  *
  * `loro-codemirror` wants an `EphemeralStore` and assumes something else is moving its bytes between
  * peers. The platform has moved ephemeral state since Milestone 1 and has had no consumer for it

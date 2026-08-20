@@ -6,10 +6,9 @@ import type { EmbedRenderer } from "./widgets";
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { PresenceHandle } from "@note/plugin-api";
-import { LoroSyncPlugin, LoroUndoPlugin, redo, undo } from "loro-codemirror";
-import { UndoManager, type LoroDoc } from "loro-crdt";
+import { loroCollab } from "./crdt";
+import type { LoroDoc } from "loro-crdt";
 import { LoroEphemeralPlugin } from "loro-codemirror";
-import { keymap } from "@codemirror/view";
 import { onBeforeUnmount, onMounted, shallowRef, watch } from "vue";
 
 /**
@@ -18,7 +17,7 @@ import { onBeforeUnmount, onMounted, shallowRef, watch } from "vue";
  * Two ways to use it, and both matter:
  *
  * - **collaborative**, given a `doc`: the CRDT's text container *is* the editor's document. No
- *   `modelValue`, no save, no debounce to a store — `loro-codemirror` binds the two, and the shell's
+ *   `modelValue`, no save, no debounce to a store — `crdt.ts` binds the two, and the shell's
  *   document layer ships the updates.
  * - **standalone**, given `modelValue`: an ordinary two-way-bound markdown field, which is what mail
  *   compose, chat compose and the agent's input need before there is a container to sync.
@@ -63,16 +62,10 @@ const view = shallowRef<EditorView>();
 let disposePresence: (() => void) | undefined;
 
 function collaborative(doc: LoroDoc): Extension[] {
-    const extensions: Extension[] = [
-        LoroSyncPlugin(doc, documentText),
-        // Loro's undo manager, not CodeMirror's: it knows which operations were ours and leaves a
-        // colleague's paragraph alone when we press Ctrl-Z.
-        LoroUndoPlugin(doc, new UndoManager(doc, {}), documentText),
-        keymap.of([
-            { key: "Mod-z", run: undo, preventDefault: true },
-            { key: "Mod-y", mac: "Mod-Shift-z", run: redo, preventDefault: true }
-        ])
-    ];
+    // Loro's undo manager, not CodeMirror's: it knows which operations were ours and leaves a
+    // colleague's paragraph alone when we press Ctrl-Z. `crdt.ts` says why the binding is the
+    // repository's own rather than `loro-codemirror`'s.
+    const extensions: Extension[] = [loroCollab(doc, documentText)];
 
     if (props.presence && props.user) {
         const store = createEphemeralStore();

@@ -5795,3 +5795,21 @@ The agent's composer has no container behind it and keeps CodeMirror's own histo
 `packages/editor-document/test/crdt.test.ts` is the unit half (6 tests, jsdom); putting
 `loro-codemirror`'s plugins back fails 4 of them. `e2e/documents.spec.ts` is the browser half, and it
 asserts the caret by typing the next character rather than by measuring anything.
+
+## Ctrl-Z on the workflow canvas (2026-08-20)
+
+`useWorkflowGraph` owns a Loro `UndoManager` per open document and exposes `undo()`/`redo()`;
+`WorkflowView` binds Ctrl-Z, Ctrl-Y and Ctrl-Shift-Z on its own root, which is focusable and takes
+focus when the canvas is clicked. Per-view rather than a shell binding, because two workflows can be
+open in two panes and the one that gives a change back has to be the one being looked at. A field is
+left alone: while somebody is typing a prompt, Ctrl-Z is the browser's.
+
+**How much one press takes back is decided per write.** Loro compares the times of two commits
+against the merge interval as it stands when the second is pushed, so `write()` sets it each time: 0
+for a gesture (a box dropped, a wire drawn, a step added), 1000 for typing (a prompt, a label). Two
+steps added in the same second are two things a person did; a prompt typed letter by letter is one.
+
+A drag now writes through `arrange` — a multi-box drag was several writes, so it was several presses
+of Ctrl-Z to take back one gesture. `move` is gone; there was no other caller.
+
+There are **no buttons**. A canvas is direct manipulation and Ctrl-Z is the gesture people have.

@@ -103,6 +103,7 @@ function show(next: Panel): void {
 
 const starting = ref(false);
 const simulating = ref(false);
+const root = ref<HTMLElement>();
 
 const graph = useWorkflowGraph(toRef(props, "containerId"), templates);
 const context = computed<NodeContext>(() => ({ templates: templates.value }));
@@ -322,10 +323,16 @@ onConnect((connection: Connection) => {
     });
 });
 
+/**
+ * One drag is one change, however many boxes were in it.
+ *
+ * `arrange` rather than a loop of `move` for the reason it exists — a second window watching the
+ * boxes walk to their places one at a time — and now for a second one: a loop would leave a
+ * multi-box drag as several steps on the undo stack, so taking it back would need as many Ctrl-Zs as
+ * there were boxes.
+ */
 function onNodeDragStop(event: NodeDragEvent): void {
-    for (const node of event.nodes) {
-        graph.move(node.id, node.position.x, node.position.y);
-    }
+    graph.arrange(new Map(event.nodes.map((node) => [node.id, { x: node.position.x, y: node.position.y }])));
 }
 
 /**
@@ -436,6 +443,53 @@ function arrange(): void {
     });
 }
 
+/**
+ * Ctrl-Z and Ctrl-Y over the canvas.
+ *
+ * Bound here rather than in the shell's global keymap because it is *this* canvas's history: two
+ * workflows can be open in two panes, and the one that takes back a change has to be the one being
+ * looked at. Focus is what says which — the root is focusable and takes focus when the canvas is
+ * clicked, so the shortcut follows the pointer the way it does in every other application.
+ *
+ * A field is left alone. The side panel is full of inputs, and while somebody is typing a prompt
+ * Ctrl-Z means "take back what I just typed", which the browser already does — undoing the whole
+ * step instead would be the editor deciding it knew better.
+ */
+function onKeydown(event: KeyboardEvent): void {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) {
+        return;
+    }
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select, [contenteditable=true]")) {
+        return;
+    }
+    const key = event.key.toLowerCase();
+    const undoing = key === "z" && !event.shiftKey;
+    const redoing = key === "y" || (key === "z" && event.shiftKey);
+    if (!undoing && !redoing) {
+        return;
+    }
+    // Consumed either way, even with nothing left to take back: letting an unhandled Ctrl-Z through
+    // to the browser on a canvas is how a page ends up undoing something in a field nobody is
+    // looking at.
+    event.preventDefault();
+    const moved = undoing ? graph.undo() : graph.redo();
+    if (!moved) {
+        return;
+    }
+    // The graph may have grown a box back or lost the one whose properties are open.
+    if (selectedNodeId.value && !graph.graph.value.nodes.some((node) => node.id === selectedNodeId.value)) {
+        selectedNodeId.value = undefined;
+        panel.value = "add";
+    }
+    void nextTick(() => updateNodeInternals());
+}
+
+/** So the shortcut has somewhere to arrive. See {@link onKeydown}. */
+function focusCanvas(): void {
+    root.value?.focus({ preventScroll: true });
+}
+
 function describe(error: unknown): string {
     return error instanceof Error ? error.message : "Something went wrong.";
 }
@@ -450,10 +504,13 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
         indistinguishable from the outside, and a rendering bug reads as a persistence bug.
     -->
     <div
-        class="bg-background flex h-full min-h-0 w-full"
+        ref="root"
+        class="bg-background flex h-full min-h-0 w-full outline-none"
+        tabindex="-1"
         data-testid="workflow-view"
         :data-node-count="graph.graph.value.nodes.length"
         :data-edge-count="graph.graph.value.edges.length"
+        @keydown="onKeydown"
     >
         <!-- The canvas. -->
         <div class="relative min-w-0 flex-1">
@@ -484,8 +541,12 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                 @node-click="
                     selectedNodeId = $event.node.id;
                     panel = 'step';
+                    focusCanvas();
                 "
-                @pane-click="selectedNodeId = undefined"
+                @pane-click="
+                    selectedNodeId = undefined;
+                    focusCanvas();
+                "
                 @edge-click="graph.disconnect($event.edge.id)"
             >
                 <template #node-workflow="nodeProps">

@@ -277,6 +277,61 @@ test.describe("the workflow canvas", () => {
         await expect(page.locator('[data-node-kind="notify"]')).toContainText(announcement, { timeout: 15000 });
     });
 
+    /**
+     * Ctrl-Z on the canvas.
+     *
+     * The counts on `workflow-view` are the assertion, because they come from the **document** rather
+     * than from vue-flow's store: a canvas that redrew without the graph having changed would pass a
+     * test that counted boxes on screen.
+     *
+     * Each step is added, and the wire drawn, as its own gesture — so each is one press of Ctrl-Z.
+     * That is a decision (`useWorkflowGraph.ts`), not an accident of timing: the merge window that
+     * makes a typed prompt one undo step is turned off for the gestures.
+     */
+    test("takes back a wire and a step, and puts them back", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const title = `Undo ${Date.now()}`;
+        await createContainer(admin, parent, "workflow", title);
+
+        await signIn(page);
+        await open(page, title);
+        const view = page.getByTestId("workflow-view");
+        await expect(view).toBeVisible();
+
+        await addStep(page, "notify", "notify");
+        await addStep(page, "trigger:manual", "hand");
+        await expect(view).toHaveAttribute("data-node-count", "2");
+
+        await page.getByTestId("workflow-fit").click();
+        await page.waitForTimeout(300);
+        await wire(page, port(page, 1, "time"), port(page, 0, "title"));
+        await expect(view).toHaveAttribute("data-edge-count", "1");
+
+        // The canvas has to be the thing listening, which is what clicking it says. The top *right*
+        // of the pane: the toolbar floats over the left corner, and the fit has just put both boxes
+        // in the middle.
+        const pane = (await page.locator(".vue-flow__pane").boundingBox())!;
+        await page.mouse.click(pane.x + pane.width - 30, pane.y + 30);
+        await page.keyboard.press("Control+z");
+        await expect(view).toHaveAttribute("data-edge-count", "0");
+        await expect(view).toHaveAttribute("data-node-count", "2");
+
+        await page.keyboard.press("Control+z");
+        await expect(view).toHaveAttribute("data-node-count", "1");
+
+        await page.keyboard.press("Control+y");
+        await expect(view).toHaveAttribute("data-node-count", "2");
+        await page.keyboard.press("Control+y");
+        await expect(view).toHaveAttribute("data-edge-count", "1");
+
+        // And it is the document that changed, not the picture of it.
+        await page.reload();
+        await expect(page.getByTestId("workflow-view")).toHaveAttribute("data-edge-count", "1");
+        await expect(page.getByTestId("workflow-view")).toHaveAttribute("data-node-count", "2");
+    });
+
     test("only offers what the instance has, and never an operation the agent may not do", async ({ page }) => {
         const admin = await adminApi();
         await resetLayout(admin);

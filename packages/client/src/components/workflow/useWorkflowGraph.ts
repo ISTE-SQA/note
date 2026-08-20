@@ -14,6 +14,7 @@ import {
     type Plan
 } from "@note/container-model";
 import { portsConnect, type WorkflowGraph, type WorkflowNode, type WorkflowNodeTemplate } from "@note/protocol";
+import { UndoManager } from "loro-crdt";
 import { uuidv7 } from "uuidv7";
 import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from "vue";
 import { documents, type DocumentStatus } from "@/lib/document";
@@ -56,13 +57,13 @@ export interface WorkflowGraphBinding {
     /** Problems by node id, for the red line under a box. */
     problemsByNode: Ref<Map<string, string[]>>;
     addFromTemplate(template: WorkflowNodeTemplate, at: { x: number; y: number }): string;
-    move(nodeId: string, x: number, y: number): void;
     /**
-     * Moves many nodes as **one** change — what the automatic layout writes.
+     * Moves nodes — one, or all of them — as **one** change. A drag writes through here, and so does
+     * the automatic layout.
      *
-     * One transaction rather than a loop of `move`, and not only for the update size: a canvas in a
-     * second window would otherwise watch the boxes walk to their new places one at a time, over as
-     * many renders as there are nodes.
+     * One transaction rather than a call per box, for three reasons that happen to agree: the update
+     * is smaller, a canvas in a second window sees the graph move once rather than watching the boxes
+     * walk to their places one at a time, and one gesture leaves one thing on the undo stack.
      */
     arrange(positions: Map<string, { x: number; y: number }>): void;
     configure(nodeId: string, config: Record<string, unknown>): void;
@@ -73,6 +74,20 @@ export interface WorkflowGraphBinding {
     setEnabled(enabled: boolean): void;
     /** Whether a wire from here to there may be drawn. Asked while the pointer is moving. */
     canConnect(from: { node: string; port: string }, to: { node: string; port: string }): boolean;
+    /**
+     * Takes back this peer's last change to the graph, and says whether there was one.
+     *
+     * Loro's undo manager rather than a stack of our own, for the reason the document editor uses it
+     * (`editor-document/src/editor/crdt.ts`): it undoes *our* operations. A colleague moving a box on
+     * the same canvas while we wire two others is an ordinary thing here, and a history that simply
+     * reverted the document to an earlier version would take their box back with our wire.
+     *
+     * There is no button for it. A canvas is a direct-manipulation surface — Ctrl-Z is the gesture
+     * people already have — and a toolbar that grew two more icons would be paying for the discovery
+     * of a shortcut nobody needs to discover.
+     */
+    undo(): boolean;
+    redo(): boolean;
 }
 
 const emptyGraph = (): WorkflowGraph => ({ nodes: [], edges: [], enabled: false });
@@ -86,6 +101,16 @@ export function useWorkflowGraph(
     const loaded = ref(false);
     const lease = shallowRef<ReturnType<typeof documents.open>>();
     let stopUpdates: (() => void) | undefined;
+    /**
+     * The undo history for this document.
+     *
+     * Made when the lease is, and thrown away with it: an undo manager is bound to one document and
+     * to one peer id, so carrying one across a change of container would offer to take back edits to
+     * a graph that is no longer on screen.
+     *
+     * How much one Ctrl-Z takes back is decided per write rather than once here — see {@link write}.
+     */
+    let history: UndoManager | undefined;
 
     const context = computed<NodeContext>(() => ({ templates: templates.value }));
     const planned = computed(() => plan(graph.value, context.value));
@@ -102,12 +127,28 @@ export function useWorkflowGraph(
         graph.value = handle ? readGraph(handle.doc) : emptyGraph();
     }
 
-    /** Applies a change to the document and re-reads. See the note about local writes above. */
-    function write(change: (doc: NonNullable<typeof lease.value>["handle"]["doc"]) => void): void {
+    /**
+     * Applies a change to the document and re-reads. See the note about local writes above.
+     *
+     * `merging` is what makes Ctrl-Z mean the right amount. Loro decides whether the commit about to
+     * be made joins the previous undo step by comparing their times against the merge interval *as it
+     * stands at that moment* — so the interval is set per write rather than once:
+     *
+     * - **a gesture** — a box dropped, a wire drawn, a step added or deleted — is always its own step,
+     *   because each one is a separate thing a person did and taking back two of them because they
+     *   happened within a second of each other is not what "undo" means on a canvas;
+     * - **typing** — a prompt, a label — merges for a second, because the alternative is one undo step
+     *   per letter.
+     */
+    function write(
+        change: (doc: NonNullable<typeof lease.value>["handle"]["doc"]) => void,
+        merging: "gesture" | "typing" = "gesture"
+    ): void {
         const handle = lease.value?.handle;
         if (!handle) {
             return;
         }
+        history?.setMergeInterval(merging === "typing" ? 1000 : 0);
         change(handle.doc);
         // Loro batches into a transaction that commits on the microtask; committing here is what
         // makes the change visible to the very next `readGraph` rather than one tick later.
@@ -121,6 +162,7 @@ export function useWorkflowGraph(
             stopUpdates?.();
             lease.value?.release();
             lease.value = undefined;
+            history = undefined;
             graph.value = emptyGraph();
             if (!id) {
                 return;
@@ -128,6 +170,7 @@ export function useWorkflowGraph(
             loaded.value = false;
             const opened = documents.open(id);
             lease.value = opened;
+            history = new UndoManager(opened.handle.doc, {});
             status.value = opened.status.value;
             watch(opened.status, (value) => (status.value = value));
             stopUpdates = opened.handle.onRemoteUpdate(() => refresh());
@@ -149,7 +192,25 @@ export function useWorkflowGraph(
     onBeforeUnmount(() => {
         stopUpdates?.();
         lease.value?.release();
+        history = undefined;
     });
+
+    /**
+     * Runs an undo or a redo and re-reads the graph.
+     *
+     * The re-read is the same one every local write does: Loro's subscription is for changes that
+     * arrive from somewhere else, and this change came from here.
+     */
+    function step(direction: "undo" | "redo"): boolean {
+        if (!history) {
+            return false;
+        }
+        const moved = direction === "undo" ? history.undo() : history.redo();
+        if (moved) {
+            refresh();
+        }
+        return moved;
+    }
 
     function canConnect(from: { node: string; port: string }, to: { node: string; port: string }): boolean {
         if (from.node === to.node) {
@@ -225,10 +286,6 @@ export function useWorkflowGraph(
             return node.id;
         },
 
-        move(nodeId, x, y) {
-            write((doc) => moveNode(doc, nodeId, Math.round(x), Math.round(y)));
-        },
-
         arrange(positions) {
             write((doc) => {
                 for (const [nodeId, at] of positions) {
@@ -238,11 +295,11 @@ export function useWorkflowGraph(
         },
 
         configure(nodeId, config) {
-            write((doc) => configureNode(doc, nodeId, config));
+            write((doc) => configureNode(doc, nodeId, config), "typing");
         },
 
         rename(nodeId, label) {
-            write((doc) => labelNode(doc, nodeId, label));
+            write((doc) => labelNode(doc, nodeId, label), "typing");
         },
 
         remove(nodeId) {
@@ -265,6 +322,9 @@ export function useWorkflowGraph(
             write((doc) => setEnabled(doc, enabled));
         },
 
-        canConnect
+        canConnect,
+
+        undo: () => step("undo"),
+        redo: () => step("redo")
     };
 }

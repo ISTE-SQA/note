@@ -51,6 +51,29 @@ export const manifest = {
                     from: { type: "string", title: "From contains" },
                     subject: { type: "string", title: "Subject contains" }
                 }
+            },
+            /**
+             * What the trigger fires with, which is what a workflow node's **output ports** are (ADR
+             * 0037). Every property here becomes a wire the graph can draw from.
+             *
+             * `text` is the body as the platform projects it, not the raw MIME: a graph that hands it
+             * to a model must not be handing it quoted-printable. `container` is the message, so a
+             * graph that wants the thread reads its parent — which is a `read` node away and does not
+             * need a second field here.
+             */
+            payloadSchema: {
+                type: "object",
+                properties: {
+                    container: { type: "string", description: "The message that arrived." },
+                    from: { type: "string", description: "The sender's address." },
+                    fromName: { type: "string", description: "The sender's display name, if there was one." },
+                    to: { type: "string", description: "The addresses it was sent to, comma-separated." },
+                    subject: { type: "string" },
+                    text: { type: "string", description: "The body as plain text." },
+                    receivedAt: { type: "string", description: "An ISO instant." },
+                    folder: { type: "string", description: "The folder it landed in." },
+                    hasAttachments: { type: "boolean" }
+                }
             }
         }
     ],

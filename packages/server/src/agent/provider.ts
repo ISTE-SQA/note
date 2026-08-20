@@ -38,11 +38,30 @@ export interface LlmToolSpec {
     parameters: Record<string, unknown>;
 }
 
+/**
+ * A JSON Schema the answer must fit (ADR 0037's `analyze`, PLAN M10 item 8).
+ *
+ * Structured output rather than "reply with JSON" in the prompt, because the difference is whether
+ * the shape is *guaranteed*: a workflow branches on a field, and a model that returned prose that
+ * round would take the graph down a path nobody drew. LiteLLM exposes the provider's own constrained
+ * decoding for this; the wire name is `response_format`.
+ *
+ * Never combined with tools. A constrained answer and a tool call are two different things for a
+ * model to emit in one round, and `analyze` is deliberately the node that calls nothing.
+ */
+export interface LlmResponseFormat {
+    /** A name for the shape. Some providers require one; it is not shown to anybody. */
+    name: string;
+    schema: Record<string, unknown>;
+}
+
 export interface LlmRequest {
     model: string;
     messages: LlmMessage[];
     /** Empty on the finishing round — that is how "answer now" is expressed to the model. */
     tools: LlmToolSpec[];
+    /** When set, the answer is constrained to this shape and no tools are offered. */
+    responseFormat?: LlmResponseFormat;
     signal: AbortSignal;
 }
 

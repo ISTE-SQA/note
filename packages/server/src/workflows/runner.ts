@@ -1,0 +1,892 @@
+import {
+    evaluate,
+    ExpressionError,
+    plan,
+    readGraph,
+    truthy,
+    workflowSchemaName,
+    type NodeContext,
+    type PlannedNode
+} from "@note/container-model";
+import { emptyGraph, workflowGraphSchema, type Risk, type WorkflowGraph, type WorkflowNodeState } from "@note/protocol";
+import { and, eq, inArray, lt } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+import { buildCatalogue } from "./catalogue.js";
+import {
+    buildRegistry,
+    PullBudget,
+    type OperationContext,
+    type OperationDeps,
+    type OperationRegistry
+} from "../agent/operations/index.js";
+import type { ApprovalService } from "../agent/approvals.js";
+import type { LlmProvider } from "../agent/provider.js";
+import type { CrdtService } from "../crdt/service.js";
+import type { Database } from "../db/index.js";
+import { workflowRunNodes, workflowRuns } from "../db/schema.js";
+import type { Jobs } from "../jobs/queue.js";
+import type { Logger } from "../logger.js";
+import type { NotificationService } from "../shell/notifications.js";
+
+/**
+ * The workflow runner (Note.md §8.2, ADR 0037).
+ *
+ * ### The execution model, in one paragraph
+ *
+ * A run walks the graph in topological order. A node runs when **every input port that has a wire
+ * into it has a value** from an upstream node that ran; if any wired port has nothing, the node is
+ * *skipped*, and because a skipped node produces nothing, everything downstream of it is skipped too.
+ * That single rule is the whole of control flow: `branch` puts its value on `then` or on `else` and
+ * never on both, so one arm carries values and the other is dead — and the two arms rejoining at one
+ * input (find-or-create) works because a port takes the first wire whose source actually ran.
+ *
+ * ### Why a run is a row and not a promise
+ *
+ * ADR 0037: an approval "must survive being ignored for an hour and must not block the queue while it
+ * waits". So a node that needs a person **parks**: outputs so far are written to the run, the state
+ * becomes `awaiting`, and the job returns. The answer re-enqueues the run and the walk carries on
+ * from where it stopped. Everything else follows — `created` and `pullsSpent` are columns rather than
+ * variables, and the graph is stored on the run so a rewire mid-flight cannot change what is being
+ * executed.
+ *
+ * ### Authority
+ *
+ * Every operation runs as the workflow's **owner**, through the same registry and the same gate as
+ * the agent's (ADR 0035). There is no workflow mode: `read` and `write` run, `confirm` asks, and
+ * `never` is refused — which is stricter than the chat's `auto`, deliberately, because nobody is
+ * watching. A graph is therefore not a way to launder authority; it is the same gate, asked earlier.
+ */
+
+/** How long a parked run may wait before the answer is presumed to be no. Matches the approval's. */
+const parkLifetimeMs = 10 * 60 * 1000;
+
+/** ADR 0035's per-turn allowance, spent across a whole run. */
+const pullLimit = 8;
+
+/** A run that does more than this many nodes is looping in a way the planner did not catch. */
+const maxNodesPerRun = 500;
+
+export interface WorkflowRunnerDeps {
+    db: Database;
+    crdt: CrdtService;
+    operations: OperationDeps;
+    approvals: ApprovalService;
+    notifications: NotificationService;
+    provider: LlmProvider;
+    jobs: Jobs;
+    log: Logger;
+}
+
+export interface StartOptions {
+    workflowId: string;
+    userId: string;
+    trigger: { id: string; label: string; nodeId?: string; payload: Record<string, unknown> };
+}
+
+/** What one node produced, and how it went. */
+interface NodeOutcome {
+    state: WorkflowNodeState;
+    summary: string;
+    outputs: Record<string, unknown>;
+    error?: string;
+    operation?: string;
+    risk?: Risk;
+    /** Set when the node stopped to ask somebody. The run parks and resumes on the answer. */
+    park?: { approvalId: string; question: string; tool: string; risk: Risk; args: Record<string, unknown> };
+}
+
+export class WorkflowRunner {
+    constructor(private readonly deps: WorkflowRunnerDeps) {}
+
+    /**
+     * What is installed, as of right now — the node picker's catalogue, which is also the context the
+     * shared node model reads (see `workflow-nodes.ts`). Built per run for the same reason the
+     * operation registry is built per turn: a plugin installed since the graph was drawn changes what
+     * every `operate` node in it means.
+     */
+    private async context(): Promise<{ node: NodeContext; registry: OperationRegistry }> {
+        const registry = await buildRegistry(this.deps.operations);
+        const templates = await buildCatalogue(this.deps.operations.plugins, registry);
+        return { node: { templates }, registry };
+    }
+
+    /** The graph a workflow container currently holds. */
+    async graphOf(workflowId: string): Promise<WorkflowGraph> {
+        const doc = await this.deps.crdt.document(workflowId);
+        return readGraph(doc);
+    }
+
+    /**
+     * Records a run and queues it. Returns the run id immediately — a workflow is background work by
+     * definition, and the Run button should not hold a request open while a model is thinking.
+     */
+    async start(options: StartOptions): Promise<string> {
+        const graph = await this.graphOf(options.workflowId);
+        const ctx = await this.context();
+        const planned = plan(graph, ctx.node);
+
+        const id = uuidv7();
+        await this.deps.db.insert(workflowRuns).values({
+            id,
+            workflowId: options.workflowId,
+            userId: options.userId,
+            state: "running",
+            trigger: { id: options.trigger.id, label: options.trigger.label, payload: options.trigger.payload },
+            // The graph as it is *now*. A run is a record of what happened, so it has to be a record
+            // of what it happened to — an edit landing mid-run must not change the run's meaning.
+            graph: workflowGraphSchema.parse(graph) as unknown as Record<string, unknown>,
+            outputs: {},
+            created: [],
+            pullsSpent: 0
+        });
+
+        if (planned.fatal) {
+            await this.fail(
+                id,
+                planned.problems
+                    .filter((problem) => problem.fatal)
+                    .map((problem) => problem.message)
+                    .join(" ")
+            );
+            return id;
+        }
+
+        // The trigger node this run entered by, so the other trigger nodes are skipped rather than
+        // all firing at once. Named by the caller when a subscription started it; otherwise the first
+        // node whose configured trigger matches, which is what the Run button wants.
+        const entry =
+            options.trigger.nodeId ??
+            planned.triggers.find((node) => node.config.trigger === options.trigger.id)?.id ??
+            planned.triggers[0]?.id;
+        if (!entry) {
+            await this.fail(id, "Nothing starts this workflow. Add a trigger.");
+            return id;
+        }
+        await this.deps.db
+            .update(workflowRuns)
+            .set({ trigger: { ...options.trigger, nodeId: entry } })
+            .where(eq(workflowRuns.id, id));
+
+        await this.deps.jobs.enqueue("workflow", { runId: id });
+        return id;
+    }
+
+    /**
+     * Walks the graph until it finishes or parks. The job handler, and the thing an approval's answer
+     * re-enters.
+     */
+    async execute(runId: string): Promise<void> {
+        const [run] = await this.deps.db.select().from(workflowRuns).where(eq(workflowRuns.id, runId)).limit(1);
+        if (!run || (run.state !== "running" && run.state !== "awaiting")) {
+            return;
+        }
+        const graph = workflowGraphSchema.safeParse(run.graph);
+        if (!graph.success) {
+            await this.fail(runId, "This run's graph cannot be read back.");
+            return;
+        }
+
+        const ctx = await this.context();
+        const planned = plan(graph.data, ctx.node);
+        const done = new Map<string, { state: WorkflowNodeState; outputs: Record<string, unknown> }>();
+        for (const row of await this.deps.db.select().from(workflowRunNodes).where(eq(workflowRunNodes.runId, runId))) {
+            done.set(row.nodeId, { state: row.state as WorkflowNodeState, outputs: row.outputs });
+        }
+
+        const operationContext: OperationContext = {
+            userId: run.userId,
+            own: new Set(run.created),
+            pulls: new PullBudget(pullLimit)
+        };
+        for (let spent = 0; spent < run.pullsSpent; spent += 1) {
+            operationContext.pulls.spend();
+        }
+
+        const outputs: Record<string, Record<string, unknown>> = { ...run.outputs };
+        const entryNodeId = typeof run.trigger.nodeId === "string" ? run.trigger.nodeId : undefined;
+        let walked = 0;
+
+        for (const nodeId of planned.order) {
+            const existing = done.get(nodeId);
+            if (existing && existing.state !== "pending" && existing.state !== "awaiting") {
+                continue;
+            }
+            const node = planned.nodes.get(nodeId);
+            if (!node) {
+                continue;
+            }
+            if ((walked += 1) > maxNodesPerRun) {
+                await this.fail(runId, "This run visited more steps than a workflow is allowed to.");
+                return;
+            }
+
+            const resolved = this.resolveInputs(node, outputs, done);
+            if (!resolved) {
+                await this.record(runId, node, { state: "skipped", summary: "not on this path", outputs: {} });
+                done.set(nodeId, { state: "skipped", outputs: {} });
+                continue;
+            }
+
+            // A node that has already been asked about and answered arrives here with its answer in
+            // hand; anything else is being run for the first time.
+            const answered = existing?.state === "awaiting" ? this.approvalOf(runId) : undefined;
+            const outcome = await this.runNode(node, resolved, {
+                run,
+                graph: graph.data,
+                ctx,
+                operationContext,
+                entryNodeId,
+                answered
+            });
+
+            if (outcome.park) {
+                await this.park(runId, node, outcome, operationContext);
+                return;
+            }
+
+            await this.record(runId, node, outcome);
+            done.set(nodeId, { state: outcome.state, outputs: outcome.outputs });
+            outputs[nodeId] = outcome.outputs;
+            await this.deps.db
+                .update(workflowRuns)
+                .set({
+                    outputs,
+                    created: [...operationContext.own],
+                    pullsSpent: operationContext.pulls.spent,
+                    state: "running",
+                    awaitingApprovalId: null,
+                    updatedAt: new Date()
+                })
+                .where(eq(workflowRuns.id, runId));
+
+            if (outcome.state === "error" && node.node.config.continueOnError !== true) {
+                await this.fail(runId, outcome.error ?? outcome.summary);
+                return;
+            }
+        }
+
+        await this.finish(runId, "done", null);
+    }
+
+    // --- inputs ----------------------------------------------------------------------------------
+
+    /**
+     * The values on a node's input ports, or `undefined` when the node is not on this path.
+     *
+     * The rule, once: a wired port needs one upstream that **ran and produced that port**. `control`
+     * ports need only that the upstream ran. A port with no wire at all is answered from the node's
+     * own `bindings`, which is how a folder picked in the properties panel reaches `parentId`.
+     */
+    private resolveInputs(
+        node: PlannedNode,
+        outputs: Record<string, Record<string, unknown>>,
+        done: Map<string, { state: WorkflowNodeState; outputs: Record<string, unknown> }>
+    ): Record<string, unknown> | undefined {
+        const bindings =
+            node.node.config.bindings !== null &&
+            typeof node.node.config.bindings === "object" &&
+            !Array.isArray(node.node.config.bindings)
+                ? (node.node.config.bindings as Record<string, unknown>)
+                : {};
+        const values: Record<string, unknown> = {};
+
+        for (const port of node.shape.inputs) {
+            const wires = node.incoming.get(port.id);
+            if (!wires || wires.length === 0) {
+                if (bindings[port.id] !== undefined && bindings[port.id] !== "") {
+                    values[port.id] = bindings[port.id];
+                }
+                continue;
+            }
+            let found = false;
+            for (const wire of wires) {
+                if (done.get(wire.from)?.state !== "done") {
+                    continue;
+                }
+                /*
+                 * A wire fires when its **port** produced something, not merely when its node ran.
+                 * That distinction is the whole of control flow: a branch is `done` either way, and
+                 * what says which arm was taken is that `then` has a value and `else` does not. The
+                 * one exception is `done` itself, which every node has and which carries nothing —
+                 * it means "finished", so a node that ran has fired it.
+                 */
+                if (wire.fromPort === "done") {
+                    found = true;
+                    break;
+                }
+                const produced = outputs[wire.from];
+                if (produced && wire.fromPort in produced && produced[wire.fromPort] !== undefined) {
+                    // Discarded for a control input, which asked whether it happened rather than what.
+                    if (port.type !== "control") {
+                        values[port.id] = produced[wire.fromPort];
+                    }
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                return undefined;
+            }
+        }
+        return values;
+    }
+
+    // --- one node --------------------------------------------------------------------------------
+
+    private async runNode(
+        node: PlannedNode,
+        inputs: Record<string, unknown>,
+        context: {
+            run: typeof workflowRuns.$inferSelect;
+            graph: WorkflowGraph;
+            ctx: { node: NodeContext; registry: OperationRegistry };
+            operationContext: OperationContext;
+            entryNodeId: string | undefined;
+            answered: boolean | undefined;
+        }
+    ): Promise<NodeOutcome> {
+        if (node.shape.problem) {
+            return { state: "error", summary: "not configured", outputs: {}, error: node.shape.problem };
+        }
+        try {
+            switch (node.node.kind) {
+                case "trigger":
+                    return this.runTrigger(node, context.run, context.entryNodeId);
+                case "read":
+                    return await this.runRead(node, inputs, context.run.userId);
+                case "analyze":
+                    return await this.runAnalyze(node, inputs);
+                case "operate":
+                    return await this.runOperate(node, inputs, context);
+                case "branch":
+                    return this.runBranch(node, inputs);
+                case "transform":
+                    return this.runTransform(node, inputs);
+                case "ask":
+                    return this.runAsk(node, inputs, context.answered);
+                case "notify":
+                    return await this.runNotify(node, inputs, context.run.userId);
+            }
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            return { state: "error", summary: "failed", outputs: {}, error: message };
+        }
+    }
+
+    private runTrigger(
+        node: PlannedNode,
+        run: typeof workflowRuns.$inferSelect,
+        entryNodeId: string | undefined
+    ): NodeOutcome {
+        if (entryNodeId && entryNodeId !== node.node.id) {
+            // A graph with two doors runs the one that was used. The other is skipped rather than
+            // fired, or every trigger in the workflow would go off on every run.
+            return { state: "skipped", summary: "not this run's trigger", outputs: {} };
+        }
+        const payload =
+            run.trigger.payload !== null && typeof run.trigger.payload === "object"
+                ? (run.trigger.payload as Record<string, unknown>)
+                : {};
+        const outputs: Record<string, unknown> = {};
+        for (const port of node.shape.outputs) {
+            if (port.type === "control") {
+                continue;
+            }
+            if (payload[port.id] !== undefined) {
+                outputs[port.id] = payload[port.id];
+            }
+        }
+        if (outputs.time === undefined && node.shape.outputs.some((port) => port.id === "time")) {
+            outputs.time = new Date().toISOString();
+        }
+        // A trigger with a container configured but none delivered — the Run button on a scheduled
+        // graph — falls back to what the node was configured with.
+        if (outputs.container === undefined && typeof node.node.config.container === "string") {
+            outputs.container = node.node.config.container;
+        }
+        return { state: "done", summary: String(run.trigger.label ?? "started"), outputs };
+    }
+
+    private async runRead(node: PlannedNode, inputs: Record<string, unknown>, userId: string): Promise<NodeOutcome> {
+        const containerId = String(inputs.container ?? "");
+        if (!containerId) {
+            return { state: "error", summary: "nothing to read", outputs: {}, error: "No container was given." };
+        }
+        // The projection door (ADR 0036) — the same text search indexes and the agent reads, so a
+        // workflow can never disagree with either about what a container says.
+        const projected = await this.deps.operations.text.project(userId, containerId);
+        const container = await this.deps.operations.containers.get(userId, containerId);
+        void node;
+        return {
+            state: "done",
+            summary: `read ${container?.title ?? containerId}${projected.truncated ? ", truncated" : ""}`,
+            risk: "read",
+            outputs: {
+                text: projected.text,
+                title: container?.title ?? "",
+                type: container?.type ?? "",
+                container: containerId
+            }
+        };
+    }
+
+    /**
+     * The model, kept narrow (ADR 0037): it reads, it fills a shape, it calls nothing.
+     *
+     * The answer is constrained by the author's own JSON Schema through the provider's structured
+     * output, so what lands on the ports is the shape the canvas promised rather than a paragraph the
+     * next node has to parse. **Reasoning is dropped on the floor here** — it is transcript, not
+     * record, and never reaches an output port or the run history.
+     */
+    private async runAnalyze(node: PlannedNode, inputs: Record<string, unknown>): Promise<NodeOutcome> {
+        const schema = node.node.config.schema as Record<string, unknown>;
+        const prompt = typeof node.node.config.prompt === "string" ? node.node.config.prompt : "";
+        const text = String(inputs.text ?? "");
+        if (text.trim() === "") {
+            return { state: "error", summary: "nothing to read", outputs: {}, error: "No text was given." };
+        }
+
+        const model =
+            typeof node.node.config.model === "string" && node.node.config.model.length > 0
+                ? node.node.config.model
+                : this.deps.provider.defaultModel();
+
+        let answer = "";
+        const controller = new AbortController();
+        const deadline = setTimeout(() => controller.abort(), 120_000);
+        try {
+            for await (const event of this.deps.provider.stream({
+                model,
+                messages: [
+                    {
+                        role: "system",
+                        content:
+                            (prompt || "Read what follows and fill in the answer.") +
+                            "\n\nAnswer only with the JSON object asked for. Do not explain it."
+                    },
+                    { role: "user", content: text }
+                ],
+                tools: [],
+                responseFormat: { name: "answer", schema },
+                signal: controller.signal
+            })) {
+                if (event.type === "text") {
+                    answer += event.delta;
+                }
+                // `reasoning` is deliberately ignored, not stored, not returned.
+            }
+        } finally {
+            clearTimeout(deadline);
+        }
+
+        const parsed = parseJsonObject(answer);
+        if (!parsed) {
+            return {
+                state: "error",
+                summary: "the model did not answer in the shape",
+                outputs: {},
+                error: `Expected an object matching the declared shape; got ${answer.slice(0, 200)}`
+            };
+        }
+
+        const outputs: Record<string, unknown> = { result: parsed };
+        for (const port of node.shape.outputs) {
+            if (port.id !== "result" && port.type !== "control" && parsed[port.id] !== undefined) {
+                outputs[port.id] = parsed[port.id];
+            }
+        }
+        const first = node.shape.outputs.find((port) => port.type !== "control" && port.id !== "result");
+        return {
+            state: "done",
+            summary: first ? String(outputs[first.id] ?? "").slice(0, 120) : "answered",
+            outputs
+        };
+    }
+
+    /**
+     * One operation from the registry, through the same gate the agent goes through (ADR 0035).
+     *
+     * The gate is **stricter** here than in a chat's `auto` mode, and only in one direction: there is
+     * no mode to relax it with, so `confirm` always asks. Nobody is at the keyboard when a schedule
+     * fires, and "it ran while I was asleep and I would have said no" is the outcome the class exists
+     * to prevent.
+     */
+    private async runOperate(
+        node: PlannedNode,
+        inputs: Record<string, unknown>,
+        context: {
+            run: typeof workflowRuns.$inferSelect;
+            ctx: { node: NodeContext; registry: OperationRegistry };
+            operationContext: OperationContext;
+            answered: boolean | undefined;
+        }
+    ): Promise<NodeOutcome> {
+        const name = String(node.node.config.operation ?? "");
+        const operation = context.ctx.registry.get(name);
+        if (!operation) {
+            return { state: "error", summary: "unknown operation", outputs: {}, error: `There is no ${name}.` };
+        }
+
+        const args: Record<string, unknown> = {};
+        for (const port of node.shape.inputs) {
+            if (port.type !== "control" && inputs[port.id] !== undefined) {
+                args[port.id] = inputs[port.id];
+            }
+        }
+
+        const risk = await context.ctx.registry.riskOf(operation, context.operationContext, args);
+        if (risk === "never") {
+            return {
+                state: "error",
+                summary: "not permitted",
+                outputs: {},
+                operation: name,
+                risk,
+                error: `${name} is not something a workflow may do. It reaches outside this system, or a person has to be the one who did it.`
+            };
+        }
+
+        if (risk === "confirm") {
+            if (context.answered === undefined) {
+                const question = (await operation.describe?.(context.operationContext, args)) ?? `Run ${name}`;
+                return {
+                    state: "awaiting",
+                    summary: question,
+                    outputs: {},
+                    operation: name,
+                    risk,
+                    park: { approvalId: uuidv7(), question, tool: name, risk, args }
+                };
+            }
+            if (!context.answered) {
+                return {
+                    state: "error",
+                    summary: "declined",
+                    outputs: {},
+                    operation: name,
+                    risk,
+                    error: "The owner declined this step."
+                };
+            }
+        }
+
+        const result = await operation.run(context.operationContext, args);
+        const value =
+            result.value !== null && typeof result.value === "object" && !Array.isArray(result.value)
+                ? (result.value as Record<string, unknown>)
+                : {};
+        const outputs: Record<string, unknown> = {};
+        for (const port of node.shape.outputs) {
+            if (port.type !== "control" && value[port.id] !== undefined) {
+                outputs[port.id] = value[port.id];
+            }
+        }
+        return { state: "done", summary: result.summary, outputs, operation: name, risk };
+    }
+
+    private runBranch(node: PlannedNode, inputs: Record<string, unknown>): NodeOutcome {
+        const condition = String(node.node.config.condition ?? "value");
+        const value = inputs.value;
+        let matched: boolean;
+        try {
+            matched = truthy(evaluate(condition, { ...inputs, value }));
+        } catch (error) {
+            return {
+                state: "error",
+                summary: "the condition could not be read",
+                outputs: {},
+                error: error instanceof ExpressionError ? error.message : String(error)
+            };
+        }
+        // Exactly one arm carries a value; the other is absent, which is what makes everything
+        // downstream of it skip.
+        return {
+            state: "done",
+            summary: matched ? "yes" : "no",
+            outputs: matched ? { then: value ?? null, matched } : { else: value ?? null, matched }
+        };
+    }
+
+    private runTransform(node: PlannedNode, inputs: Record<string, unknown>): NodeOutcome {
+        const expression = String(node.node.config.expression ?? "");
+        try {
+            const value = evaluate(expression, inputs);
+            return { state: "done", summary: preview(value), outputs: { value } };
+        } catch (error) {
+            return {
+                state: "error",
+                summary: "the expression could not be read",
+                outputs: {},
+                error: error instanceof ExpressionError ? error.message : String(error)
+            };
+        }
+    }
+
+    private runAsk(node: PlannedNode, inputs: Record<string, unknown>, answered: boolean | undefined): NodeOutcome {
+        const question = String(node.node.config.question ?? "Continue?");
+        const value = inputs.value ?? null;
+        if (answered === undefined) {
+            return {
+                state: "awaiting",
+                summary: question,
+                outputs: {},
+                risk: "confirm",
+                park: {
+                    approvalId: uuidv7(),
+                    question,
+                    tool: "workflow.ask",
+                    risk: "confirm",
+                    args: { question, value }
+                }
+            };
+        }
+        return {
+            state: "done",
+            summary: answered ? "yes" : "no",
+            outputs: answered ? { then: value } : { else: value }
+        };
+    }
+
+    private async runNotify(node: PlannedNode, inputs: Record<string, unknown>, userId: string): Promise<NodeOutcome> {
+        const title = String(inputs.title ?? node.node.config.title ?? "Workflow");
+        const body = inputs.body === undefined ? undefined : String(inputs.body);
+        const containerId = typeof inputs.container === "string" ? inputs.container : null;
+        await this.deps.notifications.emit(
+            { kind: "user", userId },
+            {
+                kind: "workflow.notify",
+                title: title.slice(0, 200),
+                ...(body && { body: body.slice(0, 2000) }),
+                containerId
+            }
+        );
+        return { state: "done", summary: title.slice(0, 120), outputs: {}, risk: "write" };
+    }
+
+    // --- parking and finishing -------------------------------------------------------------------
+
+    /**
+     * Stops the run on a person and **lets go of the worker**.
+     *
+     * The request is asked for without being awaited: the promise's resolution enqueues the run
+     * again, and this method returns immediately. A notification goes out beside it because a
+     * workflow may well have no browser open at all — the dialog reaches whoever is looking, and the
+     * notification is what is still there in the morning.
+     */
+    private async park(
+        runId: string,
+        node: PlannedNode,
+        outcome: NodeOutcome,
+        operationContext: OperationContext
+    ): Promise<void> {
+        const park = outcome.park!;
+        await this.record(runId, node, { ...outcome, state: "awaiting" });
+        await this.deps.db
+            .update(workflowRuns)
+            .set({
+                state: "awaiting",
+                awaitingApprovalId: park.approvalId,
+                created: [...operationContext.own],
+                pullsSpent: operationContext.pulls.spent,
+                updatedAt: new Date()
+            })
+            .where(eq(workflowRuns.id, runId));
+
+        const [run] = await this.deps.db.select().from(workflowRuns).where(eq(workflowRuns.id, runId)).limit(1);
+        if (!run) {
+            return;
+        }
+
+        await this.deps.notifications
+            .emit(
+                { kind: "user", userId: run.userId },
+                {
+                    kind: "workflow.approval",
+                    title: park.question.slice(0, 200),
+                    body: "A workflow is waiting for you before it goes on.",
+                    containerId: run.workflowId,
+                    dedupeKey: `workflow-approval-${runId}`
+                }
+            )
+            .catch((error: unknown) =>
+                this.deps.log.warn({ err: error }, "could not notify about a workflow approval")
+            );
+
+        void this.deps.approvals
+            .ask({
+                userId: run.userId,
+                // Null, and this is the field ADR 0037 said would be expensive to get wrong: an
+                // approval is addressed to a *person*, so a workflow needs no second mechanism.
+                chatId: null,
+                id: park.approvalId,
+                tool: park.tool,
+                risk: park.risk,
+                question: park.question,
+                args: park.args
+            })
+            .then(async (answer) => {
+                // Back to `pending`, whichever way they answered: the walk re-runs the node, and the
+                // answer it finds in `answers` decides whether it acts or reports a refusal. A
+                // declined step is an outcome recorded in the history, not an exception (ADR 0035).
+                await this.deps.db
+                    .update(workflowRunNodes)
+                    .set({ state: "pending" })
+                    .where(and(eq(workflowRunNodes.runId, runId), eq(workflowRunNodes.nodeId, node.node.id)));
+                await this.deps.db
+                    .update(workflowRuns)
+                    .set({ state: "running", updatedAt: new Date() })
+                    .where(eq(workflowRuns.id, runId));
+                this.answers.set(runId, answer.approved);
+                await this.deps.jobs.enqueue("workflow", { runId });
+            })
+            .catch((error: unknown) => {
+                this.deps.log.error({ err: error, runId }, "a workflow approval failed");
+                void this.fail(runId, "The approval could not be delivered.");
+            });
+    }
+
+    /**
+     * How an answer reaches the resumed walk.
+     *
+     * In memory, and that is honest rather than convenient: the approval service is in memory too
+     * (ADR 0035), so a restart loses a pending question either way. What a restart must *not* do is
+     * leave a run claiming to be waiting for ever, which is what {@link sweep} is for.
+     */
+    private readonly answers = new Map<string, boolean>();
+
+    private approvalOf(runId: string): boolean | undefined {
+        const answer = this.answers.get(runId);
+        this.answers.delete(runId);
+        return answer;
+    }
+
+    private async record(runId: string, node: PlannedNode, outcome: NodeOutcome): Promise<void> {
+        const now = new Date();
+        await this.deps.db
+            .insert(workflowRunNodes)
+            .values({
+                runId,
+                nodeId: node.node.id,
+                kind: node.node.kind,
+                label: node.label,
+                state: outcome.state,
+                operation: outcome.operation ?? null,
+                risk: outcome.risk ?? null,
+                summary: outcome.summary.slice(0, 500),
+                outputs: outcome.outputs,
+                error: outcome.error ?? null,
+                startedAt: now,
+                finishedAt: outcome.state === "awaiting" ? null : now
+            })
+            .onConflictDoUpdate({
+                target: [workflowRunNodes.runId, workflowRunNodes.nodeId],
+                set: {
+                    state: outcome.state,
+                    summary: outcome.summary.slice(0, 500),
+                    outputs: outcome.outputs,
+                    operation: outcome.operation ?? null,
+                    risk: outcome.risk ?? null,
+                    error: outcome.error ?? null,
+                    finishedAt: outcome.state === "awaiting" ? null : now
+                }
+            });
+    }
+
+    private async fail(runId: string, error: string): Promise<void> {
+        await this.finish(runId, "error", error);
+    }
+
+    /** Ends a run and tells anything listening — which is how `workflow.finished` chains graphs. */
+    private async finish(runId: string, state: "done" | "error" | "cancelled", error: string | null): Promise<void> {
+        const now = new Date();
+        await this.deps.db
+            .update(workflowRuns)
+            .set({ state, error, finishedAt: now, awaitingApprovalId: null, updatedAt: now })
+            .where(eq(workflowRuns.id, runId));
+        const [run] = await this.deps.db.select().from(workflowRuns).where(eq(workflowRuns.id, runId)).limit(1);
+        if (run) {
+            for (const listener of this.finished) {
+                await listener({ runId, workflowId: run.workflowId, userId: run.userId, state }).catch(() => undefined);
+            }
+        }
+    }
+
+    private readonly finished = new Set<
+        (event: { runId: string; workflowId: string; userId: string; state: string }) => Promise<void>
+    >();
+
+    onFinished(
+        listener: (event: { runId: string; workflowId: string; userId: string; state: string }) => Promise<void>
+    ): () => void {
+        this.finished.add(listener);
+        return () => this.finished.delete(listener);
+    }
+
+    /**
+     * Fails runs that have been parked longer than an answer could still arrive for.
+     *
+     * A restart drops the in-memory approval, so without this a run would sit in `awaiting` for ever
+     * and the history would read as "still going" about something nothing is going to finish. Run
+     * from the same periodic job that fires the schedules.
+     */
+    async sweep(): Promise<number> {
+        const stale = await this.deps.db
+            .select({ id: workflowRuns.id })
+            .from(workflowRuns)
+            .where(
+                and(
+                    inArray(workflowRuns.state, ["awaiting"]),
+                    lt(workflowRuns.updatedAt, new Date(Date.now() - parkLifetimeMs - 60_000))
+                )
+            );
+        for (const run of stale) {
+            await this.fail(run.id, "Nobody answered in time, so this run stopped.");
+        }
+        return stale.length;
+    }
+}
+
+/** The graph a *fresh* workflow container starts with. Exported so the create path and tests agree. */
+export const startingGraph = (): WorkflowGraph => emptyGraph();
+
+export { workflowSchemaName };
+
+function preview(value: unknown): string {
+    if (value === null || value === undefined) {
+        return "nothing";
+    }
+    const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+    return text.length > 120 ? `${text.slice(0, 117)}...` : text;
+}
+
+/**
+ * The object out of a constrained answer.
+ *
+ * Tolerant of a model that wrapped its JSON in a fence or preceded it with a word, because a gateway
+ * that ignores `strict` is a real deployment rather than a hypothetical one — and failing the node
+ * over a leading "Sure," would be a worse answer than reading past it.
+ */
+function parseJsonObject(text: string): Record<string, unknown> | undefined {
+    const trimmed = text
+        .trim()
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/```$/, "")
+        .trim();
+    const candidates = [trimmed];
+    const first = trimmed.indexOf("{");
+    const last = trimmed.lastIndexOf("}");
+    if (first >= 0 && last > first) {
+        candidates.push(trimmed.slice(first, last + 1));
+    }
+    for (const candidate of candidates) {
+        try {
+            const parsed: unknown = JSON.parse(candidate);
+            if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+                return parsed as Record<string, unknown>;
+            }
+        } catch {
+            continue;
+        }
+    }
+    return undefined;
+}

@@ -39,6 +39,10 @@ export class MockProvider implements LlmProvider {
     }
 
     async *stream(request: LlmRequest): AsyncIterable<ProviderEvent> {
+        if (request.responseFormat) {
+            yield { type: "text", delta: JSON.stringify(fillSchema(request.responseFormat.schema, request)) };
+            return;
+        }
         const lastUser = [...request.messages].reverse().find((message) => message.role === "user");
         const prompt = lastUser?.content.trim() ?? "";
         const results = request.messages.filter((message) => message.role === "tool");
@@ -123,6 +127,66 @@ function* words(text: string, type: "text" | "reasoning"): Generator<ProviderEve
     for (const chunk of text.split(/(?<=\s)/)) {
         if (chunk) {
             yield type === "text" ? { type: "text", delta: chunk } : { type: "reasoning", delta: chunk };
+        }
+    }
+}
+
+/**
+ * A deterministic object of the shape `analyze` asked for (ADR 0037).
+ *
+ * The rule that matters is the first one: a **string** field is filled with the first line of what
+ * the node was given, not with a fixed word. That is what makes the mock exercise the thing the node
+ * is for — a graph that files a summary under a title derived from the mail ends up with the mail's
+ * own text in the document, so an end-to-end test can assert that the value travelled the whole way
+ * rather than that some string arrived. Everything else is the empty value of its type.
+ *
+ * It is not a model and does not pretend to be one: nothing here summarises, and the answer for a
+ * long input is its first line, which is visibly the mock's answer in any screenshot.
+ */
+function fillSchema(schema: Record<string, unknown>, request: LlmRequest): unknown {
+    const input = [...request.messages].reverse().find((message) => message.role === "user")?.content ?? "";
+    const firstLine =
+        input
+            .split("\n")
+            .find((line) => line.trim().length > 0)
+            ?.trim() ?? "";
+    return fill(schema, firstLine, 0);
+}
+
+function fill(schema: Record<string, unknown>, sample: string, depth: number): unknown {
+    if (depth > 6) {
+        return null;
+    }
+    const enumerated = schema.enum;
+    if (Array.isArray(enumerated) && enumerated.length > 0) {
+        return enumerated[0];
+    }
+    switch (schema.type) {
+        case "string":
+            return sample.slice(0, 200);
+        case "number":
+        case "integer":
+            return 0;
+        case "boolean":
+            return true;
+        case "array": {
+            const items = schema.items;
+            return items !== null && typeof items === "object" && !Array.isArray(items)
+                ? [fill(items as Record<string, unknown>, sample, depth + 1)]
+                : [];
+        }
+        case "object":
+        default: {
+            const properties = schema.properties;
+            if (properties === null || typeof properties !== "object" || Array.isArray(properties)) {
+                return {};
+            }
+            return Object.fromEntries(
+                Object.entries(properties as Record<string, Record<string, unknown>>).map(([name, property]) => [
+                    name,
+                    fill(property, sample, depth + 1)
+                ])
+            );
         }
     }
 }

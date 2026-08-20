@@ -164,6 +164,37 @@ const builtIn: ContainerTypeDescriptor[] = [
         capabilities: []
     },
     {
+        /**
+         * A workflow (Note.md §8.2, ADR 0037) — core for the same reason the chat is.
+         *
+         * Its runner calls the operation registry as the person who owns it, which is the user's whole
+         * ACL: the one thing §2.4 says no plugin may ever be handed. A workflow plugin would need it
+         * to do anything at all, so there is no version of this that lives outside the platform. The
+         * canvas is in the shell for the same reason the chat's composer is (`core-views.ts`).
+         */
+        type: "workflow",
+        pluginId: "note.core",
+        label: "Workflow",
+        icon: "workflow",
+        // The graph is a CRDT the platform owns and reads (`workflow-document.ts`), which is the
+        // second such layout after `document@1` and for the same reason: the server executes it.
+        crdtSchema: "workflow@1",
+        // Any folder. A workflow is usually *about* something and belongs beside it.
+        creatableIn: ["directory"],
+        contains: [],
+        offered: true,
+        referencable: true,
+        // Copying one is a reasonable thing to want — a graph is a starting point for the next graph —
+        // and the copy arrives with its own document and therefore its own (empty) subscriptions,
+        // because those are derived from a settle rather than copied with the row.
+        copyable: true,
+        requiresConfiguration: false,
+        secrets: [],
+        structural: false,
+        actions: [],
+        capabilities: []
+    },
+    {
         type: "link",
         pluginId: "note.core",
         label: "Link",

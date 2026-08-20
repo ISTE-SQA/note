@@ -44,6 +44,17 @@ export const manifest = {
                     channel: { type: "string", title: "Channel name" },
                     contains: { type: "string", title: "Message contains" }
                 }
+            },
+            /** What the trigger fires with — one output port per property (ADR 0037). */
+            payloadSchema: {
+                type: "object",
+                properties: {
+                    container: { type: "string", description: "The message that arrived." },
+                    channel: { type: "string", description: "The room's name." },
+                    from: { type: "string", description: "Who sent it." },
+                    text: { type: "string", description: "What it says." },
+                    sentAt: { type: "string", description: "An ISO instant." }
+                }
             }
         }
     ],

@@ -112,6 +112,25 @@ export class LiteLlmProvider implements LlmProvider {
                           })),
                           tool_choice: "auto"
                       }
+                    : {}),
+                /*
+                 * `strict: true` is what turns "please answer in this shape" into a decoding
+                 * constraint. A gateway or a model that does not support it answers 400 rather than
+                 * quietly producing prose, which is the failure worth having: `analyze` parses what
+                 * comes back and a graph branches on it, so a silently unconstrained answer would be
+                 * a wrong path taken rather than an error reported.
+                 */
+                ...(request.responseFormat
+                    ? {
+                          response_format: {
+                              type: "json_schema",
+                              json_schema: {
+                                  name: request.responseFormat.name,
+                                  schema: request.responseFormat.schema,
+                                  strict: true
+                              }
+                          }
+                      }
                     : {})
             })
         });

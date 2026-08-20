@@ -1,0 +1,531 @@
+import { putEdge, putNode, setEnabled } from "@note/container-model";
+import type { WorkflowNode } from "@note/protocol";
+import { sql } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { hashPassword } from "../src/auth/passwords.js";
+import { loadConfig, type Config } from "../src/config.js";
+import type { ContainerService } from "../src/containers/service.js";
+import { createDatabase, type Database } from "../src/db/index.js";
+import { aclGrants, identities, users, workflowRunNodes, workflowRuns, workflowTriggers } from "../src/db/schema.js";
+import { buildApp, type App } from "../src/http/app.js";
+
+/**
+ * Workflows against a real Postgres (Note.md §8.2, ADR 0037).
+ *
+ * The centrepiece is the request that prompted the whole design: **a mail arrives, a model summarises
+ * it, and the summary is filed in the document for the day it was received — creating that document
+ * if it is not there yet.** It is built here as a graph and run twice, because the second run is the
+ * one that proves the find-or-create branch: the first makes the document, the second must find it.
+ *
+ * Everything else here is a property that graph depends on and that would be invisible if only the
+ * happy path were tested — that the arm of a branch which did not fire is *skipped* rather than run,
+ * that a subscription is derived from the graph rather than written, that a plugin cannot fire a
+ * trigger it does not declare, and that a `confirm` operation parks the run instead of doing it.
+ *
+ * The model is the mock provider. Its structured-output answer fills a string field with the first
+ * line of what it was given, which is what lets the assertions follow a real value the whole way
+ * through the graph rather than merely observing that a string arrived.
+ */
+
+const prefix = `wtest-${Date.now()}`;
+const password = "test-password-not-secret";
+
+let config: Config;
+let app: App;
+let db: Database;
+let close: () => Promise<void>;
+let containers: ContainerService;
+let rootId: string;
+
+const owner = { id: uuidv7(), email: `${prefix}-owner@example.test`, token: "" };
+const stranger = { id: uuidv7(), email: `${prefix}-stranger@example.test`, token: "" };
+
+const auth = (token: string) => ({ authorization: `Bearer ${token}` });
+
+async function createUser(user: { id: string; email: string }): Promise<void> {
+    await db.insert(users).values({
+        id: user.id,
+        email: user.email,
+        displayName: user.email,
+        role: "member",
+        passwordHash: await hashPassword(password)
+    });
+    await db.insert(identities).values({ id: uuidv7(), userId: user.id, provider: "local", subject: user.id });
+}
+
+async function login(user: { email: string }): Promise<string> {
+    const response = await app.server.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { email: user.email, password }
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json().accessToken as string;
+}
+
+/** A workflow container with a graph written into its document, and its subscriptions derived. */
+async function makeWorkflow(
+    nodes: WorkflowNode[],
+    edges: { from: string; fromPort: string; to: string; toPort: string }[],
+    options: { enabled?: boolean; title?: string } = {}
+): Promise<string> {
+    const container = await containers.create(owner.id, {
+        type: "workflow",
+        parentId: rootId,
+        title: options.title ?? "Test workflow"
+    });
+    await app.server.crdtService.mutate(container.id, "content", (doc) => {
+        for (const node of nodes) {
+            putNode(doc, node);
+        }
+        for (const edge of edges) {
+            putEdge(doc, { id: uuidv7(), ...edge });
+        }
+        setEnabled(doc, options.enabled ?? false);
+    });
+    // The subscriptions are derived on a settle. Tests do not wait for one — they ask for the
+    // derivation directly, which is the same call the settle hook makes.
+    await app.server.workflows.onSettled(container.id, "content");
+    return container.id;
+}
+
+/** Runs a workflow to completion (or to its park) and answers with the run as the API reports it. */
+async function run(workflowId: string, payload: Record<string, unknown> = {}) {
+    const started = await app.server.inject({
+        method: "POST",
+        url: `/api/workflows/${workflowId}/runs`,
+        headers: auth(owner.token),
+        payload: { payload }
+    });
+    expect(started.statusCode).toBe(202);
+    const runId = started.json().runId as string;
+    await app.server.jobs.idle();
+    return readRun(workflowId, runId);
+}
+
+async function readRun(workflowId: string, runId: string) {
+    const response = await app.server.inject({
+        method: "GET",
+        url: `/api/workflows/${workflowId}/runs/${runId}`,
+        headers: auth(owner.token)
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json() as {
+        id: string;
+        state: string;
+        error: string | null;
+        nodes: { nodeId: string; state: string; summary: string; outputs: Record<string, unknown> }[];
+    };
+}
+
+const node = (id: string, kind: WorkflowNode["kind"], config: Record<string, unknown>, x = 0): WorkflowNode => ({
+    id,
+    kind,
+    x: x * 240,
+    y: 0,
+    config
+});
+
+beforeAll(async () => {
+    config = loadConfig({
+        ...process.env,
+        NODE_ENV: "test",
+        LOG_LEVEL: "silent",
+        LLM_PROVIDER: "mock",
+        AUTH_SECRET: "test-secret-that-is-long-enough-for-the-checks",
+        DATABASE_URL: process.env.DATABASE_URL ?? "postgres://note:note@127.0.0.1:5432/note"
+    } as NodeJS.ProcessEnv);
+
+    const owned = createDatabase(config);
+    db = owned.db;
+    close = owned.close;
+    app = await buildApp(config, { db });
+    containers = app.server.containerService;
+
+    for (const user of [owner, stranger]) {
+        await createUser(user);
+    }
+    owner.token = await login(owner);
+    stranger.token = await login(stranger);
+    rootId = (await containers.ensureUserRoot(owner.id)).id;
+});
+
+afterAll(async () => {
+    if (db) {
+        const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
+        await db.execute(
+            sql`delete from workflow_run_node where run_id in (select id from workflow_run where user_id in ${ids})`
+        );
+        await db.execute(sql`delete from workflow_run where user_id in ${ids}`);
+        await db.execute(sql`delete from workflow_trigger where user_id in ${ids}`);
+        await db.execute(
+            sql`delete from chat_message where chat_id in (select id from container where owner_id in ${ids})`
+        );
+        await db.execute(
+            sql`delete from chat where container_id in (select id from container where owner_id in ${ids})`
+        );
+        await db
+            .delete(aclGrants)
+            .where(sql`${aclGrants.containerId} in (select id from container where owner_id in ${ids})`);
+        await db.execute(sql`delete from container where owner_id in ${ids}`);
+        await db.execute(sql`delete from session where user_id in ${ids}`);
+        await db.execute(sql`delete from identity where user_id in ${ids}`);
+        await db.execute(sql`delete from "user" where email like ${`${prefix}%`}`);
+    }
+    await app?.close();
+    await close?.();
+});
+
+describe("the catalogue is what is installed", () => {
+    it("offers the platform triggers, the operations and the transform presets", async () => {
+        const workflowId = await makeWorkflow([], []);
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/workflows/${workflowId}/catalogue`,
+            headers: auth(owner.token)
+        });
+        expect(response.statusCode).toBe(200);
+        const templates = response.json().templates as { id: string; kind: string; risk?: string }[];
+        const ids = new Set(templates.map((template) => template.id));
+
+        expect(ids).toContain("trigger:manual");
+        expect(ids).toContain("trigger:schedule");
+        expect(ids).toContain("trigger:container.created");
+        expect(ids).toContain("trigger:workflow.finished");
+        expect(ids).toContain("operate:create_container");
+        expect(ids).toContain("operate:search_containers");
+        expect(ids).toContain("transform:today");
+        expect(ids).toContain("analyze");
+    });
+
+    it("derives an operation's ports from the schemas it already declares", async () => {
+        const workflowId = await makeWorkflow([], []);
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/workflows/${workflowId}/catalogue`,
+            headers: auth(owner.token)
+        });
+        const create = (response.json().templates as { id: string; inputs: unknown[]; outputs: unknown[] }[]).find(
+            (template) => template.id === "operate:create_container"
+        )!;
+        const inputs = create.inputs as { id: string; type: string; required: boolean }[];
+        const outputs = create.outputs as { id: string; type: string }[];
+
+        // `parentId` is a string in the schema and a **container** on the canvas — the one place the
+        // property's name decides the port type, so that a mail's subject cannot be wired into it.
+        expect(inputs.find((port) => port.id === "parentId")).toMatchObject({ type: "container", required: true });
+        expect(inputs.find((port) => port.id === "title")).toMatchObject({ type: "text" });
+        expect(outputs.find((port) => port.id === "containerId")).toMatchObject({ type: "container" });
+    });
+});
+
+describe("mail arrives, and is filed in the day's document", () => {
+    /**
+     * The graph, left to right:
+     *
+     * ```
+     * trigger(mail.received) ──text──▶ analyze ──summary──┐
+     *          └──────────────────────▶ transform(today) ─┼─▶ search ─▶ branch ─┬─ yes ─▶ (found id) ─┐
+     *                                                     └───────────────────────── no ─▶ create ────┼─▶ edit(append)
+     * ```
+     *
+     * Two things about it are worth saying out loud. The **branch carries its value**, which is what
+     * lets the "found" arm deliver a container id to the same input the "created" arm delivers one to
+     * — see the deviation noted in `workflow-nodes.ts`. And the two arms **rejoin at one port**, which
+     * only works because a port takes the first wire whose source actually ran.
+     */
+    let workflowId: string;
+    let today: string;
+
+    const ids = {
+        trigger: "n-trigger",
+        analyze: "n-analyze",
+        day: "n-day",
+        title: "n-title",
+        search: "n-search",
+        firstHit: "n-first",
+        branch: "n-branch",
+        create: "n-create",
+        append: "n-append"
+    };
+
+    beforeAll(async () => {
+        today = new Date().toISOString().slice(0, 10);
+        workflowId = await makeWorkflow(
+            [
+                node(ids.trigger, "trigger", { trigger: "mail.received" }, 0),
+                node(
+                    ids.analyze,
+                    "analyze",
+                    {
+                        prompt: "Summarise this mail in one line.",
+                        schema: { type: "object", properties: { summary: { type: "string" } } }
+                    },
+                    1
+                ),
+                // The date the mail arrived, not today's — which is the difference between a graph
+                // that files correctly and one that is only correct when it runs immediately.
+                node(
+                    ids.day,
+                    "transform",
+                    { preset: "dateOf", expression: 'format(a, "YYYY-MM-DD")', inputs: ["a"] },
+                    1
+                ),
+                node(
+                    ids.search,
+                    "operate",
+                    { operation: "search_containers", bindings: { type: ["document"], container: rootId, limit: 5 } },
+                    2
+                ),
+                node(ids.firstHit, "transform", { expression: "first(a).containerId", inputs: ["a"] }, 3),
+                node(ids.branch, "branch", { condition: "value" }, 4),
+                node(
+                    ids.create,
+                    "operate",
+                    { operation: "create_container", bindings: { parentId: rootId, type: "document" } },
+                    5
+                ),
+                node(ids.append, "operate", { operation: "edit_container" }, 6),
+                node(ids.title, "transform", { preset: "fields", expression: 'record("append", b)', inputs: ["b"] }, 2)
+            ],
+            [
+                { from: ids.trigger, fromPort: "text", to: ids.analyze, toPort: "text" },
+                { from: ids.trigger, fromPort: "receivedAt", to: ids.day, toPort: "a" },
+                { from: ids.day, fromPort: "value", to: ids.search, toPort: "q" },
+                { from: ids.day, fromPort: "value", to: ids.create, toPort: "title" },
+                { from: ids.search, fromPort: "hits", to: ids.firstHit, toPort: "a" },
+                { from: ids.firstHit, fromPort: "value", to: ids.branch, toPort: "value" },
+                // Both arms land on the same input. Exactly one of them ever carries a value.
+                { from: ids.branch, fromPort: "then", to: ids.append, toPort: "containerId" },
+                { from: ids.create, fromPort: "containerId", to: ids.append, toPort: "containerId" },
+                { from: ids.branch, fromPort: "else", to: ids.create, toPort: "after" },
+                { from: ids.analyze, fromPort: "summary", to: ids.title, toPort: "b" },
+                { from: ids.title, fromPort: "value", to: ids.append, toPort: "fields" }
+            ],
+            { enabled: true, title: "File mail into the day's note" }
+        );
+    });
+
+    it("creates the day's document the first time and writes the summary into it", async () => {
+        const outcome = await run(workflowId, {
+            from: "billing@example.test",
+            subject: "Invoice 42",
+            text: "Invoice 42 is due on Friday.\nPlease pay it.",
+            receivedAt: `${today}T09:15:00.000Z`
+        });
+
+        expect(outcome.error).toBeNull();
+        expect(outcome.state).toBe("done");
+
+        const byId = new Map(outcome.nodes.map((entry) => [entry.nodeId, entry]));
+        // The mock fills a string field with the first line of what it was given, so this is the
+        // mail's own text having travelled trigger → analyze → transform → edit.
+        expect(byId.get(ids.analyze)?.outputs.summary).toBe("Invoice 42 is due on Friday.");
+        expect(byId.get(ids.day)?.outputs.value).toBe(today);
+
+        // Nothing was found, so the "yes" arm is *skipped* rather than run with an empty value.
+        expect(byId.get(ids.create)?.state).toBe("done");
+        expect(byId.get(ids.append)?.state).toBe("done");
+
+        const created = String(byId.get(ids.create)?.outputs.containerId ?? "");
+        expect(created).not.toBe("");
+        const document = await containers.get(owner.id, created);
+        expect(document.title).toBe(today);
+        expect(document.type).toBe("document");
+
+        const text = await app.server.textProjection.project(owner.id, created);
+        expect(text.text).toContain("Invoice 42 is due on Friday.");
+    });
+
+    it("finds the document the second time instead of making another", async () => {
+        const outcome = await run(workflowId, {
+            from: "someone@example.test",
+            subject: "Standup",
+            text: "Standup moved to ten.\nSee you there.",
+            receivedAt: `${today}T11:00:00.000Z`
+        });
+
+        expect(outcome.state).toBe("done");
+        const byId = new Map(outcome.nodes.map((entry) => [entry.nodeId, entry]));
+
+        // The branch went the other way, so the create node is on the dead arm and must be recorded
+        // as skipped — not merely absent, which is what a history that omitted it would look like.
+        expect(byId.get(ids.branch)?.summary).toBe("yes");
+        expect(byId.get(ids.create)?.state).toBe("skipped");
+        expect(byId.get(ids.append)?.state).toBe("done");
+
+        const documents = await containers.children(owner.id, rootId, { limit: 100, includeDeleted: false });
+        expect(documents.items.filter((child) => child.title === today && child.type === "document")).toHaveLength(1);
+    });
+});
+
+describe("subscriptions are derived from the graph", () => {
+    it("writes a row only while the workflow is on", async () => {
+        const workflowId = await makeWorkflow([node("t", "trigger", { trigger: "mail.received" })], [], {
+            enabled: false
+        });
+        const off = await db
+            .select()
+            .from(workflowTriggers)
+            .where(sql`workflow_id = ${workflowId}`);
+        expect(off).toHaveLength(0);
+
+        await app.server.crdtService.mutate(workflowId, "content", (doc) => setEnabled(doc, true));
+        await app.server.workflows.onSettled(workflowId, "content");
+        const on = await db
+            .select()
+            .from(workflowTriggers)
+            .where(sql`workflow_id = ${workflowId}`);
+        expect(on).toHaveLength(1);
+        expect(on[0]!.triggerId).toBe("mail.received");
+        expect(on[0]!.userId).toBe(owner.id);
+
+        // And off again: the switch and deleting the node mean the same thing to delivery.
+        await app.server.crdtService.mutate(workflowId, "content", (doc) => setEnabled(doc, false));
+        await app.server.workflows.onSettled(workflowId, "content");
+        expect(
+            await db
+                .select()
+                .from(workflowTriggers)
+                .where(sql`workflow_id = ${workflowId}`)
+        ).toHaveLength(0);
+    });
+
+    it("gives a schedule a due time and leaves it alone across an unrelated edit", async () => {
+        const workflowId = await makeWorkflow(
+            [node("t", "trigger", { trigger: "schedule", config: { every: "day", at: "09:00" } })],
+            [],
+            { enabled: true }
+        );
+        const [first] = await db
+            .select()
+            .from(workflowTriggers)
+            .where(sql`workflow_id = ${workflowId}`);
+        expect(first?.dueAt).toBeInstanceOf(Date);
+
+        // A second settle with the same configuration must not push the next run away. Getting this
+        // wrong means a graph somebody is editing never fires at all.
+        await app.server.workflows.onSettled(workflowId, "content");
+        const [second] = await db
+            .select()
+            .from(workflowTriggers)
+            .where(sql`workflow_id = ${workflowId}`);
+        expect(second?.dueAt?.getTime()).toBe(first?.dueAt?.getTime());
+    });
+});
+
+describe("a plugin may only fire its own triggers", () => {
+    it("refuses a trigger the platform raises", async () => {
+        const token = await app.server.pluginRegistry
+            .list()
+            .then((plugins) => plugins[0])
+            .then(async (plugin) =>
+                plugin ? (await app.server.pluginRegistry.issueServiceToken(plugin.id)).token : undefined
+            );
+        if (!token) {
+            // No plugin installed in this test instance; the route's other guard is unit-tested.
+            return;
+        }
+        const response = await app.server.inject({
+            method: "POST",
+            url: "/api/plugin/triggers",
+            headers: { authorization: `Bearer ${token}` },
+            payload: { triggerId: "container.created", userId: owner.id, payload: {} }
+        });
+        expect(response.statusCode).toBe(403);
+    });
+});
+
+describe("a run acts with the owner's authority", () => {
+    it("refuses to be started by somebody who may only view it", async () => {
+        const workflowId = await makeWorkflow([node("t", "trigger", { trigger: "manual" })], []);
+        const response = await app.server.inject({
+            method: "POST",
+            url: `/api/workflows/${workflowId}/runs`,
+            headers: auth(stranger.token),
+            payload: {}
+        });
+        // 403 or 404 — the guard may decline to admit the container exists. Either is a refusal.
+        expect([403, 404]).toContain(response.statusCode);
+        expect(
+            await db
+                .select()
+                .from(workflowRuns)
+                .where(sql`workflow_id = ${workflowId}`)
+        ).toHaveLength(0);
+    });
+});
+
+describe("a graph that cannot run says so instead of running", () => {
+    it("refuses a loop", async () => {
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                node("a", "transform", { expression: "a", inputs: ["a"] }),
+                node("b", "transform", { expression: "a", inputs: ["a"] })
+            ],
+            [
+                { from: "t", fromPort: "container", to: "a", toPort: "a" },
+                { from: "a", fromPort: "value", to: "b", toPort: "a" },
+                { from: "b", fromPort: "value", to: "a", toPort: "a" }
+            ]
+        );
+        const outcome = await run(workflowId);
+        expect(outcome.state).toBe("error");
+        expect(outcome.error).toMatch(/loop/i);
+        expect(
+            await db
+                .select()
+                .from(workflowRunNodes)
+                .where(sql`run_id = ${outcome.id}`)
+        ).toHaveLength(0);
+    });
+
+    it("refuses a graph with no trigger", async () => {
+        const workflowId = await makeWorkflow([node("a", "transform", { expression: "1", inputs: [] })], []);
+        const outcome = await run(workflowId);
+        expect(outcome.state).toBe("error");
+        expect(outcome.error).toMatch(/trigger/i);
+    });
+});
+
+describe("a confirm operation parks the run", () => {
+    it("stops on the person and does not do it while it waits", async () => {
+        const document = await containers.create(owner.id, {
+            type: "document",
+            parentId: rootId,
+            title: `${prefix}-doomed`
+        });
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                // Deleting is `confirm` in every mode (ADR 0035), and a workflow has no mode to
+                // relax it with — so this parks rather than running, with nobody at the keyboard.
+                node("d", "operate", { operation: "delete_container", bindings: { containerId: document.id } })
+            ],
+            [{ from: "t", fromPort: "done", to: "d", toPort: "after" }]
+        );
+
+        const started = await app.server.inject({
+            method: "POST",
+            url: `/api/workflows/${workflowId}/runs`,
+            headers: auth(owner.token),
+            payload: {}
+        });
+        const runId = started.json().runId as string;
+        await app.server.jobs.idle();
+
+        const outcome = await readRun(workflowId, runId);
+        expect(outcome.state).toBe("awaiting");
+        expect(outcome.nodes.find((entry) => entry.nodeId === "d")?.state).toBe("awaiting");
+        // The point of parking: the container is still there while the question is outstanding.
+        expect((await containers.get(owner.id, document.id)).id).toBe(document.id);
+
+        // And the question is addressed to a person rather than to a conversation (ADR 0037 item 6).
+        const outstanding = app.server.approvals.outstanding(owner.id);
+        expect(outstanding.some((request) => request.tool === "delete_container" && request.chatId === null)).toBe(
+            true
+        );
+    });
+});

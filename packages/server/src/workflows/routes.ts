@@ -1,0 +1,285 @@
+import {
+    apiErrorSchema,
+    idSchema,
+    startWorkflowRunRequestSchema,
+    triggerFiredRequestSchema,
+    triggerFiredResponseSchema,
+    workflowCatalogueSchema,
+    workflowRunPageSchema,
+    workflowRunSchema,
+    type WorkflowRun,
+    type WorkflowRunNode
+} from "@note/protocol";
+import { desc, eq, lt, and } from "drizzle-orm";
+import type { FastifyInstance } from "fastify";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { workflowRunNodes, workflowRuns } from "../db/schema.js";
+import { badRequest, forbidden, notFound } from "../http/errors.js";
+
+const idParam = z.object({ id: idSchema });
+
+/**
+ * The workflow REST surface (Note.md §8.2, ADR 0037).
+ *
+ * Four routes, and what is *not* here is the interesting part: **there is no route that writes a
+ * graph**. A workflow's content is a CRDT like a document's, so the canvas edits it over the sync
+ * socket and this file never sees a node. What is left is the three things a graph cannot answer
+ * about itself — what the picker may offer, what has happened, and "run it now" — plus the one door a
+ * plugin service knocks on when something it watches happens.
+ *
+ * Every route resolves permission through the one guard (`requirePermission` behind `AclService`), on
+ * the **workflow container**, exactly as a document's routes do. Reading a run needs `view`; starting
+ * one needs `edit`, because a run acts with the owner's authority and pressing Run is asking for that
+ * to happen.
+ */
+export async function registerWorkflowRoutes(app: FastifyInstance): Promise<void> {
+    const routes = app.withTypeProvider<ZodTypeProvider>();
+
+    /**
+     * What the node picker may offer, right now.
+     *
+     * Assembled per request rather than cached: installing a plugin changes the triggers, the
+     * capabilities and the actions, and a picker one deploy behind the instance is a picker that
+     * offers a container type nobody can create. It doubles as the editor's *context* — the canvas
+     * derives every node's ports from it — which is why the templates carry their full port lists.
+     */
+    routes.get(
+        "/api/workflows/:id/catalogue",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["workflows"],
+                params: idParam,
+                response: { 200: workflowCatalogueSchema, 401: apiErrorSchema, 403: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            const userId = request.principal!.userId;
+            await app.aclService.require(userId, request.params.id, "view");
+            const [templates, models] = await Promise.all([
+                app.workflows.catalogue(),
+                app.llmProvider.models().catch(() => [])
+            ]);
+            return { templates, models };
+        }
+    );
+
+    /**
+     * Run history, newest first (ADR 0037: "runs store inputs, per-node outcomes, operation calls and
+     * errors").
+     *
+     * Keyset paging on the run id, which is a uuidv7 and therefore already in time order — so "the
+     * next page" cannot drift when a run finishes between two requests, the way an offset would.
+     */
+    routes.get(
+        "/api/workflows/:id/runs",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["workflows"],
+                params: idParam,
+                querystring: z.object({
+                    before: z.string().optional(),
+                    limit: z.coerce.number().int().min(1).max(50).default(20)
+                }),
+                response: { 200: workflowRunPageSchema, 401: apiErrorSchema, 403: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            const userId = request.principal!.userId;
+            await app.aclService.require(userId, request.params.id, "view");
+            const rows = await app.db
+                .select()
+                .from(workflowRuns)
+                .where(
+                    request.query.before
+                        ? and(eq(workflowRuns.workflowId, request.params.id), lt(workflowRuns.id, request.query.before))
+                        : eq(workflowRuns.workflowId, request.params.id)
+                )
+                .orderBy(desc(workflowRuns.id))
+                .limit(request.query.limit + 1);
+
+            const page = rows.slice(0, request.query.limit);
+            const nodes = await nodesFor(
+                app,
+                page.map((row) => row.id)
+            );
+            return {
+                runs: page.map((row) => toRun(row, nodes.get(row.id) ?? [])),
+                nextCursor: rows.length > request.query.limit ? (page.at(-1)?.id ?? null) : null
+            };
+        }
+    );
+
+    routes.get(
+        "/api/workflows/:id/runs/:runId",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["workflows"],
+                params: z.object({ id: idSchema, runId: idSchema }),
+                response: { 200: workflowRunSchema, 401: apiErrorSchema, 403: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            const userId = request.principal!.userId;
+            await app.aclService.require(userId, request.params.id, "view");
+            const [row] = await app.db
+                .select()
+                .from(workflowRuns)
+                .where(and(eq(workflowRuns.id, request.params.runId), eq(workflowRuns.workflowId, request.params.id)))
+                .limit(1);
+            if (!row) {
+                throw notFound("There is no such run.");
+            }
+            const nodes = await nodesFor(app, [row.id]);
+            return toRun(row, nodes.get(row.id) ?? []);
+        }
+    );
+
+    /**
+     * Run it now.
+     *
+     * `edit`, not `view`: a run acts with the **owner's** authority — it can write into containers the
+     * person pressing the button may never have seen — so pressing it has to be at least as strong as
+     * changing what the graph does. Somebody with `view` on a shared workflow can watch its history
+     * and cannot set it going.
+     *
+     * Answers 202 with the run id. Everything a workflow does is background work by definition, and
+     * holding the request open while a model thinks would make the button feel broken.
+     */
+    routes.post(
+        "/api/workflows/:id/runs",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["workflows"],
+                params: idParam,
+                body: startWorkflowRunRequestSchema,
+                response: {
+                    202: z.object({ runId: idSchema }),
+                    400: apiErrorSchema,
+                    401: apiErrorSchema,
+                    403: apiErrorSchema
+                }
+            }
+        },
+        async (request, reply) => {
+            const userId = request.principal!.userId;
+            await app.aclService.require(userId, request.params.id, "edit");
+            const container = await app.containerService.get(userId, request.params.id);
+            if (container?.type !== "workflow") {
+                throw badRequest("That container is not a workflow.");
+            }
+            const runId = await app.workflows.runner.start({
+                workflowId: request.params.id,
+                // The **owner**, not the person who pressed the button. A workflow's authority is one
+                // person's, decided when it was made, and readable off the canvas — a shared graph
+                // that ran as whoever clicked would mean the same picture doing different things.
+                userId: container.ownerId ?? userId,
+                trigger: { id: "manual", label: "Run by hand", payload: request.body.payload ?? {} }
+            });
+            return reply.code(202).send({ runId });
+        }
+    );
+
+    /**
+     * A plugin service reporting that one of its triggers fired (ADR 0037 item 5).
+     *
+     * The service says **what happened and to whom**, never which workflow should hear it: a service
+     * that could name a workflow could start one its own user cannot see. Matching, permission and
+     * deduplication are all the platform's, in `subscriptions.ts`.
+     *
+     * Two refusals here and both are about authority rather than shape. A service may only fire a
+     * trigger **its own manifest declares**, so `mail` cannot claim `rocketchat.message`; and no
+     * service may fire a trigger the *platform* raises, so none of them can claim to have seen a
+     * container change.
+     */
+    routes.post(
+        "/api/plugin/triggers",
+        {
+            preHandler: app.requirePluginService,
+            schema: {
+                tags: ["plugins"],
+                body: triggerFiredRequestSchema,
+                response: { 200: triggerFiredResponseSchema, 401: apiErrorSchema, 403: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            const service = request.service!;
+            const plugin = await app.pluginRegistry.get(service.pluginId);
+            const declared = plugin.manifest.triggers.some((trigger) => trigger.id === request.body.triggerId);
+            if (!declared) {
+                throw forbidden(`${service.pluginId} does not declare a trigger called ${request.body.triggerId}.`);
+            }
+            if (!(await app.workflows.subscriptions.isExternal(request.body.triggerId))) {
+                throw forbidden("That trigger is the platform's, and a plugin cannot raise it.");
+            }
+            const started = await app.workflows.subscriptions.deliver({
+                triggerId: request.body.triggerId,
+                userId: request.body.userId,
+                containerId: request.body.containerId ?? null,
+                payload: request.body.payload,
+                ...(request.body.dedupeKey && { dedupeKey: request.body.dedupeKey })
+            });
+            return { started };
+        }
+    );
+}
+
+async function nodesFor(
+    app: FastifyInstance,
+    runIds: string[]
+): Promise<Map<string, (typeof workflowRunNodes.$inferSelect)[]>> {
+    const byRun = new Map<string, (typeof workflowRunNodes.$inferSelect)[]>();
+    if (runIds.length === 0) {
+        return byRun;
+    }
+    for (const runId of runIds) {
+        const rows = await app.db
+            .select()
+            .from(workflowRunNodes)
+            .where(eq(workflowRunNodes.runId, runId))
+            .orderBy(workflowRunNodes.startedAt);
+        byRun.set(runId, rows);
+    }
+    return byRun;
+}
+
+function toRun(row: typeof workflowRuns.$inferSelect, nodes: (typeof workflowRunNodes.$inferSelect)[]): WorkflowRun {
+    const trigger = row.trigger;
+    return {
+        id: row.id,
+        workflowId: row.workflowId,
+        state: row.state,
+        trigger: {
+            id: typeof trigger.id === "string" ? trigger.id : "manual",
+            label: typeof trigger.label === "string" ? trigger.label : "Started",
+            payload:
+                trigger.payload !== null && typeof trigger.payload === "object" && !Array.isArray(trigger.payload)
+                    ? (trigger.payload as Record<string, unknown>)
+                    : {}
+        },
+        nodes: nodes.map(toRunNode),
+        error: row.error,
+        startedAt: row.startedAt.toISOString(),
+        finishedAt: row.finishedAt?.toISOString() ?? null
+    };
+}
+
+function toRunNode(row: typeof workflowRunNodes.$inferSelect): WorkflowRunNode {
+    return {
+        nodeId: row.nodeId,
+        kind: row.kind as WorkflowRunNode["kind"],
+        label: row.label,
+        state: row.state as WorkflowRunNode["state"],
+        operation: row.operation,
+        risk: row.risk as WorkflowRunNode["risk"],
+        summary: row.summary,
+        outputs: row.outputs,
+        error: row.error,
+        startedAt: row.startedAt?.toISOString() ?? null,
+        finishedAt: row.finishedAt?.toISOString() ?? null
+    };
+}

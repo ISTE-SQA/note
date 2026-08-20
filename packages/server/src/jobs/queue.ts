@@ -23,14 +23,45 @@ export interface JobPayloads {
     gc: Record<string, never>;
     /** Render an export. Consumed by the render service, never by the API process. */
     export: { exportJobId: string };
+    /**
+     * Walk a workflow run until it finishes or parks (ADR 0037).
+     *
+     * Not keyed: a run is enqueued once when it starts and again on every answer that unparks it, and
+     * dropping the second because the first is still in the completed set would strand the run.
+     */
+    workflow: { runId: string };
+    /** The periodic sweep: due schedules, expired parks, old delivery keys. */
+    "workflow.tick": Record<string, never>;
 }
 
 export type JobName = keyof JobPayloads;
 
-export const jobNames = ["index", "extract", "gc", "export"] as const satisfies readonly JobName[];
+export const jobNames = [
+    "index",
+    "extract",
+    "gc",
+    "export",
+    "workflow",
+    "workflow.tick"
+] as const satisfies readonly JobName[];
 
-/** Prefix for every queue in Redis, so one Redis can host a dev and a test instance side by side. */
-export const queuePrefix = "note";
+/**
+ * Prefix for every queue in Redis, so one Redis really can host a dev and a test instance side by
+ * side.
+ *
+ * It said that before it was true. The prefix was the constant `"note"`, so a test run and a `npm run
+ * dev` server pointed at the same Redis shared **every queue** — and the symptom was as bad as it
+ * sounds: a test enqueued a job, the *dev server* consumed it, and the test then asserted against
+ * in-process state that had been built in another process running whatever code was checked out at
+ * the time. It reads as an impossible failure (the database says the work happened; the object that
+ * did it has no memory of it), which is a long way to travel to find a queue name.
+ *
+ * Keyed on `NODE_ENV`, because that is exactly the distinction being drawn. Anything more — a random
+ * per-process suffix — would break the one thing the prefix is for, which is several instances of the
+ * *same* deployment sharing work.
+ */
+export const queuePrefixFor = (config: Pick<Config, "NODE_ENV">): string =>
+    config.NODE_ENV === "test" ? "note-test" : "note";
 
 export interface EnqueueOptions {
     /**
@@ -101,7 +132,7 @@ export class BullJobs implements Jobs {
     private queue(name: JobName): Queue {
         let queue = this.queues.get(name);
         if (!queue) {
-            queue = new Queue(name, { connection: this.connection, prefix: queuePrefix });
+            queue = new Queue(name, { connection: this.connection, prefix: queuePrefixFor(this.config) });
             this.queues.set(name, queue);
         }
         return queue;
@@ -138,7 +169,11 @@ export class BullJobs implements Jobs {
             async (job) => {
                 await handler(job.data as JobPayloads[K]);
             },
-            { connection: this.connection, prefix: queuePrefix, concurrency: this.config.WORKER_CONCURRENCY }
+            {
+                connection: this.connection,
+                prefix: queuePrefixFor(this.config),
+                concurrency: this.config.WORKER_CONCURRENCY
+            }
         );
         worker.on("failed", (job, error) => {
             this.log.error({ err: error, job: name, jobId: job?.id }, "job failed");

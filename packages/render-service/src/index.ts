@@ -17,6 +17,7 @@ import { RenderRefusal, Renderer } from "./renderer.js";
  * problem. They must be kept in step; nothing but a job that is never delivered will say otherwise.
  */
 const queueName = "export";
+/** The non-test prefix from `queuePrefixFor`. A render service is never part of a test instance. */
 const queuePrefix = "note";
 
 interface ExportJobPayload {

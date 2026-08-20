@@ -42,6 +42,7 @@ import { registerPluginRoutes } from "../plugins/routes.js";
 import { registerSearchRoutes } from "../search/routes.js";
 import { SearchService } from "../search/service.js";
 import { NotificationService } from "../shell/notifications.js";
+import { registerWorkflowRoutes, Workflows } from "../workflows/index.js";
 import { registerShellRoutes } from "../shell/routes.js";
 import { ViewGroupService } from "../shell/view-groups.js";
 import { AgentHub } from "../ws/agent.js";
@@ -120,6 +121,14 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // ADR 0036's one door. Built before the search service because that is now its only reader of a
     // container's body — the index and the agent asking different questions is what let a mail be
     // readable and unfindable at the same time.
+    /**
+     * A late-bound reference to the workflow service, which is built much further down because it
+     * needs the sync hub's content writer. The text projection needs one thing from it — the node
+     * catalogue, to name the steps of a graph — and reaching for it through a thunk is what keeps a
+     * projection of a container from having to know how workflows are executed.
+     */
+    // eslint-disable-next-line prefer-const -- assigned once, below, after the sync hub exists.
+    let workflows: Workflows | undefined;
     const textProjection = new TextProjectionService({
         db,
         acl,
@@ -128,6 +137,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         crdt,
         blobs: blobService,
         plugins: pluginRegistry,
+        workflowTemplates: async () => (workflows ? workflows.catalogue() : []),
         log: server.log
     });
     const searchService = new SearchService(db, acl, containerService, crdt, jobs, textProjection, server.log);
@@ -274,6 +284,37 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     });
     const agent = new AgentHub(connections, agentRuntime, approvalService, server.log);
 
+    /*
+     * Workflows (ADR 0037). Built here, beside the agent, and out of exactly the same parts: the
+     * operation registry it runs is the registry the agent runs, so "the assistant may never send a
+     * mail" is one sentence with one implementation rather than a rule restated per front end.
+     */
+    workflows = new Workflows({
+        db,
+        acl,
+        crdt,
+        operations: {
+            db,
+            acl,
+            containers: containerService,
+            types: containerTypes,
+            projection: documentProjection,
+            crdt,
+            search: searchService,
+            content: contentWriter,
+            text: textProjection,
+            plugins: pluginRegistry
+        },
+        approvals: approvalService,
+        notifications: notificationService,
+        provider: llmProvider,
+        jobs,
+        log: server.log
+    });
+    server.decorate("workflows", workflows);
+    workflows.register();
+    const stopWorkflowTick = workflows.start();
+
     // Revoking every session of an account closes its open sockets too (see `AuthService`). Wired
     // here because this is where the registry and the service meet; neither knows about the other.
     authService.onSessionsRevoked = (userId, reason) => {
@@ -312,6 +353,20 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
      * both, so this finds nothing to do for them — which is what makes it safe to run on every settle
      * rather than only on updates that came from somewhere else.
      */
+    /**
+     * A workflow's graph has gone quiet, so what it subscribes to is re-derived (ADR 0037 item 5).
+     *
+     * On the settle rather than on every keystroke: the subscription table is a projection of the
+     * graph, and a person dragging a trigger node around would otherwise rewrite it sixty times a
+     * second. It is also what makes the enable switch take effect everywhere with nothing to press.
+     */
+    const stopSyncingTriggers = crdt.onSettled(async ({ containerId, kind }) => {
+        try {
+            await workflows!.onSettled(containerId, kind);
+        } catch (error) {
+            server.log.error({ err: error, containerId }, "failed to re-derive a workflow's triggers");
+        }
+    });
     const stopMirroringTree = crdt.onSettled(async ({ containerId, kind }) => {
         if (kind !== "tree") {
             return;
@@ -333,6 +388,11 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const stopAnnouncing = containerService.onChange((event) => {
         void sync.announceContainerChange(event).catch((error: unknown) => {
             server.log.error({ err: error, event }, "failed to announce a container change");
+        });
+        // The platform's own workflow triggers (`container.created`, `container.changed`) are raised
+        // from the same event every other structural consumer already sees.
+        void workflows!.onContainerChanged(event).catch((error: unknown) => {
+            server.log.error({ err: error, event }, "failed to fire a container trigger");
         });
     });
     // A registry change moves the ground under the container-type map, so the cache is dropped before
@@ -403,6 +463,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     await registerShellRoutes(server);
     await registerPluginRoutes(server);
     await registerAgentRoutes(server);
+    await registerWorkflowRoutes(server);
     await registerWebSocketGateway(server, connections, sync, agent);
 
     // Awaited so a development or e2e instance has its plugins before the first request arrives.
@@ -418,6 +479,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             stopProjection();
             stopIndexing();
             stopForgetting();
+            stopWorkflowTick();
+            stopSyncingTriggers();
             stopMirroringTree();
             stopAnnouncing();
             sync.stop();

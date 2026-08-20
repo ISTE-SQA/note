@@ -242,10 +242,27 @@ export const pluginBackendSchema = z.object({
     deferrable: z.array(z.string().min(1).max(120)).default([])
 });
 
+/**
+ * A workflow trigger this plugin can fire (Note.md §8.2, ADR 0037 item 5).
+ *
+ * Declared here and delivered through `POST /api/plugin/triggers` — the platform matches it against
+ * the subscriptions in `workflow_trigger` and starts the runs. A plugin never names a workflow: it
+ * says what happened and to whom, and who is listening is the platform's business.
+ */
 export const pluginTriggerSchema = z.object({
     id: z.string().min(1).max(200),
     name: z.string().min(1).max(200),
-    configSchema: jsonSchemaSchema.optional()
+    /** Rendered as the trigger node's form: the filters a person narrows it with. */
+    configSchema: jsonSchemaSchema.optional(),
+    /**
+     * JSON Schema for the payload the trigger fires with — which is what the node's **output ports**
+     * are derived from, one per top-level property.
+     *
+     * Optional, and a trigger without one gets a single `payload` port carrying the whole object.
+     * That is a usable fallback and a poor experience: a graph then needs a `transform` node to reach
+     * `subject`, where a declared schema would have offered it as a wire. Declare it.
+     */
+    payloadSchema: jsonSchemaSchema.optional()
 });
 
 export const pluginManifestSchema = z.object({

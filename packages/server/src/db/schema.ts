@@ -891,3 +891,171 @@ export const idempotencyRecords = pgTable(
 );
 
 export type IdempotencyRecordRow = typeof idempotencyRecords.$inferSelect;
+
+// --- workflows (Note.md §8.2, ADR 0037) ------------------------------------------------------------
+
+export const workflowRunState = pgEnum("workflow_run_state", ["running", "awaiting", "done", "error", "cancelled"]);
+
+/**
+ * A workflow's **subscriptions**, derived from its graph rather than written by anybody.
+ *
+ * One row per trigger node of an enabled workflow, rebuilt whenever the graph settles — which is what
+ * makes "turn the workflow off" and "delete the trigger node" the same act as far as delivery is
+ * concerned, with no second thing to keep in step. `CrdtService.onSettled` is the hook; a settle is
+ * the moment a document has stopped changing, so a person dragging a trigger node around does not
+ * re-derive the table sixty times a second.
+ *
+ * Indexed by `triggerId` because that is the question delivery asks: a mail arrives, and the platform
+ * needs every subscription to `mail.received` in one go, across all users and all workflows.
+ */
+export const workflowTriggers = pgTable(
+    "workflow_trigger",
+    {
+        /** `(workflowId, nodeId)` is the identity: one trigger node subscribes exactly once. */
+        workflowId: uuid("workflow_id")
+            .notNull()
+            .references(() => containers.id, { onDelete: "cascade" }),
+        nodeId: text("node_id").notNull(),
+        /** `mail.received`, `container.changed`, `schedule`, `workflow.finished`. */
+        triggerId: text("trigger_id").notNull(),
+        /**
+         * Whose authority the run carries. The workflow's **owner**, resolved when the subscription is
+         * derived — not whoever's edit caused the settle, which would let somebody with `edit` on a
+         * shared graph re-point it at their own reach.
+         */
+        userId: uuid("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        /** The trigger node's configuration: which folder, which type, which cron expression. */
+        config: jsonb("config").$type<Record<string, unknown>>().notNull().default({}),
+        /**
+         * When a `schedule` subscription is next due. Null for every other trigger, which is what the
+         * sweeper's index is for: one query finds the due schedules and touches nothing else.
+         */
+        dueAt: timestamp("due_at", { withTimezone: true }),
+        createdAt,
+        updatedAt
+    },
+    (table) => [
+        primaryKey({ name: "workflow_trigger_pk", columns: [table.workflowId, table.nodeId] }),
+        index("workflow_trigger_id_idx").on(table.triggerId),
+        index("workflow_trigger_due_idx").on(table.dueAt)
+    ]
+);
+
+export type WorkflowTriggerRow = typeof workflowTriggers.$inferSelect;
+
+/**
+ * One execution (ADR 0037: "runs store inputs, per-node outcomes, operation calls and errors").
+ *
+ * `outputs` is the whole reason this is a row rather than a promise. A run parks on an `ask` node or
+ * a `confirm` operation and lets go of its worker, so the values already on the graph's ports have to
+ * survive somewhere until an answer arrives — an hour later, or after a deploy. Resuming is
+ * re-reading this row and carrying on from the nodes that have not finished.
+ */
+export const workflowRuns = pgTable(
+    "workflow_run",
+    {
+        id: uuid("id").primaryKey(),
+        workflowId: uuid("workflow_id")
+            .notNull()
+            .references(() => containers.id, { onDelete: "cascade" }),
+        /** Whose authority every operation in this run is exercised with. */
+        userId: uuid("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        state: workflowRunState("state").notNull().default("running"),
+        /** `{ id, label, payload }` — what started it. `manual` for the Run button. */
+        trigger: jsonb("trigger").$type<Record<string, unknown>>().notNull(),
+        /**
+         * The graph **as it was when the run started**, so a run that resumes after somebody rewired
+         * the canvas finishes the graph it began. A record of what happened has to be a record of
+         * what it happened to.
+         */
+        graph: jsonb("graph").$type<Record<string, unknown>>().notNull(),
+        /** `nodeId → { portId → value }` for every node that has produced anything. */
+        outputs: jsonb("outputs").$type<Record<string, Record<string, unknown>>>().notNull().default({}),
+        /** The approval this run is parked on, when it is parked on one. */
+        awaitingApprovalId: uuid("awaiting_approval_id"),
+        /**
+         * Containers this run made, which is what ADR 0035's `own` means for a workflow.
+         *
+         * The agent's version is "created in this conversation" and decides whether moving or
+         * renaming something is ordinary or worth asking about. A run is the conversation's analogue,
+         * and it has to be a column rather than a variable because a run that parks on a person
+         * resumes in a different process an hour later — a graph that created a document, asked, and
+         * then renamed it must not have forgotten by then that the document is its own.
+         */
+        created: jsonb("created").$type<string[]>().notNull().default([]),
+        /** ADR 0035's pull budget, spent across the whole run rather than reset by a park. */
+        pullsSpent: integer("pulls_spent").notNull().default(0),
+        error: text("error"),
+        startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+        finishedAt: timestamp("finished_at", { withTimezone: true }),
+        createdAt,
+        updatedAt
+    },
+    (table) => [
+        index("workflow_run_workflow_idx").on(table.workflowId, table.startedAt),
+        index("workflow_run_user_idx").on(table.userId, table.startedAt)
+    ]
+);
+
+export type WorkflowRunRow = typeof workflowRuns.$inferSelect;
+
+/**
+ * Per-node observability. A row per node the run touched, including the ones it **skipped** — a graph
+ * where the branch went the other way is the most common thing somebody opens a run to understand,
+ * and a history that simply omitted those nodes would answer "what happened" with silence.
+ */
+export const workflowRunNodes = pgTable(
+    "workflow_run_node",
+    {
+        runId: uuid("run_id")
+            .notNull()
+            .references(() => workflowRuns.id, { onDelete: "cascade" }),
+        nodeId: text("node_id").notNull(),
+        kind: text("kind").notNull(),
+        label: text("label").notNull().default(""),
+        state: text("state").notNull().default("pending"),
+        /** The operation this node called, and the class it ran at (ADR 0035). Null for the rest. */
+        operation: text("operation"),
+        risk: text("risk"),
+        summary: text("summary").notNull().default(""),
+        /**
+         * The values this node put on its output ports.
+         *
+         * `analyze`'s **reasoning is deliberately not here** — ADR 0037 draws the line between record
+         * and transcript, and the runner keeps it by never putting reasoning on a port in the first
+         * place, so there is nothing here to leak it.
+         */
+        outputs: jsonb("outputs").$type<Record<string, unknown>>().notNull().default({}),
+        error: text("error"),
+        startedAt: timestamp("started_at", { withTimezone: true }),
+        finishedAt: timestamp("finished_at", { withTimezone: true })
+    },
+    (table) => [primaryKey({ name: "workflow_run_node_pk", columns: [table.runId, table.nodeId] })]
+);
+
+export type WorkflowRunNodeRow = typeof workflowRunNodes.$inferSelect;
+
+/**
+ * Occurrences already delivered, so a mirror that re-reports the same mail after a reconnect does not
+ * run the graph a second time.
+ *
+ * Keyed by the trigger and the *emitter's* own key — `dedupeKey` on the delivery — rather than by
+ * anything the platform derives, because only the plugin knows what "the same mail" means. Swept by
+ * the same job that fires the schedules.
+ */
+export const workflowTriggerDeliveries = pgTable(
+    "workflow_trigger_delivery",
+    {
+        triggerId: text("trigger_id").notNull(),
+        dedupeKey: text("dedupe_key").notNull(),
+        createdAt
+    },
+    (table) => [
+        primaryKey({ name: "workflow_trigger_delivery_pk", columns: [table.triggerId, table.dedupeKey] }),
+        index("workflow_trigger_delivery_created_idx").on(table.createdAt)
+    ]
+);

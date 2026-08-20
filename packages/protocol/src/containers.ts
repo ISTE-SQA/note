@@ -407,7 +407,7 @@ export const containerTextSchema = z.object({
      * plugin that is not installed, or disabled. It reads as a title and must not be treated as one,
      * because "no answer" and "no text" lead to different decisions.
      */
-    source: z.enum(["document", "file", "chat", "children", "plugin", "title", "unknown"]),
+    source: z.enum(["document", "file", "chat", "workflow", "children", "plugin", "title", "unknown"]),
     /** True when the projection hit its character budget. What was cut is gone, not paged. */
     truncated: z.boolean()
 });

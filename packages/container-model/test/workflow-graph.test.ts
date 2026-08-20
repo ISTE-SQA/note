@@ -1,0 +1,353 @@
+import { portsConnect, type WorkflowGraph, type WorkflowNode, type WorkflowNodeTemplate } from "@note/protocol";
+import { describe, expect, it } from "vitest";
+import { plan } from "../src/workflow-graph.js";
+import { shapeOf, templateKeyOf, type NodeContext } from "../src/workflow-nodes.js";
+import { labelFor, portsFromSchema, portTypeFor } from "../src/workflow-ports.js";
+
+/**
+ * The typed graph, without a server (ADR 0037).
+ *
+ * This is the code the **canvas** runs on every pointer move and the code the **runner** runs before
+ * every execution, and they are the same code on purpose — so what is asserted here is what the
+ * editor promises and what the runner enforces, at once. If these two could disagree, the editor
+ * would be quietly generous about wires the runner then refused, which is the failure the typing
+ * exists to prevent arriving by the back door.
+ */
+
+const port = (id: string, type: string, required = false) => ({ id, label: id, type, required });
+
+/** A catalogue small enough to read, shaped exactly like the one the server ships. */
+const templates: WorkflowNodeTemplate[] = [
+    {
+        id: "trigger:mail.received",
+        kind: "trigger",
+        label: "Mail received",
+        description: "",
+        group: "Triggers",
+        config: { trigger: "mail.received" },
+        inputs: [],
+        outputs: [
+            port("container", "container"),
+            port("subject", "text"),
+            port("text", "text"),
+            port("done", "control")
+        ]
+    },
+    {
+        id: "operate:create_container",
+        kind: "operate",
+        label: "create_container",
+        description: "",
+        group: "Containers",
+        config: { operation: "create_container" },
+        inputs: [port("parentId", "container", true), port("title", "text"), port("after", "control")],
+        outputs: [port("containerId", "container"), port("done", "control")],
+        risk: "write"
+    },
+    {
+        id: "transform:concat",
+        kind: "transform",
+        label: "Join text",
+        description: "",
+        group: "Text & numbers",
+        config: { preset: "concat", expression: 'concat(a, " ", b)', inputs: ["a", "b"] },
+        inputs: [],
+        outputs: []
+    },
+    {
+        id: "branch",
+        kind: "branch",
+        label: "Branch",
+        description: "",
+        group: "Logic",
+        config: {},
+        inputs: [],
+        outputs: []
+    },
+    {
+        id: "analyze",
+        kind: "analyze",
+        label: "Ask a model",
+        description: "",
+        group: "Steps",
+        config: {},
+        inputs: [],
+        outputs: []
+    },
+    { id: "read", kind: "read", label: "Read", description: "", group: "Steps", config: {}, inputs: [], outputs: [] }
+] as unknown as WorkflowNodeTemplate[];
+
+const ctx: NodeContext = { templates };
+
+const node = (id: string, kind: WorkflowNode["kind"], config: Record<string, unknown> = {}): WorkflowNode => ({
+    id,
+    kind,
+    x: 0,
+    y: 0,
+    config
+});
+
+const graph = (nodes: WorkflowNode[], edges: Omit<WorkflowGraph["edges"][number], "id">[]): WorkflowGraph => ({
+    nodes,
+    edges: edges.map((edge, index) => ({ id: `e${index}`, ...edge })),
+    enabled: true
+});
+
+describe("a port's type comes from the schema, except where the name knows better", () => {
+    it("reads JSON Schema types", () => {
+        expect(portTypeFor("title", { type: "string" })).toBe("text");
+        expect(portTypeFor("limit", { type: "integer" })).toBe("number");
+        expect(portTypeFor("allDay", { type: "boolean" })).toBe("boolean");
+        expect(portTypeFor("hits", { type: "array" })).toBe("object");
+        // `result: {}` on `invoke_capability` — the shape is the capability's business.
+        expect(portTypeFor("result", {})).toBe("any");
+    });
+
+    it("types a container id as a container even though the schema says string", () => {
+        // The whole reason the name is consulted: every container id in the product is a string, so
+        // typing by schema alone would let a mail's subject be wired into `parentId`.
+        expect(portTypeFor("parentId", { type: "string" })).toBe("container");
+        expect(portTypeFor("containerId", { type: "string" })).toBe("container");
+        expect(portTypeFor("subject", { type: "string" })).toBe("text");
+    });
+
+    it("makes a label out of a property name", () => {
+        expect(labelFor("parentId")).toBe("Parent");
+        expect(labelFor("dedupeKey")).toBe("Dedupe key");
+        expect(labelFor("q")).toBe("Q");
+    });
+
+    it("carries `required` through from the schema", () => {
+        const ports = portsFromSchema({
+            type: "object",
+            required: ["parentId"],
+            properties: { parentId: { type: "string" }, title: { type: "string" } }
+        });
+        expect(ports.find((entry) => entry.id === "parentId")?.required).toBe(true);
+        expect(ports.find((entry) => entry.id === "title")?.required).toBe(false);
+    });
+});
+
+describe("what may be wired to what", () => {
+    it("refuses two different value types", () => {
+        expect(portsConnect("text", "container")).toBe(false);
+        expect(portsConnect("number", "text")).toBe(false);
+    });
+
+    it("lets `any` connect either way", () => {
+        expect(portsConnect("any", "container")).toBe(true);
+        expect(portsConnect("text", "any")).toBe(true);
+    });
+
+    it("takes anything into a control input and nothing out of a control output", () => {
+        // A control input asks "did this happen", which every port can answer; a control output
+        // carries no value, so feeding it to a text input would render `undefined` into a document.
+        expect(portsConnect("text", "control")).toBe(true);
+        expect(portsConnect("any", "control")).toBe(true);
+        expect(portsConnect("control", "control")).toBe(true);
+        expect(portsConnect("control", "text")).toBe(false);
+        expect(portsConnect("control", "any")).toBe(false);
+    });
+});
+
+describe("a node's shape follows its configuration", () => {
+    it("takes an operate node's ports from the catalogue entry for the operation it names", () => {
+        const shape = shapeOf(node("n", "operate", { operation: "create_container" }), ctx);
+        expect(shape.inputs.map((entry) => entry.id)).toEqual(["parentId", "title", "after"]);
+        expect(shape.outputs.map((entry) => entry.id)).toEqual(["containerId", "done"]);
+        expect(shape.risk).toBe("write");
+        expect(shape.problem).toBeUndefined();
+    });
+
+    it("reports an operation that is not installed rather than throwing", () => {
+        // The canvas has to draw a node whose plugin was uninstalled, wires and all.
+        const shape = shapeOf(node("n", "operate", { operation: "wiki.vandalise" }), ctx);
+        expect(shape.problem).toMatch(/no operation called wiki.vandalise/i);
+        expect(shape.inputs.map((entry) => entry.id)).toEqual(["after"]);
+    });
+
+    it("derives an analyze node's outputs from the shape its author wrote", () => {
+        const shape = shapeOf(
+            node("n", "analyze", {
+                schema: { type: "object", properties: { summary: { type: "string" }, urgent: { type: "boolean" } } }
+            }),
+            ctx
+        );
+        expect(shape.outputs.map((entry) => entry.id)).toEqual(["summary", "urgent", "result", "done"]);
+        expect(shape.outputs.find((entry) => entry.id === "urgent")?.type).toBe("boolean");
+    });
+
+    it("asks for a shape when the analyze node has none", () => {
+        expect(shapeOf(node("n", "analyze", { schema: {} }), ctx).problem).toMatch(/shape/i);
+    });
+
+    it("gives a transform the input ports its expression refers to", () => {
+        const shape = shapeOf(node("n", "transform", { expression: "a + b", inputs: ["a", "b"] }), ctx);
+        expect(shape.inputs.map((entry) => entry.id)).toEqual(["a", "b", "after"]);
+        expect(shape.outputs.map((entry) => entry.id)).toEqual(["value", "done"]);
+    });
+
+    it("gives a branch two arms that carry the value", () => {
+        // The deviation from ADR 0037's table: control *with the value attached*, which is what makes
+        // find-or-create expressible.
+        const shape = shapeOf(node("n", "branch", { condition: "value" }), ctx);
+        expect(shape.outputs.map((entry) => entry.id)).toEqual(["then", "else", "matched", "done"]);
+        expect(shape.outputs.find((entry) => entry.id === "then")?.type).toBe("any");
+    });
+
+    it("gives a trigger no inputs at all", () => {
+        // A wire into a trigger could only be a cycle.
+        expect(shapeOf(node("n", "trigger", { trigger: "mail.received" }), ctx).inputs).toEqual([]);
+    });
+
+    it("derives which picker row a node came from rather than storing it", () => {
+        expect(templateKeyOf(node("n", "operate", { operation: "create_container" }))).toBe("operate:create_container");
+        expect(templateKeyOf(node("n", "trigger", { trigger: "mail.received" }))).toBe("trigger:mail.received");
+        expect(templateKeyOf(node("n", "transform", {}))).toBe("transform:expression");
+        expect(templateKeyOf(node("n", "notify", {}))).toBe("notify");
+    });
+});
+
+describe("planning a graph", () => {
+    it("orders nodes so every step follows what feeds it", () => {
+        const result = plan(
+            graph(
+                [
+                    node("t", "trigger", { trigger: "mail.received" }),
+                    node("c", "operate", { operation: "create_container", bindings: { parentId: "x" } })
+                ],
+                [{ from: "t", fromPort: "subject", to: "c", toPort: "title" }]
+            ),
+            ctx
+        );
+        expect(result.order).toEqual(["t", "c"]);
+        expect(result.fatal).toBe(false);
+    });
+
+    it("names every node in a loop, and refuses to run", () => {
+        const result = plan(
+            graph(
+                [
+                    node("t", "trigger", { trigger: "mail.received" }),
+                    node("a", "transform", { expression: "a", inputs: ["a"] }),
+                    node("b", "transform", { expression: "a", inputs: ["a"] })
+                ],
+                [
+                    { from: "a", fromPort: "value", to: "b", toPort: "a" },
+                    { from: "b", fromPort: "value", to: "a", toPort: "a" }
+                ]
+            ),
+            ctx
+        );
+        expect(result.fatal).toBe(true);
+        expect(result.order).toEqual([]);
+        // Naming them is the difference between "this graph has a loop" and a ring drawn round the
+        // boxes that are in it.
+        expect(
+            result.problems
+                .filter((problem) => problem.fatal)
+                .map((problem) => problem.nodeId)
+                .sort()
+        ).toEqual(["a", "b"]);
+    });
+
+    it("refuses a node wired to itself", () => {
+        const result = plan(
+            graph(
+                [
+                    node("t", "trigger", { trigger: "mail.received" }),
+                    node("a", "transform", { expression: "a", inputs: ["a"] })
+                ],
+                [{ from: "a", fromPort: "value", to: "a", toPort: "a" }]
+            ),
+            ctx
+        );
+        expect(result.fatal).toBe(true);
+    });
+
+    it("reports a wire between incompatible ports without stopping the rest", () => {
+        const result = plan(
+            graph(
+                [
+                    node("t", "trigger", { trigger: "mail.received" }),
+                    node("c", "operate", { operation: "create_container" })
+                ],
+                [{ from: "t", fromPort: "subject", to: "c", toPort: "parentId" }]
+            ),
+            ctx
+        );
+        expect(result.fatal).toBe(false);
+        expect(result.problems.some((problem) => /carries text/i.test(problem.message))).toBe(true);
+        // And the wire is not counted as feeding the port, so the missing-input problem is reported
+        // too — which is the more useful of the two complaints.
+        expect(result.problems.some((problem) => /needs Parent/i.test(problem.message))).toBe(true);
+    });
+
+    it("reports a wire to a port that has stopped existing", () => {
+        const result = plan(
+            graph(
+                [
+                    node("t", "trigger", { trigger: "mail.received" }),
+                    node("c", "operate", { operation: "create_container" })
+                ],
+                [{ from: "t", fromPort: "attachments", to: "c", toPort: "title" }]
+            ),
+            ctx
+        );
+        expect(result.problems.some((problem) => /no longer has an output/i.test(problem.message))).toBe(true);
+        expect(result.fatal).toBe(false);
+    });
+
+    it("accepts a required input answered by the properties panel instead of by a wire", () => {
+        const withBinding = plan(
+            graph(
+                [
+                    node("c", "operate", { operation: "create_container", bindings: { parentId: "abc" } }),
+                    node("t", "trigger", { trigger: "mail.received" })
+                ],
+                []
+            ),
+            ctx
+        );
+        expect(withBinding.problems.some((problem) => /needs Parent/i.test(problem.message))).toBe(false);
+
+        const without = plan(
+            graph(
+                [
+                    node("c", "operate", { operation: "create_container" }),
+                    node("t", "trigger", { trigger: "mail.received" })
+                ],
+                []
+            ),
+            ctx
+        );
+        expect(without.problems.some((problem) => /needs Parent/i.test(problem.message))).toBe(true);
+    });
+
+    it("insists on a trigger", () => {
+        const result = plan(graph([node("a", "transform", { expression: "1", inputs: [] })], []), ctx);
+        expect(result.fatal).toBe(true);
+        expect(result.problems.some((problem) => /trigger/i.test(problem.message))).toBe(true);
+    });
+
+    it("says nothing about an empty canvas", () => {
+        const result = plan(graph([], []), ctx);
+        expect(result.problems).toEqual([]);
+        expect(result.fatal).toBe(false);
+    });
+
+    it("reports an expression that cannot be read, on the node it is on", () => {
+        const result = plan(
+            graph(
+                [
+                    node("t", "trigger", { trigger: "mail.received" }),
+                    node("a", "transform", { expression: "a +", inputs: ["a"] })
+                ],
+                []
+            ),
+            ctx
+        );
+        expect(result.problems.find((problem) => problem.nodeId === "a")).toBeDefined();
+        expect(result.fatal).toBe(false);
+    });
+});

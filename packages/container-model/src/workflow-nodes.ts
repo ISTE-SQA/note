@@ -1,0 +1,228 @@
+import type { Risk, WorkflowNode, WorkflowNodeTemplate, WorkflowPort } from "@note/protocol";
+import { afterPort, donePort, portsFromSchema } from "./workflow-ports.js";
+
+/**
+ * What each of ADR 0037's eight kinds takes and gives — **one implementation, both sides**.
+ *
+ * A node's ports are a function of its *configuration*, not of its kind alone: an `operate` node
+ * bound to `create_container` has a `parentId` port and one bound to `delete_container` does not. The
+ * canvas needs that answer on every pointer move, to decide whether a wire may be drawn; the runner
+ * needs the same answer to decide what to pass the operation. If those two disagreed, the editor
+ * would be quietly generous about wires the runner then refused — which is the failure ADR 0037's
+ * typing exists to prevent, arriving by the back door.
+ *
+ * So the answer lives here, in a package with no I/O and no framework, and both sides call it.
+ *
+ * ### The catalogue is the context
+ *
+ * The one thing this needs and cannot compute is what is *installed*: which triggers exist, which
+ * operations exist, what their argument and result schemas are. That is exactly what the node picker
+ * already ships to the browser, so the picker's catalogue **is** the context — no second wire format,
+ * and no possibility of the editor holding a stale copy of one but not the other.
+ *
+ * A consequence worth naming: `never` operations are not in the catalogue (ADR 0035 — they are "not
+ * offered"), so a graph naming one reports "there is no such operation on this instance" rather than
+ * "you may not do that". The runner says the truer sentence, because it has the whole registry. The
+ * canvas says the weaker one and refuses the same graph, which is the right trade for not shipping a
+ * list of things the product declines to do.
+ *
+ * ### Two deviations from the ADR's table, both deliberate
+ *
+ * **`branch` and `ask` pass their value through** rather than emitting bare control. The ADR says a
+ * branch "gives control, one way or the other", and control alone turns out not to be enough for the
+ * shape every real graph has: find-or-create. Search, ask whether anything was found, and either use
+ * what you found or make one — the two arms then have to deliver a container id to the same input,
+ * and with pure control there is nothing on the wire to deliver. So `then` and `else` carry the value
+ * the branch was given, exactly one of them fires, and downstream of the other is skipped. It is
+ * still control; it is control with the value attached.
+ *
+ * **Every node has `after` and `done`.** See `workflow-ports.ts`.
+ */
+
+export interface NodeContext {
+    /** What the picker offers, which is what is installed. See the note above. */
+    templates: readonly WorkflowNodeTemplate[];
+}
+
+export interface NodeShape {
+    inputs: WorkflowPort[];
+    outputs: WorkflowPort[];
+    risk?: Risk;
+    /** Why this node cannot run, in a sentence. Absent when it can. */
+    problem?: string;
+}
+
+const port = (id: string, label: string, type: WorkflowPort["type"], required = false): WorkflowPort => ({
+    id,
+    label,
+    type,
+    required
+});
+
+const str = (value: unknown): string => (typeof value === "string" ? value : "");
+
+const object = (value: unknown): Record<string, unknown> | undefined =>
+    value !== null && typeof value === "object" && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : undefined;
+
+/**
+ * The picker entry a node came from.
+ *
+ * Three kinds are parameterised by their configuration and the rest are not, which is why this is a
+ * switch rather than a field on the node: a node stores *what it is configured as*, and which picker
+ * row that was is derivable. Storing the template id instead would be a second copy of the same fact,
+ * and the copy that goes stale when somebody re-picks the operation.
+ */
+export function templateKeyOf(node: Pick<WorkflowNode, "kind" | "config">): string {
+    switch (node.kind) {
+        case "trigger":
+            return `trigger:${str(node.config.trigger)}`;
+        case "operate":
+            return `operate:${str(node.config.operation)}`;
+        case "transform":
+            return `transform:${str(node.config.preset) || "expression"}`;
+        default:
+            return node.kind;
+    }
+}
+
+const templateOf = (node: WorkflowNode, ctx: NodeContext): WorkflowNodeTemplate | undefined =>
+    ctx.templates.find((template) => template.id === templateKeyOf(node));
+
+/**
+ * The ports of one node as configured.
+ *
+ * Never throws, and reports a `problem` instead — a canvas has to draw a node whose operation has
+ * been uninstalled, and drawing it with its wires and a red line under it is how somebody finds out.
+ * The runner reads the same field and refuses the run.
+ */
+export function shapeOf(node: WorkflowNode, ctx: NodeContext): NodeShape {
+    switch (node.kind) {
+        case "trigger": {
+            const id = str(node.config.trigger);
+            const template = templateOf(node, ctx);
+            if (!template) {
+                return {
+                    inputs: [],
+                    outputs: [donePort],
+                    problem: id ? `No trigger called ${id} is installed.` : "Choose what starts this workflow."
+                };
+            }
+            // No `after`: a trigger is where a run begins, and a wire into it could only mean a cycle.
+            return { inputs: [], outputs: template.outputs.length > 0 ? [...template.outputs] : [donePort] };
+        }
+
+        case "read":
+            return {
+                inputs: [port("container", "Container", "container", true), afterPort],
+                outputs: [
+                    port("text", "Text", "text"),
+                    port("title", "Title", "text"),
+                    port("type", "Type", "text"),
+                    port("container", "Container", "container"),
+                    donePort
+                ],
+                risk: "read"
+            };
+
+        case "analyze": {
+            // Derived from the author's own output schema rather than from the template, because this
+            // is the one node whose shape the person writing the graph decides.
+            const fields = portsFromSchema(object(node.config.schema), { required: false });
+            return {
+                inputs: [port("text", "Text", "text", true), afterPort],
+                outputs: [...fields, port("result", "Whole answer", "object"), donePort],
+                ...(fields.length === 0 && {
+                    problem: "Describe the answer's shape — one field per thing a later step should use."
+                })
+            };
+        }
+
+        case "operate": {
+            const name = str(node.config.operation);
+            const template = templateOf(node, ctx);
+            if (!template) {
+                return {
+                    inputs: [afterPort],
+                    outputs: [donePort],
+                    problem: name ? `There is no operation called ${name} on this instance.` : "Choose an operation."
+                };
+            }
+            return {
+                inputs: [...template.inputs],
+                outputs: [...template.outputs],
+                ...(template.risk && { risk: template.risk })
+            };
+        }
+
+        case "branch":
+            return {
+                inputs: [port("value", "Value", "any", true), afterPort],
+                outputs: [
+                    port("then", "Yes", "any"),
+                    port("else", "No", "any"),
+                    port("matched", "Matched", "boolean"),
+                    donePort
+                ],
+                ...(str(node.config.condition) === "" && { problem: "Write the condition to branch on." })
+            };
+
+        case "transform": {
+            const names = Array.isArray(node.config.inputs)
+                ? node.config.inputs.filter((name): name is string => typeof name === "string" && name.length > 0)
+                : ["a", "b"];
+            return {
+                inputs: [...names.map((name) => port(name, name.toUpperCase(), "any")), afterPort],
+                outputs: [port("value", "Value", "any"), donePort],
+                ...(str(node.config.expression) === "" && { problem: "Write the expression." })
+            };
+        }
+
+        case "ask":
+            return {
+                inputs: [port("value", "Value", "any"), afterPort],
+                outputs: [port("then", "Yes", "any"), port("else", "No", "any"), donePort],
+                risk: "confirm",
+                ...(str(node.config.question) === "" && { problem: "Write the question to put to the owner." })
+            };
+
+        case "notify":
+            return {
+                inputs: [
+                    port("title", "Title", "text"),
+                    port("body", "Body", "text"),
+                    port("container", "About", "container"),
+                    afterPort
+                ],
+                outputs: [donePort],
+                risk: "write"
+            };
+    }
+}
+
+/** The default label on a node that has not been renamed. */
+export function defaultLabel(node: WorkflowNode, ctx: NodeContext): string {
+    const template = templateOf(node, ctx);
+    if (template) {
+        return node.kind === "operate" ? str(node.config.operation) : template.label;
+    }
+    switch (node.kind) {
+        case "trigger":
+            return "Trigger";
+        case "operate":
+            return str(node.config.operation) || "Operation";
+        case "analyze":
+            return "Ask a model";
+        case "read":
+            return "Read a container";
+        case "branch":
+            return "Branch";
+        case "transform":
+            return "Transform";
+        case "ask":
+            return "Ask a person";
+        case "notify":
+            return "Notify";
+    }
+}

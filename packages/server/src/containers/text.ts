@@ -1,9 +1,11 @@
+import { graphToText, readGraph } from "@note/container-model";
 import { toPlainText } from "@note/editor-model";
 import { and, eq } from "drizzle-orm";
 import type { BlobService } from "../blobs/service.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
 import { blobReferences, chatMessages } from "../db/schema.js";
+import type { WorkflowNodeTemplate } from "@note/protocol";
 import { badRequest } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 import type { PluginRegistry } from "../plugins/registry.js";
@@ -47,10 +49,12 @@ import type { ContainerService } from "./service.js";
  * spend from the walk it belongs to. A bound the caller passes and the callee trusts is not a bound.
  */
 
-/** The one CRDT layout the platform reads itself (ADR 0001). */
+/** The CRDT layouts the platform reads itself (ADR 0001, ADR 0037). */
 const markdownSchema = "document@1";
+const workflowSchema = "workflow@1";
 const fileType = "file";
 const chatType = "chat";
+const workflowType = "workflow";
 const linkType = "link";
 /** The `blob_reference` role holding a file container's own bytes, as opposed to a thumbnail. */
 const contentRole = "content";
@@ -95,7 +99,7 @@ export interface Projection {
      * text" — it is "no answer", and the difference matters to a background job, which must leave a
      * row alone rather than rewrite it as a title.
      */
-    source: "document" | "file" | "chat" | "children" | "plugin" | "title" | "unknown";
+    source: "document" | "file" | "chat" | "workflow" | "children" | "plugin" | "title" | "unknown";
     /** True when the character budget cut it short. */
     truncated: boolean;
 }
@@ -144,6 +148,15 @@ export interface TextProjectionDeps {
     crdt: CrdtService;
     blobs: BlobService;
     plugins: PluginRegistry;
+    /**
+     * The node picker's catalogue, for the one type whose text is a graph.
+     *
+     * A function rather than the catalogue itself because it depends on what is installed *now* — and
+     * a thunk rather than an injected service because the alternative is this file importing the
+     * workflow runner, which imports the operation registry, which is a dependency loop that exists
+     * only to name a label on a node.
+     */
+    workflowTemplates(): Promise<WorkflowNodeTemplate[]>;
     log: Logger;
 }
 
@@ -321,7 +334,7 @@ export class TextProjectionService {
         version: string | undefined,
         walk: Walk
     ): Promise<Projection> {
-        if (!descriptor && type !== fileType && type !== chatType) {
+        if (!descriptor && type !== fileType && type !== chatType && type !== workflowType) {
             // A type this instance cannot resolve: a plugin that is not installed here, or is
             // disabled, or whose registration this process has not caught up with. Every branch below
             // would fall through to the title, which is a *plausible* answer and therefore the
@@ -336,6 +349,15 @@ export class TextProjectionService {
             // is the truth about this process and a lie about the container.
             const doc = await this.deps.crdt.documentThrough(containerId, version ?? "0");
             return { text: toPlainText(doc.getText("content").toString()), source: "document", truncated: false };
+        }
+
+        if (descriptor?.crdtSchema === workflowSchema || type === workflowType) {
+            // A graph, as the steps it runs (see `workflow-text.ts`). Read through the same position
+            // the cache key names, for the reason the markdown branch is: this process is a peer, and
+            // a peer that has not been told yet holds an empty document.
+            const doc = await this.deps.crdt.documentThrough(containerId, version ?? "0");
+            const templates = await this.deps.workflowTemplates();
+            return { text: graphToText(readGraph(doc), { templates }), source: "workflow", truncated: false };
         }
 
         if (type === fileType) {

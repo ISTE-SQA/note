@@ -1,0 +1,295 @@
+import type { WorkflowPort } from "@note/protocol";
+import { portsFromSchema } from "@note/container-model";
+import type { PluginRegistry } from "../plugins/registry.js";
+
+/**
+ * What can start a workflow (Note.md §8.2, ADR 0037 item 5).
+ *
+ * Two sources, one shape. The **platform's** triggers are here, because they are about containers and
+ * time and the platform is what knows about those; a **plugin's** are in its manifest, because only
+ * mail knows a mail arrived. Both end up as a {@link TriggerDefinition}, so the node picker, the
+ * subscription table and the matcher have one kind of thing to deal with.
+ *
+ * The matching rule is the same for both and it is deliberately weak: every configured filter must
+ * hold, an unconfigured filter matches everything, and a filter this build does not understand
+ * matches everything too. The failure mode is a workflow that runs when it did not need to, which is
+ * a run in the history somebody can look at — as against a workflow that silently never runs, which
+ * looks exactly like a workflow that is broken.
+ */
+
+export interface TriggerDefinition {
+    id: string;
+    label: string;
+    description: string;
+    icon: string;
+    /** The plugin that declares it, or `note.core`. Shown in the picker's grouping. */
+    source: string;
+    /** Rendered as the trigger node's form. */
+    configSchema?: Record<string, unknown>;
+    /** One output port per top-level property. See `ports.ts`. */
+    outputs: WorkflowPort[];
+    /**
+     * Whether this trigger is delivered by a plugin service posting to the delivery route, as opposed
+     * to being raised inside the platform. Read by the route: a service may fire its own plugin's
+     * triggers and nothing else, and a service claiming `container.changed` would be claiming to
+     * speak for the platform.
+     */
+    external: boolean;
+}
+
+const container = (label: string): WorkflowPort => ({
+    id: "container",
+    label,
+    type: "container",
+    required: false
+});
+
+const text = (id: string, label: string): WorkflowPort => ({ id, label, type: "text", required: false });
+
+/**
+ * The platform's own triggers.
+ *
+ * `manual` is first and is not a filter on anything: it is the Run button, and it exists as a *node*
+ * rather than as a property of the workflow because a graph with two entry points — one on a
+ * schedule, one by hand — is a normal thing, and the run history should say which door was used.
+ */
+export const platformTriggers: TriggerDefinition[] = [
+    {
+        id: "manual",
+        label: "Run by hand",
+        description: "Starts when somebody presses Run. Nothing else fires it.",
+        icon: "play",
+        source: "note.core",
+        configSchema: {
+            type: "object",
+            properties: {
+                container: {
+                    type: "string",
+                    title: "Container",
+                    description: "Handed to the graph as the container this run is about. Optional.",
+                    "x-note-container": true
+                }
+            }
+        },
+        outputs: [container("Container"), text("time", "Started at")],
+        external: false
+    },
+    {
+        id: "schedule",
+        label: "On a schedule",
+        description: "Starts every hour, day or week — with no browser open.",
+        icon: "clock",
+        source: "note.core",
+        configSchema: {
+            type: "object",
+            required: ["every"],
+            properties: {
+                every: {
+                    type: "string",
+                    title: "How often",
+                    enum: ["hour", "day", "week"],
+                    "x-note-enum-labels": { hour: "Every hour", day: "Every day", week: "Every week" },
+                    default: "day"
+                },
+                at: {
+                    type: "string",
+                    title: "At",
+                    description: "Time of day, 24-hour, e.g. 09:00. Ignored for hourly.",
+                    default: "09:00"
+                },
+                weekday: {
+                    type: "string",
+                    title: "On",
+                    enum: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+                    default: "mon",
+                    "x-note-visible-when": { field: "every", equals: "week" }
+                },
+                container: {
+                    type: "string",
+                    title: "Container",
+                    description: "Handed to the graph as the container this run is about. Optional.",
+                    "x-note-container": true
+                }
+            }
+        },
+        outputs: [container("Container"), text("time", "Fired at")],
+        external: false
+    },
+    {
+        id: "container.created",
+        label: "Container created",
+        description: "Starts when a container of a type, or inside a folder, comes into existence.",
+        icon: "file-plus",
+        source: "note.core",
+        configSchema: {
+            type: "object",
+            properties: {
+                type: {
+                    type: "string",
+                    title: "Of type",
+                    description: "A container type, e.g. document. Any if blank."
+                },
+                parentId: {
+                    type: "string",
+                    title: "Inside",
+                    description: "Only containers created under this one, at any depth.",
+                    "x-note-container": true
+                }
+            }
+        },
+        outputs: [container("Container"), text("title", "Title"), text("type", "Type")],
+        external: false
+    },
+    {
+        id: "container.changed",
+        label: "Container changed",
+        description: "Starts when a container is edited, renamed, moved or restored.",
+        icon: "file-pen",
+        source: "note.core",
+        configSchema: {
+            type: "object",
+            properties: {
+                containerId: {
+                    type: "string",
+                    title: "This container",
+                    description: "One specific container. Leave blank to watch a type or a folder instead.",
+                    "x-note-container": true
+                },
+                type: { type: "string", title: "Of type", description: "A container type. Any if blank." },
+                parentId: {
+                    type: "string",
+                    title: "Inside",
+                    description: "Only containers under this one, at any depth.",
+                    "x-note-container": true
+                },
+                change: {
+                    type: "string",
+                    title: "Kind of change",
+                    enum: ["", "updated", "moved", "restored", "aclChanged"],
+                    "x-note-enum-labels": {
+                        "": "Any change",
+                        updated: "Edited",
+                        moved: "Moved",
+                        restored: "Restored from the trash",
+                        aclChanged: "Sharing changed"
+                    }
+                }
+            }
+        },
+        outputs: [container("Container"), text("title", "Title"), text("type", "Type"), text("change", "Change")],
+        external: false
+    },
+    {
+        /**
+         * A workflow started by another workflow — the composition the user asked for.
+         *
+         * It is a *trigger* rather than a "call workflow" operation on purpose. An operation would
+         * make one graph block on another, which turns two independent things that can each park on a
+         * person into one thing that parks twice; and it would put a workflow's authority inside
+         * another workflow's, where reading the canvas would no longer tell you what may happen. As a
+         * trigger, the second graph runs as its **own** owner with its own history, and the wire
+         * between them is one line in the picker.
+         */
+        id: "workflow.finished",
+        label: "Workflow finished",
+        description: "Starts when another workflow's run ends. Chains one graph onto another.",
+        icon: "workflow",
+        source: "note.core",
+        configSchema: {
+            type: "object",
+            properties: {
+                workflowId: {
+                    type: "string",
+                    title: "Workflow",
+                    description: "Which workflow's runs to watch. Any if blank.",
+                    "x-note-container": true
+                },
+                state: {
+                    type: "string",
+                    title: "Ended",
+                    enum: ["", "done", "error"],
+                    "x-note-enum-labels": { "": "However it ended", done: "Successfully", error: "With an error" }
+                }
+            }
+        },
+        outputs: [
+            { id: "container", label: "Workflow", type: "container", required: false },
+            text("state", "State"),
+            text("runId", "Run")
+        ],
+        external: false
+    }
+];
+
+/** The fallback for a plugin trigger whose manifest declares no `payloadSchema`. */
+const opaquePayload: WorkflowPort[] = [
+    { id: "container", label: "Container", type: "container", required: false },
+    { id: "payload", label: "Payload", type: "object", required: false }
+];
+
+/**
+ * Everything that can start a workflow on this instance, right now.
+ *
+ * Assembled per call rather than cached, for the reason the operation registry is: installing a
+ * plugin adds triggers, and a list built at boot would offer the ones that have been uninstalled.
+ */
+export async function allTriggers(plugins: PluginRegistry): Promise<TriggerDefinition[]> {
+    const installed = await plugins.list();
+    const fromPlugins = installed.flatMap((plugin) =>
+        (plugin.manifest.triggers ?? []).map((trigger): TriggerDefinition => {
+            const declared = portsFromSchema(trigger.payloadSchema, { required: false });
+            return {
+                id: trigger.id,
+                label: trigger.name,
+                description: `Fired by ${plugin.manifest.name}.`,
+                icon: plugin.manifest.icon || "zap",
+                source: plugin.manifest.id,
+                ...(trigger.configSchema && { configSchema: trigger.configSchema }),
+                outputs: declared.length > 0 ? declared : opaquePayload,
+                external: true
+            };
+        })
+    );
+    return [...platformTriggers, ...fromPlugins];
+}
+
+export async function findTrigger(plugins: PluginRegistry, id: string): Promise<TriggerDefinition | undefined> {
+    return (await allTriggers(plugins)).find((trigger) => trigger.id === id);
+}
+
+/**
+ * Whether a subscription configured with `config` wants an occurrence carrying `payload`.
+ *
+ * Every configured key must hold; a blank, absent or unrecognised one holds vacuously. Strings match
+ * **case-insensitively by substring**, because every string filter in the product's manifests is
+ * phrased that way — "Subject contains", "From contains" — and a filter that demanded the whole
+ * subject would be a filter nobody could use.
+ *
+ * Two keys are the platform's and are not matched here: `parentId`, which is a question about the
+ * containment tree that needs a database, and `container`, which is an input rather than a filter.
+ * `subscriptions.ts` answers the first and ignores the second.
+ */
+export function payloadMatches(config: Record<string, unknown>, payload: Record<string, unknown>): boolean {
+    for (const [key, expected] of Object.entries(config)) {
+        if (key === "parentId" || key === "container") {
+            continue;
+        }
+        if (expected === undefined || expected === null || expected === "") {
+            continue;
+        }
+        const actual = payload[key];
+        if (actual === undefined || actual === null) {
+            return false;
+        }
+        if (typeof expected === "string") {
+            if (!String(actual).toLowerCase().includes(expected.toLowerCase())) {
+                return false;
+            }
+            continue;
+        }
+        if (expected !== actual) {
+            return false;
+        }
+    }
+    return true;
+}

@@ -42,6 +42,14 @@ export interface AskOptions {
     userId: string;
     /** Null for a caller with no conversation — a workflow node. */
     chatId: string | null;
+    /**
+     * The id to give the request, for a caller that has to write it down before it is answered.
+     *
+     * A workflow run parks in the database and lets go of its worker (ADR 0037), so the row has to
+     * name the request it is waiting on — and it has to name it *before* `ask` resolves, which is an
+     * hour later. Omitted by the chat, which holds the promise and never needs to find it again.
+     */
+    id?: string;
     tool: string;
     risk: Risk;
     question: string;
@@ -101,7 +109,7 @@ export class ApprovalService {
 
     async ask(options: AskOptions): Promise<ApprovalOutcome> {
         const request: ApprovalRequest = {
-            id: uuidv7(),
+            id: options.id ?? uuidv7(),
             chatId: options.chatId,
             tool: options.tool,
             risk: options.risk,

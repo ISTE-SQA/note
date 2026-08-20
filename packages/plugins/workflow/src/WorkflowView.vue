@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defaultLabel, layoutGraph, shapeOf, type NodeContext } from "@note/container-model";
+import { configuredInstead, defaultLabel, layoutGraph, shapeOf, type NodeContext } from "@note/container-model";
 import { Button } from "@note/ui/button";
 import { Switch } from "@note/ui/switch";
 import { Label } from "@note/ui/label";
@@ -10,6 +10,7 @@ import {
     type AgentModel,
     type WorkflowCatalogue,
     type WorkflowContainerType,
+    type WorkflowNode,
     type WorkflowNodeTemplate,
     type WorkflowPort,
     type WorkflowRun,
@@ -250,6 +251,22 @@ onBeforeUnmount(() => window.clearInterval(poll));
 
 const shownRun = computed(() => runs.value.find((run) => run.id === selectedRunId.value));
 
+/**
+ * Which input ports have a wire, per node.
+ *
+ * One pass over the edges rather than a filter per node: a card asks this about every one of its
+ * inputs on every render, and a graph is re-rendered on every keystroke somewhere in the panel.
+ */
+const wiredByNode = computed(() => {
+    const byNode = new Map<string, Set<string>>();
+    for (const edge of graph.graph.value.edges) {
+        const ports = byNode.get(edge.to) ?? new Set<string>();
+        ports.add(edge.toPort);
+        byNode.set(edge.to, ports);
+    }
+    return byNode;
+});
+
 const nodes = computed<Node[]>(() =>
     graph.graph.value.nodes.map((node) => {
         const shape = shapeOf(node, context.value);
@@ -277,6 +294,10 @@ const nodes = computed<Node[]>(() =>
                         ? (typeOf(node.config.containerType)?.icon ?? "box")
                         : (template?.icon ?? "square-function"),
                 risk: shape.risk,
+                // A wire, or a value in the node's own configuration — the same two answers
+                // `resolveInputs` accepts, so the star on the card goes out exactly when the runner
+                // would find something there.
+                answered: answersOf(node, shape),
                 inputs: shape.inputs,
                 outputs: shape.outputs,
                 problems: graph.problemsByNode.value.get(node.id) ?? [],
@@ -320,6 +341,13 @@ const edges = computed<Edge[]>(() =>
         class: isControlWire(edge.fromPort, edge.toPort) ? "workflow-edge-control" : "workflow-edge-data"
     }))
 );
+
+function answersOf(node: WorkflowNode, shape: { inputs: WorkflowPort[] }): Set<string> {
+    const wired = wiredByNode.value.get(node.id);
+    return new Set(
+        shape.inputs.filter((port) => wired?.has(port.id) || configuredInstead(node, port.id)).map((port) => port.id)
+    );
+}
 
 function selectEdge(edgeId: string): void {
     selectedEdgeId.value = edgeId;

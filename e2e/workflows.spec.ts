@@ -250,12 +250,20 @@ test.describe("the workflow canvas", () => {
         await page.mouse.click(pane.x + pane.width - 40, pane.y + pane.height - 40);
         await page.waitForTimeout(200);
 
+        // Three required inputs, none of them answered, so three red stars.
+        const create = page.locator('[data-node-kind="operate"]').first();
+        await expect(create.locator("span.text-destructive")).toHaveCount(3);
+
         await wire(page, src, dst);
         await expect(page.locator(".vue-flow__edge")).toHaveCount(1);
 
+        // A requirement that has been met is not a complaint. The star stays — it says the input is
+        // not optional, which is worth knowing either way — and the red goes, because red on this
+        // canvas is the colour of the sentences under a box saying what is wrong with it.
+        await expect(create.locator("span.text-destructive")).toHaveCount(2);
+
         // Now both ends are known, so the rule can be applied without running anything: a folder does
         // not go inside a page.
-        const create = page.locator('[data-node-kind="operate"]').first();
         await create.click();
         await page.getByTestId("workflow-create-type").click();
         await page.getByRole("option", { name: "Directory", exact: true }).click();

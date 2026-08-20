@@ -28,6 +28,11 @@ const props = defineProps<{
         detail: string;
         icon: string;
         risk?: Risk;
+        /**
+         * The input ports that have an answer — a wire, or a value in the node's own configuration.
+         * Only the required ones are drawn differently for it; see the star below.
+         */
+        answered?: Set<string>;
         inputs: WorkflowPort[];
         outputs: WorkflowPort[];
         problems: string[];
@@ -148,8 +153,26 @@ const offset = (index: number): string => `${portTop + index * portStep + portSt
                     :title="data.inputs[row - 1]?.description"
                 >
                     {{ data.inputs[row - 1]?.label ?? "" }}
-                    <!-- A required input with nothing wired to it is what the planner underlines. -->
-                    <span v-if="data.inputs[row - 1]?.required" class="text-destructive">*</span>
+                    <!--
+                        Required, and **red only while it is unanswered**.
+
+                        The star used to be red whenever the port was required, so a step whose every
+                        input was wired correctly wore three red marks for ever — in a canvas where
+                        red is the colour of the sentences under the box that say what is wrong with
+                        it. A permanent alarm is not an alarm. The star still says "this one is not
+                        optional", because that is worth knowing about a port that *is* answered too;
+                        the colour is what says whether anybody has answered it yet.
+                    -->
+                    <span
+                        v-if="data.inputs[row - 1]?.required"
+                        :class="
+                            data.answered?.has(data.inputs[row - 1]!.id)
+                                ? 'text-muted-foreground/60'
+                                : 'text-destructive'
+                        "
+                    >
+                        *
+                    </span>
                 </span>
                 <span class="text-muted-foreground min-w-0 truncate text-right text-[11px]">
                     {{ data.outputs[row - 1]?.label ?? "" }}

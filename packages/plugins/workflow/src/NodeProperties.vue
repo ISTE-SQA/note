@@ -146,6 +146,16 @@ watch(
     { immediate: true }
 );
 
+/**
+ * Whether a required input already has an answer — a wire, or a value in the node's configuration.
+ *
+ * Only the colour of the star depends on it: a requirement that has been met is not a complaint, and
+ * red is the colour this canvas uses for what is wrong.
+ */
+function answered(port: WorkflowPort): boolean {
+    return props.wiredInputs.has(port.id) || bindings.value[port.id] !== undefined;
+}
+
 /** The container this node *is*, when it is one. */
 const named = computed(() => (props.node.kind === "container" ? String(props.node.config.container ?? "") : ""));
 
@@ -523,30 +533,48 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
             <!-- Making a container: the type as a list, and that type's own fields as a form. -->
             <section v-if="creating" class="flex flex-col gap-2">
                 <h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">What to make</h3>
-                <Label class="text-xs" for="workflow-create-type">Type</Label>
-                <Select :model-value="String(bindings.type ?? '')" @update:model-value="pickType($event)">
-                    <SelectTrigger id="workflow-create-type" class="w-full" data-testid="workflow-create-type">
-                        <SelectValue placeholder="Choose a type" />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem v-for="entry in creatable" :key="entry.type" :value="entry.type">
-                            {{ entry.label }}
-                        </SelectItem>
-                    </SelectContent>
-                </Select>
+                <!--
+                    A wired `type` wins, so the list must not be offered beside it.
 
-                <template v-if="createSchema">
-                    <SchemaFields
-                        :picking="picking"
-                        :id-prefix="`workflow-create-${node.id}`"
-                        :schema="createSchema"
-                        :values="createFields"
-                        @change="change({ bindings: { ...bindings, fields: $event } })"
-                    />
+                    `type` is an ordinary text input and something may well be feeding it — a trigger
+                    saying what kind of container just appeared, a branch choosing between two — and
+                    the runner prefers the wire over anything configured here (`resolveInputs`). A
+                    list that still let somebody pick would be the picker that silently did nothing,
+                    which is the failure the guided form was built to remove.
+                -->
+                <template v-if="wiredInputs.has('type')">
+                    <p class="text-muted-foreground text-xs">
+                        The type is wired in from the canvas, so it is decided while the workflow runs. The fields below
+                        cannot be offered for a type that is not known yet — wire
+                        <span class="text-foreground">Fields</span> as well, or unwire the type to choose one here.
+                    </p>
                 </template>
-                <p v-else-if="chosenType" class="text-muted-foreground text-xs">
-                    A {{ chosenType.label.toLowerCase() }} takes nothing but a title.
-                </p>
+                <template v-else>
+                    <Label class="text-xs" for="workflow-create-type">Type</Label>
+                    <Select :model-value="String(bindings.type ?? '')" @update:model-value="pickType($event)">
+                        <SelectTrigger id="workflow-create-type" class="w-full" data-testid="workflow-create-type">
+                            <SelectValue placeholder="Choose a type" />
+                        </SelectTrigger>
+                        <SelectContent>
+                            <SelectItem v-for="entry in creatable" :key="entry.type" :value="entry.type">
+                                {{ entry.label }}
+                            </SelectItem>
+                        </SelectContent>
+                    </Select>
+
+                    <template v-if="createSchema">
+                        <SchemaFields
+                            :picking="picking"
+                            :id-prefix="`workflow-create-${node.id}`"
+                            :schema="createSchema"
+                            :values="createFields"
+                            @change="change({ bindings: { ...bindings, fields: $event } })"
+                        />
+                    </template>
+                    <p v-else-if="chosenType" class="text-muted-foreground text-xs">
+                        A {{ chosenType.label.toLowerCase() }} takes nothing but a title.
+                    </p>
+                </template>
             </section>
 
             <section v-if="node.kind === 'transform'" class="flex flex-col gap-2">
@@ -612,7 +640,12 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
                 <div v-for="port in containerPorts" :key="port.id" class="flex flex-col gap-1">
                     <Label class="text-xs">
                         {{ port.label }}
-                        <span v-if="port.required" class="text-destructive">*</span>
+                        <span
+                            v-if="port.required"
+                            :class="answered(port) ? 'text-muted-foreground/60' : 'text-destructive'"
+                        >
+                            *
+                        </span>
                     </Label>
                     <p v-if="wiredInputs.has(port.id)" class="text-muted-foreground text-xs">
                         Wired in from the canvas.
@@ -650,7 +683,12 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
                 <div v-for="port in bindable" :key="port.id" class="flex flex-col gap-1">
                     <Label class="text-xs" :for="`workflow-binding-${port.id}`">
                         {{ port.label }}
-                        <span v-if="port.required" class="text-destructive">*</span>
+                        <span
+                            v-if="port.required"
+                            :class="answered(port) ? 'text-muted-foreground/60' : 'text-destructive'"
+                        >
+                            *
+                        </span>
                     </Label>
 
                     <Input

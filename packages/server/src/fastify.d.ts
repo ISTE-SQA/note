@@ -10,6 +10,7 @@ import type { AclService } from "./containers/acl.js";
 import type { DocumentProjection } from "./containers/projection.js";
 import type { ApprovalService } from "./agent/approvals.js";
 import type { AgentTurns } from "./agent/turns.js";
+import type { MemoryStore } from "./agent/memory.js";
 import type { TextProjectionService } from "./containers/text.js";
 import type { ContainerTypeRegistry } from "./containers/registry.js";
 import type { ContentWriter } from "./containers/content.js";
@@ -45,6 +46,8 @@ declare module "fastify" {
         approvals: ApprovalService;
         /** Turns in flight, and the job that carries them (ADR 0049). */
         agentTurns: AgentTurns;
+        /** The document the assistant keeps what it was told to remember in (ADR 0050). */
+        agentMemory: MemoryStore;
         pluginRegistry: PluginRegistry;
         jobs: Jobs;
         blobStorage: BlobStorage;

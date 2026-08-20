@@ -42,6 +42,16 @@ export interface OperationDeps {
     content: ContentWriter;
     plugins: PluginRegistry;
     text: TextProjector;
+    /** What the assistant has been told to remember about this person (ADR 0050). */
+    memory: MemoryWriter;
+}
+
+/**
+ * The memory document, as the operations see it. The implementation is `agent/memory.ts`; this is the
+ * one method they need, and it keeps the dependency one-way — the same shape `TextProjector` has.
+ */
+export interface MemoryWriter {
+    remember(userId: string, line: string): Promise<{ containerId: string; created: boolean }>;
 }
 
 /**

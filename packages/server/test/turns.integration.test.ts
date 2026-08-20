@@ -95,6 +95,7 @@ function instance(provider: LlmProvider): { turns: AgentTurns; approvals: Approv
         search: app.server.searchService,
         text: app.server.textProjection,
         plugins: app.server.pluginRegistry,
+        memory: app.server.agentMemory,
         approvals,
         content: app.server.contentWriter,
         chats,

@@ -17,6 +17,8 @@ import {
 
 /** Where `ChatService` puts a chat the user did not choose a place for. */
 const chatsRoot = "Chats";
+/** What the assistant writes when it is told to remember something (ADR 0050). */
+const memoryDocument = "Memory";
 
 /** Every first-party plugin, in no particular order: none of them depends on another. */
 const firstParty = ["directory", "document", "file", "probe"];
@@ -103,9 +105,10 @@ async function clearFixtures(admin: Admin): Promise<void> {
     });
     const items = ((await listed.json()) as { items: { id: string; title: string }[] }).items;
     // `Tests` is where every spec puts what it makes; `Chats` is where the agent puts a conversation
-    // that was started with no directory in mind, so the agent spec fills it without ever naming it.
-    // Both are the same kind of leftover.
-    for (const title of [testsRoot, chatsRoot]) {
+    // that was started with no directory in mind, and `Memory` is what it writes when it is told to
+    // remember something (ADR 0050). All three are made without a spec ever naming them, and all
+    // three are the same kind of leftover — one that grows a top level the tree specs measure against.
+    for (const title of [testsRoot, chatsRoot, memoryDocument]) {
         const previous = items.find((item) => item.title === title);
         if (previous) {
             await admin.api.delete(`/api/containers/${previous.id}`, {
@@ -123,7 +126,7 @@ async function clearFixtures(admin: Admin): Promise<void> {
      */
     await admin.api.patch("/api/auth/me/settings", {
         headers: { authorization: `Bearer ${admin.token}` },
-        data: { defaultChatFolderId: null }
+        data: { defaultChatFolderId: null, memoryContainerId: null }
     });
 }
 

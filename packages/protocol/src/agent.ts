@@ -136,6 +136,17 @@ export const chatSchema = z.object({
     /** The root of the active path. Null until the first turn. */
     activeChildId: idSchema.nullable(),
     forkOf: chatForkOriginSchema.nullable(),
+    /**
+     * What was said before the oldest message still being sent to the model (ADR 0050).
+     *
+     * A long conversation is compacted rather than truncated: everything up to `summaryThrough` is
+     * replaced *in the request* by this paragraph, and the transcript keeps every word. It is on the
+     * wire because the reader needs it too — a conversation whose first half was quietly dropped is
+     * one whose later answers cannot be understood.
+     */
+    summary: z.string().nullable().default(null),
+    /** The last node the summary covers. Everything after it is still sent verbatim. */
+    summaryThrough: idSchema.nullable().default(null),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime()
 });
@@ -343,6 +354,15 @@ export const agentEventSchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("delta"), text: z.string() }),
     /** A tool call starting, finishing or failing. The same shape the settled node stores. */
     z.object({ kind: z.literal("tool"), step: chatStepSchema }),
+    /**
+     * The conversation was compacted before this turn ran (ADR 0050).
+     *
+     * Sent because a window that is open has no other way to find out: the summary lives on the chat
+     * rather than on a node, and nothing else about the turn changes when it is written. A reader who
+     * is not told sees the transcript carry on as before, which is the one thing compaction must not
+     * look like.
+     */
+    z.object({ kind: z.literal("summarised"), summary: z.string(), through: idSchema }),
     /**
      * The turn stopped on a person and gave its worker back (ADR 0049).
      *

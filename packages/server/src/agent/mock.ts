@@ -52,6 +52,23 @@ export class MockProvider implements LlmProvider {
         const canSearch = request.tools.some((tool) => tool.name === "search_containers");
         const echo = /^echo\s+/i.exec(prompt);
         const create = /^create\s+(.+)$/i.exec(prompt);
+        // ADR 0050's memory, drivable without a model: `remember <something>` calls the operation, so
+        // the browser suite can watch the document appear in the tree.
+        const remember = /^remember\s+(.+)$/i.exec(prompt);
+
+        if (results.length === 0 && remember && request.tools.some((tool) => tool.name === "remember")) {
+            yield {
+                type: "toolCalls",
+                calls: [
+                    {
+                        id: "mock_remember_1",
+                        name: "remember",
+                        arguments: JSON.stringify({ text: remember[1]!.trim() })
+                    }
+                ]
+            };
+            return;
+        }
 
         if (results.length === 0 && create && request.tools.some((tool) => tool.name === "create_container")) {
             // The root's id is in the system message the runtime already assembles (`rootsBlock`),
@@ -77,7 +94,7 @@ export class MockProvider implements LlmProvider {
             }
         }
 
-        if (results.length === 0 && canSearch && !echo) {
+        if (results.length === 0 && canSearch && !echo && !remember) {
             if (thinks) {
                 yield* words("The mock provider always searches once before answering. ", "reasoning");
             }
@@ -109,7 +126,7 @@ export class MockProvider implements LlmProvider {
         // is a mock that makes a screenshot of a real bug look normal.
         const body = !found.trim()
             ? `Nothing in your containers matched **${keywords(prompt)}**.\n`
-            : create
+            : create || remember
               ? `${found}\n`
               : `Here is what the search found for **${keywords(prompt)}**:\n\n${found}\n`;
         yield* words(`${body}\n_Answered by the mock provider — no language model was involved._`, "text");

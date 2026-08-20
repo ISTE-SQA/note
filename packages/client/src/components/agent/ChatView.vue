@@ -9,7 +9,7 @@ import { Skeleton } from "@note/ui/skeleton";
 import { agentContext } from "@/lib/agent-context";
 import { agentRequests, chatSession } from "@/state/agent";
 import { agentTab } from "@/state/layout";
-import { GitBranch } from "@lucide/vue";
+import { ChevronDown, GitBranch } from "@lucide/vue";
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
 
 /**
@@ -32,6 +32,15 @@ const props = defineProps<{
 }>();
 
 const session = computed(() => chatSession(props.chatId));
+
+/**
+ * Whether the summary of what was compacted away is expanded (ADR 0050).
+ *
+ * Collapsed by default and *present* by default: a conversation whose first half was quietly dropped
+ * is one whose later answers cannot be understood, and a paragraph at the top of the timeline is the
+ * cheapest way to say "this is what came before" without pretending the messages are still there.
+ */
+const showSummary = ref(false);
 
 const viewport = useTemplateRef<HTMLElement>("viewport");
 const composer = useTemplateRef<InstanceType<typeof ChatComposer>>("composer");
@@ -183,6 +192,28 @@ defineExpose({ focusComposer });
                         <GitBranch class="size-3" />
                         Forked from “{{ session.chat.value.forkOf.title }}”
                     </button>
+
+                    <!-- What was said before the oldest message still on screen. The transcript keeps
+                         every word; this is what the *model* is given in their place. -->
+                    <div v-if="session.chat.value?.summary" class="flex flex-col gap-1.5 self-stretch">
+                        <button
+                            type="button"
+                            class="flex items-center gap-1.5 self-center rounded-full border px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent"
+                            data-testid="chat-summary-toggle"
+                            :aria-expanded="showSummary"
+                            @click="showSummary = !showSummary"
+                        >
+                            <ChevronDown class="size-3 transition-transform" :class="showSummary ? '' : '-rotate-90'" />
+                            Earlier in this conversation, summarised
+                        </button>
+                        <p
+                            v-if="showSummary"
+                            class="text-muted-foreground rounded-md border border-dashed px-3 py-2 text-xs whitespace-pre-wrap"
+                            data-testid="chat-summary"
+                        >
+                            {{ session.chat.value.summary }}
+                        </p>
+                    </div>
 
                     <ChatMessage
                         v-for="turn in session.turns.value"

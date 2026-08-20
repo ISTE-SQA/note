@@ -51,6 +51,22 @@ ADR 0009 refused and this still does not pay. Four things to know:
   and it ran its turns. The symptom is the agent apparently ignoring its own configuration; the cause
   is a queue name. Set `QUEUE_PREFIX=note-mock` on any second stack.
 
+**2026-08-20, later still: memory and compaction** (M10 item 7, ADR 0050). Two things, one idea —
+what the assistant is given at the start of a turn is now bounded and is now more than the messages.
+
+- **Memory is a document**, `Memory`, in the user's own root, pointed at by
+  `UserSettings.memoryContainerId` exactly as the `Chats` folder is. `remember` (a `write`) appends a
+  line; the projected text goes into the system message, capped at 4000 characters. There is no
+  `forget` — it is a document, and a line is deleted by deleting it.
+- **A long conversation is summarised, not truncated.** Past ~25k characters the turn asks the model
+  once to summarise everything except the last five messages, stores it on `chat.summary` with
+  `summary_through_node_id`, and from then on sends the summary plus the tail. The transcript is
+  untouched; only what is _sent_ is shortened, and the client shows the summary above the oldest
+  message it still has so a reader knows what the answers are standing on.
+
+Both are asserted from the outside in `packages/server/test/memory.integration.test.ts` — what
+actually reached the provider — because a memory that is stored and not sent is not a memory.
+
 **One generated form, three callers** (2026-08-20). `components/SchemaFields.vue` now draws all of
 them — a plugin's settings, the configure dialog and a workflow node's properties — and the two older
 copies of the field markup are gone. It offers both doors, because the callers disagree about what
@@ -60,10 +76,10 @@ belong to. **Secrets (ADR 0010) moved into it**, since three behaviours hang off
 have to agree: a password box, a stored one that is captioned `Unchanged` and stops being required,
 and a blank one sent as `""` — which the server reads as "keep what you have".
 
-**Current milestone:** M0–M5, M7 complete; M10 items 1–5 built; M11 items 1–2 built. **The desktop
+**Current milestone:** M0–M7 complete (M6's carried-forward items closed by M10); **M10 complete**; M11 items 1–2 built. **The desktop
 app is in flight** — plan in [`docs/proposals/desktop-electron-and-offline.md`](proposals/desktop-electron-and-offline.md),
 phases 0–8 of eleven are done and verified; 9 (macOS) and 10 (the browser container) are not.
-M6 (the agent) and M9 remain.
+M8's Hylimo half and M9 remain.
 
 **2026-08-19:** M10 items 1–5 are **built**, not only designed. The agent's tools are an operation
 registry with declared risk classes, a chat carries a mode, a turn can stop and wait for a person, and

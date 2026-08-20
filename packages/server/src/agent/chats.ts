@@ -394,6 +394,21 @@ export class ChatService {
         return toNode(row!);
     }
 
+    /**
+     * Records what the conversation before a point comes to, so later turns can send it instead
+     * (ADR 0050).
+     *
+     * The transcript is untouched: this is about what is *sent*, not about what happened. A chat that
+     * is later forked or switched to another branch keeps the summary, which is correct — the path it
+     * covers is the path it was made from, and `summaryThrough` names the node it reaches.
+     */
+    async setSummary(containerId: string, summary: string, throughNodeId: string): Promise<void> {
+        await this.db
+            .update(chats)
+            .set({ summary, summaryThroughNodeId: throughNodeId, updatedAt: new Date() })
+            .where(eq(chats.containerId, containerId));
+    }
+
     /** Points a parent (or the chat itself) at its new active child. */
     private async link(containerId: string, parentId: string | null, childId: string): Promise<void> {
         if (parentId === null) {
@@ -450,6 +465,8 @@ export class ChatService {
             effectiveMode: await this.modeOf(row),
             activeChildId: row.activeChildId,
             forkOf: await this.forkOrigin(row),
+            summary: row.summary,
+            summaryThrough: row.summaryThroughNodeId,
             createdAt: row.createdAt.toISOString(),
             updatedAt: row.updatedAt.toISOString()
         };

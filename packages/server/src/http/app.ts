@@ -13,6 +13,7 @@ import { MockProvider } from "../agent/mock.js";
 import type { LlmProvider } from "../agent/provider.js";
 import { registerAgentRoutes } from "../agent/routes.js";
 import { ApprovalService } from "../agent/approvals.js";
+import { MemoryStore } from "../agent/memory.js";
 import { AgentRuntime } from "../agent/runtime.js";
 import { AgentTurns } from "../agent/turns.js";
 import { authPlugin } from "../auth/plugin.js";
@@ -265,6 +266,19 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         publish: (containerId, payload) => sync.publishServerUpdate(containerId, "content", payload)
     });
     server.decorate("contentWriter", contentWriter);
+    /*
+     * What the assistant remembers between conversations (ADR 0050) — a document in the user's own
+     * tree, read into every turn and written by one operation. Built here because it needs the
+     * content writer above it and is needed by both the runtime and the operations below it.
+     */
+    const memory = new MemoryStore({
+        containers: containerService,
+        content: contentWriter,
+        text: textProjection,
+        users: authService,
+        log: server.log
+    });
+    server.decorate("agentMemory", memory);
     // The agent runs *in* the platform rather than beside it: its tools are these same services, and
     // its ACL is the caller's, which is why it takes them by injection and holds no credential itself.
     const agentRuntime = new AgentRuntime({
@@ -281,6 +295,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         chats: chatService,
         approvals: approvalService,
         provider: llmProvider,
+        memory,
         log: server.log
     });
     /*
@@ -328,7 +343,8 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
             search: searchService,
             content: contentWriter,
             text: textProjection,
-            plugins: pluginRegistry
+            plugins: pluginRegistry,
+            memory
         },
         approvals: approvalService,
         notifications: notificationService,

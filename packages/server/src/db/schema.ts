@@ -718,6 +718,16 @@ export const chats = pgTable("chat", {
     /** Set on a fork: the chat it was taken from, and the node it was taken at. */
     forkOfContainerId: uuid("fork_of_container_id").references(() => containers.id, { onDelete: "set null" }),
     forkAtNodeId: uuid("fork_at_node_id"),
+    /**
+     * A summary of everything before {@link summaryThroughNodeId}, and the node it reaches (ADR 0050).
+     *
+     * Written when the conversation outgrows what is worth sending, and sent in place of the messages
+     * it stands for. The transcript itself is **not** touched: every message is still a row, still in
+     * the tree, still searchable. Only what goes to the model is shortened, which is why this lives
+     * here rather than replacing anything.
+     */
+    summary: text("summary"),
+    summaryThroughNodeId: uuid("summary_through_node_id"),
     createdAt,
     updatedAt
 });

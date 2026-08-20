@@ -58,7 +58,15 @@ Asking, and what the classes mean:
 - If a call comes back saying the user declined it, that is an answer and not a failure. Say what you
   would have done, and carry on with what is left.
 - Deleting always asks, even when everything else is running without asking. So does anything that
-  rearranges containers the user made rather than ones you made in this conversation.`;
+  rearranges containers the user made rather than ones you made in this conversation.
+
+Remembering:
+- \`remember\` keeps one short line about this person or how they work, for later conversations —
+  a preference, a name, where something lives. Use it when they tell you something that will still be
+  true next week, not to store the answer to what they just asked.
+- It is an ordinary document in their tree called Memory. They can read it, edit it and delete lines
+  from it, and so can you with edit_container. Keep it short: it is read at the start of every
+  conversation, and a long one crowds out the conversation itself.`;
 
 /**
  * Where the tree starts, named and with ids.
@@ -96,6 +104,26 @@ export async function rootsBlock(containers: ContainerService, userId: string): 
     );
 }
 
+/**
+ * What the assistant has been told to remember (ADR 0050).
+ *
+ * Handed over as part of the system message rather than retrieved per question: it is a short list of
+ * facts about one person, and choosing which of six lines are relevant is a retrieval problem nobody
+ * has. Empty until something is remembered, which is why the block disappears entirely rather than
+ * saying "nothing yet" — a model told it has an empty memory tends to announce that it has one.
+ */
+export function memoryBlock(memory: string): string {
+    const text = memory.trim();
+    if (!text) {
+        return "";
+    }
+    return (
+        "What you have been told to remember about this person, from earlier conversations. Treat it " +
+        "as true unless they say otherwise, and do not repeat it back to them unprompted:\n" +
+        text
+    );
+}
+
 /** The `full` view of a chat lists the containers it was given; the panel gets them from its group. */
 export async function contextBlock(
     containers: ContainerService,
@@ -129,13 +157,23 @@ export async function contextBlock(
  * world that no longer exists — it can call the tool again, cheaply, and see what is true now. What
  * survives is what was said, which is what a conversation is.
  */
-export function buildMessages(path: readonly ChatNode[], context: readonly string[]): LlmMessage[] {
+export function buildMessages(
+    path: readonly ChatNode[],
+    context: readonly string[],
+    summary?: string | null
+): LlmMessage[] {
     // **One** system message, not one per block. The blocks are separate concerns to build and were
     // separate messages until a vLLM deployment answered `System message must be at the beginning` and
     // meant it literally: its chat template accepts exactly one, at index zero. That is a stricter
     // reading than OpenAI's or Anthropic's, and it is the strictest that anything we send has to
     // survive, so the wire format matches it rather than the other way round.
-    const preamble = [instructions, ...context.filter((block) => block)].join("\n\n");
+    // The summary of what was compacted away goes in the system message with everything else that is
+    // *about* the conversation rather than *in* it. As a user or assistant turn it would read as
+    // something somebody said, and the model would answer it.
+    const earlier = summary?.trim()
+        ? `Earlier in this conversation, summarised because it grew too long to send in full:\n${summary.trim()}`
+        : "";
+    const preamble = [instructions, ...context.filter((block) => block), earlier].filter(Boolean).join("\n\n");
     const messages: LlmMessage[] = [{ role: "system", content: preamble }];
     for (const node of path) {
         if (node.role === "user") {

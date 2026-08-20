@@ -20,6 +20,9 @@ import type { Operation, OperationContext, OperationDeps } from "./registry.js";
  * and the way `never` is expressed for a platform operation is that the operation does not exist —
  * which is also why this file has no imports that would let one be written.
  */
+/** One line, and a short one: it is read at the start of every conversation this person ever has. */
+const memoryLineLimit = 200;
+
 export function writeOperations(deps: OperationDeps): Operation[] {
     /** Whether the agent made this container in this conversation. The whole of the move/rename rule. */
     const isOwn = (ctx: OperationContext, containerId: string): boolean => ctx.own.has(containerId);
@@ -192,6 +195,62 @@ export function writeOperations(deps: OperationDeps): Operation[] {
                     summary: `changed ${named(container.title)}`,
                     detail: `Changed ${changed.join(", ")} on "${container.title}".${note}`,
                     value: { containerId, changed }
+                };
+            }
+        },
+        {
+            /*
+             * ADR 0050. A `write` rather than a `confirm`: it appends a line to a document the person
+             * can read and edit, in their own tree, and a dialog every time somebody says "call me
+             * Nik" would teach them to click through dialogs.
+             */
+            name: "remember",
+            risk: "write",
+            description:
+                "Remember one short line about this person or how they work, for later conversations " +
+                "— a preference, a name, where something lives. Not for the answer to the question " +
+                "being asked now. It is appended to an ordinary document called Memory in their tree, " +
+                "which they can edit, and which you are given at the start of every conversation.",
+            args: {
+                type: "object",
+                properties: {
+                    text: {
+                        type: "string",
+                        description: "One line, in the third person: “Prefers British English”, not “I will use…”."
+                    }
+                },
+                required: ["text"]
+            },
+            result: {
+                type: "object",
+                properties: { containerId: { type: "string" }, created: { type: "boolean" } }
+            },
+            async describe(_ctx, args) {
+                return `Remember: ${named(String(args.text ?? ""))}`;
+            },
+            async run(ctx, args) {
+                const line = String(args.text ?? "")
+                    .replace(/\s+/g, " ")
+                    .trim();
+                if (!line) {
+                    return { summary: "nothing to remember", detail: "There was no text to remember." };
+                }
+                if (line.length > memoryLineLimit) {
+                    return {
+                        summary: "too long to remember",
+                        detail:
+                            `A memory is one line of at most ${memoryLineLimit} characters. Say the same thing ` +
+                            "shorter, or write it into a document instead."
+                    };
+                }
+                const written = await deps.memory.remember(ctx.userId, line);
+                // The document is the agent's own for the rest of the conversation, so tidying it up
+                // afterwards is ordinary rather than something to ask about (ADR 0035's `own`).
+                ctx.own.add(written.containerId);
+                return {
+                    summary: written.created ? "started remembering" : "remembered",
+                    detail: `Remembered: ${line}`,
+                    result: { containerId: written.containerId, created: written.created }
                 };
             }
         },

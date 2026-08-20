@@ -449,6 +449,13 @@ function createChatSession(chatId: string): ChatSession {
                 };
                 break;
             }
+            case "summarised":
+                // The conversation was compacted before this turn ran (ADR 0050). The chat carries the
+                // summary, so the timeline can say what the answers are standing on.
+                if (chat.value) {
+                    chat.value = { ...chat.value, summary: event.summary, summaryThrough: event.through };
+                }
+                break;
             case "parked":
                 // The turn stopped on a question (ADR 0049). The node is authoritative and carries
                 // everything the timeline needs, including the step that says what is being asked;

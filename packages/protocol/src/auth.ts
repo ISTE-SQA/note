@@ -41,7 +41,16 @@ export const userSettingsSchema = z.object({
      * chose. Per chat is where the setting lives; this is only where a chat that has not been told
      * looks.
      */
-    defaultAgentMode: z.enum(agentModes).optional()
+    defaultAgentMode: z.enum(agentModes).optional(),
+    /**
+     * The document the assistant keeps what it has been told to remember in (ADR 0050).
+     *
+     * A pointer, like `defaultChatFolderId`, and for the same reason: the memory is an **ordinary
+     * document** in the person's own tree — searchable, editable, deletable — and only this says
+     * which one it is. Absent until something is remembered; a pointer that no longer resolves is
+     * treated as absent and another document is made.
+     */
+    memoryContainerId: idSchema.nullable().optional()
 });
 
 export type UserSettings = z.infer<typeof userSettingsSchema>;

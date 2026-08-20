@@ -106,6 +106,16 @@ change the call is refused with the list of fields the type does accept. A field
 required and the call omits is refused by name. When something _was_ changed and something else was
 dropped, the step says which — `(ignored: …)`.
 
+**`remember`** — keeps one short line about the person or how they work, for later conversations
+(ADR 0050). It is appended to an ordinary **document** called `Memory` in their own root, made the
+first time anything is remembered and pointed at by `UserSettings.memoryContainerId`; its text is part
+of the system message of every turn, capped at 4000 characters. A line longer than 200 characters is
+refused with a sentence rather than stored, because this is a list of facts and not a journal.
+
+> There is no `forget`. The memory is a document: the person deletes a line by deleting it, and the
+> assistant can edit it with `edit_container` like any other document it may write to. A second
+> operation would be a second way to be wrong about what is in there.
+
 **`rename_container`** — changes the title, and nothing else.
 
 > Escalates to 🟡 when the container was not created by the assistant in this conversation. Renaming

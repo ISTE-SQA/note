@@ -6,7 +6,8 @@ import type { Logger } from "../logger.js";
 import type { SearchService } from "../search/service.js";
 import type { ApprovalService } from "./approvals.js";
 import type { ChatService } from "./chats.js";
-import { buildMessages, contextBlock, finishingInstruction, rootsBlock } from "./prompt.js";
+import type { MemoryStore } from "./memory.js";
+import { buildMessages, contextBlock, finishingInstruction, memoryBlock, rootsBlock } from "./prompt.js";
 import type { OperationRegistry } from "./operations/index.js";
 import {
     buildRegistry,
@@ -57,6 +58,20 @@ const maxRounds = 6;
  * research task anybody has described and few enough that a loop is stopped inside one turn.
  */
 const pullBudget = 8;
+
+/**
+ * How much conversation is worth sending before it is worth summarising, in **characters**.
+ *
+ * Characters rather than tokens, deliberately (ADR 0050). LiteLLM fronts several deployments and
+ * there is no tokenizer that is right for all of them; a wrong count is worse than a rough one, and
+ * this is a threshold for "long enough to be worth compacting" rather than an attempt to fill a
+ * context window exactly. Roughly 25k characters is 6k tokens, which every deployment behind the
+ * gateway has room for several times over — the point is to stop growth, not to run close to a limit.
+ */
+const compactionBudget = 25_000;
+
+/** How many messages at the end are always kept verbatim: two exchanges and the prompt in hand. */
+const keepVerbatim = 5;
 
 export interface TurnRequest {
     userId: string;
@@ -123,6 +138,8 @@ export interface TurnControl {
 export type TurnSink = (event: AgentEvent) => void;
 
 export interface RuntimeDeps extends OperationDeps {
+    /** What the assistant has been told to remember about this person (ADR 0050). */
+    memory: MemoryStore;
     acl: AclService;
     containers: ContainerService;
     chats: ChatService;
@@ -225,12 +242,17 @@ export class AgentRuntime {
         const mode = await this.deps.chats.mode(state.chatId);
 
         if (state.messages.length === 0) {
-            const path = await this.deps.chats.activePath(state.chatId);
-            const [roots, opened] = await Promise.all([
+            const [conversation, roots, opened, memory] = await Promise.all([
+                this.conversation(state, control, emit),
                 rootsBlock(this.deps.containers, state.userId),
-                contextBlock(this.deps.containers, state.userId, context)
+                contextBlock(this.deps.containers, state.userId, context),
+                this.deps.memory.read(state.userId)
             ]);
-            state.messages = buildMessages(path, [roots, opened]);
+            state.messages = buildMessages(
+                conversation.path,
+                [roots, opened, memoryBlock(memory)],
+                conversation.summary
+            );
         }
 
         const remember = async (): Promise<void> => {
@@ -372,6 +394,100 @@ export class AgentRuntime {
             await remember();
         }
         return undefined;
+    }
+
+    /**
+     * The conversation as it will be sent: everything since the last summary, and a new summary when
+     * that is more than it is worth sending (ADR 0050).
+     *
+     * Compaction happens **here**, in the turn that would otherwise be too big, rather than on a timer
+     * or in a background job. It is one model call, it is paid once per threshold crossing rather than
+     * per turn, and the alternative — a provider answering 400 about tokens — is an error the person
+     * did not cause and cannot act on.
+     *
+     * A summary that cannot be produced is not a turn that fails: the conversation is sent as it is,
+     * and whatever the provider makes of it is a better outcome than refusing to answer at all.
+     */
+    private async conversation(
+        state: TurnState,
+        control: TurnControl,
+        emit: TurnSink
+    ): Promise<{ path: ChatNode[]; summary: string | null }> {
+        const full = await this.deps.chats.activePath(state.chatId);
+        const chat = await this.deps.chats.ensure(state.userId, state.chatId);
+
+        const covered = chat.summaryThrough ? full.findIndex((node) => node.id === chat.summaryThrough) : -1;
+        // A summary whose node is no longer on the path belongs to a branch the conversation has been
+        // switched away from. It describes messages that are not being sent, so it is not sent either.
+        const stale = Boolean(chat.summaryThrough) && covered < 0;
+        const summary = stale ? null : chat.summary;
+        const path = stale ? full : full.slice(covered + 1);
+
+        const size = (nodes: readonly ChatNode[]): number =>
+            nodes.reduce((total, node) => total + node.content.length, 0);
+        if (size(path) + (summary?.length ?? 0) <= compactionBudget || path.length <= keepVerbatim) {
+            return { path, summary };
+        }
+
+        const head = path.slice(0, path.length - keepVerbatim);
+        try {
+            const written = await this.summarise(state, control, summary, head);
+            if (written) {
+                const through = head.at(-1)!.id;
+                await this.deps.chats.setSummary(state.chatId, written, through);
+                emit({ kind: "summarised", summary: written, through });
+                this.deps.log.info(
+                    { chatId: state.chatId, messages: head.length },
+                    "summarised the older half of a conversation"
+                );
+                return { path: path.slice(path.length - keepVerbatim), summary: written };
+            }
+        } catch (error) {
+            this.deps.log.warn({ err: error, chatId: state.chatId }, "could not summarise the conversation");
+        }
+        return { path, summary };
+    }
+
+    /** One model call, no tools: the older messages and any previous summary, in a paragraph. */
+    private async summarise(
+        state: TurnState,
+        control: TurnControl,
+        previous: string | null,
+        head: readonly ChatNode[]
+    ): Promise<string> {
+        const transcript = head
+            .map((node) => `${node.role === "user" ? "User" : "Assistant"}: ${node.content}`)
+            .join("\n\n");
+        const messages: LlmMessage[] = [
+            {
+                role: "system",
+                content:
+                    "Summarise this conversation so that it can be continued without the original " +
+                    "messages. Keep what was decided, what the user is trying to do, the containers " +
+                    "and names that came up, and anything they said about how they want things done. " +
+                    "Drop pleasantries and anything already superseded. At most 250 words, plain " +
+                    "prose, no preamble."
+            },
+            {
+                role: "user",
+                content: previous
+                    ? `Summary so far:\n${previous}\n\nWhat has happened since:\n${transcript}`
+                    : transcript
+            }
+        ];
+
+        let text = "";
+        for await (const event of this.deps.provider.stream({
+            model: state.model,
+            messages,
+            tools: [],
+            signal: control.signal
+        })) {
+            if (event.type === "text") {
+                text += event.delta;
+            }
+        }
+        return text.trim();
     }
 
     /**

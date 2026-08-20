@@ -170,6 +170,7 @@ beforeAll(async () => {
         search: app.server.searchService,
         text: app.server.textProjection,
         plugins: app.server.pluginRegistry,
+        memory: app.server.agentMemory,
         approvals: app.server.approvals,
         // The hub only fans out; nothing in these tests is watching a socket.
         sync: { publishServerUpdate: () => {} } as never,
@@ -690,6 +691,7 @@ describe("stopping on a person", () => {
             search: app.server.searchService,
             text: app.server.textProjection,
             plugins: app.server.pluginRegistry,
+            memory: app.server.agentMemory,
             approvals,
             content: app.server.contentWriter,
             chats,

@@ -239,7 +239,7 @@ export class ChatMirror {
             for (const room of rooms) {
                 const section = await this.ensureSection(serverId, groupOf(room), sections);
                 const container = await this.ensureRoom(room, section, existing.get(room.id));
-                await this.syncRoom(source, room, container, settings.recent, speakers);
+                await this.syncRoom(source, room, container, settings.recent, speakers, server);
             }
 
             // Asked of the session rather than read off the config: a token account has no username
@@ -377,7 +377,8 @@ export class ChatMirror {
         room: ChatRoom,
         container: Container,
         recent: number,
-        speakers: Set<string>
+        speakers: Set<string>,
+        server: Container
     ): Promise<void> {
         const mark = textAt(container, "lastSync");
         if (!mark) {
@@ -411,7 +412,15 @@ export class ChatMirror {
                 if (existing) {
                     await this.updateMessage(existing, message, stored);
                 } else {
-                    await this.storeMessage(source, container, message, stored);
+                    /*
+                     * Announced here rather than inside `storeMessage`, because the *other* caller of
+                     * it is the backfill: pages of older history walked backwards. Those messages are
+                     * a record of what was said, not something that has just happened, and firing a
+                     * trigger for them would run somebody's workflow over a year of a room the first
+                     * time it was mirrored.
+                     */
+                    const message_ = await this.storeMessage(source, container, message, stored);
+                    await this.announce(message_, message, room, server);
                 }
             } catch (error) {
                 // Stop at the first failure rather than skipping past it: the mark must not advance
@@ -637,7 +646,7 @@ export class ChatMirror {
         room: Container,
         message: ChatMessage,
         stored: Map<string, Container>
-    ): Promise<void> {
+    ): Promise<Container> {
         const container = await this.deps.client.createContainer({
             type: "rocketchat-message",
             parentId: room.id,
@@ -650,7 +659,7 @@ export class ChatMirror {
         await this.deps.client.writeContent(container.id, this.bodyOf(message, stored), "replace");
 
         if (!message.file) {
-            return;
+            return container;
         }
         // §7.7's *especially*: RocketChat's retention deletes uploads, so the copy that matters is
         // this one. A file the server has already dropped simply does not arrive, and the message
@@ -658,7 +667,7 @@ export class ChatMirror {
         const attachment = await source.fetchFile(message.file);
         if (!attachment) {
             this.deps.logger.warn(`${message.file.name} is no longer on the server`);
-            return;
+            return container;
         }
         const file = await this.deps.client.createContainer({
             type: "file",
@@ -677,6 +686,42 @@ export class ChatMirror {
                 size: attachment.content.byteLength
             }
         });
+        return container;
+    }
+
+    /**
+     * Tells the platform a message arrived, so that workflows watching a room run (§8.2, ADR 0037).
+     *
+     * **After the message is fully stored** — body and attachment both — because the first thing a
+     * graph does with a message is read it, and a trigger fired earlier would hand a workflow a
+     * container that is still empty.
+     *
+     * Addressed to the **server container's owner**, which is whose account this mirror is. The key
+     * is the upstream message id, because a mirror re-reads its window on every reconnect and would
+     * otherwise run the same workflows again over messages it has already reported.
+     */
+    private async announce(
+        container: Container,
+        message: ChatMessage,
+        channel: ChatRoom,
+        server: Container
+    ): Promise<void> {
+        try {
+            await this.deps.client.fireTrigger({
+                triggerId: "rocketchat.message",
+                userId: server.ownerId,
+                containerId: container.id,
+                payload: {
+                    channel: channel.name,
+                    from: message.username ?? "",
+                    text: message.markdown,
+                    sentAt: message.at
+                },
+                dedupeKey: `${server.id}:${message.id}`
+            });
+        } catch (error) {
+            this.deps.logger.warn("could not report a new message to the platform", error);
+        }
     }
 
     /**

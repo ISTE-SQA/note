@@ -2,6 +2,31 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-20: workflows are built** (M10 item 9, ADR 0037 — now accepted). A `workflow` is a core
+container type with a vue-flow canvas in the shell, a runner on BullMQ, derived trigger subscriptions,
+and run history that replays onto the canvas. Read
+[ADR 0037's "What was built, and what changed"](adr/0037-a-workflow-is-a-graph-over-the-same-operations.md)
+first — four things differ from the design and each was forced by building it.
+
+Three things to know before touching it:
+
+- **The typed model lives in `packages/container-model`** (`workflow-*.ts`), not in the server. The
+  canvas and the runner must answer "what does this node take" with the same code; if they could
+  disagree, the editor would be generous about wires the runner then ignored.
+- **The canvas mounts only once the document has arrived** (`v-if="graph.loaded"`). vue-flow drops an
+  edge whose endpoints are not measured yet and never re-tries, so a canvas mounted first kept the
+  boxes of a saved graph and lost every wire — while the graph sat on the server the whole time. It
+  looked exactly like a persistence bug. Do not "simplify" that guard away.
+- **`queuePrefixFor` keys the BullMQ prefix on `NODE_ENV`.** It used to be the constant `"note"`, so a
+  test run and a `npm run dev` server on one Redis shared every queue: the dev server consumed the
+  test's jobs and the test asserted against in-process state built in another process. If a test ever
+  fails in a way that looks impossible — the database says the work happened, the object that did it
+  has no memory of it — check that first.
+
+**Still owed:** the two older generated-form callers (`settings/PluginSettingsForm.vue` and
+`ConfigureContainerDialog.vue`) each have their own copy of the field markup; `components/SchemaFields.vue`
+is the extracted one the workflow panel uses, and they should adopt it.
+
 **Current milestone:** M0–M5, M7 complete; M10 items 1–5 built; M11 items 1–2 built. **The desktop
 app is in flight** — plan in [`docs/proposals/desktop-electron-and-offline.md`](proposals/desktop-electron-and-offline.md),
 phases 0–8 of eleven are done and verified; 9 (macOS) and 10 (the browser container) are not.

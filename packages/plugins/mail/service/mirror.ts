@@ -247,7 +247,7 @@ export class MailMirror {
             // `Sent` belongs to the thread in `INBOX`, and neither folder can answer that on its own.
             const index = await this.indexAccount(mirrored);
             for (const folder of mirrored) {
-                await this.syncFolder(provider, folder, settings.recent, index);
+                await this.syncFolder(provider, folder, settings.recent, index, account);
             }
         } finally {
             await provider.close();
@@ -290,7 +290,8 @@ export class MailMirror {
         provider: MailProvider,
         folder: Container,
         recent: number,
-        index: AccountIndex
+        index: AccountIndex,
+        account: Container
     ): Promise<void> {
         const path = textAt(folder, "path");
         if (!path) {
@@ -335,14 +336,14 @@ export class MailMirror {
                 if (thread) {
                     // The conversation exists — here, or in whichever folder it started in. The mail
                     // goes into it either way, and this folder gets a link when it is somewhere else.
-                    const stored = await this.storeIntoThread(thread, message, path);
+                    const stored = await this.storeIntoThread(thread, message, path, account);
                     await this.fileHere(folder, thread, stored, index);
                 } else {
                     const lone = index.singles.get(key);
                     if (!lone) {
                         // Nothing of this conversation anywhere yet: the mail goes straight into the
                         // folder it arrived in, and stays there unless somebody answers it.
-                        index.singles.set(key, await this.createMessage(folder, message, path, key));
+                        index.singles.set(key, await this.createMessage(folder, message, path, account, key));
                     } else if (textAt(lone, "messageId") === message.messageId) {
                         // The same mail again — a re-read window, a pass that died partway, or the
                         // one message filed in two folders upstream. Its attachments are finished;
@@ -355,7 +356,7 @@ export class MailMirror {
                         const promoted = await this.promote(lone, key);
                         index.threads.set(key, promoted);
                         index.singles.delete(key);
-                        const stored = await this.createMessage(promoted, message, path);
+                        const stored = await this.createMessage(promoted, message, path, account);
                         await this.fileHere(folder, promoted, stored, index);
                     }
                 }
@@ -386,14 +387,19 @@ export class MailMirror {
      * permanently, since the next pass sees the message and leaves. So each piece is checked for
      * itself, and anything already there is left alone.
      */
-    private async storeIntoThread(thread: Container, message: MailMessage, path: string): Promise<Container> {
+    private async storeIntoThread(
+        thread: Container,
+        message: MailMessage,
+        path: string,
+        account: Container
+    ): Promise<Container> {
         for await (const child of this.deps.client.iterateChildren(thread.id)) {
             if (textAt(child, "messageId") === message.messageId) {
                 await this.storeAttachments(child, message);
                 return child;
             }
         }
-        return await this.createMessage(thread, message, path);
+        return await this.createMessage(thread, message, path, account);
     }
 
     /**
@@ -456,6 +462,7 @@ export class MailMirror {
         parent: Container,
         message: MailMessage,
         path: string,
+        account: Container,
         threadKey?: string
     ): Promise<Container> {
         const config: MailMessageConfig = {
@@ -486,7 +493,52 @@ export class MailMirror {
         await this.deps.client.writeContent(container.id, message.markdown, "replace");
         await this.storeHtml(container, message);
         await this.storeAttachments(container, message);
+        await this.announce(container, message, path, account);
         return container;
+    }
+
+    /**
+     * Tells the platform a mail arrived, so that workflows watching for one run (§8.2, ADR 0037).
+     *
+     * **After the body is written**, deliberately: the first thing a graph does with a mail is read
+     * it, and a trigger fired before `writeContent` would hand a workflow a container whose text is
+     * still empty. The attachments are stored first for the same reason.
+     *
+     * Addressed to the **account's owner**, which is who a mirrored mailbox belongs to. Deduplicated
+     * on the account and the message id, because a mirror re-reads its window after every reconnect
+     * and re-reports mails it has already seen — without a key, a reconnection loop would run every
+     * matching workflow again over the same mail.
+     *
+     * A failure here is logged and swallowed. Mirroring the mail is the job; starting somebody's
+     * workflow is a consequence of it, and a platform that is briefly unreachable must not leave the
+     * mailbox unmirrored.
+     */
+    private async announce(
+        container: Container,
+        message: MailMessage,
+        path: string,
+        account: Container
+    ): Promise<void> {
+        try {
+            await this.deps.client.fireTrigger({
+                triggerId: "mail.received",
+                userId: account.ownerId,
+                containerId: container.id,
+                payload: {
+                    from: message.from?.address ?? "",
+                    fromName: message.from?.name ?? "",
+                    to: message.to.map((address) => address.address).join(", "),
+                    subject: message.subject,
+                    text: message.markdown,
+                    receivedAt: message.date,
+                    folder: path,
+                    hasAttachments: message.attachments.length > 0
+                },
+                dedupeKey: `${account.id}:${message.messageId}`
+            });
+        } catch (error) {
+            this.deps.logger.warn(`could not report a new mail to the platform`, error);
+        }
     }
 
     /**

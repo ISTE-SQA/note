@@ -437,6 +437,96 @@ describe("a plugin may only fire its own triggers", () => {
     });
 });
 
+describe("a plugin's trigger starts the workflows that asked for it", () => {
+    /** Runs of one workflow. The count `deliver` returns is instance-wide; this file has other graphs. */
+    async function runsOf(workflowId: string) {
+        return db
+            .select()
+            .from(workflowRuns)
+            .where(sql`workflow_id = ${workflowId}`);
+    }
+
+    it("matches the filters, hands the payload to the trigger node, and deduplicates", async () => {
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "mail.received", config: { subject: "invoice" } }, 0),
+                node("v", "transform", { expression: 'concat(a, " from ", b)', inputs: ["a", "b"] }, 1)
+            ],
+            [
+                { from: "t", fromPort: "subject", to: "v", toPort: "a" },
+                { from: "t", fromPort: "from", to: "v", toPort: "b" }
+            ],
+            { enabled: true, title: "Watch for invoices" }
+        );
+
+        const container = await containers.create(owner.id, {
+            type: "document",
+            parentId: rootId,
+            title: `${prefix}-a-mail`
+        });
+
+        // A mail that does not match the filter leaves this graph alone.
+        await app.server.workflows.subscriptions.deliver({
+            triggerId: "mail.received",
+            userId: owner.id,
+            containerId: container.id,
+            payload: { subject: "Lunch?", from: "friend@example.test" }
+        });
+        await app.server.jobs.idle();
+        expect(await runsOf(workflowId)).toHaveLength(0);
+
+        // One that does starts it — and the same occurrence reported again starts nothing, which is
+        // what stops a mirror's reconnect from running the graph over every mail a second time.
+        const occurrence = {
+            triggerId: "mail.received",
+            userId: owner.id,
+            containerId: container.id,
+            payload: { subject: "Invoice 42 attached", from: "billing@example.test" },
+            dedupeKey: `${prefix}-message-42`
+        };
+        await app.server.workflows.subscriptions.deliver(occurrence);
+        await app.server.workflows.subscriptions.deliver(occurrence);
+        await app.server.jobs.idle();
+
+        const runs = await runsOf(workflowId);
+        expect(runs).toHaveLength(1);
+        expect(runs[0]!.state).toBe("done");
+
+        const nodes = await db
+            .select()
+            .from(workflowRunNodes)
+            .where(sql`run_id = ${runs[0]!.id}`);
+        // The payload reached the ports the manifest's `payloadSchema` declared, which is the whole
+        // of what declaring one buys a graph.
+        expect(nodes.find((entry) => entry.nodeId === "v")?.outputs.value).toBe(
+            "Invoice 42 attached from billing@example.test"
+        );
+    });
+
+    it("tells a workflow nothing about a container its owner cannot read", async () => {
+        const workflowId = await makeWorkflow([node("t", "trigger", { trigger: "mail.received" })], [], {
+            enabled: true
+        });
+        const theirs = await containers.create(stranger.id, {
+            type: "document",
+            parentId: (await containers.ensureUserRoot(stranger.id)).id,
+            title: `${prefix}-not-yours`
+        });
+
+        // Delivered *for the owner*, naming a container the owner cannot see. The ACL is the guard,
+        // not the plugin's honesty about whose mail it is.
+        await app.server.workflows.subscriptions.deliver({
+            triggerId: "mail.received",
+            userId: owner.id,
+            containerId: theirs.id,
+            payload: { subject: "anything" },
+            dedupeKey: `${prefix}-not-yours`
+        });
+        await app.server.jobs.idle();
+        expect(await runsOf(workflowId)).toHaveLength(0);
+    });
+});
+
 describe("a run acts with the owner's authority", () => {
     it("refuses to be started by somebody who may only view it", async () => {
         const workflowId = await makeWorkflow([node("t", "trigger", { trigger: "manual" })], []);

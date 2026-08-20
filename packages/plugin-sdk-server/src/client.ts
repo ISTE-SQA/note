@@ -14,6 +14,8 @@ import type {
     PluginIdentity,
     SecretValues,
     SetSecretsRequest,
+    TriggerFiredRequest,
+    TriggerFiredResponse,
     UpdateContainerRequest,
     UploadTicket,
     WriteContentRequest,
@@ -412,6 +414,37 @@ export class PluginServiceClient {
             // Retrying an emit without a dedup key would tell somebody the same thing twice, so only
             // the deduplicated form is safe to repeat — and for that form the platform collapses the
             // repeat itself.
+            idempotent: request.dedupeKey !== undefined,
+            signal
+        });
+    }
+
+    // --- workflow triggers (§8.2, ADR 0037) -------------------------------------------------------
+
+    /**
+     * Reports that one of this plugin's declared triggers has fired.
+     *
+     * The service says **what happened and to whom** — never which workflow should hear it. Who is
+     * subscribed is the platform's business, and a service that could name a workflow could start one
+     * its own user cannot see. The platform matches the subscriptions, checks that the owner may read
+     * the container, and starts the runs; the answer is how many it started, and **zero is the
+     * ordinary case**, not an error.
+     *
+     * Two refusals are worth knowing about, because both are 403 rather than a silent no-op: a plugin
+     * may only fire a trigger **its own manifest declares**, and no plugin may fire one the platform
+     * raises (`container.changed`, `schedule`).
+     *
+     * `dedupeKey` is what makes this safe to call from a mirror. A mirror re-reads after a reconnect
+     * and re-reports messages it has already seen; without a key, every reconnection would run every
+     * matching workflow again over the same mail. Use the upstream system's own id for the thing that
+     * happened — a message uid, not a timestamp.
+     */
+    async fireTrigger(request: TriggerFiredRequest, signal?: AbortSignal): Promise<TriggerFiredResponse> {
+        return this.request<TriggerFiredResponse>("/api/plugin/triggers", {
+            method: "POST",
+            body: request,
+            // Only with a key. Retrying an unkeyed fire would start the same workflows twice, and the
+            // platform has nothing to collapse them by.
             idempotent: request.dedupeKey !== undefined,
             signal
         });

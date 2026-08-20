@@ -1,6 +1,6 @@
 # 0037 — A workflow is a typed graph over the same operations the agent has
 
-- **Status:** proposed — design recorded ahead of implementation, so the platform can be built toward it
+- **Status:** accepted — built 2026-08-20; see "What was built, and what changed" at the end
 - **Date:** 2026-08-19
 
 ## Context
@@ -147,7 +147,53 @@ The cost is paid up front and by the agent: a tool is more work to declare than 
 result schema is a field nobody needs until the runner exists. That is accepted deliberately — the
 alternative is discovering at M10 that six tools and eleven manifests have to be rewritten.
 
-This record is **proposed**, not accepted, because nothing has been built against it. The parts that
-would be expensive to have wrong are the operation registry's shape and the decision that approval is
-not chat-shaped; both are being built now, under ADR 0035, and this is the reason they are being built
-the way they are.
+This record was **proposed**, not accepted, because nothing had been built against it. The parts that
+would have been expensive to get wrong were the operation registry's shape and the decision that
+approval is not chat-shaped; both were built first, under ADR 0035, and this is the reason they were
+built the way they are. Both held.
+
+## What was built, and what changed (2026-08-20)
+
+The whole of it: the typed model in `packages/container-model` (`workflow-*.ts`), the runner and the
+trigger subscriptions in `packages/server/src/workflows/`, and the canvas in
+`packages/client/src/components/workflow/`. `workflow` is a **core container type**, like `chat` and
+for the same reason — its runner calls the operation registry as the person who owns the graph, which
+is the user's whole ACL, and §2.4 says no plugin may ever be handed that.
+
+Four things differ from what is written above. Each was forced by building it.
+
+**`branch` and `ask` carry their value through.** The table says a branch "gives control, one way or
+the other". Control alone cannot express the shape every real graph has — find-or-create: search, ask
+whether anything was found, and either use what you found or make one. The two arms have to deliver a
+container id to the _same_ input, and bare control has nothing on the wire to deliver. So `then` and
+`else` carry the value the branch was given, exactly one of them fires, and everything downstream of
+the other is skipped. It is still control; it is control with the value attached.
+
+**A control input accepts any output.** A control input asks one question — did this happen? — and
+every port can answer it. A control _output_ still connects to nothing else, because it carries no
+value. The asymmetry is what lets a branch's arm order the next step without pretending its value is
+an input to it.
+
+**Ports are named shapes, not JSON Schemas.** "An edge is only connectable when the shapes agree" is
+implemented as seven named types (`container`, `text`, `number`, `boolean`, `object`, `control`,
+`any`) derived from the schemas that already exist. Comparing two arbitrary JSON Schemas for
+compatibility is neither cheap nor decidable, and the canvas has to answer while the pointer is
+moving. One property name rule survives: a property called `containerId`, `parentId` or similar is a
+`container` port however the schema types it, because every container id in the product is a string
+and typing by schema alone would let a mail's subject be wired into a `parentId`.
+
+**`transform` has a small expression language** rather than a node per operation. "Summarise the mail
+and file it under the day it arrived" needs a date formatted, a title joined and an emptiness tested;
+none is worth an operation or a node kind. It is a hand-written parser and tree-walking evaluator with
+no host access — a workflow is stored in a shared container, so an expression is a string one person
+writes and another person's account executes. The picker offers presets that drop in filled-in
+expressions, so the common cases are a click.
+
+Two items from "what the platform must grow first" were finished here rather than before: **structured
+output** (item 4) and **triggers, delivered** (item 5) — `manifest.triggers` now carries a
+`payloadSchema`, which is what a trigger node's output ports are derived from, and `mail.received` and
+`rocketchat.message` are fired by their mirrors through `POST /api/plugin/triggers`.
+
+Item 7, the **per-node budget**, is the pull budget spent across a whole run rather than a per-node
+allowance; it is a column on the run so that a run parking on a person and resuming an hour later does
+not get a fresh one.

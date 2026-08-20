@@ -597,4 +597,68 @@ test.describe("the shell", () => {
         await expect(page.getByTestId("notification-row").filter({ hasText: repeated })).toHaveCount(1);
         await expect(page.getByTestId("notification-row").filter({ hasText: `${repeated} twice` })).toBeVisible();
     });
+
+    /**
+     * The centre's two list gestures, in one test because they are two halves of one claim: the next
+     * page arrives by scrolling to it, and "clear all" empties the whole thing rather than the rows
+     * this tab has scrolled to. Both are only true in a browser — the first is an `IntersectionObserver`
+     * against the `ScrollArea`'s viewport rather than the window, and the second has to survive a
+     * confirmation dialog opened on top of a dialog.
+     *
+     * Runs last in this file: it deletes this account's notifications, which is also how the fixtures
+     * the tests above left behind stop accumulating.
+     */
+    test("pages the centre by scrolling, and clears it in one gesture", async ({ page }) => {
+        const { api, token, userId } = admin;
+        const headers = { authorization: `Bearer ${token}` };
+        await resetLayout(admin);
+
+        // A clean slate first, for the same reason `globalSetup` deletes its fixtures at the start of a
+        // run rather than the end: this account keeps its notifications between runs, and the tests
+        // above add to them, so a count is only an assertion about paging if the list is known.
+        expect((await api.delete("/api/notifications", { headers })).status()).toBe(200);
+
+        // Two pages' worth, and a bit. A user token may notify itself with no container at all (§9),
+        // which is the cheapest way to fill a list this test only means to scroll.
+        const run = Date.now();
+        const total = 45;
+        for (let index = 0; index < total; index += 1) {
+            const response = await api.post("/api/notifications", {
+                headers,
+                data: { userId, kind: "e2e.paging", title: `Paged ${run} #${String(index).padStart(2, "0")}` }
+            });
+            expect(response.status()).toBe(201);
+        }
+
+        await signIn(page);
+        await page.getByTestId("rail-notifications").click();
+        const rows = page.getByTestId("notification-row");
+        // The first page and no more: 30 is the store's page size, and the rest is below the fold.
+        await expect(rows).toHaveCount(30);
+        // There is no button to press. That is the point of the change — the sentinel is what asks.
+        await expect(page.getByTestId("notification-load-more")).toHaveCount(0);
+        await expect(page.getByTestId("notification-more")).toHaveCount(1);
+
+        // Scrolling the panel's own viewport, not the window: the list is inside a dialog.
+        const viewport = page.getByTestId("notification-centre").locator("[data-slot=scroll-area-viewport]");
+        await viewport.evaluate((element) => {
+            element.scrollTop = element.scrollHeight;
+        });
+        await expect(rows).toHaveCount(total, { timeout: 5000 });
+        // Everything is loaded, so the sentinel goes with the cursor it was asking for.
+        await expect(page.getByTestId("notification-more")).toHaveCount(0);
+
+        await page.getByTestId("notification-clear-all").click();
+        // A confirmation, because this deletes read notifications and everything below the fold too.
+        await page.getByRole("alertdialog").getByRole("button", { name: "Clear all" }).click();
+
+        await expect(rows).toHaveCount(0);
+        await expect(page.getByTestId("notification-empty")).toBeVisible();
+        await expect(page.getByTestId("rail-unread-badge")).toHaveCount(0);
+
+        // And it is the server's list that is empty, not this tab's: a reload asks again.
+        await page.reload();
+        await page.getByTestId("rail-notifications").click();
+        await expect(page.getByTestId("notification-empty")).toBeVisible();
+    });
 });

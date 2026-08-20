@@ -4,8 +4,10 @@ import { Button } from "@note/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@note/ui/dialog";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Skeleton } from "@note/ui/skeleton";
+import { requestConfirmation } from "@/state/confirm";
 import {
     centreOpen,
+    clearAll,
     ensureNotificationsLoaded,
     hasMore,
     loadMore,
@@ -14,8 +16,9 @@ import {
     notifications,
     unreadCount
 } from "@/state/notifications";
-import { BellOff } from "@lucide/vue";
-import { onMounted, watch } from "vue";
+import { BellOff, Loader2 } from "@lucide/vue";
+import { useIntersectionObserver } from "@vueuse/core";
+import { computed, onMounted, useTemplateRef, watch, type ComponentPublicInstance } from "vue";
 
 /**
  * The in-app notification centre (Note.md §9): a panel anchored to the side rail's bell.
@@ -45,6 +48,51 @@ watch(centreOpen, (open) => {
         void ensureNotificationsLoaded();
     }
 });
+
+// --- the next page ------------------------------------------------------------------------------
+
+/**
+ * Paging by scrolling, the same way the start page's results do. The button that used to sit here
+ * asked a second time for what arriving at the bottom of the list had already asked, and it had the
+ * further problem of being the thing at the end of the list — so reaching the last notification meant
+ * reaching a button rather than more notifications.
+ *
+ * `root` is the panel's own scroller rather than the viewport: this list is inside a dialog, and a
+ * dialog is not the window.
+ */
+const listArea = useTemplateRef<ComponentPublicInstance>("listArea");
+const sentinel = useTemplateRef<HTMLElement>("sentinel");
+
+const scroller = computed(() => {
+    const root = listArea.value?.$el as HTMLElement | undefined;
+    return (root?.querySelector("[data-slot=scroll-area-viewport]") as HTMLElement | null) ?? null;
+});
+
+useIntersectionObserver(
+    sentinel,
+    ([entry]) => {
+        if (entry?.isIntersecting) {
+            void loadMore();
+        }
+    },
+    { root: scroller, rootMargin: "400px" }
+);
+
+// --- clearing -----------------------------------------------------------------------------------
+
+/** Read as well as unread, and everything below the fold — so it is asked about first. */
+async function confirmClear(): Promise<void> {
+    const agreed = await requestConfirmation("Clear all notifications?", {
+        description: "Every notification is deleted, including the ones further down than you have scrolled.",
+        confirmLabel: "Clear all"
+    });
+    if (agreed) {
+        await clearAll();
+    }
+}
+
+/** Nothing loaded and nothing further to load: there is nothing for either button to act on. */
+const empty = computed(() => notifications.value.length === 0 && !hasMore.value);
 </script>
 
 <template>
@@ -63,23 +111,35 @@ watch(centreOpen, (open) => {
                     {{ unreadCount }}
                 </span>
                 <DialogDescription class="sr-only">
-                    What plugins and the platform have told you about, newest first.
+                    What your workflows have told you about, newest first.
                 </DialogDescription>
 
-                <!-- `mr-6` keeps it clear of the dialog's own close button. -->
-                <Button
-                    class="mr-6 ml-auto"
-                    size="sm"
-                    variant="ghost"
-                    :disabled="unreadCount === 0"
-                    data-testid="notification-mark-all"
-                    @click="markAllRead()"
-                >
-                    Mark all read
-                </Button>
+                <!-- `mr-6` keeps the pair clear of the dialog's own close button. -->
+                <div class="mr-6 ml-auto flex items-center gap-1">
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        class="px-2"
+                        :disabled="unreadCount === 0"
+                        data-testid="notification-mark-all"
+                        @click="markAllRead()"
+                    >
+                        Mark all read
+                    </Button>
+                    <Button
+                        size="sm"
+                        variant="ghost"
+                        class="px-2"
+                        :disabled="empty"
+                        data-testid="notification-clear-all"
+                        @click="confirmClear()"
+                    >
+                        Clear all
+                    </Button>
+                </div>
             </DialogHeader>
 
-            <ScrollArea class="min-h-0 flex-1">
+            <ScrollArea ref="listArea" class="min-h-0 flex-1">
                 <div data-testid="notification-list">
                     <template v-if="loading && notifications.length === 0">
                         <Skeleton v-for="index in 3" :key="index" class="mx-4 my-3 h-14" />
@@ -93,8 +153,8 @@ watch(centreOpen, (open) => {
                         <BellOff class="size-6 text-muted-foreground" />
                         <p class="text-sm text-muted-foreground">Nothing here yet.</p>
                         <p class="max-w-60 text-xs text-muted-foreground">
-                            Plugins send notifications through the platform — new mail, a finished export, a mention.
-                            What you would rather not hear about can be muted in Settings.
+                            Nothing notifies you on its own. Add a <em>Notify</em> step to a workflow and this is where
+                            it lands.
                         </p>
                     </div>
 
@@ -104,17 +164,19 @@ watch(centreOpen, (open) => {
                         :notification="notification"
                     />
 
-                    <div v-if="hasMore" class="p-3">
-                        <Button
-                            class="w-full"
-                            size="sm"
-                            variant="outline"
-                            :disabled="loading"
-                            data-testid="notification-load-more"
-                            @click="loadMore()"
-                        >
-                            {{ loading ? "Loading…" : "Load more" }}
-                        </Button>
+                    <!--
+                        The next page, asked for by arriving at it rather than by pressing a button
+                        that says so. The sentinel sits a screenful below the last row (`rootMargin`),
+                        so the request is already in flight by the time the end of the list is on
+                        screen.
+                    -->
+                    <div
+                        v-if="hasMore"
+                        ref="sentinel"
+                        class="flex justify-center py-4 text-xs text-muted-foreground"
+                        data-testid="notification-more"
+                    >
+                        <Loader2 v-if="loading" class="size-4 animate-spin" />
                     </div>
                 </div>
             </ScrollArea>

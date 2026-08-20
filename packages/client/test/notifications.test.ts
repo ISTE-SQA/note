@@ -64,6 +64,7 @@ class FakeApi implements NotificationTransport {
     readonly listCalls: { limit?: number; before?: string }[] = [];
     readonly readCalls: { ids?: string[]; all?: boolean }[] = [];
     readonly removeCalls: string[] = [];
+    clearCalls = 0;
     readonly muteWrites: NotificationMute[][] = [];
 
     /** Answers for `list`, consumed in order; the last one repeats. */
@@ -86,6 +87,11 @@ class FakeApi implements NotificationTransport {
 
     remove(id: string): Promise<{ unreadCount: number }> {
         this.removeCalls.push(id);
+        return this.answer();
+    }
+
+    clear(): Promise<{ unreadCount: number }> {
+        this.clearCalls += 1;
         return this.answer();
     }
 
@@ -294,6 +300,54 @@ describe("dismissing", () => {
 
         expect(store.notifications.value).toHaveLength(1);
         expect(store.unreadCount.value).toBe(1);
+    });
+});
+
+describe("clearing", () => {
+    it("empties the list, the badge and the cursor in one call", async () => {
+        api.pages = [page([note()], 1, "2026-08-12T10:00:00.000Z")];
+        await store.ensureLoaded();
+        expect(store.hasMore.value).toBe(true);
+
+        await store.clearAll();
+
+        expect(api.clearCalls).toBe(1);
+        expect(store.notifications.value).toEqual([]);
+        expect(store.unreadCount.value).toBe(0);
+        // The cursor matters as much as the list: a `hasMore` left pointing at a page that no longer
+        // exists is a sentinel asking for the next one for ever.
+        expect(store.hasMore.value).toBe(false);
+    });
+
+    it("puts everything back when the call fails", async () => {
+        api.pages = [page([note()], 1, "2026-08-12T10:00:00.000Z")];
+        await store.ensureLoaded();
+        api.answer = () => Promise.reject(new Error("500"));
+
+        await store.clearAll();
+
+        expect(store.notifications.value).toHaveLength(1);
+        expect(store.unreadCount.value).toBe(1);
+        expect(store.hasMore.value).toBe(true);
+    });
+
+    it("says nothing to the server when there is nothing to clear", async () => {
+        await store.ensureLoaded();
+
+        await store.clearAll();
+
+        expect(api.clearCalls).toBe(0);
+    });
+
+    it("follows a clear that happened in another tab", async () => {
+        api.pages = [page([note()], 1, "2026-08-12T10:00:00.000Z")];
+        await store.ensureLoaded();
+
+        push({ channel: "notify", type: "notificationsCleared", unreadCount: 0 });
+
+        expect(store.notifications.value).toEqual([]);
+        expect(store.unreadCount.value).toBe(0);
+        expect(store.hasMore.value).toBe(false);
     });
 });
 

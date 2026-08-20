@@ -375,6 +375,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     // other instances over the same bus every other broadcast uses.
     notificationService.onNotification = (delivery) => notify.announce(delivery);
     notificationService.onRead = (event) => notify.announceRead(event);
+    notificationService.onCleared = (event) => notify.announceCleared(event.userId);
     // Title and reference mirror follow every document that goes quiet, wherever the edits came from:
     // this is the server being a peer rather than a relay (D2).
     const stopProjection = documentProjection.start();

@@ -2,8 +2,12 @@ import { z } from "zod";
 import { idSchema } from "./ids.js";
 
 /**
- * Notifications (Note.md §9). A plugin emits one through the platform; the platform persists it,
+ * Notifications (Note.md §9). Something emits one through the platform; the platform persists it,
  * deduplicates it and fans it out over the `notify` channel to the in-app centre.
+ *
+ * **Who that "something" is, is settled by ADR 0053: a workflow the user drew.** Nothing in the
+ * product notifies on its own initiative — the shapes below are general because the mechanism is, not
+ * because a plugin is expected to reach for it.
  *
  * The emitter never addresses a socket, a browser or a device. It names a user and — almost always —
  * a container, and that container is what the ACL guard checks before anything is stored: a plugin
@@ -138,5 +142,17 @@ export const notificationsReadEventSchema = z.object({
     unreadCount: z.number().int().nonnegative()
 });
 
+/**
+ * The list was emptied, by this tab or another one. Carries no ids: "clear all" is not a set of
+ * deletions a second tab could apply row by row — half its list may never have been loaded — so the
+ * only honest instruction is "drop what you hold".
+ */
+export const notificationsClearedEventSchema = z.object({
+    channel: z.literal("notify"),
+    type: z.literal("notificationsCleared"),
+    unreadCount: z.number().int().nonnegative()
+});
+
 export type NotificationEvent = z.infer<typeof notificationEventSchema>;
 export type NotificationsReadEvent = z.infer<typeof notificationsReadEventSchema>;
+export type NotificationsClearedEvent = z.infer<typeof notificationsClearedEventSchema>;

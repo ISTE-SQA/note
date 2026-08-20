@@ -14,7 +14,8 @@ import type { ConnectionRegistry } from "./gateway.js";
  */
 const topics = {
     notification: "notify.new",
-    read: "notify.read"
+    read: "notify.read",
+    cleared: "notify.cleared"
 } as const;
 
 export interface ReadEvent {
@@ -34,7 +35,11 @@ export class NotifyHub {
 
     start(): void {
         this.unsubscribeBus ??= this.bus.subscribe((message) => {
-            if (message.topic !== topics.notification && message.topic !== topics.read) {
+            if (
+                message.topic !== topics.notification &&
+                message.topic !== topics.read &&
+                message.topic !== topics.cleared
+            ) {
                 return;
             }
             // Published by another instance, where the recipient may well have a second tab open.
@@ -71,6 +76,17 @@ export class NotifyHub {
         };
         this.deliver(event.userId, frame);
         this.bus.publish(topics.read, { userId: event.userId, frame });
+    }
+
+    /** Somebody emptied their centre. No ids: see `notificationsClearedEventSchema`. */
+    announceCleared(userId: string): void {
+        const frame = {
+            channel: "notify" as const,
+            type: "notificationsCleared" as const,
+            unreadCount: 0
+        };
+        this.deliver(userId, frame);
+        this.bus.publish(topics.cleared, { userId, frame });
     }
 
     private deliver(userId: string, frame: unknown): void {

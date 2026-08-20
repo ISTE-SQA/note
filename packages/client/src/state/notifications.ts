@@ -32,6 +32,7 @@ export interface NotificationTransport {
     list(options: { limit?: number; before?: string }): Promise<NotificationListResponse>;
     markRead(request: { ids?: string[]; all?: boolean }): Promise<{ unreadCount: number }>;
     remove(id: string): Promise<{ unreadCount: number }>;
+    clear(): Promise<{ unreadCount: number }>;
     listMutes(): Promise<NotificationMute[]>;
     setMutes(mutes: NotificationMute[]): Promise<NotificationMute[]>;
 }
@@ -70,6 +71,8 @@ export interface NotificationStore {
     markRead(ids: string[]): Promise<void>;
     markAllRead(): Promise<void>;
     dismiss(id: string): Promise<void>;
+    /** Throws the whole centre away, including the pages this tab never loaded. */
+    clearAll(): Promise<void>;
     /** Opens what a notification is about, marks it read and closes the centre. */
     openNotification(notification: Notification): Promise<void>;
     runAction(notification: Notification, action: NotificationAction): Promise<void>;
@@ -251,6 +254,32 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         }
     }
 
+    /**
+     * "Clear all" — a delete of everything the person has, not of the rows this tab happens to hold.
+     * The cursor is closed along with the list, because a `hasMore` still pointing at a page that no
+     * longer exists is how an emptied centre asks the sentinel for the next one for ever.
+     */
+    async function clearAll(): Promise<void> {
+        const previous = items.value;
+        const previousUnread = unread.value;
+        const previousCursor = cursor.value;
+        if (previous.length === 0 && previousCursor === null) {
+            return;
+        }
+        items.value = [];
+        unread.value = 0;
+        cursor.value = null;
+        try {
+            const { unreadCount } = await transport.clear();
+            unread.value = unreadCount;
+        } catch (error) {
+            items.value = previous;
+            unread.value = previousUnread;
+            cursor.value = previousCursor;
+            report("Could not clear your notifications", error);
+        }
+    }
+
     async function openNotification(notification: Notification): Promise<void> {
         void markRead([notification.id]);
         centreOpen.value = false;
@@ -356,6 +385,11 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
                 // Somebody read them, very probably in another tab. Same change, applied locally.
                 applyRead(message.ids, message.all);
                 unread.value = message.unreadCount;
+            } else if (message.type === "notificationsCleared") {
+                // Emptied somewhere else. There is nothing left to page to, so the cursor goes too.
+                items.value = [];
+                cursor.value = null;
+                unread.value = message.unreadCount;
             }
         }) ?? (() => {});
 
@@ -390,6 +424,7 @@ export function createNotificationStore(options: NotificationStoreOptions): Noti
         markRead,
         markAllRead,
         dismiss,
+        clearAll,
         openNotification,
         runAction,
         ensureMutesLoaded,
@@ -409,6 +444,7 @@ const store = createNotificationStore({
         list: (options) => api.listNotifications(options),
         markRead: (request) => api.markNotificationsRead(request),
         remove: (id) => api.deleteNotification(id),
+        clear: () => api.clearNotifications(),
         listMutes: () => api.listNotificationMutes(),
         setMutes: (next) => api.setNotificationMutes(next)
     },
@@ -456,6 +492,10 @@ export function markAllRead(): Promise<void> {
 
 export function dismiss(id: string): Promise<void> {
     return store.dismiss(id);
+}
+
+export function clearAll(): Promise<void> {
+    return store.clearAll();
 }
 
 export function openNotification(notification: Notification): Promise<void> {

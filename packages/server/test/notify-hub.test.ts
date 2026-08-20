@@ -102,6 +102,7 @@ describe("the notify hub", () => {
 
         hub.announce({ userId: "user-1", notification, unreadCount: 1 });
         hub.announceRead({ userId: "user-1", ids: [notification.id], all: false, unreadCount: 0 });
+        hub.announceCleared("user-1");
 
         expect(socket.sent).toEqual([]);
     });
@@ -112,14 +113,22 @@ describe("the notify hub", () => {
 
         hub.announce({ userId: "user-1", notification, unreadCount: 2 });
         hub.announceRead({ userId: "user-1", ids: [], all: true, unreadCount: 0 });
+        hub.announceCleared("user-1");
 
-        expect(bus.published.map((message) => message.topic)).toEqual(["notify.new", "notify.read"]);
+        expect(bus.published.map((message) => message.topic)).toEqual(["notify.new", "notify.read", "notify.cleared"]);
         expect(bus.published[0]!.header.userId).toBe("user-1");
         expect(bus.published[1]!.header.frame).toEqual({
             channel: "notify",
             type: "notificationsRead",
             ids: [],
             all: true,
+            unreadCount: 0
+        });
+        // No ids: a second tab cannot apply a clear row by row, because half its list may never have
+        // been loaded. The only honest instruction is "drop what you hold".
+        expect(bus.published[2]!.header.frame).toEqual({
+            channel: "notify",
+            type: "notificationsCleared",
             unreadCount: 0
         });
     });

@@ -15,9 +15,13 @@ import { badRequest, forbidden, internal, notFound } from "../http/errors.js";
 import type { Logger } from "../logger.js";
 
 /**
- * Notifications (Note.md §9). A plugin emits one through the platform; the platform decides whether
+ * Notifications (Note.md §9). Something emits one through the platform; the platform decides whether
  * the emitter may address that person about that container, deduplicates, persists, and hands the row
  * to whoever is listening on the `notify` channel.
+ *
+ * **In this product that "something" is a workflow's `notify` node and nothing else** (ADR 0053).
+ * Nothing here enforces that — it is a rule about initiative, and no route shape expresses one — but
+ * a second caller appearing in `packages/**` is a bug, not a feature.
  *
  * The interesting decision here is **who may notify whom**, because "send a message to a user id" is
  * otherwise a spam primitive available to any installed plugin:
@@ -53,6 +57,7 @@ export class NotificationService {
      */
     onNotification: ((delivery: NotificationDelivery) => void) | undefined;
     onRead: ((event: { userId: string; ids: string[]; all: boolean; unreadCount: number }) => void) | undefined;
+    onCleared: ((event: { userId: string }) => void) | undefined;
 
     constructor(
         private readonly db: Database,
@@ -179,6 +184,20 @@ export class NotificationService {
         const unread = await this.unreadCount(userId);
         this.onRead?.({ userId, ids: [id], all: false, unreadCount: unread });
         return unread;
+    }
+
+    /**
+     * Empties the centre.
+     *
+     * Deliberately not "delete the rows this tab is holding": the list is paged, so a client can only
+     * name what it has scrolled to, and a "clear all" that left everything below the fold behind would
+     * be a lie the first time somebody had read past the first page. The predicate is the user, and
+     * the answer is therefore always zero unread.
+     */
+    async clear(userId: string): Promise<number> {
+        await this.db.delete(notifications).where(eq(notifications.userId, userId));
+        this.onCleared?.({ userId });
+        return 0;
     }
 
     async unreadCount(userId: string): Promise<number> {

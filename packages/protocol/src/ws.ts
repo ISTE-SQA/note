@@ -9,7 +9,11 @@ import {
     serverApprovalRequestedSchema
 } from "./agent.js";
 import { idSchema } from "./ids.js";
-import { notificationEventSchema, notificationsReadEventSchema } from "./notifications.js";
+import {
+    notificationEventSchema,
+    notificationsClearedEventSchema,
+    notificationsReadEventSchema
+} from "./notifications.js";
 import { pluginChangedSchema, serviceHelloSchema, serviceWelcomeSchema } from "./plugins.js";
 import {
     containerChangedSchema,
@@ -116,6 +120,7 @@ export const serverMessageSchema = z.discriminatedUnion("type", [
     pluginChangedSchema,
     notificationEventSchema,
     notificationsReadEventSchema,
+    notificationsClearedEventSchema,
     serverAgentEventSchema,
     serverApprovalRequestedSchema,
     serverApprovalAnsweredSchema

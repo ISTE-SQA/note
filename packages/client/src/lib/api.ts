@@ -596,6 +596,11 @@ export class ApiClient {
         });
     }
 
+    /** Empties the centre. Answers the new badge, which is always 0. */
+    async clearNotifications(): Promise<{ unreadCount: number }> {
+        return this.request<{ unreadCount: number }>("/api/notifications", { method: "DELETE" });
+    }
+
     async listNotificationMutes(): Promise<NotificationMute[]> {
         return this.request<NotificationMute[]>("/api/notifications/mutes");
     }

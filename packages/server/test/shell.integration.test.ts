@@ -569,4 +569,25 @@ describe("the notification centre", () => {
         const listed = await inbox(member.token);
         expect(listed.items.some((item) => item.title === "About something temporary")).toBe(false);
     });
+
+    /** Last in the file on purpose: it empties the member's centre, which everything above builds up. */
+    it("clears the whole centre, and only the caller's", async () => {
+        // A user token may notify itself, which is the cheapest way to give the stranger a row to
+        // keep. The predicate is the person, not the table.
+        expect((await emit(stranger.token, { kind: "test.self", title: "The stranger's own" })).statusCode).toBe(201);
+        expect((await inbox(member.token)).items.length).toBeGreaterThan(0);
+
+        const cleared = await app.server.inject({
+            method: "DELETE",
+            url: "/api/notifications",
+            headers: auth(member.token)
+        });
+        expect(cleared.statusCode).toBe(200);
+        expect(cleared.json().unreadCount).toBe(0);
+
+        const after = await inbox(member.token);
+        expect(after.items).toEqual([]);
+        expect(after.unreadCount).toBe(0);
+        expect((await inbox(stranger.token)).items).toHaveLength(1);
+    });
 });

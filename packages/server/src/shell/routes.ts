@@ -202,6 +202,24 @@ export async function registerShellRoutes(app: FastifyInstance): Promise<void> {
         async (request) => app.notifications.setMutes(request.principal!.userId, request.body.mutes)
     );
 
+    /**
+     * Empties the centre: a DELETE on the collection rather than on a list of ids, because the centre
+     * is paged and a client can only name the rows it has scrolled to. Answers 0, always.
+     */
+    routes.delete(
+        "/api/notifications",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["shell"],
+                response: { 200: notificationCountSchema, 401: apiErrorSchema }
+            }
+        },
+        async (request) => ({
+            unreadCount: await app.notifications.clear(request.principal!.userId)
+        })
+    );
+
     routes.delete(
         "/api/notifications/:id",
         {

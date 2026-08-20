@@ -5922,3 +5922,33 @@ skipped against the dev stack, and the unit suite is 1539 passed.
 **Running the mock stack while `vitest` runs exhausts Postgres connections** — 37 unrelated failures
 with `53300`, all green again once it is stopped. Worth remembering before chasing one as a
 regression.
+
+---
+
+**2026-08-20, later still: notifications are opt-in** (ADR 0053). Three changes to §9, one of which is
+a rule rather than code:
+
+- **Nothing emits by default.** The `mediawiki.fetch`, `rocketchat.fetch` and `workflow.approval`
+  emissions are gone. The only caller of `NotificationService.emit` in `packages/**` is the workflow
+  runner's `notify` node — a fresh instance notifies about nothing until somebody draws a graph that
+  says otherwise. `POST /api/notifications` and `client.notify` stay: the mechanism was never the
+  problem, the initiative was. **A second caller appearing is a bug, not a feature.**
+- **The centre pages by scrolling.** The "Load more" button is an `IntersectionObserver` sentinel now,
+  the same shape as the start page's search results. The `root` is the `ScrollArea`'s viewport
+  (`[data-slot=scroll-area-viewport]`) rather than the window — the list is inside a dialog, and an
+  observer left on the window never fires.
+- **"Clear all"**, behind a confirmation. `DELETE /api/notifications` deletes by _user_, not by a list
+  of ids: the list is paged, so a client can only name the rows it has scrolled to, and a clear that
+  left the rest behind would be a lie the first time somebody had read past page one. A second tab
+  hears `notificationsCleared` on the `notify` channel, which carries no ids for the same reason —
+  the only honest instruction is "drop what you hold". The store closes its cursor along with the
+  list; a `hasMore` left pointing at a page that no longer exists is how an emptied centre asks the
+  sentinel for the next one for ever.
+
+What the fetch notifications did for the user is now a log line on the plugin service, and the tree
+filling in — which is what people actually watched. Somebody who wants to be told can wire it.
+
+Covered by `e2e/shell.spec.ts` → "pages the centre by scrolling, and clears it in one gesture" (it
+deletes this account's notifications first, for the same reason `globalSetup` deletes fixtures at the
+start of a run), plus the store's `clearing` block in `packages/client/test/notifications.test.ts` and
+one integration test in `shell.integration.test.ts`.

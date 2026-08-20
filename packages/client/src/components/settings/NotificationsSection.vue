@@ -14,14 +14,18 @@ import { X } from "@lucide/vue";
 import { computed, onMounted, ref } from "vue";
 
 /**
- * Per-plugin, per-kind notification mutes (Note.md §9).
+ * Per-source, per-kind notification mutes (Note.md §9).
  *
- * What a plugin can notify about is not enumerable in advance — `kind` is the emitter's own text, and
- * a plugin invents kinds as it grows — so the switch offered here is the one rule that can be written
- * without knowing them: `kind: "*"`, the whole source. Specific rules are listed below it so that a
- * rule set elsewhere can be undone, but there is no field for typing one in: guessing a plugin's kind
- * strings is not a settings dialog's job, and a wrong guess silences nothing while looking as though
- * it did.
+ * Mostly a way back from a decision, rather than a way to stop being interrupted: since ADR 0053 the
+ * only thing that notifies is a workflow the user drew, and deleting the `notify` node is the direct
+ * answer. This is what remains for the cases where it is not — a shared workflow, a source that turns
+ * out to be noisier than it looked.
+ *
+ * What a source can notify about is not enumerable in advance — `kind` is the emitter's own text — so
+ * the switch offered here is the one rule that can be written without knowing them: `kind: "*"`, the
+ * whole source. Specific rules are listed below it so that a rule set elsewhere can be undone, but
+ * there is no field for typing one in: guessing a source's kind strings is not a settings dialog's
+ * job, and a wrong guess silences nothing while looking as though it did.
  *
  * The sources offered are what this shell knows of: the platform itself, the plugins whose code is
  * loaded, and any other source that has already sent something or is already muted — a backend-only
@@ -77,7 +81,7 @@ async function toggle(source: string, kind: string, muted: boolean): Promise<voi
                 <h3 class="text-sm font-medium">Sources</h3>
                 <p class="mt-1 text-xs text-muted-foreground">
                     Muting a source stops it reaching the notification centre. Nothing is deleted on the way — the
-                    plugin still runs, it just stops interrupting.
+                    workflow still runs, it just stops interrupting.
                 </p>
             </div>
 

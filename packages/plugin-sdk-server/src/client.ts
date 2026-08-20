@@ -398,6 +398,11 @@ export class PluginServiceClient {
      * *and* one the recipient can read, so a notification can never carry more reach than the plugin
      * already has.
      *
+     * **Do not call this on the plugin's own initiative** (ADR 0053). Nothing in this product notifies
+     * because a plugin found its own work interesting; a notification is something the user asked a
+     * workflow to send. No first-party plugin calls this, and one that starts to is a bug — the reach
+     * is bounded, the decision to interrupt is not.
+     *
      * Resolves to `undefined` when the recipient has muted this source or kind — which is a success,
      * not a failure, and is deliberately indistinguishable from delivery apart from the return value.
      *

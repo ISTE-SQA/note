@@ -101,10 +101,14 @@ async function siteOf(containerId: string): Promise<string> {
  *
  * The answer is "it started", because it has: fetching a wiki takes minutes to hours, and a request
  * held open for that is a request that has already timed out. What the person sees instead is the
- * tree filling in — every page written is a container update, which the browser is already watching
- * — and one notification when it is done, which is also where a job that failed says so.
+ * tree filling in — every page written is a container update, which the browser is already watching.
+ *
+ * It used to end with a notification, and no longer does: since ADR 0053 nothing in this platform puts
+ * a line in somebody's centre unless they asked for it in a workflow (`mediawiki.fetch` was exactly
+ * the kind of thing that decision is about). The outcome of a job is a log line here and the tree
+ * there; a person who wants to be told can wire a workflow that watches the site.
  */
-function startFetch(envelope: PluginRpcEnvelope, siteId: string, withFiles: boolean): { message: string } {
+function startFetch(siteId: string, withFiles: boolean): { message: string } {
     // Asked before starting rather than caught after: a second job for a site already being fetched
     // is not twice the speed, and the useful answer to the person who pressed it is that it is
     // already happening.
@@ -112,30 +116,14 @@ function startFetch(envelope: PluginRpcEnvelope, siteId: string, withFiles: bool
         return { message: "That wiki is already being fetched" };
     }
 
-    const finish = (title: string, body: string): void => {
-        void service.client
-            .notify({
-                userId: envelope.userId,
-                containerId: siteId,
-                kind: "mediawiki.fetch",
-                title,
-                body,
-                // One row per site, updated: a job that is run again should not leave a history of
-                // every time somebody fetched this wiki.
-                dedupeKey: `mediawiki.fetch:${siteId}`
-            })
-            .catch((error: unknown) => logger.warn("could not post the fetch notification", error));
-    };
-
     void jobs
         .start(siteId, (job) => mirrorOf().fetchEverything(siteId, { withFiles, job }))
         .then((report: FetchReport) => {
             const files = withFiles ? `, ${report.files} files` : "";
-            finish(
-                report.cancelled ? "Wiki fetch stopped" : "Wiki fetched",
+            logger.info(
                 report.cancelled
-                    ? `${report.pages} pages${files} fetched; ${report.remaining} left.`
-                    : `${report.pages} pages${files}.`
+                    ? `wiki fetch stopped: ${report.pages} pages${files} fetched, ${report.remaining} left`
+                    : `wiki fetched: ${report.pages} pages${files}`
             );
         })
         .catch((error: unknown) => {
@@ -143,7 +131,6 @@ function startFetch(envelope: PluginRpcEnvelope, siteId: string, withFiles: bool
                 return;
             }
             logger.warn("a wiki fetch failed", error);
-            finish("Wiki fetch failed", error instanceof Error ? error.message : String(error));
         });
 
     return {
@@ -186,12 +173,10 @@ const rpc = serveRpc({
         },
 
         /** Every page's text, and no files. Bounded by the site's `pages` window, paced, stoppable. */
-        fetchAllPages: async (envelope: PluginRpcEnvelope) =>
-            startFetch(envelope, await siteOf(envelope.containerId), false),
+        fetchAllPages: async (envelope: PluginRpcEnvelope) => startFetch(await siteOf(envelope.containerId), false),
 
         /** The same, plus every picture the fetched pages embed. */
-        fetchEverything: async (envelope: PluginRpcEnvelope) =>
-            startFetch(envelope, await siteOf(envelope.containerId), true),
+        fetchEverything: async (envelope: PluginRpcEnvelope) => startFetch(await siteOf(envelope.containerId), true),
 
         /**
          * "Stop" — which takes effect at the next pause rather than at once.

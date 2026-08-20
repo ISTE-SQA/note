@@ -711,9 +711,13 @@ export class WorkflowRunner {
      * Stops the run on a person and **lets go of the worker**.
      *
      * The request is asked for without being awaited: the promise's resolution enqueues the run
-     * again, and this method returns immediately. A notification goes out beside it because a
-     * workflow may well have no browser open at all — the dialog reaches whoever is looking, and the
-     * notification is what is still there in the morning.
+     * again, and this method returns immediately.
+     *
+     * Nothing is put in the notification centre beside it, and that is ADR 0053: a notification is
+     * something the *user* asked a workflow to send, not something the platform decides to send about
+     * a workflow. Nothing is lost by it either — an approval is durable, and `GET /api/agent/approvals`
+     * is refetched on every socket that comes up, so a browser opened an hour later still finds the
+     * question waiting.
      */
     private async park(
         runId: string,
@@ -738,21 +742,6 @@ export class WorkflowRunner {
         if (!run) {
             return;
         }
-
-        await this.deps.notifications
-            .emit(
-                { kind: "user", userId: run.userId },
-                {
-                    kind: "workflow.approval",
-                    title: park.question.slice(0, 200),
-                    body: "A workflow is waiting for you before it goes on.",
-                    containerId: run.workflowId,
-                    dedupeKey: `workflow-approval-${runId}`
-                }
-            )
-            .catch((error: unknown) =>
-                this.deps.log.warn({ err: error }, "could not notify about a workflow approval")
-            );
 
         await this.deps.approvals.request({
             userId: run.userId,

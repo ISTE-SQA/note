@@ -89,3 +89,6 @@ Nothing outstanding.
 | [0048](0048-a-tunnel-for-this-app-only.md)                                 | The VPN is a tunnel for this app, not for this machine                              | accepted   |
 | [0049](0049-a-turn-is-a-job-with-a-durable-spine.md)                       | A turn is a job with a durable spine                                                | accepted   |
 | [0050](0050-what-the-assistant-remembers.md)                               | What the assistant remembers                                                        | accepted   |
+| [0051](0051-a-message-is-a-document.md)                                    | A chat's messages are written into documents                                        | accepted   |
+| [0052](0052-a-platform-type-can-have-a-plugins-face.md)                    | A platform type can have a plugin's face                                            | accepted   |
+| [0053](0053-a-notification-is-something-you-asked-for.md)                  | A notification is something you asked for                                           | accepted   |

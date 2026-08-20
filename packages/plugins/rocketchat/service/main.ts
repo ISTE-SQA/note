@@ -434,34 +434,20 @@ const rpc = serveRpc({
             mirror ??= new ChatMirror({ client: service.client, logger });
             const running = mirror;
 
-            const finish = (title: string, body: string): void => {
-                void service.client
-                    .notify({
-                        userId: envelope.userId,
-                        containerId: room.id,
-                        kind: "rocketchat.fetch",
-                        title,
-                        body,
-                        // One row per room, updated in place: fetching a room twice is not two things
-                        // to tell somebody about.
-                        dedupeKey: `rocketchat.fetch:${room.id}`
-                    })
-                    .catch((error: unknown) => logger.warn("could not post the fetch notification", error));
-            };
-
+            // No notification at the end of it. Since ADR 0053 nothing puts a line in somebody's
+            // centre unless they asked for one in a workflow, and "your room finished fetching" was
+            // precisely the sort of unasked-for line that decision is about. What the person watches
+            // is the room filling in, which is a container update they are already subscribed to.
             void jobs
                 .start(room.id, (job) => running.fetchWholeRoom(server.id, room.id, job))
                 .then((report) => {
-                    finish(
-                        report.cancelled ? `${room.title}: fetch stopped` : `${room.title} fetched`,
-                        report.reachedStart
-                            ? `${report.added} messages; this is the whole room.`
-                            : `${report.added} messages so far.`
+                    logger.info(
+                        `${report.cancelled ? "stopped fetching" : "fetched"} ${room.title}: ${report.added} messages` +
+                            (report.reachedStart ? ", back to the start of the room" : "")
                     );
                 })
                 .catch((error: unknown) => {
                     logger.warn(`could not fetch the whole of ${room.title}`, error);
-                    finish(`${room.title}: fetch failed`, error instanceof Error ? error.message : String(error));
                 });
 
             return { message: `Fetching ${room.title} — this runs in the background` };

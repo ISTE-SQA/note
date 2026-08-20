@@ -15,7 +15,7 @@ import type {
 } from "@note/protocol";
 import { Trash2 } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
-import { ContainerField, SchemaFields, type ContainerPicking } from "@note/ui/schema-form";
+import { SchemaFields, type ContainerPicking } from "@note/ui/schema-form";
 
 /**
  * The selected node's configuration (Note.md §8.2, ADR 0037).
@@ -53,6 +53,13 @@ const emit = defineEmits<{
     configure: [config: Record<string, unknown>];
     rename: [label: string | undefined];
     remove: [];
+    /** Open the container this node names, in a tab. */
+    open: [containerId: string];
+    /**
+     * Put a container that was picked in this panel onto the canvas instead, and wire it in
+     * (ADR 0056). See {@link legacy}.
+     */
+    promote: [move: { port: WorkflowPort; containerId: string }];
 }>();
 
 const context = computed<NodeContext>(() => ({ templates: props.templates }));
@@ -75,18 +82,75 @@ const bindings = computed<Record<string, unknown>>(() => {
 });
 
 /**
- * Inputs a person may answer here: everything that is not control and is not already wired.
+ * Inputs a person may answer here: everything that is not control, not already wired, and **not a
+ * container**.
  *
  * Minus the two the guided create form above owns. Offering `type` as a free-text box *and* as a list
  * of the installed types is offering two answers to one question, and the box is the wrong one — it
  * takes `calendar-evemt` without complaint and the step fails at run time.
+ *
+ * Minus containers, since ADR 0056. A container reached this panel as a modal picker: a button
+ * reading "Choose…" that opened the tree over the canvas, and afterwards a box with a title in it.
+ * Nothing on the canvas said which folder a step wrote to — you had to select the box and read the
+ * side panel, one step at a time — and the same fact was expressed two ways depending on where it
+ * came from, a wire or a box, which the planner then had to keep asking about (`configuredInstead`).
+ * Now there is one way: the container is a node, and a node can be looked at.
  */
 const guided = new Set(["type", "fields"]);
 
 const bindable = computed(() =>
     shape.value.inputs.filter(
-        (port) => port.type !== "control" && !props.wiredInputs.has(port.id) && !(creating.value && guided.has(port.id))
+        (port) =>
+            port.type !== "control" &&
+            port.type !== "container" &&
+            !props.wiredInputs.has(port.id) &&
+            !(creating.value && guided.has(port.id))
     )
+);
+
+/**
+ * Container ports, and where their value is to come from.
+ *
+ * Every one of them is listed — wired or not — because "what folder does this write to" is the
+ * question this section answers, and a port that *is* wired answers it by naming the box on the other
+ * end of the wire. The unwired ones say what to do instead, which is drag one in.
+ */
+const containerPorts = computed(() => shape.value.inputs.filter((port) => port.type === "container"));
+
+/**
+ * A container that was picked in this panel before ADR 0056, still sitting in `config.bindings`.
+ *
+ * It goes on working — the runner has always read bindings and still does, and a graph that ran
+ * yesterday runs today. But it is now unreachable: there is no control here that would show it, let
+ * alone change it, so leaving it silent would be a folder nobody can see deciding where a step
+ * writes. So the panel names it and offers the one-click move onto the canvas, which is a migration
+ * somebody performs rather than one that happens to their graph while they are not looking.
+ */
+function legacy(port: WorkflowPort): string {
+    const value = bindings.value[port.id];
+    return typeof value === "string" ? value : "";
+}
+
+const legacyTitles = ref(new Map<string, string>());
+watch(
+    [() => props.node.id, containerPorts],
+    async () => {
+        for (const port of containerPorts.value) {
+            const id = legacy(port);
+            if (id && !legacyTitles.value.has(id)) {
+                const title = await props.picking.title(id).catch(() => undefined);
+                legacyTitles.value = new Map(legacyTitles.value).set(id, title || id);
+            }
+        }
+    },
+    { immediate: true }
+);
+
+/** The container this node *is*, when it is one. */
+const named = computed(() => (props.node.kind === "container" ? String(props.node.config.container ?? "") : ""));
+
+const namedType = computed(() =>
+    props.containerTypes.find((entry) => entry.type === String(props.node.config.containerType ?? ""))
 );
 
 function change(patch: Record<string, unknown>): void {
@@ -201,6 +265,16 @@ function pickModel(value: unknown): void {
  */
 const creating = computed(() => props.node.kind === "operate" && props.node.config.operation === "create_container");
 
+/**
+ * The types this form may offer, which is not every type the catalogue ships.
+ *
+ * The list carries all of them since ADR 0056, because the planner has to answer "may this live in
+ * that" about types nobody creates by hand — a mirrored message, a section of a page. `offered` is
+ * the registry's own answer to the different question this form asks, and it is the same filter the
+ * sidebar's "New…" menu applies.
+ */
+const creatable = computed(() => props.containerTypes.filter((entry) => entry.offered));
+
 const chosenType = computed(() =>
     props.containerTypes.find((entry) => entry.type === String(bindings.value.type ?? ""))
 );
@@ -259,11 +333,6 @@ function pickType(value: unknown): void {
 /** The two halves of an agent node's authority (ADR 0055). Both are drawn on the card. */
 const authority = computed(() => (props.node.config.authority === "write" ? "write" : "read"));
 const reach = computed(() => (props.node.config.reach === "container" ? "container" : "everything"));
-
-/** A port's binding control: a container picker for a container port, a box for everything else. */
-function bindingKind(port: WorkflowPort): "container" | "boolean" | "text" {
-    return port.type === "container" ? "container" : port.type === "boolean" ? "boolean" : "text";
-}
 </script>
 
 <template>
@@ -295,6 +364,30 @@ function bindingKind(port: WorkflowPort): "container" | "boolean" | "text" {
             </header>
 
             <p v-for="problem in problems" :key="problem" class="text-destructive text-xs">{{ problem }}</p>
+
+            <!--
+                A container node (ADR 0056). There is nothing to configure: it is the container that
+                was dropped, and pointing it somewhere else means dropping a different one. What the
+                panel is for here is saying *which* container, exactly, and getting you to it.
+            -->
+            <section v-if="node.kind === 'container'" class="flex flex-col gap-2">
+                <h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">The container</h3>
+                <p class="text-muted-foreground text-xs">
+                    {{ namedType?.label ?? String(node.config.containerType ?? "") }}, dragged in from the tree. Wire it
+                    into any step that takes a container. To point at a different one, drag that one in instead.
+                </p>
+                <Button
+                    v-if="named"
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    class="self-start"
+                    data-testid="workflow-container-open"
+                    @click="emit('open', named)"
+                >
+                    Open it
+                </Button>
+            </section>
 
             <!-- A trigger's filters, straight from whoever declared it. -->
             <section v-if="node.kind === 'trigger' && template?.configSchema" class="flex flex-col gap-2">
@@ -416,8 +509,8 @@ function bindingKind(port: WorkflowPort): "container" | "boolean" | "text" {
 
                 <p class="text-muted-foreground text-xs">
                     <template v-if="reach === 'container'">
-                        Wire the container into “Inside”, or pick one below. Anything outside it is refused, and steps
-                        that range over everything — searching, remembering — are not offered at all.
+                        Drag the container onto the canvas and wire it into “Inside”. Anything outside it is refused,
+                        and steps that range over everything — searching, remembering — are not offered at all.
                     </template>
                     <template v-else-if="authority === 'write'">
                         Anything that would need you to approve it is refused rather than held: nobody is watching a
@@ -436,7 +529,7 @@ function bindingKind(port: WorkflowPort): "container" | "boolean" | "text" {
                         <SelectValue placeholder="Choose a type" />
                     </SelectTrigger>
                     <SelectContent>
-                        <SelectItem v-for="entry in containerTypes" :key="entry.type" :value="entry.type">
+                        <SelectItem v-for="entry in creatable" :key="entry.type" :value="entry.type">
                             {{ entry.label }}
                         </SelectItem>
                     </SelectContent>
@@ -510,8 +603,47 @@ function bindingKind(port: WorkflowPort): "container" | "boolean" | "text" {
             </section>
 
             <!--
-                Bindings. Every input that has no wire can be answered here instead, which is how a
-                folder gets picked rather than wired from somewhere that does not exist yet.
+                Container inputs (ADR 0056). Not editable here by design: a container is a box on the
+                canvas, so this section says which one — or, when nothing is wired, says where to get
+                one.
+            -->
+            <section v-if="containerPorts.length > 0" class="flex flex-col gap-2">
+                <h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">Containers</h3>
+                <div v-for="port in containerPorts" :key="port.id" class="flex flex-col gap-1">
+                    <Label class="text-xs">
+                        {{ port.label }}
+                        <span v-if="port.required" class="text-destructive">*</span>
+                    </Label>
+                    <p v-if="wiredInputs.has(port.id)" class="text-muted-foreground text-xs">
+                        Wired in from the canvas.
+                    </p>
+                    <template v-else-if="legacy(port)">
+                        <p class="text-muted-foreground text-xs">
+                            Set to <span class="text-foreground">{{ legacyTitles.get(legacy(port)) ?? "…" }}</span> in
+                            this panel, before containers were boxes. It still works, and it is not on the canvas where
+                            anybody can see it.
+                        </p>
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            class="self-start"
+                            :data-testid="`workflow-promote-${port.id}`"
+                            @click="emit('promote', { port, containerId: legacy(port) })"
+                        >
+                            Put it on the canvas
+                        </Button>
+                    </template>
+                    <p v-else class="text-muted-foreground text-xs">
+                        Drag a container from the sidebar onto the canvas and wire it in here.
+                    </p>
+                    <p v-if="port.description" class="text-muted-foreground text-xs">{{ port.description }}</p>
+                </div>
+            </section>
+
+            <!--
+                Bindings. Every input that has no wire and is not a container can be answered here
+                instead of being wired from somewhere that does not exist yet.
             -->
             <section v-if="bindable.length > 0" class="flex flex-col gap-2">
                 <h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">Fixed inputs</h3>
@@ -521,17 +653,7 @@ function bindingKind(port: WorkflowPort): "container" | "boolean" | "text" {
                         <span v-if="port.required" class="text-destructive">*</span>
                     </Label>
 
-                    <ContainerField
-                        v-if="bindingKind(port) === 'container'"
-                        :id="`workflow-binding-${port.id}`"
-                        :picking="picking"
-                        :value="String(bindings[port.id] ?? '')"
-                        container-type=""
-                        :label="port.label"
-                        @update:value="bind(port.id, $event)"
-                    />
                     <Input
-                        v-else
                         :id="`workflow-binding-${port.id}`"
                         class="h-8 text-sm"
                         :data-testid="`workflow-binding-${port.id}`"

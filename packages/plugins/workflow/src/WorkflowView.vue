@@ -4,13 +4,16 @@ import { Button } from "@note/ui/button";
 import { Switch } from "@note/ui/switch";
 import { Label } from "@note/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@note/ui/tabs";
-import type {
-    AgentModel,
-    WorkflowCatalogue,
-    WorkflowContainerType,
-    WorkflowNodeTemplate,
-    WorkflowRun,
-    WorkflowRunPage
+import {
+    CONTAINER_DRAG_TYPE,
+    decodeContainerDrag,
+    type AgentModel,
+    type WorkflowCatalogue,
+    type WorkflowContainerType,
+    type WorkflowNodeTemplate,
+    type WorkflowPort,
+    type WorkflowRun,
+    type WorkflowRunPage
 } from "@note/protocol";
 import { Background } from "@vue-flow/background";
 import { VueFlow, useVueFlow, type Connection, type Edge, type Node, type NodeDragEvent } from "@vue-flow/core";
@@ -75,7 +78,10 @@ const picking: ContainerPicking = {
 
 const templates = ref<WorkflowNodeTemplate[]>([]);
 const models = ref<AgentModel[]>([]);
-/** What a `create_container` step may make. The properties panel turns it into a form. */
+/**
+ * The instance's container types. Three readers: the guided create form, the icon on a container
+ * node, and the planner — which checks a placement against the containment rules they carry.
+ */
 const containerTypes = ref<WorkflowContainerType[]>([]);
 const runs = ref<WorkflowRun[]>([]);
 const selectedRunId = ref<string>();
@@ -131,8 +137,11 @@ const starting = ref(false);
 const simulating = ref(false);
 const root = ref<HTMLElement>();
 
-const graph = useWorkflowGraph(props.ctx, containerId, templates);
-const context = computed<NodeContext>(() => ({ templates: templates.value }));
+const graph = useWorkflowGraph(props.ctx, containerId, templates, containerTypes);
+const context = computed<NodeContext>(() => ({
+    templates: templates.value,
+    containerTypes: containerTypes.value
+}));
 
 const { onConnect, onNodesInitialized, project, fitView, findNode, setCenter, updateNodeInternals, vueFlowRef } =
     useVueFlow(`workflow-${containerId.value}`);
@@ -260,7 +269,13 @@ const nodes = computed<Node[]>(() =>
                 kind: node.kind,
                 label: node.label || defaultLabel(node, context.value),
                 detail: detailOf(node.kind, node.config, template),
-                icon: template?.icon ?? "square-function",
+                // A container node wears its **type's** icon — a folder looks like a folder, a
+                // conversation like a conversation — which is what makes it recognisable as the thing
+                // that was dragged in rather than as one more box with a cog on it.
+                icon:
+                    node.kind === "container"
+                        ? (typeOf(node.config.containerType)?.icon ?? "box")
+                        : (template?.icon ?? "square-function"),
                 risk: shape.risk,
                 inputs: shape.inputs,
                 outputs: shape.outputs,
@@ -316,10 +331,19 @@ function isControlWire(fromPort: string, toPort: string): boolean {
     return fromPort === "done" || toPort === "after";
 }
 
+/** What the catalogue says about a container type, by name. */
+function typeOf(type: unknown): WorkflowContainerType | undefined {
+    return typeof type === "string" ? containerTypes.value.find((entry) => entry.type === type) : undefined;
+}
+
 /** The one line of configuration worth showing on the box itself. */
 function detailOf(kind: string, config: Record<string, unknown>, template: WorkflowNodeTemplate | undefined): string {
     const str = (value: unknown): string => (typeof value === "string" ? value : "");
     switch (kind) {
+        // The label of the node *is* the container's title, so the line under it is what kind of
+        // thing it is — the same pair the sidebar draws.
+        case "container":
+            return typeOf(config.containerType)?.label ?? str(config.containerType);
         case "trigger":
             return template?.description ?? str(config.trigger);
         case "operate":
@@ -422,6 +446,125 @@ function placementFor(): { at: { x: number; y: number }; anchor?: { x: number; y
         y += height + 20;
     }
     return { at: { x, y }, anchor: { x: anchor.x, y: anchor.y } };
+}
+
+/**
+ * Dropping a container onto the canvas (ADR 0056).
+ *
+ * The same gesture as dropping one into a document, and deliberately so: everything in the product
+ * that can be picked up carries one flavour (`CONTAINER_DRAG_TYPE`), and what a drop *means* is
+ * decided by where it lands. Here it means "this graph is about that container".
+ *
+ * `dragover` can only see the flavour — the payload is unreadable until the drop, by the browser's
+ * rule — which is all this needs to decide it will take it. `link` is the effect because that is what
+ * the node is: a reference to something that goes on living in the tree.
+ */
+function onCanvasDragOver(event: DragEvent): void {
+    if (!graph.loaded.value || !event.dataTransfer?.types.includes(CONTAINER_DRAG_TYPE)) {
+        return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "link";
+}
+
+function onCanvasDrop(event: DragEvent): void {
+    const data = event.dataTransfer?.getData(CONTAINER_DRAG_TYPE);
+    const drag = data ? decodeContainerDrag(data) : undefined;
+    if (!graph.loaded.value || !drag?.containerId) {
+        return;
+    }
+    event.preventDefault();
+    // Where the pointer was, in graph coordinates, less half a card: a box that appears with its
+    // top-left corner under the cursor reads as having landed somewhere other than where it was put.
+    const box = vueFlowRef.value?.getBoundingClientRect();
+    const at = box ? project({ x: event.clientX - box.left - 130, y: event.clientY - box.top - 40 }) : { x: 0, y: 0 };
+    void addContainer(drag.containerId, at);
+}
+
+/**
+ * The nearest free spot at or below a point, against what the boxes **measure**.
+ *
+ * `placementFor` compares against nominal sizes, which is close enough when it is stacking identical
+ * new cards. This one drops a small box beside whatever is already there — a read step with five
+ * output ports is half as tall again as the constant — so it asks the library for the real bounds and
+ * falls back to the nominal ones only for a node it has not sized yet.
+ */
+function free(at: { x: number; y: number }): { x: number; y: number } {
+    const card = { width: 260, height: 120 };
+    const gap = 24;
+    const boxOf = (id: string) => {
+        const found = findNode(id);
+        return { width: found?.dimensions?.width || 260, height: found?.dimensions?.height || 180 };
+    };
+    let { y } = at;
+    for (let tries = 0; tries < 20; tries += 1) {
+        const clash = graph.graph.value.nodes.some((node) => {
+            const box = boxOf(node.id);
+            return (
+                at.x < node.x + box.width + gap &&
+                at.x + card.width + gap > node.x &&
+                y < node.y + box.height + gap &&
+                y + card.height + gap > node.y
+            );
+        });
+        if (!clash) {
+            break;
+        }
+        y += 60;
+    }
+    return { x: at.x, y };
+}
+
+/**
+ * A container that was picked in the panel, moved onto the canvas (ADR 0056).
+ *
+ * To the **left** of the step that was using it, because that is the direction a wire into an input
+ * comes from and a graph is read left to right. Stacked downwards if something is already there, the
+ * same way a newly added step is.
+ */
+async function promote(nodeId: string, port: WorkflowPort, containerId: string): Promise<void> {
+    const target = graph.graph.value.nodes.find((node) => node.id === nodeId);
+    if (!target) {
+        return;
+    }
+    try {
+        const container = await props.ctx.containers.get(containerId);
+        graph.promote(
+            { nodeId, portId: port.id },
+            { id: container.id, title: container.title, type: container.type },
+            free({ x: target.x - 320, y: target.y })
+        );
+        void nextTick(() => updateNodeInternals());
+    } catch (error) {
+        props.ctx.log.warn("could not put the container on the canvas", { error: describe(error) });
+        props.ctx.ui.toast("That container could not be added", { kind: "error", description: describe(error) });
+    }
+}
+
+async function addContainer(containerId: string, at: { x: number; y: number }): Promise<void> {
+    try {
+        const dropped = await props.ctx.containers.get(containerId);
+        /*
+         * A link is a second name for something else — its title, its icon and its content are the
+         * target's — so what somebody dropped is the thing it points at. A node naming the link would
+         * be a node whose title is empty and whose type is `link`, which is not what the gesture
+         * meant and is not something any step can use.
+         */
+        const container = dropped.linkTo
+            ? await props.ctx.containers.get(dropped.linkTo).catch(() => dropped)
+            : dropped;
+        // Selected but not switched to, exactly as adding a step is: the highlight says which box
+        // arrived, and whatever the panel was showing is left alone.
+        selectedNodeId.value = graph.addContainer(
+            { id: container.id, title: container.title, type: container.type },
+            at
+        );
+        selectedEdgeId.value = undefined;
+        void nextTick(() => updateNodeInternals());
+    } catch (error) {
+        props.ctx.log.warn("could not add the dropped container", { error: describe(error) });
+        props.ctx.ui.toast("That could not be added", { kind: "error", description: describe(error) });
+    }
 }
 
 function add(template: WorkflowNodeTemplate): void {
@@ -711,8 +854,8 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
         :data-edge-count="graph.graph.value.edges.length"
         @keydown="onKeydown"
     >
-        <!-- The canvas. -->
-        <div class="relative min-w-0 flex-1">
+        <!-- The canvas, which is also a drop target: see `onCanvasDrop`. -->
+        <div class="relative min-w-0 flex-1" @dragover="onCanvasDragOver" @drop="onCanvasDrop">
             <!--
                 Mounted only once the graph has arrived.
                 
@@ -910,6 +1053,8 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                     :problems="graph.problemsByNode.value.get(selectedNode.id) ?? []"
                     @configure="graph.configure(selectedNode.id, $event)"
                     @rename="graph.rename(selectedNode.id, $event)"
+                    @open="ctx.ui.open($event)"
+                    @promote="promote(selectedNode.id, $event.port, $event.containerId)"
                     @remove="
                         graph.remove(selectedNode.id);
                         selectedNodeId = undefined;

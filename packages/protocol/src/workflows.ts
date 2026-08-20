@@ -21,7 +21,7 @@ import { riskSchema } from "./risk.js";
 // --- node kinds ----------------------------------------------------------------------------------
 
 /**
- * The nine kinds, fixed by ADR 0037 and extended once by ADR 0055.
+ * The ten kinds, fixed by ADR 0037 and extended twice since.
  *
  * Fixed rather than extensible on purpose. A plugin extends a workflow by publishing a *capability*,
  * which `operate` already reaches through the operation registry; a plugin that could add a node kind
@@ -29,9 +29,15 @@ import { riskSchema } from "./risk.js";
  * classified, which is the one thing the whole design exists to prevent. `agent` is the platform's
  * own ninth and changes none of that: it calls the same registry, through the same gate, and declares
  * its authority on its face (ADR 0055).
+ *
+ * `container` is the tenth (ADR 0056) and is the smallest of them: it *names* a container and gives
+ * it to whatever is wired to it. It is not a step and it is not a way to reach anything new — it is
+ * the answer to "which folder", written on the canvas where it can be read, rather than buried in a
+ * box in a side panel that only opens when the right node is selected.
  */
 export const workflowNodeKinds = [
     "trigger",
+    "container",
     "read",
     "analyze",
     "agent",
@@ -271,7 +277,23 @@ export const workflowContainerTypeSchema = z.object({
     label: z.string(),
     icon: z.string().optional(),
     /** The type's `agentSchema.create`: what may be set when one is made. Absent means "title only". */
-    createSchema: z.record(z.string(), z.unknown()).optional()
+    createSchema: z.record(z.string(), z.unknown()).optional(),
+    /**
+     * Whether a "New…" menu offers it. The guided create form shows only these; everything else in
+     * this list is here to be *known about* rather than to be made — a container node drawn on the
+     * canvas may be of any type at all, and the placement rules below are asked about its type.
+     */
+    offered: z.boolean().default(true),
+    /**
+     * The two halves of the containment rule (Note.md §2.3), shipped so the canvas can apply it.
+     *
+     * This is what makes ADR 0056's static check possible: a `create_container` step whose parent is
+     * a container node on the canvas has a *known* parent type, and a known parent type plus a known
+     * child type is a question with an answer before anything runs. `"*"` means "anywhere" on the
+     * left and "anything" on the right, exactly as the registry means them.
+     */
+    creatableIn: z.array(z.string()).default([]),
+    contains: z.array(z.string()).default([])
 });
 
 export type WorkflowContainerType = z.infer<typeof workflowContainerTypeSchema>;
@@ -280,7 +302,11 @@ export const workflowCatalogueSchema = z.object({
     templates: z.array(workflowNodeTemplateSchema),
     /** Models `analyze` and `agent` may be pointed at. The same list the chat's model selector shows. */
     models: z.array(z.object({ id: z.string(), label: z.string(), isDefault: z.boolean() })).default([]),
-    /** What a `create_container` step may make, and what each of them takes. */
+    /**
+     * The container types on this instance: what a `create_container` step may make, what each of
+     * them takes, and where each may live. The last of those is what the canvas checks a placement
+     * against (ADR 0056), which is why this is no longer filtered to the offered ones.
+     */
     containerTypes: z.array(workflowContainerTypeSchema).default([])
 });
 

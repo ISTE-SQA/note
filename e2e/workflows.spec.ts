@@ -187,6 +187,87 @@ test.describe("the workflow canvas", () => {
         await expect(page.getByTestId("workflow-tab-step")).toBeDisabled();
     });
 
+    /**
+     * A container dropped onto the canvas, and what it makes knowable (ADR 0056).
+     *
+     * Two things only a browser can answer. First that the **drop lands on the canvas at all**: the
+     * pane takes container drops before whatever is under it, to open them in a tab, and it only
+     * lets one through to a view that has claimed its own middle — a rule that is a boolean in a
+     * plugin's registration and invisible to every other kind of test. Second that the placement
+     * check the planner now does is wired to something a person sees: a folder wired into a create
+     * step gives the parent a *type*, and a type nobody may create there is a red line under the box
+     * before anything has run.
+     */
+    test("takes a container dropped from the sidebar, and says where a step may make one", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const parent = await testsRootId(admin);
+        const stamp = Date.now();
+        const title = `Dropping ${stamp}`;
+        const page$ = `Page ${stamp}`;
+        await createContainer(admin, parent, "workflow", title);
+        await createContainer(admin, parent, "document", page$);
+
+        await signIn(page);
+        await open(page, title);
+        const canvas = page.getByTestId("workflow-view");
+        await expect(canvas).toBeVisible();
+
+        await addStep(page, "operate:create_container", "create container");
+        await expect(page.locator('[data-testid^="workflow-node-"]')).toHaveCount(1);
+
+        // The gesture: the sidebar row onto the canvas. It becomes a node naming that container,
+        // wearing its type's icon and its title.
+        await page
+            .getByRole("treeitem", { name: page$, exact: true })
+            .first()
+            .dragTo(canvas, { targetPosition: { x: 220, y: 480 } });
+        const dropped = page.locator('[data-node-kind="container"]');
+        await expect(dropped).toHaveCount(1);
+        await expect(dropped).toContainText(page$);
+        // A value, not a step: it waits for nothing and finishes at no particular moment.
+        await expect(dropped.locator('[data-port="after"]')).toHaveCount(0);
+        await expect(dropped.locator('[data-port="container"]')).toHaveCount(1);
+
+        // And there is no second way to answer the same question. A container input is wired or it is
+        // nothing; the panel's picker for one is gone.
+        await page.locator('[data-node-kind="operate"]').first().click();
+        await expect(page.getByTestId("workflow-binding-parentId")).toHaveCount(0);
+
+        await page.waitForTimeout(300);
+        const src = dropped.locator('[data-port="container"]');
+        const dst = page.locator('[data-node-kind="operate"]').first().locator('[data-port="parentId"]');
+        /*
+         * One click on empty canvas before the wire, and it is not decoration.
+         *
+         * Playwright drives an HTML5 drag through Chromium's drag interception, which the browser
+         * stays in until an ordinary pointer event arrives. The first `mousedown` after a drop is
+         * swallowed by it — so a connection begun immediately after one silently does not start, the
+         * wire never attaches, and nothing anywhere says why. A person's mouse is already up by then;
+         * this is the test putting the browser back where a person's would be.
+         */
+        const pane = (await page.locator(".vue-flow__pane").boundingBox())!;
+        await page.mouse.click(pane.x + pane.width - 40, pane.y + pane.height - 40);
+        await page.waitForTimeout(200);
+
+        await wire(page, src, dst);
+        await expect(page.locator(".vue-flow__edge")).toHaveCount(1);
+
+        // Now both ends are known, so the rule can be applied without running anything: a folder does
+        // not go inside a page.
+        const create = page.locator('[data-node-kind="operate"]').first();
+        await create.click();
+        await page.getByTestId("workflow-create-type").click();
+        await page.getByRole("option", { name: "Directory", exact: true }).click();
+        await expect(create).toContainText("A Directory cannot be created in a Document.");
+
+        // ...and a page does, so the line goes away. The check is a fact about the graph, not a
+        // warning that sticks.
+        await page.getByTestId("workflow-create-type").click();
+        await page.getByRole("option", { name: "Document", exact: true }).click();
+        await expect(create).not.toContainText("cannot be created");
+    });
+
     test("tidies the boxes, left to right, in one change to the document", async ({ page }) => {
         const admin = await adminApi();
         await resetLayout(admin);

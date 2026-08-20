@@ -450,13 +450,17 @@ const fileOnReaction = {
                 reach: "container"
             }
         },
+        // The folder it is confined to, as a box (ADR 0056). Its `container` field is filled in below,
+        // once the seed knows the Projects folder's id.
+        { id: "05-projects", kind: "container", x: 300, y: 460, config: { containerType: "directory" } },
         { id: "04-notify", kind: "notify", x: 920, y: 120, label: "Say where it went", config: {} }
     ],
     edges: [
         { from: "01-trigger", fromPort: "container", to: "02-read", toPort: "container" },
         { from: "02-read", fromPort: "text", to: "03-agent", toPort: "text" },
-        // What confines it. Bound rather than wired in the seed — there is no node that produces the
-        // Projects folder — but it is the same port either way, and a person can wire one in.
+        // What confines it, and it is on the canvas: a reader can see which folder this graph may
+        // write in without selecting anything.
+        { from: "05-projects", fromPort: "container", to: "03-agent", toPort: "container" },
         { from: "01-trigger", fromPort: "done", to: "03-agent", toPort: "after" },
         { from: "03-agent", fromPort: "answer", to: "04-notify", toPort: "body" },
         { from: "01-trigger", fromPort: "channel", to: "04-notify", toPort: "title" },
@@ -562,15 +566,15 @@ async function main() {
 
     /*
      * The agent sample needs somewhere to be confined *to*, and the folder has to exist before the
-     * graph can name it: `reach: "container"` with nothing bound is an authoring error the planner
-     * reports, which is the right behaviour and a poor first impression in a seed.
+     * graph can name it: `reach: "container"` with nothing wired into it is an authoring error the
+     * planner reports, which is the right behaviour and a poor first impression in a seed.
      */
     const { container: projects } = await ensure("directory", "Projects", home.id);
     const confined = {
         ...fileOnReaction,
         nodes: fileOnReaction.nodes.map((node) =>
-            node.id === "03-agent"
-                ? { ...node, config: { ...node.config, bindings: { container: projects.id } } }
+            node.id === "05-projects"
+                ? { ...node, config: { ...node.config, container: projects.id, title: projects.title } }
                 : node
         )
     };

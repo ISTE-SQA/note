@@ -16,6 +16,7 @@ import {
 } from "@note/container-model";
 import {
     portsConnect,
+    type WorkflowContainerType,
     type WorkflowGraph,
     type WorkflowNode,
     type WorkflowNodeTemplate,
@@ -73,6 +74,31 @@ export interface WorkflowGraphBinding {
     /** Problems by node id, for the red line under a box. */
     problemsByNode: Ref<Map<string, string[]>>;
     addFromTemplate(template: WorkflowNodeTemplate, at: { x: number; y: number }): string;
+    /**
+     * A container, dropped onto the canvas (ADR 0056).
+     *
+     * Not `addFromTemplate` with a config, because there is no template: the picker offers no
+     * "Container" row, since a container node with no container in it is not a step anybody would
+     * want. The gesture *is* the configuration — you get one of these by dragging a folder in, which
+     * is why the only way to point it somewhere else is to drag a different one.
+     *
+     * The title and the type are captured at the drop so that the canvas can draw the box, and the
+     * type so the planner can check a placement against it. Both are a *copy* of what the tree said
+     * at that moment; the run re-reads the title, and a type does not change.
+     */
+    addContainer(container: { id: string; title: string; type: string }, at: { x: number; y: number }): string;
+    /**
+     * Turns a container that was picked in the properties panel into a box on the canvas, wired to
+     * the port it was answering (ADR 0056).
+     *
+     * One transaction — the node, the wire, and the old binding removed together — so a graph is
+     * never briefly answering one port two ways, and one Ctrl-Z puts it back as it was.
+     */
+    promote(
+        target: { nodeId: string; portId: string },
+        container: { id: string; title: string; type: string },
+        at: { x: number; y: number }
+    ): void;
     /**
      * Moves nodes — one, or all of them — as **one** change. A drag writes through here, and so does
      * the automatic layout.
@@ -136,7 +162,9 @@ const emptyGraph = (): WorkflowGraph => ({ nodes: [], edges: [], enabled: false 
 export function useWorkflowGraph(
     ctx: ContainerContext,
     containerId: Ref<string>,
-    templates: Ref<readonly WorkflowNodeTemplate[]>
+    templates: Ref<readonly WorkflowNodeTemplate[]>,
+    /** The instance's container types, which is what the planner checks a placement against. */
+    containerTypes: Ref<readonly WorkflowContainerType[]>
 ): WorkflowGraphBinding {
     const graph = ref<WorkflowGraph>(emptyGraph());
     const status = ref<DocumentStatus>("opening");
@@ -154,7 +182,10 @@ export function useWorkflowGraph(
      */
     let history: UndoManager | undefined;
 
-    const context = computed<NodeContext>(() => ({ templates: templates.value }));
+    const context = computed<NodeContext>(() => ({
+        templates: templates.value,
+        containerTypes: containerTypes.value
+    }));
     const planned = computed(() => plan(graph.value, context.value));
     const problemsByNode = computed(() => {
         const byNode = new Map<string, string[]>();
@@ -358,6 +389,45 @@ export function useWorkflowGraph(
             };
             write((doc) => putNode(doc, node));
             return node.id;
+        },
+
+        addContainer(container, at) {
+            const node: WorkflowNode = {
+                id: uuidv7(),
+                kind: "container",
+                x: Math.round(at.x),
+                y: Math.round(at.y),
+                config: { container: container.id, title: container.title, containerType: container.type }
+            };
+            write((doc) => putNode(doc, node));
+            return node.id;
+        },
+
+        promote(target, container, at) {
+            const node: WorkflowNode = {
+                id: uuidv7(),
+                kind: "container",
+                x: Math.round(at.x),
+                y: Math.round(at.y),
+                config: { container: container.id, title: container.title, containerType: container.type }
+            };
+            const cleared = withoutBinding(
+                graph.value.nodes.find((entry) => entry.id === target.nodeId),
+                target.portId
+            );
+            write((doc) => {
+                putNode(doc, node);
+                putEdge(doc, {
+                    id: uuidv7(),
+                    from: node.id,
+                    fromPort: "container",
+                    to: target.nodeId,
+                    toPort: target.portId
+                });
+                if (cleared) {
+                    configureNode(doc, target.nodeId, cleared);
+                }
+            });
         },
 
         arrange(positions, routes) {

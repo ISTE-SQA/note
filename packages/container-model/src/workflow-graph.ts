@@ -1,5 +1,6 @@
-import type { WorkflowEdge, WorkflowGraph, WorkflowNode, WorkflowPort } from "@note/protocol";
+import type { WorkflowContainerType, WorkflowEdge, WorkflowGraph, WorkflowNode, WorkflowPort } from "@note/protocol";
 import { portsConnect } from "@note/protocol";
+import { placementAllowed } from "./containment.js";
 import { checkExpression } from "./workflow-expressions.js";
 import { defaultLabel, shapeOf, type NodeContext, type NodeShape } from "./workflow-nodes.js";
 
@@ -117,6 +118,12 @@ export function plan(graph: WorkflowGraph, ctx: NodeContext): Plan {
         }
     }
 
+    for (const planned of nodes.values()) {
+        for (const message of placementProblems(planned, nodes, ctx)) {
+            problems.push({ nodeId: planned.node.id, message, fatal: false });
+        }
+    }
+
     const order = topological(graph, nodes, problems);
     const triggers = graph.nodes.filter((node) => node.kind === "trigger");
     if (triggers.length === 0 && graph.nodes.length > 0) {
@@ -147,6 +154,120 @@ export function configuredInstead(node: WorkflowNode, portId: string): boolean {
         }
     }
     return false;
+}
+
+// --- what the canvas can know before it runs ------------------------------------------------------
+
+/**
+ * Placements a graph is wrong about **before anything runs** (ADR 0056).
+ *
+ * The tree has rules about what may live inside what (Note.md §2.3), the server checks them on every
+ * create and every move, and until now a workflow could only discover them by failing: the run got as
+ * far as the step, `assertCreatableIn` refused it, and somebody read "A Calendar event cannot be put
+ * inside a Document" in a run history at seven the next morning.
+ *
+ * Two things had to become true for the check to move forward in time. The type list has to reach the
+ * canvas, which it now does (the catalogue ships `creatableIn` and `contains`); and the *parent* has
+ * to be knowable without running anything, which is what a container node on the canvas is — it names
+ * a container, so its type is a fact about the picture. Wire a folder into a create step and both
+ * halves of the rule are answerable; wire a trigger's output into it instead and neither is, and the
+ * check quietly does not apply. "In some cases" is the honest description and the useful one: the
+ * cases it covers are the ones somebody draws by hand.
+ *
+ * Everything here is non-fatal. The graph *can* run — this step will fail when it is reached, and the
+ * arms of a branch that never fires should not stop the arm that does.
+ */
+function placementProblems(planned: PlannedNode, nodes: Map<string, PlannedNode>, ctx: NodeContext): string[] {
+    const types = ctx.containerTypes;
+    // No listing is not an empty listing. See `NodeContext.containerTypes`.
+    if (!types || types.length === 0 || planned.node.kind !== "operate") {
+        return [];
+    }
+    const operation = str(planned.node.config.operation);
+    /** "a Page", "an Event" — the sentence is read by a person, so the article has to be right. */
+    const label = (type: string): string => {
+        const name = types.find((entry) => entry.type === type)?.label ?? type;
+        return `${"aeiouAEIOU".includes(name.charAt(0)) ? "an" : "a"} ${name}`;
+    };
+    const describe = (type: string): WorkflowContainerType | undefined => types.find((entry) => entry.type === type);
+
+    if (operation === "create_container") {
+        const bindings = bindingsOf(planned.node);
+        const child = str(bindings.type);
+        if (child === "") {
+            return [];
+        }
+        if (!describe(child)) {
+            // The type list is everything this instance knows about, so an unknown name here is a
+            // typo or an uninstalled plugin — and either way the step cannot succeed.
+            return [`There is no container type called ${child} on this instance.`];
+        }
+        const parent = wiredContainerType(planned, nodes, "parentId");
+        if (parent === undefined || !describe(parent)) {
+            return [];
+        }
+        return placementAllowed(
+            { type: child, describes: describe(child) },
+            { type: parent, describes: describe(parent) }
+        )
+            ? []
+            : [`${sentenceCase(label(child))} cannot be created in ${label(parent)}.`];
+    }
+
+    if (operation === "move_container") {
+        const child = wiredContainerType(planned, nodes, "containerId");
+        const parent = wiredContainerType(planned, nodes, "targetId");
+        if (child === undefined || parent === undefined || !describe(child) || !describe(parent)) {
+            return [];
+        }
+        return placementAllowed(
+            { type: child, describes: describe(child) },
+            { type: parent, describes: describe(parent) }
+        )
+            ? []
+            : [`${sentenceCase(label(child))} cannot be moved into ${label(parent)}.`];
+    }
+
+    return [];
+}
+
+/**
+ * The container type on the other end of an input port, when the picture says what it is.
+ *
+ * Only a `container` node answers: everything else on this canvas carries an id whose type is decided
+ * at run time. Several wires into one port is the find-or-create shape (`then` and `else` landing on
+ * the same input), so the answer is only known when they *agree* — which they do when somebody has
+ * dropped the same kind of folder on both arms, and they do not when one arm is a search result.
+ */
+function wiredContainerType(planned: PlannedNode, nodes: Map<string, PlannedNode>, portId: string): string | undefined {
+    const wires = planned.incoming.get(portId) ?? [];
+    if (wires.length === 0) {
+        return undefined;
+    }
+    let answer: string | undefined;
+    for (const wire of wires) {
+        const source = nodes.get(wire.from)?.node;
+        if (source?.kind !== "container") {
+            return undefined;
+        }
+        const type = str(source.config.containerType);
+        if (type === "" || (answer !== undefined && answer !== type)) {
+            return undefined;
+        }
+        answer = type;
+    }
+    return answer;
+}
+
+const sentenceCase = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+const str = (value: unknown): string => (typeof value === "string" ? value : "");
+
+function bindingsOf(node: WorkflowNode): Record<string, unknown> {
+    const value = node.config.bindings;
+    return value !== null && typeof value === "object" && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : {};
 }
 
 function expressionProblemOf(node: WorkflowNode): string | undefined {

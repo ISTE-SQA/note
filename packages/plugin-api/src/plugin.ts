@@ -149,13 +149,16 @@ export interface ContainerTypeImpl {
      */
     embedSize?: "natural" | "measure" | "page";
     /**
-     * Whether a container of this type takes an **embed dropped into its body**: dragging a sidebar
-     * row onto an open document puts the container in the text where it landed.
+     * Whether a container of this type takes a **container dropped into its body**: dragging a
+     * sidebar row onto an open document puts the container in the text where it landed, and onto a
+     * workflow canvas puts a node there (ADR 0056).
      *
-     * The shell reads it to decide what its pane does with such a drop. A type that takes embeds keeps
-     * its middle for itself and only its border strip splits the pane; one that does not gives the
-     * whole body to the pane, and a drop anywhere in it opens a tab. Either way exactly one thing
-     * happens — a drop that both split the window and inserted an embed was doing two people's work.
+     * Named for the first of those, and the question is the general one — *does the view underneath
+     * want its own middle?* The shell reads it to decide what its pane does with such a drop. A type
+     * that says yes keeps its middle for itself and only its border strip splits the pane; one that
+     * does not gives the whole body to the pane, and a drop anywhere in it opens a tab. Either way
+     * exactly one thing happens — a drop that both split the window and inserted an embed was doing
+     * two people's work.
      */
     acceptsEmbeds?: boolean;
     /**

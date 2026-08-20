@@ -1,3 +1,4 @@
+import { placementAllowed } from "@note/container-model";
 import { connection } from "@/lib/connection";
 import { logger } from "@/lib/logger";
 import type { ContainerTypeDescriptor } from "@/lib/api";
@@ -83,11 +84,13 @@ export function canContain(parentType: string | undefined, childType: string | u
     if (!loaded.value) {
         return false;
     }
-    const parent = describeType(parentType);
-    const child = describeType(childType);
-    const goes = !child || child.creatableIn.includes("*") || child.creatableIn.includes(parentType ?? "");
-    const takes = !parent || parent.contains.includes("*") || parent.contains.includes(childType ?? "");
-    return goes && takes;
+    // The rule itself is `container-model`'s since ADR 0056 — the server checks placements with the
+    // same function, and so does the workflow canvas. What is left here is the shell's own answer to
+    // "and what if I have not been told the types yet", which is the `loaded` guard above.
+    return placementAllowed(
+        { type: childType ?? "", describes: describeType(childType) },
+        { type: parentType ?? "", describes: describeType(parentType) }
+    );
 }
 
 /** Whether a link to a container of this type may be put where the container itself may not go. */

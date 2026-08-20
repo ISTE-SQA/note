@@ -15,6 +15,17 @@ const workflow: ContainerTypeImpl = {
     type: "workflow",
 
     /**
+     * The middle of the canvas is the canvas's (ADR 0056).
+     *
+     * The flag is named for what a *document* does with a dropped container, and the question the
+     * pane asks with it is the general one: does the view underneath want the body, or may a drop
+     * anywhere in it open a tab? A workflow wants it — a container dropped here becomes a node — so
+     * only the border strip splits the pane, exactly as on a page. Without this the pane took every
+     * drop first and opened the folder in a tab, and the canvas never saw the event at all.
+     */
+    acceptsEmbeds: true,
+
+    /**
      * One component for every mode. A graph quoted in a page is the same canvas, read-only by virtue
      * of the permission it was mounted with — a second, smaller drawing of a workflow would be a
      * second thing to keep true.

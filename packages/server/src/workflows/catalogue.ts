@@ -1,7 +1,8 @@
 import { portsFromSchema, shapeOf, transformPresets } from "@note/container-model";
-import type { WorkflowNode, WorkflowNodeTemplate } from "@note/protocol";
+import type { WorkflowContainerType, WorkflowNode, WorkflowNodeTemplate } from "@note/protocol";
 import { allTriggers } from "./triggers.js";
 import type { Operation, OperationRegistry } from "../agent/operations/index.js";
+import type { ContainerTypeRegistry } from "../containers/registry.js";
 import type { PluginRegistry } from "../plugins/registry.js";
 
 /**
@@ -240,4 +241,30 @@ export async function buildCatalogue(
     }
 
     return templates;
+}
+
+/**
+ * The container types, as a canvas needs them (ADR 0055 for the form, ADR 0056 for the check).
+ *
+ * **Not filtered to the offered ones**, which it was until the canvas had to answer a question about
+ * a type nobody may create. A container node can name a container of *any* type — a conversation, a
+ * mail account, a section of a page — so the placement rule has to be answerable about types that are
+ * never in a "New…" menu. `offered` rides along instead, and the guided create form applies it.
+ *
+ * `createSchema` is the type's own `agentSchema.create`, which is what `fields.ts` filters the values
+ * against when the step runs: the form asks for exactly what will be accepted.
+ */
+export async function buildContainerTypes(types: ContainerTypeRegistry): Promise<WorkflowContainerType[]> {
+    const known = await types.knownTypes();
+    return known
+        .map((descriptor) => ({
+            type: descriptor.type,
+            label: descriptor.label,
+            offered: descriptor.offered,
+            creatableIn: descriptor.creatableIn,
+            contains: descriptor.contains,
+            ...(descriptor.icon && { icon: descriptor.icon }),
+            ...(descriptor.agentSchema?.create && { createSchema: descriptor.agentSchema.create })
+        }))
+        .sort((left, right) => left.label.localeCompare(right.label));
 }

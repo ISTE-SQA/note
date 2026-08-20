@@ -2,6 +2,35 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-20, last: a container is a box on the canvas** (ADR 0056). Two halves of one decision:
+
+- **`container` is a tenth node kind.** Drag a container from the sidebar onto a workflow and it
+  becomes a node naming it — outputs `container` and `title`, no `after` and no `done`, because it is
+  a value rather than a step. There is **no picker row**: the gesture is the configuration. It carries
+  `read` risk and really reads, so the title is the one it has now and a reference to something
+  deleted fails on the box that names it. A dropped **link** names its target.
+  - The pane had to be told to let go of its middle: `acceptsEmbeds: true` on the workflow type.
+    Without it the pane took every container drop first and opened the folder in a tab, and the canvas
+    never saw the event.
+- **The inline container picker is gone.** A container input is answered by a wire or by nothing. Old
+  graphs still run (`config.bindings` is still read), and a step holding one offers **"Put it on the
+  canvas"** — node, wire and cleared binding in one transaction. A **trigger's** container filter is
+  still a picker, and that is not a compromise: it is part of a subscription the server evaluates
+  before any run, so no wire could reach it.
+
+**And the placement check that the node makes possible.** `plan()` now applies the containment rule
+(§2.3) to a `create_container` whose parent is a container node, and to a `move_container` whose both
+ends are. "A Directory cannot be created in a Document." appears under the box while it is being
+drawn. The catalogue ships **every** container type, not only the offered ones — a container node may
+name a mirrored message — with `creatableIn`, `contains` and `offered`; the guided create form applies
+`offered` itself. No listing is not an empty listing: the check is skipped until the catalogue lands,
+or every create step would be red on load.
+
+The rule itself moved to `container-model/containment.ts`, where the registry, the shell and the
+planner all call it. It was written out twice and was about to be a third time — and the third copy
+decides what the canvas draws in red, so a disagreement would be an editor lying about what the server
+accepts.
+
 **2026-08-20, later still: an agent step, and a reaction can start a workflow** (ADR 0055). Four
 things, and the first is the one with teeth:
 

@@ -1,3 +1,4 @@
+import { placementAllowed } from "@note/container-model";
 import { eq } from "drizzle-orm";
 import type { Database } from "../db/index.js";
 import { plugins } from "../db/schema.js";
@@ -328,19 +329,17 @@ export class ContainerTypeRegistry {
     }
 
     /**
-     * Both halves of the containment rule (§2.3): the child says where it goes, the parent says what
-     * it takes, and a placement needs both. An unknown parent type — a plugin that was disabled since
-     * its containers were made — only has to satisfy the child's half, so a tree with a missing plugin
-     * in it stays usable.
+     * Both halves of the containment rule (§2.3), which is `container-model`'s since ADR 0056: the
+     * child says where it goes, the parent says what it takes, and a placement needs both. The shell
+     * and the workflow planner ask the same function, so what the canvas underlines in red before a
+     * run is what this refuses during one.
      */
     private allows(
         child: ContainerTypeDescriptor,
         parent: ContainerTypeDescriptor | undefined,
         parentType: string
     ): boolean {
-        const goes = child.creatableIn.includes("*") || child.creatableIn.includes(parentType);
-        const takes = !parent || parent.contains.includes("*") || parent.contains.includes(child.type);
-        return goes && takes;
+        return placementAllowed({ type: child.type, describes: child }, { type: parentType, describes: parent });
     }
 
     /**

@@ -1,7 +1,7 @@
 import { portsConnect, type WorkflowGraph, type WorkflowNode, type WorkflowNodeTemplate } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 import { plan } from "../src/workflow-graph.js";
-import { shapeOf, templateKeyOf, type NodeContext } from "../src/workflow-nodes.js";
+import { defaultLabel, shapeOf, templateKeyOf, type NodeContext } from "../src/workflow-nodes.js";
 import { labelFor, portsFromSchema, portTypeFor } from "../src/workflow-ports.js";
 
 /**
@@ -45,6 +45,17 @@ const templates: WorkflowNodeTemplate[] = [
         risk: "write"
     },
     {
+        id: "operate:move_container",
+        kind: "operate",
+        label: "Move",
+        description: "",
+        group: "Containers",
+        config: { operation: "move_container" },
+        inputs: [port("containerId", "container", true), port("targetId", "container", true), port("after", "control")],
+        outputs: [port("done", "control")],
+        risk: "write"
+    },
+    {
         id: "transform:concat",
         kind: "transform",
         label: "Join text",
@@ -78,6 +89,19 @@ const templates: WorkflowNodeTemplate[] = [
 ] as unknown as WorkflowNodeTemplate[];
 
 const ctx: NodeContext = { templates };
+
+/**
+ * The types, as the catalogue ships them since ADR 0056 — a directory takes anything, a document
+ * takes documents and tables, and a calendar event goes only in a calendar.
+ */
+const containerTypes = [
+    { type: "directory", label: "Folder", offered: true, creatableIn: ["directory"], contains: ["*"] },
+    { type: "document", label: "Page", offered: true, creatableIn: ["directory"], contains: ["document", "table"] },
+    { type: "calendar-event", label: "Calendar event", offered: true, creatableIn: ["calendar"], contains: [] },
+    { type: "excalidraw", label: "Excalidraw drawing", offered: true, creatableIn: ["directory"], contains: [] }
+];
+
+const typed: NodeContext = { templates, containerTypes };
 
 const node = (id: string, kind: WorkflowNode["kind"], config: Record<string, unknown> = {}): WorkflowNode => ({
     id,
@@ -147,6 +171,27 @@ describe("what may be wired to what", () => {
         expect(portsConnect("control", "control")).toBe(true);
         expect(portsConnect("control", "text")).toBe(false);
         expect(portsConnect("control", "any")).toBe(false);
+    });
+});
+
+describe("a container is a node, not a box in a panel", () => {
+    /** ADR 0056: it is a value, so it waits for nothing and finishes at no particular moment. */
+    it("has no `after` and no `done`", () => {
+        const shape = shapeOf(node("c", "container", { container: "c1", containerType: "directory" }), ctx);
+        expect(shape.inputs).toEqual([]);
+        expect(shape.outputs.map((port) => port.id)).toEqual(["container", "title"]);
+        expect(shape.risk).toBe("read");
+        expect(shape.problem).toBeUndefined();
+    });
+
+    it("says so when it names nothing", () => {
+        expect(shapeOf(node("c", "container", {}), ctx).problem).toMatch(/names no container/i);
+    });
+
+    /** The card's title is the container's, captured when it was dropped. */
+    it("is labelled with the container's title", () => {
+        expect(defaultLabel(node("c", "container", { title: "Projects" }), ctx)).toBe("Projects");
+        expect(defaultLabel(node("c", "container", {}), ctx)).toBe("Container");
     });
 });
 
@@ -222,6 +267,114 @@ describe("planning a graph", () => {
         );
         expect(result.order).toEqual(["t", "c"]);
         expect(result.fatal).toBe(false);
+    });
+
+    /**
+     * Placements the canvas can be certain about before anything runs (ADR 0056).
+     *
+     * Every case here needs *both* ends to be knowable: the type comes from the create step's own
+     * configuration, and the parent from a container node, which is a container somebody dropped and
+     * therefore a fact about the picture rather than about the run.
+     */
+    describe("a placement it can check without running", () => {
+        const creating = (parentType: string, type: string) =>
+            plan(
+                graph(
+                    [
+                        node("t", "trigger", { trigger: "mail.received" }),
+                        node("p", "container", { container: "c1", title: "Somewhere", containerType: parentType }),
+                        node("c", "operate", { operation: "create_container", bindings: { type } })
+                    ],
+                    [{ from: "p", fromPort: "container", to: "c", toPort: "parentId" }]
+                ),
+                typed
+            );
+
+        it("refuses a type the parent will not hold, and says so in both their names", () => {
+            const problems = creating("document", "calendar-event").problems;
+            expect(problems.map((problem) => problem.message)).toContain(
+                "A Calendar event cannot be created in a Page."
+            );
+            // Non-fatal: this step fails when it is reached, and the rest of the graph still runs.
+            expect(problems.every((problem) => !problem.fatal)).toBe(true);
+        });
+
+        /** The sentence is read by a person, so "a Page" and "an Excalidraw drawing". */
+        it("gets the article right", () => {
+            expect(creating("document", "excalidraw").problems.map((problem) => problem.message)).toContain(
+                "An Excalidraw drawing cannot be created in a Page."
+            );
+        });
+
+        it("says nothing about a placement both ends allow", () => {
+            expect(creating("directory", "document").problems).toEqual([]);
+        });
+
+        it("names a container type this instance has never heard of", () => {
+            expect(creating("directory", "calender-event").problems.map((problem) => problem.message)).toContain(
+                "There is no container type called calender-event on this instance."
+            );
+        });
+
+        it("checks a move the same way, in the direction that matters", () => {
+            const moving = (from: string, to: string) =>
+                plan(
+                    graph(
+                        [
+                            node("t", "trigger", { trigger: "mail.received" }),
+                            node("a", "container", { container: "c1", containerType: from }),
+                            node("b", "container", { container: "c2", containerType: to }),
+                            node("m", "operate", { operation: "move_container" })
+                        ],
+                        [
+                            { from: "a", fromPort: "container", to: "m", toPort: "containerId" },
+                            { from: "b", fromPort: "container", to: "m", toPort: "targetId" }
+                        ]
+                    ),
+                    typed
+                ).problems.map((problem) => problem.message);
+
+            expect(moving("calendar-event", "document")).toContain("A Calendar event cannot be moved into a Page.");
+            expect(moving("document", "directory")).toEqual([]);
+        });
+
+        /**
+         * The parent has to be *knowable*, and only a container node makes it so. Everything else on
+         * the canvas carries an id whose type is decided while the graph runs.
+         */
+        it("says nothing when the parent comes down a wire from a trigger", () => {
+            const result = plan(
+                graph(
+                    [
+                        node("t", "trigger", { trigger: "mail.received" }),
+                        node("c", "operate", { operation: "create_container", bindings: { type: "calendar-event" } })
+                    ],
+                    [{ from: "t", fromPort: "container", to: "c", toPort: "parentId" }]
+                ),
+                typed
+            );
+            expect(result.problems).toEqual([]);
+        });
+
+        /**
+         * No listing is not an empty listing. The canvas plans on every keystroke, including in the
+         * moment before the catalogue has landed, and a planner that concluded "there is no such type"
+         * from "I have not been told any types" would underline every create step in red on load.
+         */
+        it("checks nothing at all before the type list has arrived", () => {
+            const result = plan(
+                graph(
+                    [
+                        node("t", "trigger", { trigger: "mail.received" }),
+                        node("p", "container", { container: "c1", containerType: "document" }),
+                        node("c", "operate", { operation: "create_container", bindings: { type: "calendar-event" } })
+                    ],
+                    [{ from: "p", fromPort: "container", to: "c", toPort: "parentId" }]
+                ),
+                ctx
+            );
+            expect(result.problems).toEqual([]);
+        });
     });
 
     it("names every node in a loop, and refuses to run", () => {

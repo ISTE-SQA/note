@@ -12,7 +12,7 @@ import {
 import { emptyGraph, workflowGraphSchema, type Risk, type WorkflowGraph, type WorkflowNodeState } from "@note/protocol";
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
-import { buildCatalogue } from "./catalogue.js";
+import { buildCatalogue, buildContainerTypes } from "./catalogue.js";
 import { scopeCheck, scopedOperations, type AgentScope, type ScopeCheck } from "./scope.js";
 import {
     buildRegistry,
@@ -152,8 +152,14 @@ export class WorkflowRunner {
      */
     private async context(): Promise<{ node: NodeContext; registry: OperationRegistry }> {
         const registry = await buildRegistry(this.deps.operations);
-        const templates = await buildCatalogue(this.deps.operations.plugins, registry);
-        return { node: { templates }, registry };
+        const [templates, containerTypes] = await Promise.all([
+            buildCatalogue(this.deps.operations.plugins, registry),
+            // The same list the canvas plans against, so a placement the editor underlined in red is
+            // one this refuses too (ADR 0056). Two answers to that question is the failure the shared
+            // planner exists to prevent.
+            buildContainerTypes(this.deps.operations.types)
+        ]);
+        return { node: { templates, containerTypes }, registry };
     }
 
     /** The graph a workflow container currently holds. */
@@ -439,6 +445,8 @@ export class WorkflowRunner {
             switch (node.node.kind) {
                 case "trigger":
                     return this.runTrigger(node, context.run, context.entryNodeId);
+                case "container":
+                    return await this.runContainer(node, context.run.userId);
                 case "read":
                     return await this.runRead(node, inputs, context.run.userId);
                 case "analyze":
@@ -494,6 +502,37 @@ export class WorkflowRunner {
             outputs.container = node.node.config.container;
         }
         return { state: "done", summary: String(run.trigger.label ?? "started"), outputs };
+    }
+
+    /**
+     * A container named on the canvas (ADR 0056).
+     *
+     * It fetches, which is the whole reason this is a node with a `read` risk rather than a constant
+     * substituted into the graph. Two things come of the fetch: the **title** is the one it has now
+     * rather than the one it had when somebody dropped it, and a reference to something that has been
+     * deleted — or that this run's owner can no longer reach — fails *here*, on the box that names it,
+     * instead of three steps later as an operation complaining about an id nobody recognises.
+     */
+    private async runContainer(node: PlannedNode, userId: string): Promise<NodeOutcome> {
+        const containerId = String(node.node.config.container ?? "");
+        if (!containerId) {
+            return { state: "error", summary: "no container", outputs: {}, error: "This node names no container." };
+        }
+        const container = await this.deps.operations.containers.get(userId, containerId).catch(() => undefined);
+        if (!container) {
+            return {
+                state: "error",
+                summary: "gone",
+                outputs: {},
+                error: `${node.label} is not there any more, or you cannot reach it.`
+            };
+        }
+        return {
+            state: "done",
+            summary: container.title || containerId,
+            risk: "read",
+            outputs: { container: containerId, title: container.title ?? "" }
+        };
     }
 
     private async runRead(node: PlannedNode, inputs: Record<string, unknown>, userId: string): Promise<NodeOutcome> {

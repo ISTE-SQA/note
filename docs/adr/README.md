@@ -94,3 +94,4 @@ Nothing outstanding.
 | [0053](0053-a-notification-is-something-you-asked-for.md)                  | A notification is something you asked for                                           | accepted   |
 | [0054](0054-a-wire-carries-its-own-route.md)                               | A wire carries its own route                                                        | accepted   |
 | [0055](0055-an-agent-step-declares-its-authority.md)                       | An agent step declares its authority                                                | accepted   |
+| [0056](0056-a-container-on-the-canvas.md)                                  | A container on the canvas                                                           | accepted   |

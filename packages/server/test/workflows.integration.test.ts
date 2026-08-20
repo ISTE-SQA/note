@@ -242,6 +242,34 @@ describe("the catalogue is what is installed", () => {
     });
 });
 
+describe("the canvas is told where a container may live", () => {
+    /**
+     * ADR 0056's static check needs the containment rules in the browser, and needs them for types
+     * nobody may create — a container node can name a conversation or a mail account, and the rule
+     * still has to be answerable about it.
+     */
+    it("ships every type, with both halves of the containment rule and whether it is offered", async () => {
+        const workflowId = await makeWorkflow([], []);
+        const response = await app.server.inject({
+            method: "GET",
+            url: `/api/workflows/${workflowId}/catalogue`,
+            headers: auth(owner.token)
+        });
+        const types = response.json().containerTypes as {
+            type: string;
+            offered: boolean;
+            creatableIn: string[];
+            contains: string[];
+        }[];
+
+        const directory = types.find((entry) => entry.type === "directory")!;
+        expect(directory).toMatchObject({ offered: true, creatableIn: ["directory"], contains: ["*"] });
+        // A section is made by writing a heading, never by asking for one — and it is here anyway,
+        // because a graph may well name one.
+        expect(types.find((entry) => entry.type === "document.section")).toMatchObject({ offered: false });
+    });
+});
+
 describe("mail arrives, and is filed in the day's document", () => {
     /**
      * The graph, left to right:
@@ -863,6 +891,90 @@ describe("a confirm operation parks the run", () => {
  * step is not offered the search" is a claim this can check from the outside, on a real run, rather
  * than only in the unit tests over `scope.ts`.
  */
+/**
+ * A container as a box on the canvas (ADR 0056).
+ *
+ * The point of the kind is that "which folder" becomes a *thing in the picture* rather than a value
+ * in a side panel, and these are the three consequences that are observable from outside: it feeds a
+ * step, it fails on itself when its container has gone, and it confines an agent through a wire —
+ * which is the same port a binding used to answer, reached the other way.
+ */
+describe("a container is named on the canvas", () => {
+    it("gives a step the container it names, with the title it has now", async () => {
+        const folder = await containers.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: `${prefix}-dropped`
+        });
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                node("c", "container", { container: folder.id, title: "whatever it was called then" }, 1),
+                node("r", "read", {}, 2)
+            ],
+            [{ from: "c", fromPort: "container", to: "r", toPort: "container" }]
+        );
+
+        const outcome = await run(workflowId);
+        expect(outcome.state).toBe("done");
+        const named = outcome.nodes.find((entry) => entry.nodeId === "c")!;
+        expect(named.state).toBe("done");
+        // Read at run time rather than trusted from the config: renaming the folder renames the port.
+        expect(named.outputs.title).toBe(`${prefix}-dropped`);
+        expect(outcome.nodes.find((entry) => entry.nodeId === "r")!.state).toBe("done");
+    });
+
+    /**
+     * A reference to something that has been deleted fails **here**, with the box to point at, rather
+     * than three steps later as an operation complaining about an id nobody recognises.
+     */
+    it("fails on the box that names it when the container is not there", async () => {
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                node("c", "container", { container: uuidv7(), title: "Gone" }, 1),
+                node("r", "read", {}, 2)
+            ],
+            [{ from: "c", fromPort: "container", to: "r", toPort: "container" }]
+        );
+
+        const outcome = await run(workflowId);
+        const named = outcome.nodes.find((entry) => entry.nodeId === "c")!;
+        expect(named.state).toBe("error");
+        expect(named.error).toMatch(/not there any more/i);
+        // And nothing downstream ran on a dead id.
+        expect(outcome.nodes.find((entry) => entry.nodeId === "r")?.state ?? "pending").not.toBe("done");
+    });
+
+    /** The wire is the confinement, and it is the same port the binding used to answer. */
+    it("confines an agent step through the wire", async () => {
+        const folder = await containers.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: `${prefix}-wired`
+        });
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                node("c", "container", { container: folder.id, title: folder.title }, 1),
+                node("a", "agent", { task: `find ${prefix}`, authority: "read", reach: "container" }, 2)
+            ],
+            [
+                { from: "c", fromPort: "container", to: "a", toPort: "container" },
+                { from: "t", fromPort: "done", to: "a", toPort: "after" }
+            ]
+        );
+
+        const outcome = await run(workflowId);
+        expect(outcome.state).toBe("done");
+        const step = outcome.nodes.find((entry) => entry.nodeId === "a")!;
+        expect(step.state).toBe("done");
+        // As in the confinement test above: the mock searches whenever it is offered the tool, so an
+        // answer with no search in its summary is a step that was never offered one.
+        expect(step.summary).not.toContain("search_containers");
+    });
+});
+
 describe("an agent step runs inside the authority its graph declared", () => {
     it("does the task and puts its answer on the port", async () => {
         const workflowId = await makeWorkflow(

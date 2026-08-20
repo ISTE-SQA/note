@@ -5,7 +5,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@note/ui/switch";
 import { Textarea } from "@note/ui/textarea";
 import ContainerField from "@/components/ContainerField.vue";
-import { parseSettingsSchema, toDraft, toSettings, visibleFields, type FormDraft } from "@/lib/json-schema-form";
+import {
+    parseSettingsSchema,
+    toDraft,
+    toSettings,
+    visibleFields,
+    type FormDraft,
+    type SaveResult,
+    type SchemaForm
+} from "@/lib/json-schema-form";
 import type { JsonSchema } from "@note/protocol";
 import { TriangleAlert } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
@@ -13,46 +21,111 @@ import { computed, ref, watch } from "vue";
 /**
  * A JSON Schema, drawn — and nothing else.
  *
- * The generator in `lib/json-schema-form.ts` decides what *can* be rendered; this draws the result
- * and emits the values back. It reads nothing and writes nothing, which is the difference between it
- * and `settings/PluginSettingsForm.vue`: that one owns a save button and an API call, and a workflow
- * node's properties panel has neither — a node's configuration is written into a CRDT as it is typed.
+ * The generator in `lib/json-schema-form.ts` decides what *can* be rendered; this draws the result.
+ * It reads nothing and writes nothing: every caller keeps its own idea of what saving means. There
+ * are three, and they disagree about that completely —
  *
- * It is here rather than beside its first caller because a generated form is now wanted in three
- * places (a plugin's settings, a container's configuration dialog, a workflow node) and the repo's
- * rule is that shared code moves the moment it is needed twice. The two older callers still have
- * their own copies of the markup; adopting this is noted in `docs/STATUS.md`.
+ *  - a **workflow node's** properties panel has no save button at all, because a node's
+ *    configuration is written into a CRDT as it is typed (`change`);
+ *  - a **plugin's settings** section has a save button and a PATCH behind it (`validate()`);
+ *  - the **configure dialog** has a save button, and its form contains credentials.
+ *
+ * So both doors are open. `change` fires on every keystroke with the whole merged object, and a
+ * caller that would rather ask once, on submit, calls {@link validate} through a template ref and
+ * gets the same object plus the errors — which this component then draws under the fields they
+ * belong to, since it is the only thing that knows where they are.
+ *
+ * **Secrets** (ADR 0010) are declared here rather than left to the caller because three separate
+ * behaviours hang off one property name and they have to agree: the field is a password box, a
+ * *stored* secret makes it optional and captions it `Unchanged` — the answer is on the server, where
+ * the browser cannot see it — and a blank one is sent as `""`, which the server reads as "keep what
+ * you have". Splitting those across two components is how one of them comes to be forgotten.
  */
 
-const props = defineProps<{
-    /** Namespaces the generated element ids, so two of these on one screen do not collide. */
-    idPrefix: string;
-    schema: JsonSchema | undefined;
-    values: Record<string, unknown>;
-}>();
+const props = withDefaults(
+    defineProps<{
+        /** Namespaces the generated element ids, so two of these on one screen do not collide. */
+        idPrefix: string;
+        schema: JsonSchema | undefined;
+        values: Record<string, unknown>;
+        /** Properties whose value is a credential: drawn as password boxes. */
+        secrets?: readonly string[];
+        /** Those of them the server already holds. Their boxes start blank and stop being required. */
+        storedSecrets?: readonly string[];
+        /** Extra classes for the controls — a wide settings page does not want full-width boxes. */
+        controlClass?: string;
+    }>(),
+    { secrets: () => [], storedSecrets: () => [], controlClass: "" }
+);
 const emit = defineEmits<{ change: [Record<string, unknown>] }>();
 
-const form = computed(() => parseSettingsSchema(props.schema));
-const draft = ref<FormDraft>(toDraft(form.value, props.values));
+const secretNames = computed(() => new Set(props.secrets));
+const storedNames = computed(() => new Set(props.storedSecrets));
+
+/**
+ * The form, with any already-stored secret demoted to optional.
+ *
+ * The generator's rule — a required field may not be blank — is right everywhere else and wrong for
+ * a credential that is already in the database: the field *is* filled in, elsewhere.
+ */
+const form = computed<SchemaForm>(() => {
+    const parsed = parseSettingsSchema(props.schema);
+    if (storedNames.value.size === 0) {
+        return parsed;
+    }
+    return {
+        ...parsed,
+        fields: parsed.fields.map((field) =>
+            field.required && storedNames.value.has(field.name) ? { ...field, required: false } : field
+        )
+    };
+});
+
+const draft = ref<FormDraft>(start());
+const errors = ref<Record<string, string>>({});
 const shown = computed(() => visibleFields(form.value, draft.value));
+
+/** The stored values as a draft, with every secret blank: they are never sent to a browser. */
+function start(): FormDraft {
+    const next = toDraft(form.value, props.values);
+    for (const name of secretNames.value) {
+        next[name] = "";
+    }
+    return next;
+}
 
 watch(
     () => [props.schema, props.values] as const,
     () => {
-        draft.value = toDraft(form.value, props.values);
+        draft.value = start();
+        errors.value = {};
     },
     { deep: true }
 );
 
 /**
- * Emits the whole configuration object, not the one field that changed.
+ * Merges the draft back over the stored values.
  *
- * `toSettings` is what merges the draft back over the stored values, and it is also what preserves
- * the fields the form could not draw — so emitting anything narrower would let the panel destroy
- * configuration it never showed.
+ * `toSettings` is what preserves the fields the form could not draw, so a narrower result would let
+ * a panel destroy configuration it never showed.
  */
-function commit(): void {
+function merge(): SaveResult {
     const result = toSettings(form.value, draft.value, props.values);
+    if (!result.values || secretNames.value.size === 0) {
+        return result;
+    }
+    // A blank secret reaches the server as an empty string rather than as an absent key: absent means
+    // "no opinion" for an ordinary field, and the server reads "" as "keep what you have".
+    for (const name of secretNames.value) {
+        if (!result.values[name]) {
+            result.values[name] = "";
+        }
+    }
+    return result;
+}
+
+function commit(): void {
+    const result = merge();
     // A field that does not validate yet — a number half-typed — leaves `values` undefined. Emitting
     // nothing is right: the draft keeps what was typed, and the last good configuration stays
     // written, so a keystroke in the middle of "12" cannot blank the value in the document.
@@ -61,16 +134,38 @@ function commit(): void {
     }
 }
 
+/**
+ * What a caller with a save button asks on submit: the whole object, or `undefined` and the errors
+ * drawn under the fields that caused them.
+ */
+function validate(): Record<string, unknown> | undefined {
+    const result = merge();
+    errors.value = result.errors;
+    return result.values;
+}
+
+/** Throws the draft away and starts again from what is stored. The Reset button. */
+function reset(): void {
+    draft.value = start();
+    errors.value = {};
+}
+
+defineExpose({ validate, reset });
+
 const text = (name: string): string => String(draft.value[name] ?? "");
 const flag = (name: string): boolean => draft.value[name] === true;
+const isSecret = (name: string): boolean => secretNames.value.has(name);
 
 function setText(name: string, value: unknown): void {
     draft.value[name] = String(value ?? "");
+    // The complaint goes away as soon as the thing complained about is being dealt with.
+    delete errors.value[name];
     commit();
 }
 
 function setFlag(name: string, value: boolean): void {
     draft.value[name] = value;
+    delete errors.value[name];
     commit();
 }
 </script>
@@ -95,6 +190,8 @@ function setFlag(name: string, value: boolean): void {
 
             <template v-else-if="field.kind === 'boolean'">
                 <div class="flex items-center gap-3">
+                    <!-- The switch renders as a `button`, whose accessible name a sibling `label`
+                         only sometimes supplies; the `aria-label` makes it unambiguous. -->
                     <Switch
                         :id="`${idPrefix}-${field.name}`"
                         :model-value="flag(field.name)"
@@ -118,6 +215,7 @@ function setFlag(name: string, value: boolean): void {
                     :value="text(field.name)"
                     :container-type="field.containerType ?? ''"
                     :label="field.label"
+                    :class="controlClass"
                     @update:value="setText(field.name, $event)"
                 />
 
@@ -126,7 +224,7 @@ function setFlag(name: string, value: boolean): void {
                     :model-value="text(field.name)"
                     @update:model-value="setText(field.name, $event)"
                 >
-                    <SelectTrigger :id="`${idPrefix}-${field.name}`" class="w-full">
+                    <SelectTrigger :id="`${idPrefix}-${field.name}`" class="w-full" :class="controlClass">
                         <SelectValue :placeholder="field.label" />
                     </SelectTrigger>
                     <SelectContent>
@@ -137,23 +235,33 @@ function setFlag(name: string, value: boolean): void {
                 </Select>
 
                 <Textarea
-                    v-else-if="field.kind === 'string' && (field.description ?? '').length > 80"
+                    v-else-if="
+                        field.kind === 'string' && !isSecret(field.name) && (field.description ?? '').length > 80
+                    "
                     :id="`${idPrefix}-${field.name}`"
                     rows="3"
                     :model-value="text(field.name)"
+                    :class="controlClass"
                     @update:model-value="setText(field.name, $event)"
                 />
 
                 <Input
                     v-else
                     :id="`${idPrefix}-${field.name}`"
-                    :type="field.kind === 'string' ? 'text' : 'number'"
+                    :type="isSecret(field.name) ? 'password' : field.kind === 'string' ? 'text' : 'number'"
                     :step="field.kind === 'integer' ? 1 : 'any'"
+                    :placeholder="isSecret(field.name) && storedNames.has(field.name) ? 'Unchanged' : ''"
+                    :autocomplete="isSecret(field.name) ? 'new-password' : 'off'"
                     :model-value="text(field.name)"
+                    :class="controlClass"
                     @update:model-value="setText(field.name, $event)"
                 />
 
                 <p v-if="field.description" class="text-muted-foreground text-xs">{{ field.description }}</p>
+                <p v-else-if="isSecret(field.name)" class="text-muted-foreground text-xs">
+                    Stored encrypted. It is never sent back to a browser, including this one.
+                </p>
+                <p v-if="errors[field.name]" class="text-destructive text-xs">{{ errors[field.name] }}</p>
             </template>
         </div>
     </div>

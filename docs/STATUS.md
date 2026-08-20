@@ -8,7 +8,7 @@ and run history that replays onto the canvas. Read
 [ADR 0037's "What was built, and what changed"](adr/0037-a-workflow-is-a-graph-over-the-same-operations.md)
 first — four things differ from the design and each was forced by building it.
 
-Three things to know before touching it:
+Four things to know before touching it:
 
 - **The typed model lives in `packages/container-model`** (`workflow-*.ts`), not in the server. The
   canvas and the runner must answer "what does this node take" with the same code; if they could
@@ -17,15 +17,31 @@ Three things to know before touching it:
   edge whose endpoints are not measured yet and never re-tries, so a canvas mounted first kept the
   boxes of a saved graph and lost every wire — while the graph sat on the server the whole time. It
   looked exactly like a persistence bug. Do not "simplify" that guard away.
+- **`analyze` is verified against the real gateway**, not only the mock.
+  `packages/server/test/workflows.llm.test.ts` is opt-in and small: it asserts what is true of _any_
+  answer — that it parsed, that an `enum` field is one of its members, that the value reaches the end
+  of a graph — and never what the model said. It exists because the mock cannot support the one
+  load-bearing claim, that `response_format: {type: "json_schema", strict: true}` really constrains
+  the answer; `analyze` branches on that, so a gateway that ignored the schema would not raise an
+  error, it would take a path nobody drew. Run it with
+  `set -a; . ./.env; set +a; LLM_LIVE=1 npx vitest run packages/server/test/workflows.llm.test.ts`
+  (`LLM_LIVE_MODEL` picks the deployment). Green on 2026-08-20 against `qwen-38-27B` (~19s) and
+  `ollama_chat/gpt-oss:20b` (~7s). It is **not** part of `npm run check` — a cold model or a queue in
+  front of it can take minutes.
 - **`queuePrefixFor` keys the BullMQ prefix on `NODE_ENV`.** It used to be the constant `"note"`, so a
   test run and a `npm run dev` server on one Redis shared every queue: the dev server consumed the
   test's jobs and the test asserted against in-process state built in another process. If a test ever
   fails in a way that looks impossible — the database says the work happened, the object that did it
   has no memory of it — check that first.
 
-**Still owed:** the two older generated-form callers (`settings/PluginSettingsForm.vue` and
-`ConfigureContainerDialog.vue`) each have their own copy of the field markup; `components/SchemaFields.vue`
-is the extracted one the workflow panel uses, and they should adopt it.
+**One generated form, three callers** (2026-08-20). `components/SchemaFields.vue` now draws all of
+them — a plugin's settings, the configure dialog and a workflow node's properties — and the two older
+copies of the field markup are gone. It offers both doors, because the callers disagree about what
+saving is: `change` fires on every keystroke (the workflow panel writes into a CRDT as you type), and
+`validate()` through a template ref answers once on submit and draws the errors under the fields they
+belong to. **Secrets (ADR 0010) moved into it**, since three behaviours hang off one property name and
+have to agree: a password box, a stored one that is captioned `Unchanged` and stops being required,
+and a blank one sent as `""` — which the server reads as "keep what you have".
 
 **Current milestone:** M0–M5, M7 complete; M10 items 1–5 built; M11 items 1–2 built. **The desktop
 app is in flight** — plan in [`docs/proposals/desktop-electron-and-offline.md`](proposals/desktop-electron-and-offline.md),

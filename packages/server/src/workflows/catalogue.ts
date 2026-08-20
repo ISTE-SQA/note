@@ -164,6 +164,32 @@ export async function buildCatalogue(
         ...shapeIn(templates, node("analyze", analyzeConfig))
     });
 
+    /**
+     * The agent step (ADR 0055).
+     *
+     * Its config is the whole of what a person configures — the task, the model, and the two halves of
+     * the authority — and it is *not* a `configSchema`, because `reach` decides whether the node has a
+     * container port at all. A generated form cannot express "this field changes the node's shape";
+     * `NodeProperties.vue` draws this one by hand, as it does for `analyze`.
+     *
+     * `risk` is absent here on purpose. Every other template's risk is a constant of the operation it
+     * names, and this node's is a constant of *its own configuration* — `shapeOf` derives it from
+     * `authority`, so a card that says "changes things" is saying what that node was set to, not what
+     * the kind is capable of. A `risk` in the template would be a second, wrong answer.
+     */
+    templates.push({
+        id: "agent",
+        kind: "agent",
+        label: "Agent",
+        description:
+            "Give it a task and it works out the steps, calling the same operations the assistant has — " +
+            "within the authority you set here. Use it where you cannot draw the steps in advance.",
+        icon: "bot",
+        group: "Steps",
+        config: { task: "", model: "", authority: "read", reach: "everything" },
+        ...shapeIn(templates, node("agent", { authority: "read", reach: "everything" }))
+    });
+
     templates.push({
         id: "notify",
         kind: "notify",

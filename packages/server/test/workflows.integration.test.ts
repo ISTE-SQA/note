@@ -853,3 +853,125 @@ describe("a confirm operation parks the run", () => {
         );
     });
 });
+
+/**
+ * The agent step, running for real (ADR 0055).
+ *
+ * The mock provider is enough to drive the whole loop and — more usefully — enough to *observe the
+ * bound*, because its behaviour depends on which tools it is offered: given `search_containers` it
+ * searches and then answers, and given a list without it, it answers straight away. So "a confined
+ * step is not offered the search" is a claim this can check from the outside, on a real run, rather
+ * than only in the unit tests over `scope.ts`.
+ */
+describe("an agent step runs inside the authority its graph declared", () => {
+    it("does the task and puts its answer on the port", async () => {
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                node("a", "agent", { task: "echo filed under Projects", authority: "read", reach: "everything" }, 1)
+            ],
+            [{ from: "t", fromPort: "done", to: "a", toPort: "after" }]
+        );
+
+        const outcome = await run(workflowId);
+        expect(outcome.state).toBe("done");
+        const step = outcome.nodes.find((entry) => entry.nodeId === "a")!;
+        expect(step.state).toBe("done");
+        expect(String(step.outputs.answer)).toContain("filed under Projects");
+    });
+
+    it("calls the operations it is offered, and says which", async () => {
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                // Not an `echo`, so the mock searches once and then answers from the hits — which is
+                // one real call to a real operation, through the real gate.
+                node("a", "agent", { task: `find ${prefix}`, authority: "read", reach: "everything" }, 1)
+            ],
+            [{ from: "t", fromPort: "done", to: "a", toPort: "after" }]
+        );
+
+        const outcome = await run(workflowId);
+        expect(outcome.state).toBe("done");
+        const step = outcome.nodes.find((entry) => entry.nodeId === "a")!;
+        expect(step.state).toBe("done");
+        // The summary is what it *did*, which is the question a replayed canvas is read to answer.
+        expect(step.summary).toContain("search_containers");
+    });
+
+    /**
+     * The bound, observed from outside. The mock searches whenever it is given the tool and answers
+     * directly when it is not, so a confined step that produced an answer with **no** calls in its
+     * summary is a step that was never offered the search.
+     */
+    it("is not offered an operation that cannot be confined", async () => {
+        const folder = await containers.create(owner.id, {
+            type: "directory",
+            parentId: rootId,
+            title: `${prefix}-confined`
+        });
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                node(
+                    "a",
+                    "agent",
+                    {
+                        task: `find ${prefix}`,
+                        authority: "read",
+                        reach: "container",
+                        bindings: { container: folder.id }
+                    },
+                    1
+                )
+            ],
+            [{ from: "t", fromPort: "done", to: "a", toPort: "after" }]
+        );
+
+        const outcome = await run(workflowId);
+        expect(outcome.state).toBe("done");
+        const step = outcome.nodes.find((entry) => entry.nodeId === "a")!;
+        expect(step.state).toBe("done");
+        expect(step.summary).not.toContain("search_containers");
+    });
+
+    /**
+     * A confined step with nothing to be confined to fails **at the step**, not at the start.
+     *
+     * That is the design and not a gap: a missing required input is not fatal to a graph (see
+     * `GraphProblem.fatal`), because the arms of a branch that never fires must not stop the arm that
+     * does. What matters here is that it does not quietly run *unconfined* — the node errors, and
+     * nothing it might have called happened.
+     */
+    it("errors rather than running unconfined when it is confined to nothing", async () => {
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                node("a", "agent", { task: "echo nowhere", authority: "read", reach: "container" }, 1)
+            ],
+            [{ from: "t", fromPort: "done", to: "a", toPort: "after" }]
+        );
+
+        const outcome = await run(workflowId);
+        const step = outcome.nodes.find((entry) => entry.nodeId === "a");
+        // Skipped, because a required input with no wire and no binding means the node never runs —
+        // which is the safe outcome. What must not happen is a `done` with an answer in it.
+        expect(step?.state === "skipped" || step?.state === "error").toBe(true);
+        expect(step?.outputs.answer).toBeUndefined();
+    });
+
+    it("errors rather than running when it has no task", async () => {
+        const workflowId = await makeWorkflow(
+            [
+                node("t", "trigger", { trigger: "manual" }),
+                node("a", "agent", { task: "", authority: "read", reach: "everything" }, 1)
+            ],
+            [{ from: "t", fromPort: "done", to: "a", toPort: "after" }]
+        );
+
+        const outcome = await run(workflowId);
+        const step = outcome.nodes.find((entry) => entry.nodeId === "a")!;
+        expect(step.state).toBe("error");
+        expect(step.outputs.answer).toBeUndefined();
+    });
+});

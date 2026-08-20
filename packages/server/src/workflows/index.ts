@@ -1,5 +1,5 @@
 import { readGraph } from "@note/container-model";
-import type { WorkflowNodeTemplate } from "@note/protocol";
+import type { WorkflowContainerType, WorkflowNodeTemplate } from "@note/protocol";
 import { buildCatalogue } from "./catalogue.js";
 import { WorkflowRunner, type WorkflowRunnerDeps } from "./runner.js";
 import { WorkflowSubscriptions } from "./subscriptions.js";
@@ -60,6 +60,28 @@ export class Workflows {
     /** What the node picker may offer, right now. Also the editor's and the runner's context. */
     async catalogue(): Promise<WorkflowNodeTemplate[]> {
         return buildCatalogue(this.deps.operations.plugins, await buildRegistry(this.deps.operations));
+    }
+
+    /**
+     * What a `create_container` step may make, and what each type takes.
+     *
+     * The same filter the agent goes through — `offered` is what the "New…" menu shows, and a type
+     * the platform never offers through the UI (a `link`, a mirrored message) is not something a
+     * workflow should be inviting anybody to create either. The schema is the type's own
+     * `agentSchema.create`, which is what `fields.ts` will filter the values against when the step
+     * runs: the form asks for exactly what will be accepted.
+     */
+    async containerTypes(): Promise<WorkflowContainerType[]> {
+        const types = await this.deps.operations.types.knownTypes();
+        return types
+            .filter((descriptor) => descriptor.offered)
+            .map((descriptor) => ({
+                type: descriptor.type,
+                label: descriptor.label,
+                ...(descriptor.icon && { icon: descriptor.icon }),
+                ...(descriptor.agentSchema?.create && { createSchema: descriptor.agentSchema.create })
+            }))
+            .sort((left, right) => left.label.localeCompare(right.label));
     }
 
     /** Registers the job handlers. A process with no workers still enqueues; it just does not consume. */

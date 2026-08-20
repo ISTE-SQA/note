@@ -6,7 +6,13 @@ import { Label } from "@note/ui/label";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { Textarea } from "@note/ui/textarea";
-import type { AgentModel, WorkflowNode, WorkflowNodeTemplate, WorkflowPort } from "@note/protocol";
+import type {
+    AgentModel,
+    WorkflowContainerType,
+    WorkflowNode,
+    WorkflowNodeTemplate,
+    WorkflowPort
+} from "@note/protocol";
 import { Trash2 } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { ContainerField, SchemaFields, type ContainerPicking } from "@note/ui/schema-form";
@@ -34,6 +40,8 @@ const props = defineProps<{
     node: WorkflowNode;
     templates: readonly WorkflowNodeTemplate[];
     models: readonly AgentModel[];
+    /** What a `create_container` step may make, and what each takes. See {@link creating}. */
+    containerTypes: readonly WorkflowContainerType[];
     /** Which of this node's inputs already have a wire, so the panel offers no binding for them. */
     wiredInputs: Set<string>;
     problems: string[];
@@ -66,9 +74,19 @@ const bindings = computed<Record<string, unknown>>(() => {
         : {};
 });
 
-/** Inputs a person may answer here: everything that is not control and is not already wired. */
+/**
+ * Inputs a person may answer here: everything that is not control and is not already wired.
+ *
+ * Minus the two the guided create form above owns. Offering `type` as a free-text box *and* as a list
+ * of the installed types is offering two answers to one question, and the box is the wrong one — it
+ * takes `calendar-evemt` without complaint and the step fails at run time.
+ */
+const guided = new Set(["type", "fields"]);
+
 const bindable = computed(() =>
-    shape.value.inputs.filter((port) => port.type !== "control" && !props.wiredInputs.has(port.id))
+    shape.value.inputs.filter(
+        (port) => port.type !== "control" && !props.wiredInputs.has(port.id) && !(creating.value && guided.has(port.id))
+    )
 );
 
 function change(patch: Record<string, unknown>): void {
@@ -165,6 +183,83 @@ function pickModel(value: unknown): void {
     change({ model: chosen === defaultModel ? "" : chosen });
 }
 
+/**
+ * The `create_container` step, guided (ADR 0055).
+ *
+ * `create_container` is one operation with a `type` and a free-form `fields` object, and for the
+ * **agent** that is exactly right — the type list is appended to its description, and `fields.ts`
+ * filters what comes back against the type's own `agentSchema`. For a **person** drawing a graph it
+ * was two text boxes: you had to know the type is spelled `calendar-event` and that it wants `start`
+ * and `end` rather than `from` and `to`, and the only way to find out was to run the workflow and
+ * read the error.
+ *
+ * The declaration was there the whole time. This renders the type as a list and its `createSchema`
+ * with the shell's generated form — the same one the sidebar uses to make one of these by hand — so
+ * the two ways of creating a calendar event ask for the same fields in the same words, because they
+ * are reading the same schema. What the form cannot offer, the step cannot send; what it offers is
+ * exactly what the filter will accept.
+ */
+const creating = computed(() => props.node.kind === "operate" && props.node.config.operation === "create_container");
+
+const chosenType = computed(() =>
+    props.containerTypes.find((entry) => entry.type === String(bindings.value.type ?? ""))
+);
+
+/**
+ * The chosen type's create schema, **without `title`**.
+ *
+ * `create_container` takes a top-level `title` — required, and asked for as an ordinary binding below
+ * — and the type's own schema declares one too, because `title` is one of the three names the platform
+ * reserves in every `agentSchema` (`fields.ts`). Rendering both puts two title boxes in one panel, and
+ * the operation resolves them as `{ ...fields, title: args.title }`: the top-level one wins, so the box
+ * inside the type's section would be the one that silently did nothing.
+ *
+ * Everything else stays, `content` included — markdown for a document's body is exactly the kind of
+ * thing this form exists to make askable.
+ */
+const createSchema = computed(() => {
+    const schema = chosenType.value?.createSchema;
+    if (!schema) {
+        return undefined;
+    }
+    const properties = { ...((schema.properties as Record<string, unknown> | undefined) ?? {}) };
+    delete properties.title;
+    if (Object.keys(properties).length === 0) {
+        return undefined;
+    }
+    const required = Array.isArray(schema.required)
+        ? (schema.required as unknown[]).filter((name) => name !== "title")
+        : undefined;
+    return { ...schema, properties, ...(required && { required }) };
+});
+
+/** The fields bound for the chosen type, as the generated form wants them. */
+const createFields = computed<Record<string, unknown>>(() => {
+    const value = bindings.value.fields;
+    return value !== null && typeof value === "object" && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : {};
+});
+
+/**
+ * Choosing a type clears the fields that belonged to the last one.
+ *
+ * Not tidiness: `fields` is filtered against the *chosen* type's schema when the step runs, so a
+ * `start` left over from a calendar event would be silently dropped on the way into a document — and
+ * "silently dropped" is the failure this whole panel exists to stop somebody walking into.
+ */
+function pickType(value: unknown): void {
+    // Spread and omit rather than `delete`: `bindings` is typed as the record it is, and narrowing it
+    // to the two keys this function touches would lose every other binding on the node.
+    const { fields: _dropped, ...rest } = bindings.value as Record<string, unknown> & { fields?: unknown };
+    void _dropped;
+    change({ bindings: { ...rest, type: String(value ?? "") } });
+}
+
+/** The two halves of an agent node's authority (ADR 0055). Both are drawn on the card. */
+const authority = computed(() => (props.node.config.authority === "write" ? "write" : "read"));
+const reach = computed(() => (props.node.config.reach === "container" ? "container" : "everything"));
+
 /** A port's binding control: a container picker for a container port, a box for everything else. */
 function bindingKind(port: WorkflowPort): "container" | "boolean" | "text" {
     return port.type === "container" ? "container" : port.type === "boolean" ? "boolean" : "text";
@@ -258,6 +353,107 @@ function bindingKind(port: WorkflowPort): "container" | "boolean" | "text" {
                     @update:model-value="commitSchema(String($event ?? ''))"
                 />
                 <p v-if="schemaProblem" class="text-destructive text-xs">{{ schemaProblem }}</p>
+            </section>
+
+            <!-- The agent step: a task, and the authority it may do it with (ADR 0055). -->
+            <section v-if="node.kind === 'agent'" class="flex flex-col gap-2">
+                <h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">The task</h3>
+                <Textarea
+                    id="workflow-agent-task"
+                    rows="4"
+                    data-testid="workflow-agent-task"
+                    :model-value="String(node.config.task ?? '')"
+                    placeholder="File this message under the right project, and say which."
+                    @update:model-value="change({ task: String($event ?? '') })"
+                />
+                <p class="text-muted-foreground text-xs">
+                    It works out the steps itself, calling the same operations the assistant has. Wire something into
+                    “Material” to give it the text to work on.
+                </p>
+
+                <Label class="text-xs" for="workflow-agent-model">Model</Label>
+                <Select :model-value="node.config.model || defaultModel" @update:model-value="pickModel($event)">
+                    <SelectTrigger id="workflow-agent-model" class="w-full">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem :value="defaultModel">The instance default</SelectItem>
+                        <SelectItem v-for="model in models" :key="model.id" :value="model.id">
+                            {{ model.label }}
+                        </SelectItem>
+                    </SelectContent>
+                </Select>
+
+                <h3 class="text-muted-foreground mt-2 text-[11px] font-medium tracking-wide uppercase">
+                    What it may do
+                </h3>
+                <!--
+                    Two selects rather than one list of four, because they are two questions and a
+                    person changes them independently: "may it write" and "where". Four combined rows
+                    would read as four modes to learn instead of two switches to set.
+                -->
+                <Label class="text-xs" for="workflow-agent-authority">Authority</Label>
+                <Select :model-value="authority" @update:model-value="change({ authority: String($event ?? 'read') })">
+                    <SelectTrigger id="workflow-agent-authority" class="w-full" data-testid="workflow-agent-authority">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="read">Read only</SelectItem>
+                        <SelectItem value="write">Read, and make changes that need no approval</SelectItem>
+                    </SelectContent>
+                </Select>
+
+                <Label class="text-xs" for="workflow-agent-reach">Reach</Label>
+                <Select :model-value="reach" @update:model-value="change({ reach: String($event ?? 'everything') })">
+                    <SelectTrigger id="workflow-agent-reach" class="w-full" data-testid="workflow-agent-reach">
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem value="everything">Everywhere you can</SelectItem>
+                        <SelectItem value="container">Inside one container</SelectItem>
+                    </SelectContent>
+                </Select>
+
+                <p class="text-muted-foreground text-xs">
+                    <template v-if="reach === 'container'">
+                        Wire the container into “Inside”, or pick one below. Anything outside it is refused, and steps
+                        that range over everything — searching, remembering — are not offered at all.
+                    </template>
+                    <template v-else-if="authority === 'write'">
+                        Anything that would need you to approve it is refused rather than held: nobody is watching a
+                        workflow run.
+                    </template>
+                    <template v-else>Nothing it can call changes anything.</template>
+                </p>
+            </section>
+
+            <!-- Making a container: the type as a list, and that type's own fields as a form. -->
+            <section v-if="creating" class="flex flex-col gap-2">
+                <h3 class="text-muted-foreground text-[11px] font-medium tracking-wide uppercase">What to make</h3>
+                <Label class="text-xs" for="workflow-create-type">Type</Label>
+                <Select :model-value="String(bindings.type ?? '')" @update:model-value="pickType($event)">
+                    <SelectTrigger id="workflow-create-type" class="w-full" data-testid="workflow-create-type">
+                        <SelectValue placeholder="Choose a type" />
+                    </SelectTrigger>
+                    <SelectContent>
+                        <SelectItem v-for="entry in containerTypes" :key="entry.type" :value="entry.type">
+                            {{ entry.label }}
+                        </SelectItem>
+                    </SelectContent>
+                </Select>
+
+                <template v-if="createSchema">
+                    <SchemaFields
+                        :picking="picking"
+                        :id-prefix="`workflow-create-${node.id}`"
+                        :schema="createSchema"
+                        :values="createFields"
+                        @change="change({ bindings: { ...bindings, fields: $event } })"
+                    />
+                </template>
+                <p v-else-if="chosenType" class="text-muted-foreground text-xs">
+                    A {{ chosenType.label.toLowerCase() }} takes nothing but a title.
+                </p>
             </section>
 
             <section v-if="node.kind === 'transform'" class="flex flex-col gap-2">

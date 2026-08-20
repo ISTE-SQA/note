@@ -2,6 +2,35 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-20, later still: an agent step, and a reaction can start a workflow** (ADR 0055). Four
+things, and the first is the one with teeth:
+
+- **`agent` is a ninth node kind** (ADR 0055 amends ADR 0037's "fixed" eight). A task in prose, and
+  two settings that _are_ its authority: `authority` (read | write) and `reach` (everything |
+  container). `shapeOf` derives the node's risk from `authority`, so the card says "changes things"
+  before it has run, and the `container` port exists — required — only when the reach is confined.
+  `confirm` is **refused, never parked**: nobody is watching a workflow at three in the morning.
+- **The bound is `workflows/scope.ts`, and it is a filter, not a prompt.** The tool list is cut down
+  before the model sees it, and every call is checked against its arguments. The rule that matters:
+  _every_ container argument an operation declares must be **supplied and inside** — not "inside if
+  supplied". `search_containers` declares `container` as an optional filter, so the first confined
+  step that ran searched the whole tree. An integration test caught it; `workflow-scope.test.ts` keeps
+  it caught.
+- **The loop is the runner's own, not `AgentRuntime`.** Four rounds, last one with no tools, no chat,
+  no streaming, no parking. It shares the registry, `riskOf` and `OperationContext` with the chat,
+  which is the part that has to be shared.
+- **`rocketchat.reaction`** fires when a reaction lands on a message the mirror already has — one event
+  per person per emoji, diffed in `newReactions` because RocketChat reports the whole map every time.
+  Nothing loops: this plugin cannot react (ADR 0043).
+
+Also: `create_container`'s step is guided now. The catalogue ships every offered container type with
+its `agentSchema.create`, and the panel renders the type as a list and its schema as the shell's
+generated form — minus `title`, which the operation takes at top level and resolves as
+`{ ...fields, title: args.title }`, so a second box there would be the one that silently did nothing.
+
+`npm run seed:samples` writes **File a pinned chat message**: a reaction in RocketChat -> read -> a
+`write` agent confined to a `Projects` folder -> notify. It ships off.
+
 **2026-08-20, later still: the workflow editor was gone over by eye** (ADR 0054). Seven things a
 person using the canvas reported, and the two worth knowing about afterwards:
 

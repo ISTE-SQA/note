@@ -402,6 +402,68 @@ const summariseMail = {
     ]
 };
 
+/**
+ * A reaction files a message, and an agent step decides where (ADR 0055, and the
+ * `rocketchat.reaction` trigger).
+ *
+ * This is the worked example for the agent node, and it was chosen because it is the shape that
+ * **cannot be drawn**. "File this under the right project" depends on what the message says and on
+ * which projects exist, so there is no arrangement of `search` and `branch` that expresses it — which
+ * is exactly the gap ADR 0055 says the node is for. Everything around it is still drawn, which is the
+ * other half of the point: the trigger, the read, and the notification are ordinary nodes, and the one
+ * step nobody can specify is one box with a bound on it.
+ *
+ * The bound is the part to read. `authority: "write"` and `reach: "container"` mean it may make and
+ * change things **inside the folder wired into "Inside" and nowhere else** — so the worst case of a
+ * model misreading a chat message is a container in the wrong place inside one folder. It is wired to
+ * the *Projects* directory rather than to the message, which is the whole trick: the reach follows a
+ * wire like any other input, so what confines it is visible on the canvas.
+ *
+ * It ships **off**. A workflow with a trigger and write authority that turned itself on at seed time
+ * would start filing things the first time anybody reacted to anything.
+ */
+const fileOnReaction = {
+    nodes: [
+        {
+            id: "01-trigger",
+            kind: "trigger",
+            x: 0,
+            y: 140,
+            label: "📌 in chat",
+            config: { trigger: "rocketchat.reaction", config: { emoji: ":pushpin:" } }
+        },
+        { id: "02-read", kind: "read", x: 300, y: 140, config: {} },
+        {
+            id: "03-agent",
+            kind: "agent",
+            x: 600,
+            y: 120,
+            label: "File it",
+            config: {
+                task:
+                    "This chat message was pinned by somebody who wants it kept. Look at the projects in the " +
+                    "folder you have been given, decide which one it belongs to, and file a note there with the " +
+                    "message and one line saying why it matters. If no project fits, make one named after the " +
+                    "subject. Answer with the name of the project you filed it under.",
+                model: "",
+                authority: "write",
+                reach: "container"
+            }
+        },
+        { id: "04-notify", kind: "notify", x: 920, y: 120, label: "Say where it went", config: {} }
+    ],
+    edges: [
+        { from: "01-trigger", fromPort: "container", to: "02-read", toPort: "container" },
+        { from: "02-read", fromPort: "text", to: "03-agent", toPort: "text" },
+        // What confines it. Bound rather than wired in the seed — there is no node that produces the
+        // Projects folder — but it is the same port either way, and a person can wire one in.
+        { from: "01-trigger", fromPort: "done", to: "03-agent", toPort: "after" },
+        { from: "03-agent", fromPort: "answer", to: "04-notify", toPort: "body" },
+        { from: "01-trigger", fromPort: "channel", to: "04-notify", toPort: "title" },
+        { from: "01-trigger", fromPort: "container", to: "04-notify", toPort: "container" }
+    ]
+};
+
 /** Three nodes, no model, and the expression language doing what a whole node kind would otherwise. */
 const drawingAppeared = {
     nodes: [
@@ -498,9 +560,25 @@ async function main() {
     }
     console.log(`${made ? "wrote" : "unchanged"}  document   About these samples`);
 
+    /*
+     * The agent sample needs somewhere to be confined *to*, and the folder has to exist before the
+     * graph can name it: `reach: "container"` with nothing bound is an authoring error the planner
+     * reports, which is the right behaviour and a poor first impression in a seed.
+     */
+    const { container: projects } = await ensure("directory", "Projects", home.id);
+    const confined = {
+        ...fileOnReaction,
+        nodes: fileOnReaction.nodes.map((node) =>
+            node.id === "03-agent"
+                ? { ...node, config: { ...node.config, bindings: { container: projects.id } } }
+                : node
+        )
+    };
+
     for (const [title, graph] of [
         ["Summarise arriving mail", summariseMail],
-        ["Say when a drawing appears", drawingAppeared]
+        ["Say when a drawing appears", drawingAppeared],
+        ["File a pinned chat message", confined]
     ]) {
         const { container } = await ensure("workflow", title, home.id);
         const wrote = await editDocument(container.id, (doc) => fillGraph(doc, graph));

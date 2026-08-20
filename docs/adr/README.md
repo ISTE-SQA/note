@@ -93,3 +93,4 @@ Nothing outstanding.
 | [0052](0052-a-platform-type-can-have-a-plugins-face.md)                    | A platform type can have a plugin's face                                            | accepted   |
 | [0053](0053-a-notification-is-something-you-asked-for.md)                  | A notification is something you asked for                                           | accepted   |
 | [0054](0054-a-wire-carries-its-own-route.md)                               | A wire carries its own route                                                        | accepted   |
+| [0055](0055-an-agent-step-declares-its-authority.md)                       | An agent step declares its authority                                                | accepted   |

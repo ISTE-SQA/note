@@ -102,6 +102,51 @@ function iconOf(room: ChatRoom): string {
     return room.kind === "c" ? "hash" : room.kind === "p" ? "lock" : "user";
 }
 
+/**
+ * Which (emoji, person) pairs are on a message now that were not last time.
+ *
+ * A set difference rather than a count, and that is the point: RocketChat reports a message's whole
+ * reaction map every time, so "three now, two before" tells you one arrived and not which — and a
+ * person removing one reaction while another adds a different one nets to zero. Pairs make both
+ * cases right, and make the dedupe key that follows from them unique per thing that happened.
+ *
+ * Removals are deliberately not reported. There is no "unreacted" trigger because there is no
+ * workflow anybody has described that wants one, and a trigger nobody uses is a subscription that
+ * fires anyway.
+ */
+export function newReactions(
+    before: unknown,
+    after: readonly { emoji: string; usernames: string[] }[]
+): { emoji: string; username: string }[] {
+    const key = (emoji: string, username: string): string => `${emoji}\u0000${username}`;
+    // `before` is whatever is in `container.config` — written by some build of this plugin, possibly
+    // one older than this field. Read rather than trusted, like every value that has been through the
+    // platform and back.
+    const had = new Set(stored(before).flatMap((entry) => entry.usernames.map((name) => key(entry.emoji, name))));
+    return after.flatMap((entry) =>
+        entry.usernames
+            .filter((name) => !had.has(key(entry.emoji, name)))
+            .map((name) => ({ emoji: entry.emoji, username: name }))
+    );
+}
+
+/** The reactions as they were last stored, with anything unrecognisable dropped. */
+function stored(value: unknown): { emoji: string; usernames: string[] }[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    return value.flatMap((entry: unknown) => {
+        if (entry === null || typeof entry !== "object") {
+            return [];
+        }
+        const { emoji, usernames } = entry as { emoji?: unknown; usernames?: unknown };
+        if (typeof emoji !== "string" || !Array.isArray(usernames)) {
+            return [];
+        }
+        return [{ emoji, usernames: usernames.filter((name): name is string => typeof name === "string") }];
+    });
+}
+
 function messageConfig(message: ChatMessage): ChatMessageConfig {
     return {
         messageId: message.id,
@@ -410,7 +455,7 @@ export class ChatMirror {
                 }
                 const existing = stored.get(message.id);
                 if (existing) {
-                    await this.updateMessage(existing, message, stored);
+                    await this.updateMessage(existing, message, stored, room, server);
                 } else {
                     /*
                      * Announced here rather than inside `storeMessage`, because the *other* caller of
@@ -608,9 +653,14 @@ export class ChatMirror {
     private async updateMessage(
         container: Container,
         message: ChatMessage,
-        stored: Map<string, Container>
+        stored: Map<string, Container>,
+        channel: ChatRoom,
+        server: Container
     ): Promise<void> {
         const config = messageConfig(message);
+        // Read **before** the container is updated: the trigger is a diff, and the old side of it is
+        // whatever this mirror last stored. A moment later it is the new side.
+        const arrived = newReactions(configOf(container).reactions, message.reactions);
         if (!same(configOf(container), config) || container.title !== titleOf(message)) {
             await this.deps.client.updateContainer(container.id, {
                 title: titleOf(message),
@@ -621,6 +671,44 @@ export class ChatMirror {
             // Only for an edit: rewriting the body of every message whose reactions moved would burn
             // a CRDT update per reaction, and produce a document history of edits nobody made.
             await this.deps.client.writeContent(container.id, this.bodyOf(message, stored), "replace");
+        }
+        for (const reaction of arrived) {
+            await this.announceReaction(container, message, reaction, channel, server);
+        }
+    }
+
+    /**
+     * Tells the platform somebody reacted, so that workflows watching for one run (§8.2, ADR 0037).
+     *
+     * One event per **person per emoji**, because that is what a person did: three people putting 📌
+     * on the same message is three things happening, and a workflow that files it wants to know which
+     * of them asked. The `dedupeKey` carries the same triple, so a mirror re-reading its window — which
+     * it does on every reconnect — reports each of them exactly once.
+     */
+    private async announceReaction(
+        container: Container,
+        message: ChatMessage,
+        reaction: { emoji: string; username: string },
+        channel: ChatRoom,
+        server: Container
+    ): Promise<void> {
+        try {
+            await this.deps.client.fireTrigger({
+                triggerId: "rocketchat.reaction",
+                userId: server.ownerId,
+                containerId: container.id,
+                payload: {
+                    channel: channel.name,
+                    emoji: reaction.emoji,
+                    from: reaction.username,
+                    text: message.markdown,
+                    author: message.username ?? "",
+                    reactedAt: message.updatedAt || new Date().toISOString()
+                },
+                dedupeKey: `${server.id}:${message.id}:${reaction.emoji}:${reaction.username}`
+            });
+        } catch (error) {
+            this.deps.logger.warn("could not report a reaction to the platform", error);
         }
     }
 

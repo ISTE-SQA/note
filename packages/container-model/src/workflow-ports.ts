@@ -14,8 +14,22 @@ import type { WorkflowPort, WorkflowPortType } from "@note/protocol";
  * levels into a result object is a graph nobody can read, and `transform` is the node for digging.
  */
 
-/** Properties whose name means "a container", whatever their JSON Schema type says. */
-const containerNames = new Set(["containerId", "parentId", "container", "targetId", "workflowId", "calendarId"]);
+/**
+ * Properties whose name means "a container", whatever their JSON Schema type says.
+ *
+ * Exported since ADR 0055, because it decides two things that must agree: which port the editor draws
+ * as a container, and which argument the agent node's confinement checks. Two copies of this set
+ * would be a canvas that types a port one way and a gate that confines a different one — and the
+ * disagreement would only ever surface as a write landing outside the folder somebody confined it to.
+ */
+export const containerNames: ReadonlySet<string> = new Set([
+    "containerId",
+    "parentId",
+    "container",
+    "targetId",
+    "workflowId",
+    "calendarId"
+]);
 
 /**
  * A property's port type.

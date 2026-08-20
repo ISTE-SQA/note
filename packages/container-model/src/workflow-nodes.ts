@@ -139,6 +139,39 @@ export function shapeOf(node: WorkflowNode, ctx: NodeContext): NodeShape {
             };
         }
 
+        /**
+         * The agent node (ADR 0055): a task, and the authority it is allowed to do it with.
+         *
+         * Its shape is a function of its **configuration**, which is what makes it honest. The risk
+         * word on the card is `config.authority`, so a node that may change things says so before it
+         * has ever run; and the `container` port appears only when the reach is confined, so the one
+         * thing a confined node cannot do is be confined to nothing.
+         *
+         * The container port is `required` in that case for exactly the same reason. A confined agent
+         * with no container is not a wide agent — it is a node with no answer to "inside what", and
+         * the planner says so rather than letting the runner decide at three in the morning.
+         */
+        case "agent": {
+            const confined = str(node.config.reach) === "container";
+            return {
+                /*
+                 * Shaped like `analyze`, because it is the same gesture with more authority: the
+                 * *instruction* is configuration a person writes once, and the port carries the
+                 * **material** it is about. `text` is optional here where `analyze`'s is required —
+                 * "every morning, tidy the inbox" is a whole task with nothing wired into it, which
+                 * is not true of a node whose only job is to read something.
+                 */
+                inputs: [
+                    port("text", "Material", "text"),
+                    ...(confined ? [port("container", "Inside", "container", true)] : []),
+                    afterPort
+                ],
+                outputs: [port("answer", "Answer", "text"), donePort],
+                risk: str(node.config.authority) === "write" ? "write" : "read",
+                ...(str(node.config.task) === "" && { problem: "Say what the agent should do." })
+            };
+        }
+
         case "operate": {
             const name = str(node.config.operation);
             const template = templateOf(node, ctx);
@@ -230,6 +263,8 @@ export function defaultLabel(node: WorkflowNode, ctx: NodeContext): string {
             return str(node.config.operation) || "Operation";
         case "analyze":
             return "Ask a model";
+        case "agent":
+            return "Agent";
         case "read":
             return "Read a container";
         case "branch":

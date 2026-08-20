@@ -53,6 +53,8 @@ const accent = computed(() => {
             return "text-brand";
         case "analyze":
             return "text-chart-4";
+        case "agent":
+            return "text-chart-5";
         case "operate":
             return "text-chart-1";
         case "branch":

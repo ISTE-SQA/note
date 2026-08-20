@@ -21,17 +21,20 @@ import { riskSchema } from "./risk.js";
 // --- node kinds ----------------------------------------------------------------------------------
 
 /**
- * The eight kinds, fixed by ADR 0037.
+ * The nine kinds, fixed by ADR 0037 and extended once by ADR 0055.
  *
  * Fixed rather than extensible on purpose. A plugin extends a workflow by publishing a *capability*,
  * which `operate` already reaches through the operation registry; a plugin that could add a node kind
  * would be a plugin that could add a way for a graph to do something the registry has never
- * classified, which is the one thing the whole design exists to prevent.
+ * classified, which is the one thing the whole design exists to prevent. `agent` is the platform's
+ * own ninth and changes none of that: it calls the same registry, through the same gate, and declares
+ * its authority on its face (ADR 0055).
  */
 export const workflowNodeKinds = [
     "trigger",
     "read",
     "analyze",
+    "agent",
     "operate",
     "branch",
     "transform",
@@ -114,6 +117,32 @@ export const workflowPortSchema = z.object({
 export type WorkflowPort = z.infer<typeof workflowPortSchema>;
 
 // --- the graph -----------------------------------------------------------------------------------
+
+/**
+ * What an `agent` node is allowed to do (ADR 0055).
+ *
+ * Two questions, deliberately separate, because they fail differently. **`authority`** is how much:
+ * `read` calls nothing that changes anything, `write` calls what ADR 0035 classifies as automatically
+ * approvable and refuses the rest — a `confirm` operation is never parked from inside an agent node,
+ * because "it asked me at three in the morning about something a model decided to do" is the outcome
+ * the class exists to prevent, and nobody is at the keyboard when a schedule fires.
+ *
+ * **`reach`** is how far: `everything` is the owner's whole tree, `container` is one container and
+ * what is under it. Confinement is enforced per call on the arguments that name a container, which is
+ * why an operation that takes none — a search across everything, a note written to the assistant's
+ * memory — is simply not offered to a confined node rather than offered and then policed.
+ *
+ * The pair is on the node, in the document, and drawn on the card. That is ADR 0037's promise kept
+ * for a node whose whole point is that nobody wrote down in advance what it would call: you cannot
+ * read *which* operations it will use off the graph, and you can read the bound on all of them.
+ */
+export const workflowAgentAuthoritySchema = z.enum(["read", "write"]);
+
+export type WorkflowAgentAuthority = z.infer<typeof workflowAgentAuthoritySchema>;
+
+export const workflowAgentReachSchema = z.enum(["everything", "container"]);
+
+export type WorkflowAgentReach = z.infer<typeof workflowAgentReachSchema>;
 
 export const workflowNodeSchema = z.object({
     id: z.string().min(1).max(80),
@@ -223,10 +252,36 @@ export const workflowNodeTemplateSchema = z.object({
 
 export type WorkflowNodeTemplate = z.infer<typeof workflowNodeTemplateSchema>;
 
+/**
+ * A container type, as the editor needs it to guide a `create_container` step.
+ *
+ * `create_container` takes a `type` and a `fields` object, and for the **agent** that is exactly
+ * right: the type list is appended to its description and `fields.ts` filters what comes back against
+ * the type's own `agentSchema`. For a **person** drawing a graph it was two free-text boxes and no
+ * hint of what either would accept — you had to know that the type is called `calendar-event` and
+ * that it wants `start` and `end` rather than `from` and `to`, and the only way to find out was to
+ * run the workflow and read the error.
+ *
+ * The schema was there the whole time. This carries it to the editor, which renders it with the same
+ * generated form the shell uses to create one of these by hand — so the two ways of making a calendar
+ * event ask for the same fields, in the same words, because they are reading the same declaration.
+ */
+export const workflowContainerTypeSchema = z.object({
+    type: z.string(),
+    label: z.string(),
+    icon: z.string().optional(),
+    /** The type's `agentSchema.create`: what may be set when one is made. Absent means "title only". */
+    createSchema: z.record(z.string(), z.unknown()).optional()
+});
+
+export type WorkflowContainerType = z.infer<typeof workflowContainerTypeSchema>;
+
 export const workflowCatalogueSchema = z.object({
     templates: z.array(workflowNodeTemplateSchema),
-    /** Models `analyze` may be pointed at. The same list the chat's model selector shows. */
-    models: z.array(z.object({ id: z.string(), label: z.string(), isDefault: z.boolean() })).default([])
+    /** Models `analyze` and `agent` may be pointed at. The same list the chat's model selector shows. */
+    models: z.array(z.object({ id: z.string(), label: z.string(), isDefault: z.boolean() })).default([]),
+    /** What a `create_container` step may make, and what each of them takes. */
+    containerTypes: z.array(workflowContainerTypeSchema).default([])
 });
 
 export type WorkflowCatalogue = z.infer<typeof workflowCatalogueSchema>;

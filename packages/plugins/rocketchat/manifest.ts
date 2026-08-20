@@ -56,6 +56,45 @@ export const manifest = {
                     sentAt: { type: "string", description: "An ISO instant." }
                 }
             }
+        },
+        {
+            /**
+             * Somebody reacted to a message (ADR 0037, ADR 0055's sample workflow).
+             *
+             * A reaction is the cheapest signal a person can send, which is exactly what makes it a
+             * good door into a workflow: 📌 on a message to file it, ✅ to mark it dealt with. It says
+             * *this one*, by a person, with no typing and nothing to configure upstream.
+             *
+             * It fires only for a reaction that arrives on a message this mirror **already has**. A
+             * message being mirrored for the first time brings its reactions with it and announces
+             * none of them, for the reason the message trigger backfills silently: the first sync of
+             * a room a year old would otherwise run somebody's workflow a thousand times.
+             *
+             * There is no loop to worry about here, and it is worth saying why: this plugin cannot
+             * react. ADR 0043 lists `send` as the one deferrable action and calls a reaction a push,
+             * so nothing a workflow does can produce the event that started it.
+             */
+            id: "rocketchat.reaction",
+            name: "Reaction received",
+            configSchema: {
+                type: "object",
+                properties: {
+                    channel: { type: "string", title: "Channel name" },
+                    emoji: { type: "string", title: "Emoji", description: "Such as :pushpin:. Any, if left empty." }
+                }
+            },
+            payloadSchema: {
+                type: "object",
+                properties: {
+                    container: { type: "string", description: "The message that was reacted to." },
+                    channel: { type: "string", description: "The room's name." },
+                    emoji: { type: "string", description: "The reaction, as :shortcode:." },
+                    from: { type: "string", description: "Who reacted." },
+                    text: { type: "string", description: "What the message says." },
+                    author: { type: "string", description: "Who wrote the message." },
+                    reactedAt: { type: "string", description: "An ISO instant." }
+                }
+            }
         }
     ],
     containerTypes: [

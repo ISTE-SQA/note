@@ -4,7 +4,14 @@ import { Button } from "@note/ui/button";
 import { Switch } from "@note/ui/switch";
 import { Label } from "@note/ui/label";
 import { Tabs, TabsList, TabsTrigger } from "@note/ui/tabs";
-import type { AgentModel, WorkflowCatalogue, WorkflowNodeTemplate, WorkflowRun, WorkflowRunPage } from "@note/protocol";
+import type {
+    AgentModel,
+    WorkflowCatalogue,
+    WorkflowContainerType,
+    WorkflowNodeTemplate,
+    WorkflowRun,
+    WorkflowRunPage
+} from "@note/protocol";
 import { Background } from "@vue-flow/background";
 import { VueFlow, useVueFlow, type Connection, type Edge, type Node, type NodeDragEvent } from "@vue-flow/core";
 import { LayoutGrid, Maximize, Play } from "@lucide/vue";
@@ -68,6 +75,8 @@ const picking: ContainerPicking = {
 
 const templates = ref<WorkflowNodeTemplate[]>([]);
 const models = ref<AgentModel[]>([]);
+/** What a `create_container` step may make. The properties panel turns it into a form. */
+const containerTypes = ref<WorkflowContainerType[]>([]);
 const runs = ref<WorkflowRun[]>([]);
 const selectedRunId = ref<string>();
 const selectedNodeId = ref<string>();
@@ -184,6 +193,7 @@ async function loadCatalogue(): Promise<void> {
         );
         templates.value = answer.templates;
         models.value = answer.models;
+        containerTypes.value = answer.containerTypes;
     } catch (error) {
         props.ctx.log.warn("could not load the workflow catalogue", { error: describe(error) });
     }
@@ -316,6 +326,10 @@ function detailOf(kind: string, config: Record<string, unknown>, template: Workf
             return str(config.operation);
         case "analyze":
             return str(config.prompt);
+        // The task, not the kind's description: what *this* box will do is the one line worth the
+        // room, and every agent node would otherwise carry the same paragraph about agent nodes.
+        case "agent":
+            return str(config.task);
         case "transform":
             return str(config.expression);
         case "branch":
@@ -891,6 +905,7 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                     :node="selectedNode"
                     :templates="templates"
                     :models="models"
+                    :container-types="containerTypes"
                     :wired-inputs="wiredInputs"
                     :problems="graph.problemsByNode.value.get(selectedNode.id) ?? []"
                     @configure="graph.configure(selectedNode.id, $event)"

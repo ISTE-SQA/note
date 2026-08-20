@@ -13,15 +13,17 @@ import { emptyGraph, workflowGraphSchema, type Risk, type WorkflowGraph, type Wo
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { buildCatalogue } from "./catalogue.js";
+import { scopeCheck, scopedOperations, type AgentScope, type ScopeCheck } from "./scope.js";
 import {
     buildRegistry,
     PullBudget,
+    type Operation,
     type OperationContext,
     type OperationDeps,
     type OperationRegistry
 } from "../agent/operations/index.js";
 import type { ApprovalService } from "../agent/approvals.js";
-import type { LlmProvider } from "../agent/provider.js";
+import type { LlmMessage, LlmProvider, LlmToolCall, LlmToolSpec } from "../agent/provider.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
 import { workflowRunNodes, workflowRuns } from "../db/schema.js";
@@ -66,6 +68,49 @@ const pullLimit = 8;
 
 /** A run that does more than this many nodes is looping in a way the planner did not catch. */
 const maxNodesPerRun = 500;
+
+/**
+ * How many tool rounds one `agent` node may take (ADR 0055).
+ *
+ * Four, where the chat's is six, and the difference is on purpose: a chat can be watched, interrupted
+ * and told "answer now", and a workflow step has none of those. A node that has not finished in four
+ * rounds is one whose task wants breaking into two nodes — which is what the canvas is *for*, and a
+ * better answer than a step that grinds through a tree on a schedule.
+ */
+const agentRounds = 4;
+
+/** The whole node, model time included. Bounds a run that nobody is watching. */
+const agentTimeoutMs = 180_000;
+
+/**
+ * What an agent node is told about itself.
+ *
+ * The bound is stated because a model that knows it cannot write will not spend two rounds trying;
+ * nothing depends on it having believed this, because `scope.ts` cuts the tool list down and checks
+ * every call regardless. Prompt as courtesy, filter as enforcement.
+ *
+ * The last paragraph is the one that earns its place. Without it a model asked to tidy a folder
+ * reports success having done nothing, because "I have finished" is a fluent answer to every
+ * instruction; asking for what it *did* makes the empty case visible on the canvas.
+ */
+function agentSystemPrompt(task: string, scope: AgentScope): string {
+    const authority =
+        scope.authority === "write"
+            ? "You may read, and you may make changes that do not need anybody's approval. Anything that would need a person to approve it is not available to you — do not plan around it, and say so if the task needs it."
+            : "You may only read. Nothing you can call changes anything.";
+    const reach =
+        scope.reach === "container"
+            ? "You are confined to one container and what is under it. Tools that range over everything are not available to you."
+            : "You may work anywhere the owner can.";
+    return [
+        "You are a step in an automated workflow. Nobody is watching it run, and there is no one to ask.",
+        authority,
+        reach,
+        "Do the task with the tools you have, then answer in one short paragraph.",
+        "Say what you actually did — which things you changed, or that you changed nothing. Do not report success you did not have.",
+        `The task is: ${task}`
+    ].join("\n\n");
+}
 
 export interface WorkflowRunnerDeps {
     db: Database;
@@ -398,6 +443,8 @@ export class WorkflowRunner {
                     return await this.runRead(node, inputs, context.run.userId);
                 case "analyze":
                     return await this.runAnalyze(node, inputs);
+                case "agent":
+                    return await this.runAgent(node, inputs, context);
                 case "operate":
                     return await this.runOperate(node, inputs, context);
                 case "branch":
@@ -543,6 +590,189 @@ export class WorkflowRunner {
             summary: first ? String(outputs[first.id] ?? "").slice(0, 120) : "answered",
             outputs
         };
+    }
+
+    /**
+     * The agent node: a task, a bounded tool loop, and an authority the graph declared (ADR 0055).
+     *
+     * ### Why this is not `AgentRuntime`
+     *
+     * `agent/runtime.ts` is the *chat's* loop, and almost everything that makes it good there is
+     * wrong here: it appends to a chat's message tree, it streams every token to a socket somebody is
+     * watching, it compacts a conversation that grows over days, and it parks on a `confirm` to ask
+     * the person who is sitting there. A workflow has no chat, no watcher, and nobody to ask. Reusing
+     * it would mean inventing a chat container per run and then suppressing four of its five
+     * behaviours.
+     *
+     * What *is* shared is the part that matters: the same {@link OperationRegistry}, the same
+     * `riskOf` gate, the same `OperationContext` — so a workflow cannot reach anything the chat
+     * cannot, and a plugin that classifies a capability `confirm` is obeyed here without knowing this
+     * code exists.
+     *
+     * ### The bound is a filter, not an instruction
+     *
+     * The scope is applied in two places, and the prompt is neither of them: the tool list is cut
+     * down before the model sees it, and every call is checked against its arguments before it runs
+     * (`scope.ts`). The system prompt *describes* the bound so the model does not waste rounds
+     * discovering it, but nothing depends on it having read that.
+     *
+     * ### It ends
+     *
+     * `agentRounds` bounds the loop, and the last round runs with no tools and an instruction to
+     * answer from what it has — the same shape as the chat's, and for the same reason: an agent that
+     * cannot finish should produce a short answer saying so, not run until a queue times out.
+     */
+    private async runAgent(
+        node: PlannedNode,
+        inputs: Record<string, unknown>,
+        context: {
+            run: typeof workflowRuns.$inferSelect;
+            ctx: { node: NodeContext; registry: OperationRegistry };
+            operationContext: OperationContext;
+        }
+    ): Promise<NodeOutcome> {
+        const task = typeof node.node.config.task === "string" ? node.node.config.task.trim() : "";
+        if (task === "") {
+            return { state: "error", summary: "no task", outputs: {}, error: "This step has no task." };
+        }
+        const scope: AgentScope = {
+            authority: node.node.config.authority === "write" ? "write" : "read",
+            reach: node.node.config.reach === "container" ? "container" : "everything",
+            ...(typeof inputs.container === "string" && inputs.container.length > 0
+                ? { containerId: inputs.container }
+                : {})
+        };
+        if (scope.reach === "container" && !scope.containerId) {
+            return {
+                state: "error",
+                summary: "no container",
+                outputs: {},
+                error: "This step is confined to a container and none was given."
+            };
+        }
+
+        const offered = scopedOperations(context.ctx.registry, scope);
+        const check = scopeCheck(this.deps.operations, context.operationContext, context.ctx.registry, scope);
+        const byName = new Map(offered.map((operation) => [operation.name, operation]));
+        const tools: LlmToolSpec[] = offered.map((operation) => ({
+            name: operation.name,
+            description: operation.description,
+            parameters: operation.args
+        }));
+
+        const model =
+            typeof node.node.config.model === "string" && node.node.config.model.length > 0
+                ? node.node.config.model
+                : this.deps.provider.defaultModel();
+        const material = String(inputs.text ?? "").trim();
+        const messages: LlmMessage[] = [
+            { role: "system", content: agentSystemPrompt(task, scope) },
+            {
+                role: "user",
+                content: material === "" ? task : `${task}\n\n--- What this is about ---\n${material}`
+            }
+        ];
+
+        const controller = new AbortController();
+        const deadline = setTimeout(() => controller.abort(), agentTimeoutMs);
+        const used: string[] = [];
+        let answer = "";
+        try {
+            for (let round = 0; round < agentRounds; round += 1) {
+                const last = round === agentRounds - 1;
+                let text = "";
+                let calls: LlmToolCall[] = [];
+                for await (const event of this.deps.provider.stream({
+                    model,
+                    messages,
+                    // The last round is given no tools at all, which is what makes the bound produce
+                    // an answer rather than a truncation.
+                    tools: last ? [] : tools,
+                    signal: controller.signal
+                })) {
+                    if (event.type === "text") {
+                        text += event.delta;
+                    } else if (event.type === "toolCalls") {
+                        calls = event.calls;
+                    }
+                    // `reasoning` is deliberately ignored, not stored, not returned.
+                }
+                answer = text.trim() === "" ? answer : text.trim();
+                if (calls.length === 0 || last) {
+                    break;
+                }
+                messages.push({ role: "assistant", content: text, toolCalls: calls });
+                for (const call of calls) {
+                    const result = await this.callForAgent(call, byName, check, context.operationContext);
+                    if (result.used) {
+                        used.push(call.name);
+                    }
+                    messages.push({ role: "tool", content: result.content, toolCallId: call.id });
+                }
+            }
+        } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            return { state: "error", summary: "the agent failed", outputs: {}, error: message };
+        } finally {
+            clearTimeout(deadline);
+        }
+
+        if (answer === "") {
+            return {
+                state: "error",
+                summary: "no answer",
+                outputs: {},
+                error: "The agent finished without saying anything."
+            };
+        }
+        return {
+            state: "done",
+            // What it *did* rather than what it said, because that is the question a replayed canvas
+            // is being read to answer. The answer itself is on the port.
+            summary: used.length > 0 ? `${used.length} call(s): ${[...new Set(used)].join(", ")}` : "answered",
+            outputs: { answer }
+        };
+    }
+
+    /**
+     * One tool call from an agent node: checked, run, and turned back into something a model can read.
+     *
+     * Every failure comes back as a **tool result**, never as a thrown error, and that is the whole
+     * design of this function. A refusal is information: told "that container is outside the one this
+     * step may work in", a model tries the right one. A run that died on the first refusal would turn
+     * every bound into an outage, and the bounds are meant to be ordinary.
+     */
+    private async callForAgent(
+        call: LlmToolCall,
+        offered: Map<string, Operation>,
+        check: ScopeCheck,
+        ctx: OperationContext
+    ): Promise<{ content: string; used: boolean }> {
+        const operation = offered.get(call.name);
+        if (!operation) {
+            return { content: `There is no tool called ${call.name} available to this step.`, used: false };
+        }
+        let args: Record<string, unknown>;
+        try {
+            const parsed: unknown = JSON.parse(call.arguments || "{}");
+            args =
+                parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+                    ? (parsed as Record<string, unknown>)
+                    : {};
+        } catch {
+            return { content: "Those arguments were not valid JSON. Try again.", used: false };
+        }
+
+        const refusal = await check(operation, args);
+        if (refusal) {
+            return { content: refusal, used: false };
+        }
+        try {
+            const result = await operation.run(ctx, args);
+            return { content: result.detail || result.summary, used: true };
+        } catch (error) {
+            return { content: `That failed: ${error instanceof Error ? error.message : String(error)}`, used: false };
+        }
     }
 
     /**

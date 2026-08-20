@@ -57,11 +57,12 @@ export async function registerWorkflowRoutes(app: FastifyInstance): Promise<void
         async (request) => {
             const userId = request.principal!.userId;
             await app.aclService.require(userId, request.params.id, "view");
-            const [templates, models] = await Promise.all([
+            const [templates, models, containerTypes] = await Promise.all([
                 app.workflows.catalogue(),
-                app.llmProvider.models().catch(() => [])
+                app.llmProvider.models().catch(() => []),
+                app.workflows.containerTypes()
             ]);
-            return { templates, models };
+            return { templates, models, containerTypes };
         }
     );
 

@@ -79,27 +79,17 @@ const starting = ref(false);
 const graph = useWorkflowGraph(toRef(props, "containerId"), templates);
 const context = computed<NodeContext>(() => ({ templates: templates.value }));
 
-const { onConnect, project, fitView, setCenter, updateNodeInternals, vueFlowRef } = useVueFlow(
+const { onConnect, onNodesInitialized, project, fitView, setCenter, updateNodeInternals, vueFlowRef } = useVueFlow(
     `workflow-${props.containerId}`
 );
 
-/**
- * Frames the graph once, when it first arrives.
- *
- * Not `fit-view-on-init`: the graph is a CRDT that loads over the socket a moment after the component
- * mounts, so the init fit runs against an empty canvas and does nothing. `maxZoom` matters too — a
- * fit of two nodes into a wide pane otherwise zooms *in*, and a canvas that opens at 200% reads as a
- * rendering fault rather than as a fit.
- */
-const framed = ref(false);
 watch(
     () => graph.graph.value.nodes.length,
     (count) => {
-        if (count > 0 && !framed.value) {
-            framed.value = true;
+        if (count > 0) {
             void nextTick(() => {
                 /*
-                 * Re-measure before framing, and this is not belt-and-braces.
+                 * Re-measure when the graph changes size, and this is not belt-and-braces.
                  *
                  * On a reload the whole graph arrives at once: nodes and edges in the same tick. The
                  * library resolves an edge against its endpoints' **handle bounds**, which do not
@@ -109,12 +99,36 @@ watch(
                  * graph was on the server the whole time.
                  */
                 updateNodeInternals();
-                fitView({ padding: 0.25, maxZoom: 1 });
             });
         }
     },
     { immediate: true }
 );
+
+/**
+ * Frames the graph once, when it first arrives.
+ *
+ * Not `fit-view-on-init`: the graph is a CRDT that loads over the socket a moment after the component
+ * mounts, so the init fit runs against an empty canvas and does nothing. `maxZoom` matters too — a
+ * fit of two nodes into a wide pane otherwise zooms *in*, and a canvas that opens at 200% reads as a
+ * rendering fault rather than as a fit.
+ *
+ * And **not on the tick the nodes arrive on** either, which is where this used to be. A fit is
+ * computed from the boxes' measured sizes, and a box that has been rendered has not necessarily been
+ * measured: on that tick every node is still nought by nought, the bounds come out as a cluster of
+ * points, and the fit clamps to `maxZoom` and does nothing. It went unnoticed because it is invisible
+ * on a small graph — a canvas that opens unframed at 1:1 from the origin looks exactly like a fitted
+ * one until the graph is wider than the pane, and then the last node is simply not on screen.
+ * `onNodesInitialized` is the library saying every box now has a size, which is the first moment the
+ * question can be answered.
+ */
+const framed = ref(false);
+onNodesInitialized(() => {
+    if (!framed.value) {
+        framed.value = true;
+        fitView({ padding: 0.25, maxZoom: 1 });
+    }
+});
 
 // --- what the server has to tell us ---------------------------------------------------------------
 

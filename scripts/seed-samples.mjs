@@ -28,7 +28,9 @@
  * - **Say when a drawing appears** — three nodes and no model at all, which is the other half of the
  *   canvas worth seeing: a trigger filtered by container type, and the expression language doing the
  *   work a whole node kind would otherwise cost. Also disabled.
- * - **About these samples** — a document naming the four, so the directory explains itself.
+ * - **About these samples** — the page the two tables live *on*, and which names the other two. A
+ *   table's `creatableIn` is a document, not a directory, so this is the containment rule (§2.3)
+ *   arranging the seed rather than the other way round.
  *
  * Re-running it is safe and conservative. Containers are matched by title inside the seeded
  * directory, nodes and edges are written only when their id is absent, and a cell is filled only when
@@ -414,26 +416,34 @@ const drawingAppeared = {
     ]
 };
 
-const about = `# About these samples
+const about = (tables) => `# About these samples
 
 Four containers nothing else seeds, made by \`scripts/seed-samples.mjs\`.
 
-## Tables
+## Two tables
 
-**Sprint board** is the ordinary case — a header row, four columns whose widths are shares of the
-table rather than sizes, and one of them centred. Narrow the pane and every column narrows by the
-same fraction.
+The first is the ordinary case — a header row, four columns whose widths are *shares* of the table
+rather than sizes, and one of them centred. Narrow this pane and every column narrows by the same
+fraction.
 
-**Pipes and newlines** is the table model's claim, made visible. A cell holds a \`|\`, a cell holds
-three lines, and a column of numbers is right-aligned. None of it is escaped, because a cell is a
-container and not a span of a line with separators in it.
+!embed[${tables[0]}]
 
-## Workflows
+The second is the table model's one real claim, made visible. A cell holds a \`|\`, a cell holds three
+lines, and a column of numbers is right-aligned. None of it is escaped, because a cell is a container
+and not a span of a line with separators in it. Copy any row of it into a markdown table and it
+breaks.
 
-**Summarise arriving mail** is the worked example of ADR 0037: mail arrives, its text is read as the
+!embed[${tables[1]}]
+
+Both live *in this page*, which is where a table goes: one sitting loose in a directory is a
+spreadsheet nobody named.
+
+## Two workflows
+
+**Summarise arriving mail** is the worked example of ADR 0037 — mail arrives, its text is read as the
 platform projects it, a model fills a shape with a summary and an urgency, and a branch decides
-whether that is worth a notification. **Say when a drawing appears** is the same canvas with no model
-in it at all — a trigger filtered by container type, and one expression.
+whether that was worth interrupting anybody over. **Say when a drawing appears** is the same canvas
+with no model in it at all: a trigger filtered by container type, and one expression.
 
 Both are **switched off**. Turn one on with the toggle above its canvas, or press Run to walk it once
 by hand and watch the run replay onto the boxes.
@@ -450,14 +460,30 @@ async function main() {
     }
     const { container: home } = await ensure("directory", HOME, root.id);
 
+    // The page comes first, because the tables go *in* it. A table's `creatableIn` is a document and
+    // the two draft types, and this is the rule showing its teeth rather than an inconvenience: the
+    // tree does not fill up with spreadsheets nobody named.
+    const { container: page, made } = await ensure("document", "About these samples", home.id);
+
+    const tables = [];
     for (const [title, grid] of [
         ["Sprint board", sprintBoard],
         ["Pipes and newlines", pipesAndNewlines]
     ]) {
-        const { container } = await ensure("table", title, home.id);
+        const { container } = await ensure("table", title, page.id);
         const wrote = await editDocument(container.id, (doc) => fillTable(doc, grid));
+        tables.push(container.id);
         console.log(`${wrote ? "wrote" : "unchanged"}  table      ${title}`);
     }
+
+    // Only when the page is new: a second run must not throw away whatever was written on it since.
+    if (made) {
+        await api(`/api/containers/${page.id}/content`, {
+            method: "PUT",
+            body: JSON.stringify({ text: about(tables), mode: "replace" })
+        });
+    }
+    console.log(`${made ? "wrote" : "unchanged"}  document   About these samples`);
 
     for (const [title, graph] of [
         ["Summarise arriving mail", summariseMail],
@@ -468,14 +494,6 @@ async function main() {
         console.log(`${wrote ? "wrote" : "unchanged"}  workflow   ${title}`);
     }
 
-    const { container: page, made } = await ensure("document", "About these samples", home.id);
-    if (made) {
-        await api(`/api/containers/${page.id}/content`, {
-            method: "PUT",
-            body: JSON.stringify({ text: about, mode: "replace" })
-        });
-    }
-    console.log(`${made ? "wrote" : "unchanged"}  document   About these samples`);
     console.log(`\nAll of it is in "${HOME}" — delete that directory to undo the run.`);
 }
 

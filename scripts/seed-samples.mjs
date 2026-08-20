@@ -83,7 +83,10 @@ async function ensure(type, title, parentId) {
     if (existing) {
         return { container: existing, made: false };
     }
-    return { container: await api("/api/containers", { method: "POST", body: JSON.stringify({ type, parentId, title }) }), made: true };
+    return {
+        container: await api("/api/containers", { method: "POST", body: JSON.stringify({ type, parentId, title }) }),
+        made: true
+    };
 }
 
 // --- the platform's CRDT half -------------------------------------------------------------------
@@ -106,7 +109,9 @@ async function editDocument(containerId, write) {
             socket.addEventListener("open", resolve, { once: true });
             socket.addEventListener("error", () => reject(new Error("the socket would not open")), { once: true });
         });
-        socket.send(JSON.stringify({ channel: "system", type: "hello", accessToken, clientId: `seed-samples-${process.pid}` }));
+        socket.send(
+            JSON.stringify({ channel: "system", type: "hello", accessToken, clientId: `seed-samples-${process.pid}` })
+        );
         await waitFor(socket, (message) => message.type === "welcome");
         socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId }));
 
@@ -351,7 +356,10 @@ const summariseMail = {
                 schema: {
                     type: "object",
                     properties: {
-                        summary: { type: "string", description: "One sentence, in the language the message was written in." },
+                        summary: {
+                            type: "string",
+                            description: "One sentence, in the language the message was written in."
+                        },
                         urgency: {
                             type: "string",
                             enum: ["routine", "soon", "now"],

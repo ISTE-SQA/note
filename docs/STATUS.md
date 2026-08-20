@@ -5679,3 +5679,19 @@ CodeMirror in three plugins, `@codemirror/language-data`'s legacy modes in six, 
 in all eleven. `@note/ui`'s barrel exists to be published on `__noteRuntime` (ADR 0004) and is not,
 because `scripts/vite-note-plugin.mjs` builds its shims by importing a module in Node to read its
 exports, and an SFC defeats that. That is the next decision, not this one.
+
+## A plugin can ask for a container's icon (2026-08-20)
+
+`ui.containerIcon(container)` on the plugin API returns the glyph the shell would draw, resolved
+through the sidebar's chain — the container's own icon, this user's override for the type, then the
+type's manifest default (`containerIconName` in `components/sidebar/icons.ts` is now the one copy of
+that chain). It exists because the directory plugin's listing had been drawing two shapes of its own,
+which made every calendar, mail account and wiki inside a folder look like a file.
+
+It hands a **component** across the plugin boundary, which is new. That is safe for the same reason
+`vue` is shared at all — one runtime in the page, ADR 0004 — and it is the only way to resolve a name
+learned at runtime without a plugin bundling all ~1600 lucide icons.
+
+Any other plugin that lists containers it does not own should use it. `EmbeddedContainer` still
+resolves its caption icon with its own two-layer chain, so a user's per-type override does not reach
+an embed's caption; that is a small inconsistency left alone deliberately, not a decision.

@@ -36,7 +36,9 @@ const composer = useTemplateRef<ComposerBox>("composer");
 const dropping = ref(false);
 
 function overDrop(event: DragEvent): void {
-    if (!isContainerDrag(event)) {
+    // The editor inside the composer takes a drop of its own, at the point it lands, and it is inside
+    // this element: without standing back for it the container went in twice, once from each.
+    if (event.defaultPrevented || !isContainerDrag(event)) {
         return;
     }
     // `preventDefault` is what makes this a drop target at all; the effect draws the badge that says
@@ -58,6 +60,9 @@ function leaveDrop(event: DragEvent): void {
 
 async function onDrop(event: DragEvent): Promise<void> {
     dropping.value = false;
+    if (event.defaultPrevented) {
+        return;
+    }
     const dropped = containerFromDrag(event);
     if (!dropped) {
         return;

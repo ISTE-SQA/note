@@ -29,6 +29,13 @@ async function bodyOf(ctx: ContainerContext, containerId: string): Promise<strin
     return handle.doc.getText(CONTENT).toString();
 }
 
+/**
+ * The chat surfaces take a container dropped into their **middle**, the way a document does
+ * (`acceptsEmbeds`): it goes into the message being written here, and only a strip along the border
+ * splits the pane. Without it the pane owned its own body, so a document dragged onto a conversation
+ * offered to open a tab and nothing else — the composer's frame never appeared, because the drag
+ * never reached it.
+ */
 const server: ContainerTypeImpl = {
     type: "rocketchat-server",
     render(): Component {
@@ -44,7 +51,8 @@ const server: ContainerTypeImpl = {
         }
         return lines.join("\n");
     },
-    capabilities: [searchContacts, sendInvitation]
+    capabilities: [searchContacts, sendInvitation],
+    acceptsEmbeds: true
 };
 
 const group: ContainerTypeImpl = {
@@ -55,7 +63,8 @@ const group: ContainerTypeImpl = {
     async toText(ctx): Promise<string> {
         const page = await ctx.containers.children(ctx.containerId, { limit: 300 });
         return [ctx.container.value.title, ...page.items.map((room) => room.title)].join("\n");
-    }
+    },
+    acceptsEmbeds: true
 };
 
 const channel: ContainerTypeImpl = {
@@ -99,7 +108,8 @@ const channel: ContainerTypeImpl = {
             }
         }
         return lines.join("\n");
-    }
+    },
+    acceptsEmbeds: true
 };
 
 const message: ContainerTypeImpl = {
@@ -129,7 +139,8 @@ const draft: ContainerTypeImpl = {
     async toText(ctx): Promise<string> {
         const text = await bodyOf(ctx, ctx.containerId).catch(() => "");
         return `Unsent draft: ${text}`;
-    }
+    },
+    acceptsEmbeds: true
 };
 
 /**

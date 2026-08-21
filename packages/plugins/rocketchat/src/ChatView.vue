@@ -5,9 +5,10 @@ import Conversation from "./Conversation.vue";
 import RoomMark from "./RoomMark.vue";
 import { sectionsOf, unreadIn, type GroupedRooms } from "./rooms";
 import { startChatDrag } from "./drag";
+import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, ref, shallowRef, useTemplateRef } from "vue";
 
 /**
  * A RocketChat server, or one section of one: the rooms on the left, the conversation on the right
@@ -188,6 +189,54 @@ onMounted(() => {
     }
     props.ctx.onDispose(() => observer.disconnect());
 });
+/**
+ * A container dropped on the **rest of the pane** — the room list, the space under it, the splitter.
+ *
+ * The conversation takes its own drops and this stands back for it (`defaultPrevented`); what is left
+ * is the half of the view that is a list of rooms, and a drag that ends there still means the message
+ * being written in the room that is open. The frame is drawn over the conversation rather than under
+ * the pointer, because that is where the container is about to go.
+ *
+ * With no room open there is no message to add to, so this refuses and the shell's pane takes the
+ * drop back: it opens what was dragged, which is the only thing left that a drop here could mean.
+ */
+interface ConversationBox {
+    accept(containerId: string, mode: "embed" | "link"): Promise<void>;
+}
+const conversation = useTemplateRef<ConversationBox>("conversation");
+const dropping = ref(false);
+
+function overDrop(event: DragEvent): void {
+    if (event.defaultPrevented || !showing.value || !isContainerDrag(event)) {
+        return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+    }
+    dropping.value = true;
+}
+
+/** Leaving for a child element is not leaving, or the frame flickers across every row. */
+function leaveDrop(event: DragEvent): void {
+    const to = event.relatedTarget as Node | null;
+    if (!to || !(event.currentTarget as HTMLElement).contains(to)) {
+        dropping.value = false;
+    }
+}
+
+async function onDrop(event: DragEvent): Promise<void> {
+    dropping.value = false;
+    if (event.defaultPrevented) {
+        return;
+    }
+    const dropped = containerFromDrag(event);
+    if (!dropped) {
+        return;
+    }
+    event.preventDefault();
+    await conversation.value?.accept(dropped.containerId, dropped.mode);
+}
 </script>
 
 <template>
@@ -196,6 +245,9 @@ onMounted(() => {
         class="chat-pane flex h-full min-h-0 text-[0.875rem] text-foreground"
         :data-split="canSplit ? '' : undefined"
         data-slot="chat-view"
+        @dragover="overDrop"
+        @dragleave="leaveDrop"
+        @drop="onDrop"
     >
         <!-- A column of its own width wherever there is room for a conversation beside it, and the
              whole pane where there is not. -->
@@ -359,7 +411,19 @@ onMounted(() => {
             @keydown.right.prevent="nudge(STEP)"
         ></div>
 
-        <Conversation v-if="showing" :key="showing" :ctx="ctx" :room-id="showing" class="min-w-0 flex-1" />
+        <div v-if="showing" class="relative flex min-h-0 min-w-0 flex-1">
+            <Conversation ref="conversation" :key="showing" :ctx="ctx" :room-id="showing" class="min-w-0 flex-1" />
+
+            <!-- Where a drop on the room list is about to land. `pointer-events-none`, so the
+                 conversation underneath is still what receives the drop it takes for itself. -->
+            <div
+                v-if="dropping"
+                class="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-[color-mix(in_oklab,var(--primary)_12%,transparent)] text-[0.875rem] font-medium text-primary"
+                data-slot="chat-drop"
+            >
+                Add to your message — hold shift for a reference
+            </div>
+        </div>
         <p v-else-if="canSplit && anyRooms" class="flex-1 self-center text-center text-muted-foreground">
             Pick a room on the left.
         </p>

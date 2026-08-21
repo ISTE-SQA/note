@@ -895,7 +895,9 @@ const threadComposer = useTemplateRef<ComposerBox>("threadComposer");
 const dropping = ref<"room" | "thread">();
 
 function overDrop(event: DragEvent, where: "room" | "thread"): void {
-    if (!isContainerDrag(event)) {
+    // The room's target is the whole view and the thread panel sits inside it, so the panel — which
+    // is the inner element and therefore first — has already answered by the time this runs there.
+    if (event.defaultPrevented || !isContainerDrag(event)) {
         return;
     }
     // Both halves matter: `preventDefault` is what makes this a drop target at all, and the effect is
@@ -916,6 +918,9 @@ function leaveDrop(event: DragEvent): void {
 }
 
 async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void> {
+    if (event.defaultPrevented) {
+        return;
+    }
     dropping.value = undefined;
     const dropped = containerFromDrag(event);
     if (!dropped) {
@@ -925,6 +930,16 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
     const target = where === "thread" ? threadComposer.value : composer.value;
     await target?.accept(dropped.containerId, dropped.mode);
 }
+
+/**
+ * The same insertion, for `ChatView` — the room list beside a conversation is part of the same pane,
+ * and a drag that ends there means the message being written in the room that is open.
+ */
+defineExpose({
+    async accept(containerId: string, mode: "embed" | "link"): Promise<void> {
+        await composer.value?.accept(containerId, mode);
+    }
+});
 </script>
 
 <template>
@@ -935,6 +950,9 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
         ref="view"
         class="chat-conversation relative flex h-full min-h-0 min-w-0 flex-col text-[0.875rem] text-foreground"
         data-slot="chat-conversation"
+        @dragover="overDrop($event, 'room')"
+        @dragleave="leaveDrop"
+        @drop="onDrop($event, 'room')"
     >
         <header
             v-if="showHeader"
@@ -978,12 +996,7 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
         </header>
 
         <div class="flex min-h-0 flex-1">
-            <div
-                class="relative flex min-h-0 min-w-0 flex-1 flex-col"
-                @dragover="overDrop($event, 'room')"
-                @dragleave="leaveDrop"
-                @drop="onDrop($event, 'room')"
-            >
+            <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
                 <div ref="log" class="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-4" @scroll.passive="onScroll">
                     <!-- One element around everything in the scroller, so that its height can be
                          watched: a `ResizeObserver` on the scroller itself would report the pane,

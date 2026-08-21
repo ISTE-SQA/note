@@ -239,7 +239,10 @@ export function select(id: string): void {
  */
 export function reveal(id: string, options: { expand?: boolean } = {}): void {
     select(id);
-    if (options.expand === true && !expanded.has(id)) {
+    // Expanded only if there is something to expand: a level with nothing in it draws no chevron, so
+    // opening one would leave a row that cannot be closed the way it was opened.
+    const container = containersById.get(id);
+    if (options.expand === true && !expanded.has(id) && container && isExpandable(container)) {
         toggleExpanded(id);
     }
     const ancestors: string[] = [];

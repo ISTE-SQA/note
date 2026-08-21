@@ -201,6 +201,44 @@ test.describe("the container tree", () => {
     });
 
     /**
+     * A folder with nothing in it is not a folder that opens.
+     *
+     * The chevron follows `hasChildren`, so an empty one wears none — and while a click on the row
+     * expanded it anyway, the row disagreed with itself: an arrow appeared over a level holding
+     * nothing, and vanished again the moment the row was closed. Either the mark or the gesture had to
+     * go, and the mark is the honest one: there is nothing behind it.
+     */
+    test("does not expand a folder with nothing in it", async ({ page }) => {
+        const admin = await adminApi();
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const empty = `Nothing in here ${stamp}`;
+        const later = `Something ${stamp}`;
+        const emptyId = await createContainer(admin, await testsRootId(admin), "directory", empty);
+
+        await signIn(page);
+        await expand(page, testsRoot, empty);
+
+        const item = page.getByRole("treeitem", { name: empty, exact: true });
+        const chevron = row(page, empty).getByRole("button");
+        await expect(chevron).toHaveCount(0);
+
+        await row(page, empty).click();
+        await expect(item).not.toHaveAttribute("aria-expanded", "true");
+        await expect(item.getByRole("group")).toHaveCount(0);
+        // Selected, though: the click is not swallowed, it just has nothing to open.
+        await expect(item).toHaveAttribute("aria-selected", "true");
+
+        // And it becomes one the moment there is something in it, on the same live change frame that
+        // gives any other row its first chevron.
+        await createContainer(admin, emptyId, "document", later);
+        await admin.api.dispose();
+        await expect(chevron).toHaveCount(1);
+        await row(page, empty).click();
+        await expect(row(page, later)).toBeVisible();
+    });
+
+    /**
      * The other half of ADR 0028: **a place is also a thing you can look at.**
      *
      * `structural` decides what a single click does and nothing else, so the second click opens the
@@ -516,26 +554,37 @@ test.describe("the container tree", () => {
      * Its rows own the space beside them, so what is left of the indented box is the "Empty" line —
      * and that is the whole point of the box taking drops at all, since a folder six levels down with
      * nothing in it has no row of its own to aim at below its header.
+     *
+     * Reached the only way it can be reached: a level that is *emptied* while it is open. A folder the
+     * server says has nothing in it draws no chevron and does not open at all — clicking it selects it
+     * and no more — so the last thing in this one is deleted from under the open row instead.
      */
     test("drops into an open, empty level", async ({ page }) => {
         const admin = await adminApi();
         await resetLayout(admin);
         const stamp = Date.now();
         const empty = `Empty folder ${stamp}`;
+        const filler = `Only child ${stamp}`;
         const moved = `Filed ${stamp}`;
         const testsId = await testsRootId(admin);
-        await createContainer(admin, testsId, "directory", empty);
+        const emptyId = await createContainer(admin, testsId, "directory", empty);
+        const fillerId = await createContainer(admin, emptyId, "document", filler);
         await createContainer(admin, testsId, "document", moved);
-        await admin.api.dispose();
 
         await signIn(page);
         await expand(page, testsRoot, empty);
+        await expand(page, empty, filler);
 
-        // No chevron on a directory the server says has no children, and none is wanted: clicking a
-        // row that is a place rather than a thing is the gesture that opens it.
-        await row(page, empty).click();
+        // Emptied under the open row: the level stays open, and what is left of it is the "Empty" line.
+        await admin.api.delete(`/api/containers/${fillerId}`, {
+            headers: { authorization: `Bearer ${admin.token}` }
+        });
+        await admin.api.dispose();
+        await expect(rowCount(page, filler)).toHaveCount(0);
+
         const group = page.getByRole("treeitem", { name: empty, exact: true }).getByRole("group").first();
         await expect(group).toBeVisible();
+        await expect(group.getByText("Empty")).toBeVisible();
 
         const box = (await group.boundingBox())!;
         await dragOver(page, moved, { x: box.x + box.width / 2, y: box.y + box.height / 2 });

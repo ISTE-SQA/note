@@ -178,8 +178,15 @@ function open(): void {
         // Expand, do not open. Clicking a folder to be shown an empty pane titled after the folder is
         // the tree repeating itself in a worse place; the contents are already one chevron away, and
         // making the whole row that chevron is what "the top level is a directory" means further down.
+        //
+        // A row with nothing in it is not expandable and is not expanded by this click either. It
+        // wears no chevron while closed — that is what "empty" looks like in the tree — and a click
+        // that opened it anyway made the row disagree with itself: an arrow appeared over a level
+        // holding nothing, and vanished again the moment the row was closed.
         select(props.container.id);
-        toggleExpanded(props.container.id, treeId.value);
+        if (expandable.value) {
+            toggleExpanded(props.container.id, treeId.value);
+        }
         return;
     }
     // A **preview** tab (§6.3): clicking down the tree is how a person looks for something, and it

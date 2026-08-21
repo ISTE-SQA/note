@@ -84,7 +84,18 @@
     --destructive: oklch(0.577 0.245 27.325);
     --border: oklch(0.928 0.006 264.531);
     --input: oklch(0.928 0.006 264.531);
-    --ring: oklch(0.707 0.022 261.325);
+    /*
+     * The focus ring is the brand, not shadcn's grey.
+     *
+     * This is the token behind every "you are typing here" in the product: the border and the 3px
+     * halo on a focused `Input`, `Textarea` and `Select`, and `.note-focus-ring` — the same look lent
+     * to the composers a plugin draws for itself (`@note/ui/styles.css`). Left at the default it was a
+     * desaturated grey a shade off the border it replaced, which on a dark pane reads as a smudge
+     * around the field rather than as a light going on, and the report that started this called it
+     * broken. The comment on `--brand` above already claims ring outlines for the brand; this is that
+     * sentence being true.
+     */
+    --ring: var(--brand);
     --chart-1: oklch(0.646 0.222 41.116);
     --chart-2: oklch(0.6 0.118 184.704);
     --chart-3: oklch(0.398 0.07 227.392);
@@ -97,7 +108,7 @@
     --sidebar-accent: oklch(0.93 0.003 264.542);
     --sidebar-accent-foreground: oklch(0.21 0.034 264.665);
     --sidebar-border: oklch(0.928 0.006 264.531);
-    --sidebar-ring: oklch(0.707 0.022 261.325);
+    --sidebar-ring: var(--brand);
 
     /*
      * Label colours: a folder's glyph, a workspace's tile. The choice is stored as a *name* and
@@ -157,7 +168,8 @@
     --destructive: oklch(0.704 0.191 22.216);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.551 0.027 264.364);
+    /* The brand, which the dark theme has already lightened for exactly this kind of use. */
+    --ring: var(--brand);
     --chart-1: oklch(0.488 0.243 264.376);
     --chart-2: oklch(0.696 0.17 162.48);
     --chart-3: oklch(0.769 0.188 70.08);
@@ -170,7 +182,7 @@
     --sidebar-accent: oklch(0.278 0.033 256.848);
     --sidebar-accent-foreground: oklch(0.985 0.002 247.839);
     --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.551 0.027 264.364);
+    --sidebar-ring: var(--brand);
 
     /*
      * The same hues lifted and pulled back in chroma, for the same reason the syntax palette below is

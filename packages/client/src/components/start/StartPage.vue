@@ -212,8 +212,15 @@ function pathOf(containerId: string): string {
         <div class="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-3 px-6 pt-12 pb-3">
             <BrandMark class="size-9 self-center" />
 
+            <!--
+                Not an `Input`: the box is a row — an icon, the field, a spinner — and the field inside
+                it has no border of its own. What it *does* wear is the same focus highlight every
+                other field in the product wears, written out here rather than borrowed, because the
+                thing being focused is a child. It used to light up in a way of its own (a 40% brand
+                border, a shadow), which on a dark ground was very nearly nothing at all.
+            -->
             <div
-                class="flex items-center gap-3 rounded-xl border bg-card px-4 py-3.5 shadow-xs transition-shadow focus-within:border-brand/40 focus-within:shadow-sm"
+                class="flex items-center gap-3 rounded-xl border bg-card px-4 py-3.5 shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
             >
                 <Search class="size-4 shrink-0 text-muted-foreground" />
                 <input

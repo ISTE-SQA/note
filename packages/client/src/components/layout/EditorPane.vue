@@ -7,6 +7,7 @@ import { minPaneSize } from "@/lib/layout-tree";
 import { acceptsEmbeds } from "@/state/plugins";
 import { pluginViewAcceptsEmbeds } from "@/state/plugin-views";
 import { containersById } from "@/state/containers";
+import { reservedBoxes } from "@/state/reserved";
 import StartPage from "@/components/start/StartPage.vue";
 import {
     activePaneId,
@@ -174,6 +175,9 @@ function wouldSplitBackwards(zone: DropZone): boolean {
  * made a division earlier than the point where it stops being useful.
  */
 function zoneFor(event: DragEvent): DropZone {
+    if (overReserved(event)) {
+        return "center";
+    }
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     const x = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 0.5;
     const y = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
@@ -192,7 +196,31 @@ function zoneFor(event: DragEvent): DropZone {
 }
 
 /**
- * Both handlers run on the **capture** phase, before whatever is underneath sees the event.
+ * Whether the pointer is over a box the plugin drew and asked the shell to keep clear (ADR 0016).
+ *
+ * A message box sits at the bottom of its pane and the border strip is a fraction of the pane's
+ * height, so in any tall pane the composer was *inside* the strip: dragging a document onto the box
+ * to attach it split the window instead — in the one place in a chat where the gesture is
+ * unambiguous. A reservation already means "this belongs to what is rendering here", which is why the
+ * agent's button does not land on top of a Send button; the strip is the same kind of shell chrome
+ * over the same kind of box, and steps aside for the same reason.
+ *
+ * The reservation is the box and not the bar around it (ADR 0017), so the margins either side of a
+ * capped composer are border still, and a pane can be split by aiming at them.
+ */
+function overReserved(event: DragEvent): boolean {
+    return reservedBoxes.value.some(
+        (box) =>
+            event.clientX >= box.left &&
+            event.clientX <= box.right &&
+            event.clientY >= box.top &&
+            event.clientY <= box.bottom
+    );
+}
+
+/**
+ * This one and the drop below run on the **capture** phase, before whatever is underneath sees the
+ * event.
  *
  * That is the whole mechanism behind "one drop, one outcome". A document's editor accepts a container
  * drop as an embed, and it is a descendant of this body, so a drop on the edge of a pane showing one
@@ -216,6 +244,48 @@ function onDragOver(event: DragEvent): void {
         // The document's own drop handling takes it from here.
         zone.value = undefined;
         return;
+    }
+    claim(event, target, payload);
+}
+
+/**
+ * The middle again, on the way back up, for the part of a view that did **not** want it.
+ *
+ * A view answers "do you take the middle?" once, for the whole of itself, and no view is drop target
+ * all over: a chat has a list of rooms beside the conversation, a thread with no reply open has
+ * nothing for a container to go into. Stepping back over those left the gesture landing nowhere —
+ * no frame, no tab, nothing — which reads as the drag being broken rather than as the pointer being
+ * a centimetre out.
+ *
+ * `defaultPrevented` is the answer to "did anything underneath take it", and it is readable here
+ * because this runs after the event has been through them. The pane takes what they left, and takes
+ * it as its own middle: a tab opens. Nothing runs twice — a spot that accepted the drag never
+ * reaches this handler with `defaultPrevented` unset, and `onDragOver` above has already cleared the
+ * zone this move, so the frame follows the pointer between the two kinds of place.
+ */
+function onDragOverBubble(event: DragEvent): void {
+    if (event.defaultPrevented) {
+        return;
+    }
+    const payload = payloadOf(event);
+    if (payload) {
+        claim(event, "pane", payload);
+    }
+}
+
+/** This pane takes the drag: the frame is drawn, and `onDrop` will act on `zone`. */
+function claim(event: DragEvent, target: DropZone, payload: { kind: "tab" | "container"; id: string }): void {
+    if (zone.value === undefined) {
+        // Crossing from the view's middle into the pane's border, without leaving any element: the
+        // pointer is still inside the conversation it was over, so nothing fires a `dragleave` there
+        // and its "add to your message" frame stayed lit under the pane's own — two offers at once,
+        // for a drop that can only do one thing. Stopping propagation below is what hides the move
+        // from the view, so the pane says goodbye on the pointer's behalf. `composedPath()[0]` is the
+        // element actually under it: `target` is the shadow host a plugin's view is mounted in.
+        const under = event.composedPath()[0];
+        if (under instanceof Element && under !== event.currentTarget) {
+            under.dispatchEvent(new DragEvent("dragleave", { bubbles: true, composed: true }));
+        }
     }
     event.preventDefault();
     event.stopPropagation();
@@ -314,6 +384,7 @@ function viewIdOf(kind: string): string | undefined {
         <div
             class="relative min-h-0 flex-1"
             @dragover.capture="onDragOver"
+            @dragover="onDragOverBubble"
             @dragleave="onDragLeave"
             @drop.capture="onDrop"
         >

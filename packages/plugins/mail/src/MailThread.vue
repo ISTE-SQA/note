@@ -185,8 +185,6 @@ const replies = useTemplateRef<DraftBox[]>("replies");
  * it has nothing for a container to go into, and a frame promising otherwise would be a lie the drop
  * then fails to keep. `MailActions` is how a reply is started, and that has not changed.
  */
-const dropping = ref(false);
-
 function overDrop(event: DragEvent): void {
     // The reply's own box is inside this element and takes the drop at the point it lands; this is
     // for the rest of the thread, and standing back for it keeps one drop one embed.
@@ -197,18 +195,9 @@ function overDrop(event: DragEvent): void {
     if (event.dataTransfer) {
         event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
     }
-    dropping.value = true;
-}
-
-function leaveDrop(event: DragEvent): void {
-    const to = event.relatedTarget as Node | null;
-    if (!to || !(event.currentTarget as HTMLElement).contains(to)) {
-        dropping.value = false;
-    }
 }
 
 async function onDrop(event: DragEvent): Promise<void> {
-    dropping.value = false;
     const dropped = containerFromDrag(event);
     if (event.defaultPrevented || !dropped || drafts.value.length === 0) {
         return;
@@ -227,21 +216,7 @@ async function onDrop(event: DragEvent): Promise<void> {
 </script>
 
 <template>
-    <div
-        class="mail-thread relative"
-        :data-mode="ctx.mode"
-        data-slot="mail-thread"
-        @dragover="overDrop"
-        @dragleave="leaveDrop"
-        @drop="onDrop"
-    >
-        <div
-            v-if="dropping"
-            class="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-[color-mix(in_oklab,var(--primary)_12%,transparent)] text-[0.875rem] font-medium text-primary"
-            data-slot="mail-drop"
-        >
-            Add to your reply — hold shift for a reference
-        </div>
+    <div class="mail-thread relative" :data-mode="ctx.mode" data-slot="mail-thread" @dragover="overDrop" @drop="onDrop">
         <!--
             Only when this thread *is* the page. Embedded — in the folder's reading pane, or in
             somebody's document — the header around it already names the conversation, and a heading

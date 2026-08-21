@@ -213,8 +213,6 @@ function body(): string {
  * Send in it — is still plainly part of "this mail", and a drag that ends there used to be refused
  * with no explanation. It goes to the end, which is where the next thing typed would go.
  */
-const dropping = ref(false);
-
 function overDrop(event: DragEvent): void {
     // The editor is inside this element and takes its own drops, which is the better gesture over the
     // text. Standing back for it is what keeps one drop one embed rather than two.
@@ -225,18 +223,9 @@ function overDrop(event: DragEvent): void {
     if (event.dataTransfer) {
         event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
     }
-    dropping.value = true;
-}
-
-function leaveDrop(event: DragEvent): void {
-    const to = event.relatedTarget as Node | null;
-    if (!to || !(event.currentTarget as HTMLElement).contains(to)) {
-        dropping.value = false;
-    }
 }
 
 async function onDrop(event: DragEvent): Promise<void> {
-    dropping.value = false;
     const dropped = containerFromDrag(event);
     if (event.defaultPrevented || !dropped || !canEdit.value) {
         return;
@@ -369,7 +358,6 @@ async function discard(): Promise<void> {
         :data-fill="fill || undefined"
         :style="fill ? undefined : resize.style.value"
         @dragover="overDrop"
-        @dragleave="leaveDrop"
         @drop="onDrop"
     >
         <!-- The divider between the conversation and the reply, made grabbable. Not in `fill`, where
@@ -387,15 +375,6 @@ async function discard(): Promise<void> {
             @dblclick="resize.reset"
         ></div>
 
-        <!-- Said out loud while something is over the box, because the alternative is a drag that
-             either works or does not with nothing on screen to tell you which. -->
-        <p
-            v-if="dropping"
-            class="mb-2 rounded-md border-2 border-dashed border-primary bg-[color-mix(in_oklab,var(--primary)_12%,transparent)] px-3 py-1 text-[0.8125rem] font-medium text-primary"
-            data-slot="mail-drop"
-        >
-            Add to this mail — hold shift for a reference
-        </p>
         <div ref="box" :class="['flex flex-col items-start gap-2', fill && 'min-h-0 w-full flex-1']">
             <!--
                 No "Draft — not sent yet" banner here. A box with a To field, a Subject field and a

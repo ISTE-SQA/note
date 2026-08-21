@@ -892,28 +892,20 @@ interface ComposerBox {
 }
 const composer = useTemplateRef<ComposerBox>("composer");
 const threadComposer = useTemplateRef<ComposerBox>("threadComposer");
-const dropping = ref<"room" | "thread">();
-
-function overDrop(event: DragEvent, where: "room" | "thread"): void {
+function overDrop(event: DragEvent): void {
     // The room's target is the whole view and the thread panel sits inside it, so the panel — which
     // is the inner element and therefore first — has already answered by the time this runs there.
     if (event.defaultPrevented || !isContainerDrag(event)) {
         return;
     }
     // Both halves matter: `preventDefault` is what makes this a drop target at all, and the effect is
-    // what draws the badge saying which of the two things shift is about to do.
+    // what draws the badge saying which of the two things shift is about to do. Nothing else is
+    // drawn: the pointer carries the badge, and the pane not offering to split is the rest of the
+    // answer — a dashed panel over half the window to say "you may let go here" is a lot of furniture
+    // for a fact the cursor already carries.
     event.preventDefault();
     if (event.dataTransfer) {
         event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
-    }
-    dropping.value = where;
-}
-
-/** Leaving for a child element is not leaving. Without this the frame flickers across every row. */
-function leaveDrop(event: DragEvent): void {
-    const to = event.relatedTarget as Node | null;
-    if (!to || !(event.currentTarget as HTMLElement).contains(to)) {
-        dropping.value = undefined;
     }
 }
 
@@ -921,7 +913,6 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
     if (event.defaultPrevented) {
         return;
     }
-    dropping.value = undefined;
     const dropped = containerFromDrag(event);
     if (!dropped) {
         return;
@@ -950,8 +941,7 @@ defineExpose({
         ref="view"
         class="chat-conversation relative flex h-full min-h-0 min-w-0 flex-col text-[0.875rem] text-foreground"
         data-slot="chat-conversation"
-        @dragover="overDrop($event, 'room')"
-        @dragleave="leaveDrop"
+        @dragover="overDrop"
         @drop="onDrop($event, 'room')"
     >
         <header
@@ -1067,17 +1057,6 @@ defineExpose({
                     @edited="stickToBottom()"
                     @correcting="correctingId = $event"
                 />
-
-                <!-- Only while something is being dragged over, and never in the way of the drop
-                     itself: the frame is `pointer-events-none` so the element underneath is still
-                     what receives it. -->
-                <div
-                    v-if="dropping === 'room'"
-                    class="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-[color-mix(in_oklab,var(--primary)_12%,transparent)] text-[0.875rem] font-medium text-primary"
-                    data-slot="chat-drop"
-                >
-                    Add to your message — hold shift for a reference
-                </div>
             </div>
 
             <!-- The thread panel: the message that started it, its replies, and a box that answers
@@ -1086,8 +1065,7 @@ defineExpose({
                 v-if="threadParent"
                 class="relative flex min-h-0 flex-none basis-[22rem] flex-col border-l border-border"
                 aria-label="Thread"
-                @dragover="overDrop($event, 'thread')"
-                @dragleave="leaveDrop"
+                @dragover="overDrop"
                 @drop="onDrop($event, 'thread')"
             >
                 <header
@@ -1165,13 +1143,6 @@ defineExpose({
                     placeholder="Reply in this thread…"
                     @correcting="correctingId = $event"
                 />
-                <div
-                    v-if="dropping === 'thread'"
-                    class="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-[color-mix(in_oklab,var(--primary)_12%,transparent)] text-center text-[0.875rem] font-medium text-primary"
-                    data-slot="chat-drop"
-                >
-                    Add to your reply
-                </div>
             </aside>
         </div>
 

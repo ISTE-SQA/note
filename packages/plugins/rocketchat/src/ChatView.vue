@@ -204,7 +204,6 @@ interface ConversationBox {
     accept(containerId: string, mode: "embed" | "link"): Promise<void>;
 }
 const conversation = useTemplateRef<ConversationBox>("conversation");
-const dropping = ref(false);
 
 function overDrop(event: DragEvent): void {
     if (event.defaultPrevented || !showing.value || !isContainerDrag(event)) {
@@ -214,19 +213,9 @@ function overDrop(event: DragEvent): void {
     if (event.dataTransfer) {
         event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
     }
-    dropping.value = true;
-}
-
-/** Leaving for a child element is not leaving, or the frame flickers across every row. */
-function leaveDrop(event: DragEvent): void {
-    const to = event.relatedTarget as Node | null;
-    if (!to || !(event.currentTarget as HTMLElement).contains(to)) {
-        dropping.value = false;
-    }
 }
 
 async function onDrop(event: DragEvent): Promise<void> {
-    dropping.value = false;
     if (event.defaultPrevented) {
         return;
     }
@@ -246,7 +235,6 @@ async function onDrop(event: DragEvent): Promise<void> {
         :data-split="canSplit ? '' : undefined"
         data-slot="chat-view"
         @dragover="overDrop"
-        @dragleave="leaveDrop"
         @drop="onDrop"
     >
         <!-- A column of its own width wherever there is room for a conversation beside it, and the
@@ -411,19 +399,14 @@ async function onDrop(event: DragEvent): Promise<void> {
             @keydown.right.prevent="nudge(STEP)"
         ></div>
 
-        <div v-if="showing" class="relative flex min-h-0 min-w-0 flex-1">
-            <Conversation ref="conversation" :key="showing" :ctx="ctx" :room-id="showing" class="min-w-0 flex-1" />
-
-            <!-- Where a drop on the room list is about to land. `pointer-events-none`, so the
-                 conversation underneath is still what receives the drop it takes for itself. -->
-            <div
-                v-if="dropping"
-                class="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-[color-mix(in_oklab,var(--primary)_12%,transparent)] text-[0.875rem] font-medium text-primary"
-                data-slot="chat-drop"
-            >
-                Add to your message — hold shift for a reference
-            </div>
-        </div>
+        <Conversation
+            v-if="showing"
+            ref="conversation"
+            :key="showing"
+            :ctx="ctx"
+            :room-id="showing"
+            class="min-w-0 flex-1"
+        />
         <p v-else-if="canSplit && anyRooms" class="flex-1 self-center text-center text-muted-foreground">
             Pick a room on the left.
         </p>

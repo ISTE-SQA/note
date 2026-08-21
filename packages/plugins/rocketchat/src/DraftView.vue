@@ -33,7 +33,6 @@ interface ComposerBox {
     accept(containerId: string, mode: "embed" | "link"): Promise<void>;
 }
 const composer = useTemplateRef<ComposerBox>("composer");
-const dropping = ref(false);
 
 function overDrop(event: DragEvent): void {
     // The editor inside the composer takes a drop of its own, at the point it lands, and it is inside
@@ -42,24 +41,14 @@ function overDrop(event: DragEvent): void {
         return;
     }
     // `preventDefault` is what makes this a drop target at all; the effect draws the badge that says
-    // which of the two things shift is about to do.
+    // which of the two things shift is about to do, and is the whole of what is drawn.
     event.preventDefault();
     if (event.dataTransfer) {
         event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
     }
-    dropping.value = true;
-}
-
-/** Leaving for a child element is not leaving, or the frame flickers across everything inside it. */
-function leaveDrop(event: DragEvent): void {
-    const to = event.relatedTarget as Node | null;
-    if (!to || !(event.currentTarget as HTMLElement).contains(to)) {
-        dropping.value = false;
-    }
 }
 
 async function onDrop(event: DragEvent): Promise<void> {
-    dropping.value = false;
     if (event.defaultPrevented) {
         return;
     }
@@ -74,10 +63,9 @@ async function onDrop(event: DragEvent): Promise<void> {
 
 <template>
     <div
-        class="relative flex h-full flex-col gap-1 bg-background p-3 text-foreground"
+        class="flex h-full flex-col gap-1 bg-background p-3 text-foreground"
         data-slot="chat-draft"
         @dragover="overDrop"
-        @dragleave="leaveDrop"
         @drop="onDrop"
     >
         <p class="mt-[0.4rem] px-4 text-muted-foreground">Not sent yet.</p>
@@ -90,15 +78,5 @@ async function onDrop(event: DragEvent): Promise<void> {
             placeholder="Write a message…"
         />
         <p v-else class="mt-[0.4rem] px-4 text-destructive">This draft is not in a room.</p>
-
-        <!-- Only while something is being dragged over, and never in the way of the drop itself:
-             `pointer-events-none` keeps the element underneath the one that receives it. -->
-        <div
-            v-if="dropping"
-            class="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-[color-mix(in_oklab,var(--primary)_12%,transparent)] text-[0.875rem] font-medium text-primary"
-            data-slot="chat-drop"
-        >
-            Add to this draft — hold shift for a reference
-        </div>
     </div>
 </template>

@@ -275,18 +275,6 @@ function onDragOverBubble(event: DragEvent): void {
 
 /** This pane takes the drag: the frame is drawn, and `onDrop` will act on `zone`. */
 function claim(event: DragEvent, target: DropZone, payload: { kind: "tab" | "container"; id: string }): void {
-    if (zone.value === undefined) {
-        // Crossing from the view's middle into the pane's border, without leaving any element: the
-        // pointer is still inside the conversation it was over, so nothing fires a `dragleave` there
-        // and its "add to your message" frame stayed lit under the pane's own — two offers at once,
-        // for a drop that can only do one thing. Stopping propagation below is what hides the move
-        // from the view, so the pane says goodbye on the pointer's behalf. `composedPath()[0]` is the
-        // element actually under it: `target` is the shadow host a plugin's view is mounted in.
-        const under = event.composedPath()[0];
-        if (under instanceof Element && under !== event.currentTarget) {
-            under.dispatchEvent(new DragEvent("dragleave", { bubbles: true, composed: true }));
-        }
-    }
     event.preventDefault();
     event.stopPropagation();
     if (event.dataTransfer) {

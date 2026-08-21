@@ -256,8 +256,20 @@ onMounted(() => {
 
                 So the rail is the rooms, and nothing else.
             -->
-            <section v-for="section in sections" :key="section.group" :class="isSection ? 'mt-1' : 'mt-2'">
-                <div v-if="!isSection" class="group/section flex items-center gap-1 pr-2 pl-1">
+            <!--
+                `px-1.5` is the sidebar's gutter (`ContainerTree.vue`), and it is here for the same
+                reason: a selected row is a filled, rounded box, and a rounded box that touches both
+                walls of its column reads as a band across the rail with two corners cut off it. The
+                rooms are the same kind of list as the tree beside them and are indented the same
+                amount, so the two columns line up when they are on screen together.
+            -->
+            <section
+                v-for="section in sections"
+                :key="section.group"
+                class="px-1.5"
+                :class="isSection ? 'mt-1' : 'mt-2'"
+            >
+                <div v-if="!isSection" class="group/section flex items-center gap-1 px-0.5">
                     <button
                         class="flex flex-1 cursor-pointer items-center gap-[0.35rem] rounded-md border-0 bg-none px-[0.4rem] py-1 text-left text-[0.75rem] font-semibold tracking-[0.04em] text-muted-foreground uppercase hover:text-foreground"
                         type="button"
@@ -305,7 +317,7 @@ onMounted(() => {
                 <ul v-if="isSection || !isCollapsed(section.group)" class="mt-[0.1rem] list-none p-0">
                     <li v-for="row in section.rooms" :key="row.container.id">
                         <button
-                            class="group/room flex w-full cursor-pointer items-center gap-[0.45rem] rounded-md border-0 py-[0.3rem] pr-[0.6rem] pl-[0.65rem] text-left hover:bg-accent hover:text-accent-foreground data-[selected]:bg-secondary data-[selected]:font-medium data-[selected]:text-secondary-foreground"
+                            class="group/room flex w-full cursor-pointer items-center gap-[0.45rem] rounded-md border-0 px-2 py-[0.3rem] text-left hover:bg-accent hover:text-accent-foreground data-[selected]:bg-secondary data-[selected]:font-medium data-[selected]:text-secondary-foreground"
                             type="button"
                             draggable="true"
                             :data-selected="row.container.id === showing || undefined"

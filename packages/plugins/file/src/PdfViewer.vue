@@ -12,7 +12,20 @@ const readers = new Set<() => HTMLElement | undefined>();
 import PdfPage from "./PdfPage.vue";
 import { openPdf, type PDFDocumentProxy } from "./pdf";
 import { findMatches, joinTextItems } from "./pdf-search";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { Button } from "@note/ui/button";
+import { Input } from "@note/ui/input";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Maximize2, Search, X, ZoomIn, ZoomOut } from "@lucide/vue";
+import {
+    computed,
+    nextTick,
+    onBeforeUnmount,
+    onMounted,
+    ref,
+    shallowRef,
+    useTemplateRef,
+    watch,
+    type ComponentPublicInstance
+} from "vue";
 
 /**
  * A PDF, as a reader rather than as a slide projector.
@@ -41,7 +54,12 @@ const emit = defineEmits<{ ready: []; failed: [message: string] }>();
 
 const frame = useTemplateRef<HTMLElement>("frame");
 const scroller = useTemplateRef<HTMLElement>("scroller");
-const searchInput = useTemplateRef<HTMLInputElement>("searchInput");
+/**
+ * The find box is `@note/ui`'s `Input`, so the ref is the component and the element is its `$el` —
+ * the same shape the shell's own inline rename uses for the same reason.
+ */
+const searchInput = useTemplateRef<ComponentPublicInstance>("searchInput");
+const searchField = (): HTMLInputElement | undefined => searchInput.value?.$el as HTMLInputElement | undefined;
 
 const doc = shallowRef<PDFDocumentProxy>();
 const pageCount = ref(0);
@@ -331,8 +349,8 @@ function openSearch(): void {
     searchOpen.value = true;
     void extract();
     requestAnimationFrame(() => {
-        searchInput.value?.focus();
-        searchInput.value?.select();
+        searchField()?.focus();
+        searchField()?.select();
     });
 }
 
@@ -461,22 +479,31 @@ const zoomPercent = computed(() => Math.round(scale.value * 100));
         :data-preview="preview"
         data-testid="file-pdf"
     >
-        <div v-if="!preview" class="flex flex-wrap items-center gap-[0.35rem]">
-            <button
-                type="button"
+        <!--
+            The toolbar is the shell's own controls, not a skin over native ones: `@note/ui`'s
+            `Button` and `Input`, the same components every other pane is built from. A strip of
+            hand-styled `<button>`s tracked the theme by accident — it had its own border, its own
+            hover and its own idea of a focus ring — and the one place a person meets this plugin
+            beside a document is exactly where that shows.
+        -->
+        <div v-if="!preview" class="flex flex-wrap items-center gap-1">
+            <Button
+                variant="ghost"
+                size="icon-sm"
                 :disabled="currentPage <= 1"
                 title="Previous page"
+                aria-label="Previous page"
                 data-testid="file-pdf-previous"
                 @click="goToPage(currentPage - 1)"
             >
-                ↑
-            </button>
-            <input
-                class="w-[3.25rem] rounded-lg border border-border bg-transparent px-[0.35rem] py-1 text-center text-[0.8125rem] tabular-nums"
+                <ChevronUp />
+            </Button>
+            <Input
+                class="h-8 w-14 px-1 text-center text-[0.8125rem] tabular-nums"
                 type="text"
                 inputmode="numeric"
                 aria-label="Page"
-                :value="currentPage"
+                :model-value="currentPage"
                 data-testid="file-pdf-page-input"
                 @change="goToPage(Number(($event.target as HTMLInputElement).value))"
                 @keydown.enter="goToPage(Number(($event.target as HTMLInputElement).value))"
@@ -484,46 +511,82 @@ const zoomPercent = computed(() => Math.round(scale.value * 100));
             <span class="text-[0.8125rem] whitespace-nowrap text-muted-foreground tabular-nums"
                 >of {{ pageCount || "…" }}</span
             >
-            <button
-                type="button"
+            <Button
+                variant="ghost"
+                size="icon-sm"
                 :disabled="currentPage >= pageCount"
                 title="Next page"
+                aria-label="Next page"
                 data-testid="file-pdf-next"
                 @click="goToPage(currentPage + 1)"
             >
-                ↓
-            </button>
+                <ChevronDown />
+            </Button>
 
             <span class="flex-1" />
 
-            <button type="button" title="Zoom out" data-testid="file-pdf-zoom-out" @click="zoom(1 / 1.2)">−</button>
-            <span class="text-[0.8125rem] whitespace-nowrap text-muted-foreground tabular-nums"
+            <Button
+                variant="ghost"
+                size="icon-sm"
+                title="Zoom out"
+                aria-label="Zoom out"
+                data-testid="file-pdf-zoom-out"
+                @click="zoom(1 / 1.2)"
+            >
+                <ZoomOut />
+            </Button>
+            <span class="w-11 text-center text-[0.8125rem] whitespace-nowrap text-muted-foreground tabular-nums"
                 >{{ zoomPercent }}%</span
             >
-            <button type="button" title="Zoom in" data-testid="file-pdf-zoom-in" @click="zoom(1.2)">+</button>
-            <button type="button" title="Fit to width" data-testid="file-pdf-fit" @click="fitWidth()">Fit</button>
-            <button
-                type="button"
+            <Button
+                variant="ghost"
+                size="icon-sm"
+                title="Zoom in"
+                aria-label="Zoom in"
+                data-testid="file-pdf-zoom-in"
+                @click="zoom(1.2)"
+            >
+                <ZoomIn />
+            </Button>
+            <Button
+                variant="ghost"
+                size="sm"
+                title="Fit to width"
+                data-testid="file-pdf-fit"
+                class="text-[0.8125rem]"
+                @click="fitWidth()"
+            >
+                <Maximize2 class="rotate-45" />
+                Fit
+            </Button>
+            <Button
+                :variant="searchOpen ? 'secondary' : 'ghost'"
+                size="sm"
                 title="Find in this document (Ctrl+F)"
                 :data-open="searchOpen"
                 data-testid="file-pdf-search-toggle"
+                class="text-[0.8125rem]"
                 @click="searchOpen ? closeSearch() : openSearch()"
             >
+                <Search />
                 Find
-            </button>
+            </Button>
         </div>
 
-        <div v-if="searchOpen && !preview" class="flex items-center gap-[0.35rem]" data-testid="file-pdf-search">
-            <input
-                ref="searchInput"
-                v-model="draft"
-                class="min-w-24 flex-1 rounded-lg border border-border bg-transparent px-2 py-1 text-[0.8125rem]"
-                type="search"
-                placeholder="Find in this document"
-                aria-label="Find in this document"
-                data-testid="file-pdf-search-input"
-                @keydown="onSearchKeydown"
-            />
+        <div v-if="searchOpen && !preview" class="flex items-center gap-1" data-testid="file-pdf-search">
+            <div class="relative min-w-24 flex-1">
+                <Search class="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                    ref="searchInput"
+                    v-model="draft"
+                    class="h-8 pr-2 pl-7 text-[0.8125rem]"
+                    type="text"
+                    placeholder="Find in this document"
+                    aria-label="Find in this document"
+                    data-testid="file-pdf-search-input"
+                    @keydown="onSearchKeydown"
+                />
+            </div>
             <span
                 class="text-[0.8125rem] whitespace-nowrap text-muted-foreground tabular-nums"
                 data-testid="file-pdf-search-count"
@@ -532,9 +595,29 @@ const zoomPercent = computed(() => Math.round(scale.value * 100));
                 <template v-else-if="matches.length">{{ activeIndex + 1 }} / {{ matches.length }}</template>
                 <template v-else-if="searchedNothing">no matches</template>
             </span>
-            <button type="button" :disabled="!matches.length" title="Previous match" @click="step(-1)">↑</button>
-            <button type="button" :disabled="!matches.length" title="Next match" @click="step(1)">↓</button>
-            <button type="button" title="Close" @click="closeSearch">✕</button>
+            <Button
+                variant="ghost"
+                size="icon-sm"
+                :disabled="!matches.length"
+                title="Previous match"
+                aria-label="Previous match"
+                @click="step(-1)"
+            >
+                <ArrowUp />
+            </Button>
+            <Button
+                variant="ghost"
+                size="icon-sm"
+                :disabled="!matches.length"
+                title="Next match"
+                aria-label="Next match"
+                @click="step(1)"
+            >
+                <ArrowDown />
+            </Button>
+            <Button variant="ghost" size="icon-sm" title="Close" aria-label="Close the find bar" @click="closeSearch">
+                <X />
+            </Button>
         </div>
         <!-- A scan with no text in it: say so, rather than let "no matches" read as "not here". -->
         <p v-if="searchOpen && pageTexts && !hasText" class="text-[0.8125rem] text-muted-foreground">

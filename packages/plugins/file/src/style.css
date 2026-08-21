@@ -4,42 +4,13 @@
  * The chrome — the header, the drop zone, the safety gate, the cards and the PDF toolbar — is
  * Tailwind utilities in this plugin's five components, and this file compiles them
  * (`@note/ui/plugin.css` documents the contract). What is left is what no class list can carry:
- * pdf.js's own text-layer rules, the scrollbar this shadow root has to restate for itself, and the
- * skin shared by a toolbar full of native buttons.
+ * pdf.js's own text-layer rules and the scrollbar this shadow root has to restate for itself. The
+ * PDF toolbar used to be here too, as a skin over native buttons; it is `@note/ui`'s `Button` and
+ * `Input` now, like every other control in the product.
  */
 @import "@note/ui/plugin.css";
 
 @source "./";
-
-/*
- * The PDF toolbar is still its own: dense, symbol-labelled controls sized to a strip, not form
- * buttons. Written as a rule rather than a class list because it is the *toolbar* that decides — a
- * dozen buttons that would otherwise each carry the same forty characters, and one of them is not
- * even ours to class.
- */
-.note-file-pdf button {
-    padding: 0.25rem 0.75rem;
-    border: 1px solid var(--border, rgb(0 0 0 / 0.15));
-    border-radius: var(--radius, 0.5rem);
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    font-size: 0.8125rem;
-    cursor: pointer;
-}
-
-.note-file-pdf button:hover:not(:disabled) {
-    background: var(--accent, rgb(0 0 0 / 0.05));
-}
-
-.note-file-pdf button:disabled {
-    opacity: 0.5;
-    cursor: default;
-}
-
-.note-file-pdf button[data-open="true"] {
-    background: var(--accent, rgb(0 0 0 / 0.08));
-}
 
 /* A preview has no toolbar and is exactly as wide as the host gave the renderer. */
 .note-file-pdf[data-preview="true"] .note-file-pdf-frame {
@@ -51,7 +22,15 @@
     width: auto;
 }
 
-/* The found phrases, drawn over the page by `PdfPage.vue` from pdf.js's own geometry. */
+/*
+ * The found phrases, drawn over the page by `PdfPage.vue` from pdf.js's own geometry.
+ *
+ * **Not** the theme's colours, unlike every other mark in the product. These boxes lie on the page
+ * itself, and a page is white paper in both themes — so `--primary`, which is a pale blue in the dark
+ * theme precisely so that it reads against a dark pane, washes out to nothing over it. Tried, and
+ * measured on this file: the active hit went from a solid box to a grey smudge. A fixed blue that
+ * contrasts with paper is the honest answer for something drawn on paper.
+ */
 .note-file-pdf-hit {
     position: absolute;
     border-radius: 2px;

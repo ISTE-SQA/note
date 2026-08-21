@@ -8,6 +8,7 @@ import type { CrdtService } from "../../crdt/service.js";
 import type { Database } from "../../db/index.js";
 import type { PluginRegistry } from "../../plugins/registry.js";
 import type { SearchService } from "../../search/service.js";
+import type { WorkflowAuthor } from "../../workflows/authoring.js";
 
 /**
  * The operation registry (ADR 0035, ADR 0037 item 1).
@@ -44,6 +45,8 @@ export interface OperationDeps {
     text: TextProjector;
     /** What the assistant has been told to remember about this person (ADR 0050). */
     memory: MemoryWriter;
+    /** Building a workflow out of a description of one (ADR 0057). */
+    workflows: WorkflowAuthor;
 }
 
 /**
@@ -53,6 +56,13 @@ export interface OperationDeps {
 export interface MemoryWriter {
     remember(userId: string, line: string): Promise<{ containerId: string; created: boolean }>;
 }
+
+/**
+ * Workflows, as the operations see them. The implementation is `workflows/authoring.ts`; these are
+ * the two methods they need, and it keeps the dependency one-way — an operation knows how to ask for
+ * a graph to be written, and nothing about how a graph is stored.
+ */
+export type { WorkflowAuthor } from "../../workflows/authoring.js";
 
 /**
  * The projection door (ADR 0036), as the operations see it. The implementation lives in

@@ -115,7 +115,19 @@ export function writeOperations(deps: OperationDeps): Operation[] {
                 if (fields.content) {
                     await writeMarkdown(deps, created.id, created.type, fields.content, "replace");
                 }
-                const note = dropped.length > 0 ? ` (ignored: ${dropped.join(", ")})` : "";
+                /*
+                 * `title` is never actually ignored, so it is never reported as ignored.
+                 *
+                 * It is the container's title whether or not the type's create schema declares one —
+                 * the platform's own types declare no schema at all and are made from a title and a
+                 * place — but the filter sees an undeclared field and drops it into this list. So
+                 * every `create_container` for a directory, a document or a workflow came back saying
+                 * "(ignored: title)" about a container that had just been given exactly that title,
+                 * and a model reading its own tool output has no way to tell that from a refusal: on
+                 * 2026-08-21 one answered it by creating the container a second time.
+                 */
+                const ignored = dropped.filter((name) => name !== "title" || typeof args.title !== "string");
+                const note = ignored.length > 0 ? ` (ignored: ${ignored.join(", ")})` : "";
                 return {
                     summary: `created ${named(created.title)}`,
                     detail: `Created ${created.type} "${created.title}" with id ${created.id}.${note}`,

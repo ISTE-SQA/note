@@ -774,6 +774,121 @@ export function evaluate(source: string, scope: Scope): unknown {
     return new Machine(scope).evaluate(parse(trimmed));
 }
 
+/**
+ * Every name the expression reads, in the order it first meets them.
+ *
+ * Free names only: `true`, `false` and `null` are literals by the time the parser is done, a call's
+ * function name is not a variable, and `a.b` reads `a` and not `b`. So what comes back is exactly the
+ * set of things the scope has to contain, which is what makes the check worth having — an expression
+ * that names something the step does not have is not an error at run time, it is a `null`, and a
+ * branch on `URGENT` is a branch that never fires. That is invisible in a run history and obvious the
+ * moment somebody is told about it. (Written on 2026-08-21, from watching a model produce exactly
+ * that graph and be told nothing was missing.)
+ *
+ * Answers with nothing for an expression that will not parse — `checkExpression` has that half.
+ */
+export function namesIn(source: string): string[] {
+    const found: string[] = [];
+    const walk = (node: Node): void => {
+        switch (node.kind) {
+            case "name":
+                if (!found.includes(node.name)) {
+                    found.push(node.name);
+                }
+                return;
+            case "unary":
+                walk(node.operand);
+                return;
+            case "binary":
+                walk(node.left);
+                walk(node.right);
+                return;
+            case "conditional":
+                walk(node.test);
+                walk(node.then);
+                walk(node.otherwise);
+                return;
+            case "call":
+                node.args.forEach(walk);
+                return;
+            case "member":
+                walk(node.target);
+                return;
+            case "index":
+                walk(node.target);
+                walk(node.index);
+                return;
+            case "literal":
+                return;
+        }
+    };
+    try {
+        if (source.trim() !== "") {
+            walk(parse(source.trim()));
+        }
+    } catch {
+        return [];
+    }
+    return found;
+}
+
+/**
+ * Every `something.property` the expression reads off a plain name.
+ *
+ * The companion to {@link namesIn}, and it exists for the same silent failure: reading a property of
+ * something that is not an object is `null` rather than an error, so `value.urgent` on a wire that
+ * carries a boolean is a branch that never fires and never complains. Only one level, and only off a
+ * bare name — `a.b.c` reports `a.b`, which is enough to know whether `a` was the right thing to reach
+ * into.
+ */
+export function membersIn(source: string): { name: string; property: string }[] {
+    const found: { name: string; property: string }[] = [];
+    const walk = (node: Node): void => {
+        switch (node.kind) {
+            case "member":
+                if (node.target.kind === "name") {
+                    const target = node.target.name;
+                    const already = found.some((entry) => entry.name === target && entry.property === node.name);
+                    if (!already) {
+                        found.push({ name: target, property: node.name });
+                    }
+                }
+                walk(node.target);
+                return;
+            case "unary":
+                walk(node.operand);
+                return;
+            case "binary":
+                walk(node.left);
+                walk(node.right);
+                return;
+            case "conditional":
+                walk(node.test);
+                walk(node.then);
+                walk(node.otherwise);
+                return;
+            case "call":
+                node.args.forEach(walk);
+                return;
+            case "index":
+                walk(node.target);
+                walk(node.index);
+                return;
+            case "literal":
+            case "name":
+                return;
+        }
+    };
+    try {
+        if (source.trim() !== "") {
+            walk(parse(source.trim()));
+        }
+    } catch {
+        return [];
+    }
+    return found;
+}
+
 /** Parses without running, for the canvas's red underline. Returns the message, or undefined. */
 export function checkExpression(source: string): string | undefined {
     try {

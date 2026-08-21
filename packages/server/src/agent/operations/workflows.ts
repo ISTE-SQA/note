@@ -1,0 +1,295 @@
+import { requireId } from "./helpers.js";
+import type { Operation, OperationDeps } from "./registry.js";
+import type { GraphSpec, WorkflowEdgeSpec, WorkflowNodeSpec } from "../../workflows/authoring.js";
+import type { WorkflowNodeTemplate, WorkflowPort } from "@note/protocol";
+
+/**
+ * Building a workflow, in words (ADR 0057).
+ *
+ * The assistant could already make a `workflow` container and could then do **nothing at all** with
+ * it: a graph is a CRDT the platform owns, `edit_container` writes markdown, and a workflow's content
+ * is not markdown — so the honest answer it got was "A workflow has no editable field called content.
+ * It accepts: nothing." Measured on 2026-08-21, both models produced a correct five-step design in
+ * prose, tried to write it as a bulleted list, were refused, and left an empty box behind. The
+ * knowledge was never the missing part; the door was.
+ *
+ * Two operations, because authoring anything has two halves — finding out what the parts are, and
+ * putting them together — and because the first is a `read` and the second is a `write`.
+ *
+ * They are offered in the **workflow picker** as well, like every other operation, which reads oddly
+ * for about a second: a workflow step that writes a workflow. `remember` is in the same position and
+ * has been since ADR 0050. The alternative is a flag saying which operations are for which caller,
+ * which is a second rule to keep in step with the first, and the picker is a searchable list rather
+ * than a menu somebody has to read to the end.
+ */
+
+export function workflowOperations(deps: OperationDeps): Operation[] {
+    return [
+        {
+            name: "list_workflow_steps",
+            label: "List workflow steps",
+            risk: "read",
+            description:
+                "The steps a workflow can be built from, with the ports each one takes and gives. " +
+                "Search with `q` — a step's name, or what it does. Every step has an id like `read`, " +
+                "`analyze`, `operate:create_container` or `trigger:mail.received`, and that id is what " +
+                "write_workflow expects. Look here before writing a graph: which triggers and which " +
+                "operations exist depends on what is installed.",
+            args: {
+                type: "object",
+                properties: {
+                    q: { type: "string", description: "Words to match against a step's id, name or description." },
+                    limit: { type: "number", description: "How many to list. 20 by default, 60 at most." }
+                }
+            },
+            result: {
+                type: "object",
+                properties: {
+                    steps: {
+                        type: "array",
+                        items: {
+                            type: "object",
+                            properties: {
+                                id: { type: "string" },
+                                label: { type: "string" },
+                                group: { type: "string" },
+                                description: { type: "string" },
+                                inputs: { type: "array", items: { type: "string" } },
+                                outputs: { type: "array", items: { type: "string" } }
+                            }
+                        }
+                    },
+                    total: { type: "number" }
+                }
+            },
+            async run(_ctx, args) {
+                const q = String(args.q ?? "")
+                    .toLowerCase()
+                    .trim();
+                const limit = Math.min(Math.max(Number(args.limit ?? 20) || 20, 1), 60);
+                const all = await deps.workflows.steps();
+                const matched = q ? all.filter((template) => matches(template, q)) : all;
+                const shown = matched.slice(0, limit);
+
+                const lines = shown.map((template) => {
+                    const fields = settable(template);
+                    return (
+                        `- ${template.id} — ${template.label} [${template.group}]\n` +
+                        `    in: ${ports(template.inputs)}\n` +
+                        `    out: ${ports(template.outputs)}` +
+                        (fields.length > 0 ? `\n    set: ${fields.join(", ")}` : "")
+                    );
+                });
+                const more =
+                    matched.length > shown.length
+                        ? `\n(${matched.length - shown.length} more; narrow the search with q)`
+                        : "";
+                return {
+                    summary: `${matched.length} steps${q ? ` matching “${q}”` : ""}`,
+                    detail:
+                        shown.length > 0
+                            ? `${lines.join("\n")}${more}`
+                            : `Nothing matches “${q}”. Try a shorter word, or leave q out to see everything.`,
+                    value: {
+                        steps: shown.map((template) => ({
+                            id: template.id,
+                            label: template.label,
+                            group: template.group,
+                            description: template.description,
+                            set: settable(template),
+                            inputs: template.inputs.map(portOf),
+                            outputs: template.outputs.map(portOf)
+                        })),
+                        total: matched.length
+                    }
+                };
+            }
+        },
+        {
+            name: "write_workflow",
+            label: "Write a workflow",
+            risk: "write",
+            description:
+                "Put steps and wires into a workflow container. Each step names one `step` id from " +
+                "list_workflow_steps and an `id` of your own choosing, which is what the wires refer " +
+                "to; `config` fills in what that step needs (a prompt, a condition, an operation's " +
+                "arguments) and anything a wire supplies can be left out. A wire runs from one step's " +
+                "output port to another's input port, named as list_workflow_steps names them. " +
+                "**This replaces the whole graph** — read the workflow first if you are changing one — " +
+                "and it lays the boxes out for you unless you give coordinates. The result tells you " +
+                "what is still wrong with it, in the same words the editor shows the user. " +
+                "A workflow you write is left switched **off**: only a person turns one on.",
+            args: {
+                type: "object",
+                properties: {
+                    containerId: { type: "string", description: "An existing container of type `workflow`." },
+                    steps: {
+                        type: "array",
+                        description: "Every step in the workflow. The ones that were there before are replaced.",
+                        items: {
+                            type: "object",
+                            properties: {
+                                id: { type: "string", description: "Your name for this step, used by the wires." },
+                                step: { type: "string", description: "A step id from list_workflow_steps." },
+                                label: { type: "string", description: "What to call it on the canvas." },
+                                config: {
+                                    type: "object",
+                                    description:
+                                        "What this step needs set: a prompt, a condition, an operation's arguments.",
+                                    additionalProperties: true
+                                }
+                            },
+                            required: ["id", "step"]
+                        }
+                    },
+                    wires: {
+                        type: "array",
+                        description: "What feeds what.",
+                        items: {
+                            type: "object",
+                            properties: {
+                                from: { type: "string", description: "The id of the step it comes out of." },
+                                fromPort: { type: "string", description: "That step's output port." },
+                                to: { type: "string", description: "The id of the step it goes into." },
+                                toPort: { type: "string", description: "That step's input port." }
+                            },
+                            required: ["from", "fromPort", "to", "toPort"]
+                        }
+                    }
+                },
+                required: ["containerId", "steps"]
+            },
+            result: {
+                type: "object",
+                properties: {
+                    containerId: { type: "string" },
+                    steps: { type: "number" },
+                    wires: { type: "number" },
+                    problems: { type: "array", items: { type: "string" } }
+                }
+            },
+            async describe(_ctx, args) {
+                const count = Array.isArray(args.steps) ? args.steps.length : 0;
+                return `Write ${count} step${count === 1 ? "" : "s"} into a workflow`;
+            },
+            async run(ctx, args) {
+                const containerId = requireId(args.containerId);
+                // The guard, before anything is read or written. `edit`, like every other write.
+                await deps.acl.require(ctx.userId, containerId, "edit");
+                const container = await deps.containers.get(ctx.userId, containerId);
+                if (container.type !== "workflow") {
+                    throw new Error(
+                        `“${container.title}” is a ${container.type}, not a workflow. ` +
+                            "Make one with create_container first."
+                    );
+                }
+
+                const spec = readSpec(args);
+                const written = await deps.workflows.write(containerId, spec);
+
+                const problems = written.problems.map(
+                    (problem) => `${problem.step}: ${problem.message}${problem.fatal ? " (this stops it running)" : ""}`
+                );
+                const counts = `${written.graph.nodes.length} steps and ${written.graph.edges.length} wires`;
+                return {
+                    summary: `Wrote ${counts} into “${container.title}”`,
+                    detail:
+                        (problems.length > 0
+                            ? `Wrote ${counts}. Still to sort out:\n${problems.map((line) => `- ${line}`).join("\n")}`
+                            : `Wrote ${counts}. Nothing is missing.`) +
+                        (written.wasEnabled
+                            ? "\nIt was switched on, and writing a graph switches it off: what was turned on was " +
+                              "the graph that was there before. Tell the user, so they can look at this one and " +
+                              "turn it back on."
+                            : "\nIt is switched off, as every workflow you write is. Only the user can turn it on."),
+                    value: {
+                        containerId,
+                        steps: written.graph.nodes.length,
+                        wires: written.graph.edges.length,
+                        problems
+                    }
+                };
+            }
+        }
+    ];
+}
+
+/** The arguments as a specification, with the shapes a model gets wrong turned into sentences. */
+function readSpec(args: Record<string, unknown>): GraphSpec {
+    const steps = args.steps;
+    if (!Array.isArray(steps)) {
+        throw new Error("`steps` has to be a list of steps.");
+    }
+    const nodes = steps.map((raw, at): WorkflowNodeSpec => {
+        if (typeof raw !== "object" || raw === null) {
+            throw new Error(`Step ${at + 1} is not an object.`);
+        }
+        const step = raw as Record<string, unknown>;
+        const id = typeof step.id === "string" ? step.id : "";
+        const which = typeof step.step === "string" ? step.step : "";
+        if (!id || !which) {
+            throw new Error(`Step ${at + 1} needs an "id" of your own and a "step" from list_workflow_steps.`);
+        }
+        return {
+            id,
+            step: which,
+            ...(typeof step.label === "string" && { label: step.label }),
+            ...(isRecord(step.config) && { config: step.config }),
+            ...(typeof step.x === "number" && { x: step.x }),
+            ...(typeof step.y === "number" && { y: step.y })
+        };
+    });
+
+    const wires = args.wires ?? [];
+    if (!Array.isArray(wires)) {
+        throw new Error("`wires` has to be a list of wires.");
+    }
+    const edges = wires.map((raw, at): WorkflowEdgeSpec => {
+        const wire = isRecord(raw) ? raw : {};
+        const from = typeof wire.from === "string" ? wire.from : "";
+        const fromPort = typeof wire.fromPort === "string" ? wire.fromPort : "";
+        const to = typeof wire.to === "string" ? wire.to : "";
+        const toPort = typeof wire.toPort === "string" ? wire.toPort : "";
+        if (!from || !fromPort || !to || !toPort) {
+            throw new Error(`Wire ${at + 1} needs from, fromPort, to and toPort.`);
+        }
+        return { from, fromPort, to, toPort };
+    });
+
+    return { nodes, edges };
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * What a step is, as opposed to what it takes.
+ *
+ * `operation`, `trigger` and `preset` are the template's identity — they are what `step` already
+ * says — and everything else in its configuration is a decision: a prompt, a condition, a question,
+ * an agent's authority, a schedule's cron. Without this line a caller can see a step's ports and has
+ * no way to learn that `analyze` has a `schema`, which is the field that decides what its ports even
+ * are. Measured: a model that could not see it asked for JSON in the prompt instead, wired
+ * `value.urgent`, and built a branch that could never fire.
+ */
+const identity = new Set(["operation", "trigger", "preset"]);
+
+function settable(template: WorkflowNodeTemplate): string[] {
+    const declared = (template.configSchema?.properties ?? {}) as Record<string, unknown>;
+    return [
+        ...new Set([
+            ...Object.keys(template.config ?? {}).filter((key) => !identity.has(key)),
+            ...Object.keys(declared)
+        ])
+    ];
+}
+
+function matches(template: WorkflowNodeTemplate, q: string): boolean {
+    const haystack = `${template.id} ${template.label} ${template.group} ${template.description}`.toLowerCase();
+    return q.split(/\s+/).every((word) => haystack.includes(word));
+}
+
+/** `title* (text), body (text)` — the star is what the step cannot run without. */
+const ports = (list: readonly WorkflowPort[]): string => (list.length > 0 ? list.map(portOf).join(", ") : "nothing");
+
+const portOf = (port: WorkflowPort): string => `${port.id}${port.required ? "*" : ""} (${port.type})`;

@@ -270,6 +270,136 @@ describe("the canvas is told where a container may live", () => {
     });
 });
 
+describe("the assistant writes a workflow", () => {
+    /**
+     * ADR 0057. The measured starting point was that it could not: `create_container` made an empty
+     * workflow, `edit_container` answered "A workflow has no editable field called content. It
+     * accepts: nothing", and both models left the box empty having designed the right graph in prose.
+     *
+     * What is asserted here is the door itself — a specification in, a runnable graph out — plus the
+     * two things it must refuse and the one thing it must never do.
+     */
+    const spec = {
+        nodes: [
+            { id: "mail", step: "trigger:manual" },
+            { id: "read", step: "read" },
+            {
+                id: "summary",
+                step: "analyze",
+                label: "Summarise it",
+                config: {
+                    prompt: "Summarise this in one sentence.",
+                    schema: { type: "object", properties: { summary: { type: "string" } } }
+                }
+            },
+            { id: "tell", step: "notify" }
+        ],
+        edges: [
+            { from: "mail", fromPort: "container", to: "read", toPort: "container" },
+            { from: "read", fromPort: "text", to: "summary", toPort: "text" },
+            { from: "summary", fromPort: "summary", to: "tell", toPort: "title" }
+        ]
+    };
+
+    it("turns a list of steps into a graph that runs, and lays it out", async () => {
+        const workflowId = await makeWorkflow([], []);
+
+        const written = await app.server.workflowAuthoring.write(workflowId, spec);
+
+        expect(written.graph.nodes.map((node) => node.id)).toEqual(["mail", "read", "summary", "tell"]);
+        // The template's own configuration is under the caller's: `analyze` keeps its model field,
+        // and the prompt is the one that was asked for.
+        expect(written.graph.nodes.find((node) => node.id === "summary")!.config).toMatchObject({
+            prompt: "Summarise this in one sentence.",
+            model: ""
+        });
+        // Nobody gave coordinates, so it is arranged left to right rather than piled on the origin.
+        const xs = written.graph.nodes.map((node) => node.x);
+        expect(new Set(xs).size).toBeGreaterThan(1);
+        expect(written.fatal).toBe(false);
+
+        // And it is in the document, which is what the canvas and the runner read.
+        const reread = await app.server.workflows.runner.graphOf(workflowId);
+        expect(reread.nodes).toHaveLength(4);
+        expect(reread.edges).toHaveLength(3);
+        // Written off, and nothing in the call can say otherwise: a graph the assistant may write
+        // *and* start is a way round every refusal it would have got itself.
+        expect(reread.enabled).toBe(false);
+    });
+
+    it("switches a live workflow off when it rewrites it", async () => {
+        const workflowId = await makeWorkflow(
+            [{ id: "start", kind: "trigger", x: 0, y: 0, config: { trigger: "manual" } }],
+            [],
+            { enabled: true }
+        );
+        expect((await app.server.workflows.runner.graphOf(workflowId)).enabled).toBe(true);
+
+        const written = await app.server.workflowAuthoring.write(workflowId, {
+            nodes: [{ id: "start", step: "trigger:manual" }],
+            edges: []
+        });
+
+        // What somebody switched on was the graph that was there a moment ago. Leaving it on would
+        // carry their acceptance of that one over to this one, which nobody agreed to.
+        expect(written.wasEnabled).toBe(true);
+        expect((await app.server.workflows.runner.graphOf(workflowId)).enabled).toBe(false);
+    });
+
+    it("replaces what was there rather than adding to it", async () => {
+        const workflowId = await makeWorkflow([], []);
+        await app.server.workflowAuthoring.write(workflowId, spec);
+
+        await app.server.workflowAuthoring.write(workflowId, {
+            nodes: [{ id: "only", step: "trigger:manual" }],
+            edges: []
+        });
+
+        const reread = await app.server.workflows.runner.graphOf(workflowId);
+        expect(reread.nodes.map((node) => node.id)).toEqual(["only"]);
+        expect(reread.edges).toEqual([]);
+    });
+
+    it("says what is still missing instead of refusing to write it", async () => {
+        const workflowId = await makeWorkflow([], []);
+
+        // An `analyze` with no prompt is a normal state for a graph somebody is halfway through, and
+        // the same sentence the canvas draws under the box comes back to whoever wrote it.
+        const written = await app.server.workflowAuthoring.write(workflowId, {
+            nodes: [{ id: "think", step: "analyze" }],
+            edges: []
+        });
+
+        expect(written.problems.length).toBeGreaterThan(0);
+        expect(written.problems.map((problem) => problem.message).join(" ")).toMatch(
+            /nothing is wired to it.*nothing starts this workflow/is
+        );
+        expect((await app.server.workflows.runner.graphOf(workflowId)).nodes).toHaveLength(1);
+    });
+
+    it("refuses a step that does not exist, and names the nearest ones", async () => {
+        const workflowId = await makeWorkflow([], []);
+
+        await expect(
+            app.server.workflowAuthoring.write(workflowId, {
+                nodes: [{ id: "x", step: "operate:send_mail" }],
+                edges: []
+            })
+        ).rejects.toThrow(/no step called "operate:send_mail"/);
+    });
+
+    it("refuses a wire to a step that is not in the graph", async () => {
+        const workflowId = await makeWorkflow([], []);
+
+        await expect(
+            app.server.workflowAuthoring.write(workflowId, {
+                nodes: [{ id: "one", step: "trigger:manual" }],
+                edges: [{ from: "one", fromPort: "done", to: "two", toPort: "after" }]
+            })
+        ).rejects.toThrow(/"two", which is not one of the steps/);
+    });
+});
+
 describe("mail arrives, and is filed in the day's document", () => {
     /**
      * The graph, left to right:

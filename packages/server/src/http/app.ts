@@ -14,6 +14,7 @@ import type { LlmProvider } from "../agent/provider.js";
 import { registerAgentRoutes } from "../agent/routes.js";
 import { ApprovalService } from "../agent/approvals.js";
 import { MemoryStore } from "../agent/memory.js";
+import type { OperationDeps } from "../agent/operations/index.js";
 import { AgentRuntime } from "../agent/runtime.js";
 import { AgentTurns } from "../agent/turns.js";
 import { authPlugin } from "../auth/plugin.js";
@@ -44,6 +45,7 @@ import { registerPluginRoutes } from "../plugins/routes.js";
 import { registerSearchRoutes } from "../search/routes.js";
 import { SearchService } from "../search/service.js";
 import { NotificationService } from "../shell/notifications.js";
+import { WorkflowAuthoring } from "../workflows/authoring.js";
 import { registerWorkflowRoutes, Workflows } from "../workflows/index.js";
 import { registerShellRoutes } from "../shell/routes.js";
 import { ViewGroupService } from "../shell/view-groups.js";
@@ -282,9 +284,18 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         log: server.log
     });
     server.decorate("agentMemory", memory);
-    // The agent runs *in* the platform rather than beside it: its tools are these same services, and
-    // its ACL is the caller's, which is why it takes them by injection and holds no credential itself.
-    const agentRuntime = new AgentRuntime({
+    /*
+     * What the platform can be asked to do, as one object (ADR 0035).
+     *
+     * Built once and handed to both callers, because the agent's tools and a workflow's steps are
+     * the *same* operations — "the assistant may never send a mail" is one sentence with one
+     * implementation, and two literals of these fields would be two places to forget one.
+     *
+     * `workflows` reaches forward to a service defined below it, which is the one knot in this file
+     * and an unavoidable one: authoring a graph needs the node catalogue, and the catalogue is
+     * assembled out of this very object. The thunks are called per request, long after both exist.
+     */
+    const operationDeps: OperationDeps = {
         db,
         acl,
         containers: containerService,
@@ -295,10 +306,29 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         content: contentWriter,
         text: textProjection,
         plugins: pluginRegistry,
+        memory,
+        workflows: {
+            steps: () => workflowAuthoring.steps(),
+            write: (containerId, spec) => workflowAuthoring.write(containerId, spec)
+        }
+    };
+    const workflowAuthoring = new WorkflowAuthoring({
+        crdt,
+        plugins: pluginRegistry,
+        types: containerTypes,
+        operations: operationDeps,
+        publish: (containerId, payload) => sync.publishServerUpdate(containerId, "content", payload)
+    });
+    server.decorate("workflowAuthoring", workflowAuthoring);
+    // The agent runs *in* the platform rather than beside it: its tools are these same services, and
+    // its ACL is the caller's, which is why it takes them by injection and holds no credential itself.
+    const agentRuntime = new AgentRuntime({
+        ...operationDeps,
+        // The runtime wants the whole memory store, not the one method the operations see.
+        memory,
         chats: chatService,
         approvals: approvalService,
         provider: llmProvider,
-        memory,
         log: server.log
     });
     /*
@@ -336,19 +366,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         db,
         acl,
         crdt,
-        operations: {
-            db,
-            acl,
-            containers: containerService,
-            types: containerTypes,
-            projection: documentProjection,
-            crdt,
-            search: searchService,
-            content: contentWriter,
-            text: textProjection,
-            plugins: pluginRegistry,
-            memory
-        },
+        operations: operationDeps,
         approvals: approvalService,
         notifications: notificationService,
         provider: llmProvider,

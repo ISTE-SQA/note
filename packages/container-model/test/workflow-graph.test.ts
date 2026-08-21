@@ -270,6 +270,98 @@ describe("planning a graph", () => {
     });
 
     /**
+     * An expression that reads a name the step has not got (ADR 0057).
+     *
+     * The failure it prevents is a silent one: an unknown name is `null`, `truthy(null)` is false,
+     * and the branch takes the same arm for ever. Nothing errors and the run history shows a step
+     * that said "no".
+     */
+    describe("a name the step will never have", () => {
+        /** Only what this check says: an unwired graph has its own complaints and they are not these. */
+        const condition = (source: string) =>
+            plan(graph([node("b", "branch", { condition: source })], []), ctx).problems.filter((problem) =>
+                problem.message.includes("this step has")
+            );
+
+        it("says so, and says what the step does have", () => {
+            const [problem] = condition("URGENT");
+
+            expect(problem!.message).toContain("URGENT is not something this step has");
+            expect(problem!.message).toContain("It has: value, after");
+            // The example matters: told only that the name was wrong, a model quoted it — which
+            // parses, is a constant, and turned a branch that never fired into one that always did.
+            expect(problem!.message).toContain('value == "urgent"');
+        });
+
+        it("leaves an expression that only reads its own inputs alone", () => {
+            expect(condition('value == "now"')).toEqual([]);
+            // A function's name is not a variable, and `true` is a literal rather than a free name.
+            expect(condition('contains(lower(value), "urgent") == true')).toEqual([]);
+        });
+
+        it("is not fatal: the step still runs, it just always takes the same arm", () => {
+            expect(condition("URGENT")[0]!.fatal).toBe(false);
+        });
+
+        it("says nothing about an expression that will not parse — that is the other check", () => {
+            expect(condition("value ==")).toEqual([]);
+        });
+
+        it("catches the answer to the first message: a constant decides nothing either", () => {
+            const [problem] = plan(graph([node("b", "branch", { condition: '"urgent"' })], []), ctx).problems.filter(
+                (candidate) => candidate.message.includes("decides the same way")
+            );
+
+            expect(problem!.message).toContain("reads none of the step's inputs");
+            expect(problem!.fatal).toBe(false);
+            // A transform is left alone: `today()` is a perfectly good expression that reads nothing.
+            expect(
+                plan(graph([node("t", "transform", { expression: "today()", inputs: [] })], []), ctx).problems.filter(
+                    (candidate) => candidate.message.includes("decides the same way")
+                )
+            ).toEqual([]);
+        });
+    });
+
+    /**
+     * Reaching into a wire that does not carry an object (ADR 0057).
+     *
+     * The one in this family that needs the edges: whether `value.urgent` means anything depends on
+     * what is plugged into `value`.
+     */
+    describe("a property of something that is not an object", () => {
+        const analyzing = (fromPort: string) =>
+            plan(
+                graph(
+                    [
+                        node("a", "analyze", {
+                            prompt: "Is it urgent?",
+                            schema: {
+                                type: "object",
+                                properties: { summary: { type: "string" }, urgent: { type: "boolean" } }
+                            }
+                        }),
+                        node("b", "branch", { condition: "value.urgent == true" })
+                    ],
+                    [{ from: "a", fromPort, to: "b", toPort: "value" }]
+                ),
+                ctx
+            ).problems.filter((problem) => problem.message.includes("always empty"));
+
+        it("says which wire it is and what it actually carries", () => {
+            const [problem] = analyzing("urgent");
+
+            expect(problem!.message).toContain("which carries boolean");
+            expect(problem!.message).toContain("value.urgent is always empty");
+            expect(problem!.fatal).toBe(false);
+        });
+
+        it("leaves the wire that does carry the whole answer alone", () => {
+            expect(analyzing("result")).toEqual([]);
+        });
+    });
+
+    /**
      * Placements the canvas can be certain about before anything runs (ADR 0056).
      *
      * Every case here needs *both* ends to be knowable: the type comes from the create step's own

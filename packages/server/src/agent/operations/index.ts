@@ -2,6 +2,7 @@ import { offeredActions, offeredCapabilities, pluginOperations } from "./plugins
 import { readOperations } from "./read.js";
 import { OperationRegistry, type Operation, type OperationDeps } from "./registry.js";
 import { creatableTypes, writeOperations } from "./write.js";
+import { workflowOperations } from "./workflows.js";
 
 export {
     OperationRegistry,
@@ -10,7 +11,8 @@ export {
     type OperationContext,
     type OperationDeps,
     type OperationResult,
-    type TextProjector
+    type TextProjector,
+    type WorkflowAuthor
 } from "./registry.js";
 
 /**
@@ -27,7 +29,12 @@ export {
  * copy of the invalidation logic.
  */
 export async function buildRegistry(deps: OperationDeps): Promise<OperationRegistry> {
-    const operations = [...readOperations(deps), ...writeOperations(deps), ...pluginOperations(deps)];
+    const operations = [
+        ...readOperations(deps),
+        ...writeOperations(deps),
+        ...workflowOperations(deps),
+        ...pluginOperations(deps)
+    ];
     const [types, capabilities, actions] = await Promise.all([
         creatableTypes(deps),
         offeredCapabilities(deps),

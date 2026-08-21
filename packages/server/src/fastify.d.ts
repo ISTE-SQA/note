@@ -25,6 +25,7 @@ import type { PluginRegistry } from "./plugins/registry.js";
 import type { SearchService } from "./search/service.js";
 import type { NotificationService } from "./shell/notifications.js";
 import type { ViewGroupService } from "./shell/view-groups.js";
+import type { WorkflowAuthoring } from "./workflows/authoring.js";
 import type { Workflows } from "./workflows/index.js";
 
 declare module "fastify" {
@@ -63,6 +64,8 @@ declare module "fastify" {
         llmProvider: LlmProvider;
         /** The runner, the subscriptions and the node catalogue (§8.2, ADR 0037). */
         workflows: Workflows;
+        /** Writing a graph from a description of one (ADR 0057) — the assistant's door onto a canvas. */
+        workflowAuthoring: WorkflowAuthoring;
         /** preHandler: rejects with 401 unless a valid access token is present. */
         requireUser: preHandlerHookHandler;
         /** preHandler: `requireUser` plus an admin role check. */

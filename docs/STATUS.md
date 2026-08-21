@@ -2,6 +2,42 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-21, later still: the assistant can build a workflow** (ADR 0057). It could not, and the
+measurement is the entry: asked for "when a mail arrives, summarise it and tell me if it is urgent",
+`qwen-38-27B` designed the right five-step graph in prose, tried to write it as a markdown list
+through `create_container`, was told `(ignored: content)`, tried `edit_container`, was told **"A
+workflow has no editable field called content. It accepts: nothing"**, and left behind a container
+whose text projection read `An empty workflow.` The model was never the problem; there was no door.
+
+- **`list_workflow_steps` (🟢) and `write_workflow` (🔵).** A step names a **template id** from the
+  catalogue rather than a kind and a config, since the catalogue already carries both. Coordinates are
+  optional — `layoutGraph` arranges it. It replaces the whole graph and refuses only what it cannot
+  represent (an unknown step, a wire to a step that is not there), reporting everything else as
+  `plan()`'s problems. That last part is the feature: the model reads them and fixes the graph.
+- **Writing a graph switches the workflow off**, including one that was on. Not because a step could
+  do what the assistant cannot — a run uses the same registry and a `confirm` step still parks — but
+  because turning one on is _standing_ authority: unattended, repeated, with approvals arriving hours
+  later out of context. `WorkflowAuthoring` is in `packages/server/src/workflows/authoring.ts`;
+  `OperationDeps` gained `workflows`, and the two `OperationDeps` literals in `http/app.ts` became one.
+- **Three new planner checks**, all of which the canvas shows too, and all of which were knowable
+  before: an expression naming something the step has not got (always `null`, so the branch never
+  fires), a condition that reads none of its inputs (always the same arm — this is what a model
+  produces when told only that the first was wrong: it quotes the word), and a property read off a
+  wire that does not carry an object. Non-fatal, like every per-node problem.
+- **`create_container` no longer says `(ignored: title)`** about a container it has just titled. The
+  platform's own types declare no create schema, so the filter dropped `title` every time; one run
+  answered the message by creating the container a second time.
+
+After: the same request, the same model — `list_workflow_steps` ×2, `create_container`,
+`write_workflow` ×2, the second fixing everything the first was told about. Five steps, ten wires,
+nothing missing, off, and an answer that says where it is and that only the user can start it. The
+graph is the one a person would draw: `mail.received` → `read` → `analyze` with a `{summary, urgent}`
+schema → `branch` on the boolean → `notify` on the `then` arm.
+
+Driving the agent from a script is `scratchpad/agent.mjs` in this session's directory: log in, open a
+socket, `agentSend`, answer `approvalRequested`, and read the tool steps back off `agentEvent`. Set
+the chat to `mode: "auto"` first or every write stops on an approval.
+
 **2026-08-21, later still: a tidied wire lands on the right side of the box.** Two reports, one of
 them a real defect in the automatic layout.
 

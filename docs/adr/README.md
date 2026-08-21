@@ -95,3 +95,4 @@ Nothing outstanding.
 | [0054](0054-a-wire-carries-its-own-route.md)                               | A wire carries its own route                                                        | accepted   |
 | [0055](0055-an-agent-step-declares-its-authority.md)                       | An agent step declares its authority                                                | accepted   |
 | [0056](0056-a-container-on-the-canvas.md)                                  | A container on the canvas                                                           | accepted   |
+| [0057](0057-the-assistant-writes-a-workflow.md)                            | The assistant writes a workflow, and never turns one on                             | accepted   |

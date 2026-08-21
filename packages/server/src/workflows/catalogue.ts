@@ -157,8 +157,9 @@ export async function buildCatalogue(
         kind: "analyze",
         label: "Ask a model",
         description:
-            "Reads text and fills a shape you describe. It calls no tools and changes nothing — wire its " +
-            "answer into a step that does.",
+            "Reads text and fills a shape you describe: `schema` is a JSON Schema, and every property " +
+            "in it becomes an output port to wire from — so asking for a field in the prompt and not " +
+            "in the schema gets you neither. It calls no tools and changes nothing.",
         icon: "sparkles",
         group: "Steps",
         config: analyzeConfig,
@@ -207,7 +208,10 @@ export async function buildCatalogue(
         id: "branch",
         kind: "branch",
         label: "Branch",
-        description: "Sends what it is given one way or the other, depending on a condition.",
+        description:
+            "Sends what it is given one way or the other, depending on a condition — an expression over " +
+            'this step\'s own inputs, like `value == "now"`. A condition that does not read an input ' +
+            "decides the same way every time.",
         icon: "git-branch",
         group: "Logic",
         config: { condition: "value" },

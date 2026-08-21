@@ -104,7 +104,9 @@ Two refusals are worth knowing about, because they come back to the model as sen
 rather than as failures. A field the schema does not declare is dropped, and if that leaves nothing to
 change the call is refused with the list of fields the type does accept. A field the schema marks
 required and the call omits is refused by name. When something _was_ changed and something else was
-dropped, the step says which — `(ignored: …)`.
+dropped, the step says which — `(ignored: …)`. **`title` is never in that list**: it is the
+container's title whether or not the type's schema declares one, and reporting it as ignored told the
+model its call had not worked when it had.
 
 **`remember`** — keeps one short line about the person or how they work, for later conversations
 (ADR 0050). It is appended to an ordinary **document** called `Memory` in their own root, made the
@@ -248,6 +250,28 @@ Derived from the document's headings on every settle (ADR 0011), not stored sepa
 | `move_container`   | 🔵 / 🟡 | Moving a section moves its text inside the document. Escalates like any other move. |
 | `delete_container` | 🟡      | Removes the heading and its text from the document.                                 |
 | `rename_container` | 🔵 / 🟡 | Rewrites the heading line.                                                          |
+
+### `workflow` — a graph the platform runs on its own
+
+A workflow is steps and wires: a trigger, some operations, a model asked a question, a branch. It runs
+**as the person who owns it, with everything they can reach**, which is why the two halves of it are
+split between the assistant and them (ADR 0057).
+
+- **Text:** what it does, step by step, in the order it runs (`graphToText`). Positions are left out —
+  where a box sits is layout, not meaning.
+- **Assistant may create:** yes, and may fill in — with `write_workflow`, not `edit_container`. A
+  graph is a CRDT the platform owns, so it has no markdown body and no `agentSchema`.
+
+| Operation             | Class | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| --------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_workflow_steps` | 🟢    | The steps a graph may be built from, with the ports each takes and gives. Depends on what is installed, so it is asked rather than remembered.                                                                                                                                                                                                                                                                                                                                  |
+| `write_workflow`      | 🔵    | Replaces the steps and wires. Lays the boxes out when no coordinates are given, and answers with what is still missing — the same sentences the canvas shows.                                                                                                                                                                                                                                                                                                                   |
+| `edit_container`      | —     | Not offered: a workflow's content is not markdown. It answers "no editable field called content".                                                                                                                                                                                                                                                                                                                                                                               |
+| turning a workflow on | 🔴    | **There is no operation for it, in any mode**, and writing a graph switches the workflow off. Not because a step could do what the assistant cannot — a run uses the same registry, and a `confirm` step still parks and asks — but because turning one on is standing authority rather than one act: it runs unattended, on events nobody watched, and its approvals arrive hours later out of context. Authoring is the assistant's; enabling is the person's, on the canvas. |
+
+> `write_workflow` replaces the whole graph rather than merging into it. Merging needs a rule for what
+> happens to a step nobody mentioned, and every answer to that surprises somebody. Read the workflow
+> first if you are changing one.
 
 ### `link` — a second name for something
 

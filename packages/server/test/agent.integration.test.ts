@@ -160,7 +160,8 @@ beforeAll(async () => {
         search: app.server.searchService,
         content: app.server.contentWriter,
         text: app.server.textProjection,
-        plugins: app.server.pluginRegistry
+        plugins: app.server.pluginRegistry,
+        workflows: app.server.workflowAuthoring
     });
     runtime = new AgentRuntime({
         db,
@@ -642,6 +643,98 @@ describe("the tools", () => {
  * question with an answer only the turn's own context has, and getting it from anywhere else is the
  * failure mode worth a test.
  */
+describe("building a workflow", () => {
+    /**
+     * ADR 0057, from the caller's side. The graph itself is `workflows.integration.test.ts`; what is
+     * asserted here is the pair of operations — that the catalogue is legible as a list of steps with
+     * their ports, and that writing into something that is not a workflow says so rather than
+     * mangling it.
+     */
+    it("lists the steps with the ports each one takes and gives", async () => {
+        const registry = await buildRegistry(toolDeps());
+        const steps = registry.get("list_workflow_steps")!;
+
+        const outcome = await steps.run(asUser(owner.id), { q: "create container" });
+
+        expect(outcome.detail).toContain("operate:create_container");
+        // `set:` is what the caller cannot otherwise learn — an operation step has nothing to set,
+        // and `analyze` has a `schema` that decides what its own output ports are.
+        expect(outcome.detail).not.toContain("set: operation");
+        // The ports, in the form a wire needs: a name, whether it is required, and its type.
+        expect(outcome.detail).toMatch(/parentId\* \(container\)/);
+        expect(outcome.detail).toMatch(/out:.*containerId \(container\)/);
+        // A read, so it never asks.
+        expect(steps.risk).toBe("read");
+
+        const model = await steps.run(asUser(owner.id), { q: "ask a model" });
+        expect(model.detail).toContain("set: prompt, model, schema");
+    });
+
+    it("does not report the title as ignored when it was used", async () => {
+        const root = await containers.ensureUserRoot(owner.id);
+        const registry = await buildRegistry(toolDeps());
+        const create = registry.get("create_container")!;
+
+        const outcome = await create.run(asUser(owner.id), {
+            parentId: root.id,
+            type: "workflow",
+            title: "Named on purpose"
+        });
+
+        expect(outcome.detail).toContain("Named on purpose");
+        // The platform's own types declare no create schema, so the filter dropped `title` into the
+        // ignored list — about the container it had just named. A model reading that cannot tell it
+        // from a refusal, and one answered it by creating the container a second time.
+        expect(outcome.detail).not.toContain("ignored");
+    });
+
+    it("refuses to write a graph into something that is not a workflow", async () => {
+        const root = await containers.ensureUserRoot(owner.id);
+        const document = await containers.create(owner.id, {
+            type: "document",
+            parentId: root.id,
+            title: "Not a workflow",
+            icon: null,
+            config: null
+        });
+        const registry = await buildRegistry(toolDeps());
+        const write = registry.get("write_workflow")!;
+
+        await expect(
+            write.run(asUser(owner.id), {
+                containerId: document.id,
+                steps: [{ id: "one", step: "trigger:manual" }]
+            })
+        ).rejects.toThrow(/is a document, not a workflow/);
+    });
+
+    it("writes the steps it is given and reports what is still missing", async () => {
+        const root = await containers.ensureUserRoot(owner.id);
+        const workflow = await containers.create(owner.id, {
+            type: "workflow",
+            parentId: root.id,
+            title: "Built by the assistant",
+            icon: null,
+            config: null
+        });
+        const registry = await buildRegistry(toolDeps());
+        const write = registry.get("write_workflow")!;
+
+        const outcome = await write.run(asUser(owner.id), {
+            containerId: workflow.id,
+            steps: [
+                { id: "start", step: "trigger:manual" },
+                { id: "tell", step: "notify", config: { title: "Done" } }
+            ],
+            wires: [{ from: "start", fromPort: "done", to: "tell", toPort: "after" }]
+        });
+
+        expect(outcome.summary).toContain("2 steps and 1 wire");
+        expect((outcome.value as { steps: number; wires: number }).steps).toBe(2);
+        expect(write.risk).toBe("write");
+    });
+});
+
 describe("changing the tree", () => {
     it("keeps tidying its own output ordinary, and rearranging somebody else's not", async () => {
         const registry = await buildRegistry(toolDeps());

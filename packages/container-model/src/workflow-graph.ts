@@ -1,7 +1,7 @@
 import type { WorkflowContainerType, WorkflowEdge, WorkflowGraph, WorkflowNode, WorkflowPort } from "@note/protocol";
 import { portsConnect } from "@note/protocol";
 import { placementAllowed } from "./containment.js";
-import { checkExpression } from "./workflow-expressions.js";
+import { checkExpression, membersIn, namesIn } from "./workflow-expressions.js";
 import { defaultLabel, shapeOf, type NodeContext, type NodeShape } from "./workflow-nodes.js";
 
 /**
@@ -64,7 +64,7 @@ export function plan(graph: WorkflowGraph, ctx: NodeContext): Plan {
         if (shape.problem) {
             problems.push({ nodeId: node.id, message: shape.problem, fatal: false });
         }
-        const expressionProblem = expressionProblemOf(node);
+        const expressionProblem = expressionProblemOf(node, shape);
         if (expressionProblem) {
             problems.push({ nodeId: node.id, message: expressionProblem, fatal: false });
         }
@@ -120,6 +120,9 @@ export function plan(graph: WorkflowGraph, ctx: NodeContext): Plan {
 
     for (const planned of nodes.values()) {
         for (const message of placementProblems(planned, nodes, ctx)) {
+            problems.push({ nodeId: planned.node.id, message, fatal: false });
+        }
+        for (const message of reachProblems(planned, nodes)) {
             problems.push({ nodeId: planned.node.id, message, fatal: false });
         }
     }
@@ -270,14 +273,101 @@ function bindingsOf(node: WorkflowNode): Record<string, unknown> {
         : {};
 }
 
-function expressionProblemOf(node: WorkflowNode): string | undefined {
-    if (node.kind === "transform") {
-        return typeof node.config.expression === "string" ? checkExpression(node.config.expression) : undefined;
+function expressionProblemOf(node: WorkflowNode, shape: NodeShape): string | undefined {
+    const source =
+        node.kind === "transform" ? node.config.expression : node.kind === "branch" ? node.config.condition : undefined;
+    if (typeof source !== "string") {
+        return undefined;
     }
-    if (node.kind === "branch") {
-        return typeof node.config.condition === "string" ? checkExpression(node.config.condition) : undefined;
+    return checkExpression(source) ?? decidesNothing(node.kind, source, shape);
+}
+
+/**
+ * An expression that parses and cannot mean what it says.
+ *
+ * Two shapes, and both were produced by a model building a graph on 2026-08-21 — the second one *in
+ * answer to* the message about the first, which is why the wording of these matters as much as the
+ * check does (ADR 0057).
+ *
+ * **A name the step has not got.** The scope a `branch` or a `transform` runs in is exactly its
+ * inputs, so a free name outside that set is knowable here. Nothing errors at run time: an unknown
+ * name is `null`, `truthy(null)` is false, and `condition: "urgent"` is a branch that never fires.
+ * The run history shows a step that said "no", which is not a complaint anybody can act on.
+ *
+ * **A condition that reads nothing at all.** Told that `urgent` was not a name it had, the model
+ * quoted it — a string literal, which parses, is constant, and is always true. So the branch went
+ * from never firing to always firing and the graph still looked finished. A condition that does not
+ * read an input is a decision that has already been made.
+ *
+ * Both are non-fatal, like every other per-node problem: the step runs. It simply always does the
+ * same thing.
+ */
+function decidesNothing(kind: WorkflowNode["kind"], source: string, shape: NodeShape): string | undefined {
+    const known = shape.inputs.map((port) => port.id);
+    const names = namesIn(source);
+    const stray = names.filter((name) => !known.includes(name));
+    const has = known.length > 0 ? known.join(", ") : "nothing";
+    // The example is worth more than the rule: what is wanted is a *comparison*, and both mistakes
+    // are attempts at one with a half of it missing.
+    const instead = known.includes("value") ? ' — for instance value == "urgent".' : ".";
+
+    if (stray.length > 0) {
+        return (
+            `${stray.join(" and ")} ${stray.length === 1 ? "is" : "are"} not something this step has, so ` +
+            `${stray.length === 1 ? "it is" : "they are"} always empty. It has: ${has}. ` +
+            `Compare one of those against text instead${instead}`
+        );
+    }
+    if (kind === "branch" && names.length === 0 && known.length > 0) {
+        return (
+            "This condition reads none of the step's inputs, so it decides the same way every time. " +
+            `It has: ${has}. Compare one of those against text${instead}`
+        );
     }
     return undefined;
+}
+
+/**
+ * Reaching into something that is not an object.
+ *
+ * The third of this family, and the one that needs the wires rather than the node alone: `value` is
+ * whatever is plugged into it, so whether `value.urgent` means anything is a fact about the *edge*.
+ * Reading a property of a boolean or a string is `null` — not an error — so the branch never fires,
+ * the run history says "no", and the graph looks finished. It is the exact graph a model produces
+ * when it has asked a model for `{summary, urgent}` and then wires the `urgent` port, rather than the
+ * whole answer, into the condition (ADR 0057).
+ *
+ * Only checked where the wire says what it carries. An unwired port has its own complaint already,
+ * and `any` and `object` are both legitimate things to reach into.
+ */
+function reachProblems(planned: PlannedNode, nodes: Map<string, PlannedNode>): string[] {
+    const source =
+        planned.node.kind === "transform"
+            ? planned.node.config.expression
+            : planned.node.kind === "branch"
+              ? planned.node.config.condition
+              : undefined;
+    if (typeof source !== "string" || checkExpression(source)) {
+        return [];
+    }
+
+    const messages: string[] = [];
+    for (const { name, property } of membersIn(source)) {
+        const [edge] = planned.incoming.get(name) ?? [];
+        if (!edge) {
+            continue;
+        }
+        const from = nodes.get(edge.from);
+        const port = from && portOf(from.shape.outputs, edge.fromPort);
+        if (!from || !port || port.type === "object" || port.type === "any") {
+            continue;
+        }
+        messages.push(
+            `${name} comes from ${from.label}'s ${port.label}, which carries ${port.type}, so ` +
+                `${name}.${property} is always empty. Wire the whole answer in, or test ${name} itself.`
+        );
+    }
+    return messages;
 }
 
 /**

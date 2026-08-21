@@ -299,8 +299,39 @@ async function asDataUri(bytes: ArrayBuffer, contentType?: string): Promise<stri
     });
 }
 
-onMounted(parse);
-onBeforeUnmount(() => observer?.disconnect());
+/**
+ * The frame steps out of the way of a drag (`pointer-events`), for as long as one is in flight.
+ *
+ * A mail's own HTML is a frame, and a frame is a document of its own: a drag over one is the *inner*
+ * document's to answer, and it answers nothing — so a container dragged onto the body of an open mail
+ * got the "no" cursor over the largest thing on screen, and the thread underneath, which does take
+ * one into the reply, never heard about it. Nothing inside the frame is dragged onto, so it loses
+ * nothing by being transparent while the pointer is carrying something.
+ *
+ * On the document rather than on this element, because by the time the pointer is over the frame it
+ * is too late to ask: the events are already going somewhere else. `dragstart` is composed and
+ * bubbles out of every shadow root in the page, so the sidebar's row reaches this.
+ */
+const dragInFlight = ref(false);
+const startedDrag = (): void => {
+    dragInFlight.value = true;
+};
+const endedDrag = (): void => {
+    dragInFlight.value = false;
+};
+
+onMounted(() => {
+    parse();
+    document.addEventListener("dragstart", startedDrag, true);
+    document.addEventListener("dragend", endedDrag, true);
+    document.addEventListener("drop", endedDrag, true);
+});
+onBeforeUnmount(() => {
+    observer?.disconnect();
+    document.removeEventListener("dragstart", startedDrag, true);
+    document.removeEventListener("dragend", endedDrag, true);
+    document.removeEventListener("drop", endedDrag, true);
+});
 watch(() => props.source, parse);
 watch(
     () => props.attachments,
@@ -337,6 +368,7 @@ watch(dark, draw);
         <iframe
             ref="frame"
             class="block h-[28rem] w-full border-0 bg-transparent"
+            :class="dragInFlight ? 'pointer-events-none' : ''"
             title="Message, as it was sent"
             sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"
             referrerpolicy="no-referrer"

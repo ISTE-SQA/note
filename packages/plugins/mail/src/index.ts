@@ -33,6 +33,14 @@ async function bodyOf(ctx: ContainerContext, containerId: string): Promise<strin
     return handle.doc.getText(CONTENT).toString();
 }
 
+/**
+ * The account, a thread and a draft take a container dropped into their **middle**, the way a document
+ * does (`acceptsEmbeds`): it goes into the mail being written, and only a strip along the border
+ * splits the pane. Without it the pane owned its own body, so a document dragged onto a conversation
+ * offered to open a tab and nothing else — the reply's frame never appeared, because the drag never
+ * reached it. The parts of these views that are lists rather than mail refuse the drop, and the pane
+ * takes it back and opens what was dragged.
+ */
 const account: ContainerTypeImpl = {
     type: "mail-account",
     render(): Component {
@@ -42,7 +50,8 @@ const account: ContainerTypeImpl = {
         const page = await ctx.containers.children(ctx.containerId, { limit: 200 });
         return [ctx.container.value.title, ...page.items.map((folder) => folder.title)].join("\n");
     },
-    capabilities: [searchContacts, sendInvitation]
+    capabilities: [searchContacts, sendInvitation],
+    acceptsEmbeds: true
 };
 
 const folder: ContainerTypeImpl = {
@@ -76,7 +85,8 @@ const thread: ContainerTypeImpl = {
             parts.push(`\n${senderLabel(info)} — ${info.date}\n${body}`);
         }
         return parts.join("\n");
-    }
+    },
+    acceptsEmbeds: true
 };
 
 const message: ContainerTypeImpl = {
@@ -124,7 +134,8 @@ const draft: ContainerTypeImpl = {
             .filter(Boolean)
             .join("\n");
         return `${header}\n\n${body}`;
-    }
+    },
+    acceptsEmbeds: true
 };
 
 const plugin: NotePlugin = {

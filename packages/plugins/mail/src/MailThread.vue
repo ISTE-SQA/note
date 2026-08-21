@@ -2,13 +2,13 @@
 import MailActions from "./MailActions.vue";
 import { inReadingPane } from "./host";
 import MailDraft from "./MailDraft.vue";
-import { appendEmbed, containerFromDrag, isContainerDrag } from "@note/editor-document";
+import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import MailEntry from "./MailEntry.vue";
 import { readMessage, type MessageInfo } from "./config";
 import { markRead } from "./read";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, onMounted, ref, shallowRef } from "vue";
+import { computed, onMounted, ref, shallowRef, useTemplateRef } from "vue";
 
 /**
  * A conversation: its messages in the order they happened, and a composer under them.
@@ -170,6 +170,12 @@ onMounted(() => {
     });
 });
 
+/** The boxes drawing the unsent replies; the first is the one the thread offers a drop to. */
+interface DraftBox {
+    accept(containerId: string, mode: "embed" | "link"): Promise<void>;
+}
+const replies = useTemplateRef<DraftBox[]>("replies");
+
 /**
  * Dropping a container **on the conversation** while a reply is open.
  *
@@ -182,7 +188,9 @@ onMounted(() => {
 const dropping = ref(false);
 
 function overDrop(event: DragEvent): void {
-    if (!isContainerDrag(event) || drafts.value.length === 0) {
+    // The reply's own box is inside this element and takes the drop at the point it lands; this is
+    // for the rest of the thread, and standing back for it keeps one drop one embed.
+    if (event.defaultPrevented || !isContainerDrag(event) || drafts.value.length === 0) {
         return;
     }
     event.preventDefault();
@@ -202,17 +210,19 @@ function leaveDrop(event: DragEvent): void {
 async function onDrop(event: DragEvent): Promise<void> {
     dropping.value = false;
     const dropped = containerFromDrag(event);
-    if (!dropped || drafts.value.length === 0) {
+    if (event.defaultPrevented || !dropped || drafts.value.length === 0) {
         return;
     }
     event.preventDefault();
     // Written into the draft's own document rather than handed down to the box drawing it: a reply is
     // a container and its text is a CRDT, so the editor mounted on it shows the embed arrive. The
     // first draft, which is the one the thread shows the reader as *the* reply being written.
-    const draft = drafts.value[0]!;
-    const handle = await props.ctx.document(draft.id);
-    await handle.ready;
-    await appendEmbed(props.ctx, handle, draft.id, dropped.containerId, dropped.mode);
+    // Handed to the box drawing the reply rather than written into the draft's document from here.
+    // Both end in the same CRDT, and only one of them shows up: the composer holds the handle its
+    // editor is mounted on, and a second handle opened on the same container is a different object
+    // whose writes reach the pane a server round trip later, if at all. The embed landed in the
+    // stored draft and the box on screen stayed empty — the one place the reader was looking.
+    await replies.value?.[0]?.accept(dropped.containerId, dropped.mode);
 }
 </script>
 
@@ -296,6 +306,7 @@ async function onDrop(event: DragEvent): Promise<void> {
         <div v-if="drafts.length > 0" class="max-h-[70%] flex-none overflow-y-auto">
             <MailDraft
                 v-for="draft in drafts"
+                ref="replies"
                 :key="draft.id"
                 :ctx="ctx"
                 :draft="draft"

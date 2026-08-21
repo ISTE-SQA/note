@@ -80,6 +80,9 @@ const props = defineProps<{
 const emit = defineEmits<{ sent: []; discarded: [string | undefined] }>();
 
 const handle = shallowRef<DocumentHandle>();
+
+/** Bumped to remount the editor when the text is changed underneath it; see {@link accept}. */
+const editorKey = ref(0);
 const fields = ref(readDraft(props.draft));
 const sending = ref(false);
 const progress = ref("");
@@ -213,7 +216,9 @@ function body(): string {
 const dropping = ref(false);
 
 function overDrop(event: DragEvent): void {
-    if (!isContainerDrag(event) || !canEdit.value) {
+    // The editor is inside this element and takes its own drops, which is the better gesture over the
+    // text. Standing back for it is what keeps one drop one embed rather than two.
+    if (event.defaultPrevented || !isContainerDrag(event) || !canEdit.value) {
         return;
     }
     event.preventDefault();
@@ -233,7 +238,7 @@ function leaveDrop(event: DragEvent): void {
 async function onDrop(event: DragEvent): Promise<void> {
     dropping.value = false;
     const dropped = containerFromDrag(event);
-    if (!dropped || !canEdit.value) {
+    if (event.defaultPrevented || !dropped || !canEdit.value) {
         return;
     }
     event.preventDefault();
@@ -247,6 +252,13 @@ async function accept(containerId: string, mode: "embed" | "link"): Promise<void
         return;
     }
     await appendEmbed(props.ctx, opened, props.draft.id, containerId, mode);
+    // **Rebuilt from the document.** A splice made by this peer is one the editor's binding takes for
+    // its own and does not apply back, so the embed landed in the stored draft and the box on screen
+    // went on showing its placeholder — measured on a drop onto the conversation: the draft held
+    // `!embed[…]{mode=embed}` while the composer read "Write a reply". The chat composer carries the
+    // same note against the same binding. Cheap, and the document is the source of truth either way.
+    editorKey.value += 1;
+    await nextTick();
     editor.value?.focus();
 }
 
@@ -448,6 +460,7 @@ async function discard(): Promise<void> {
             >
                 <NoteEditor
                     v-if="handle"
+                    :key="editorKey"
                     ref="editor"
                     :doc="handle.doc"
                     :presence="handle.presence"

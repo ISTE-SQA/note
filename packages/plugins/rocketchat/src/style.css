@@ -155,9 +155,14 @@
 /*
  * A button on the bar that rides a message's top right corner.
  *
- * Here rather than in the class list because there are five of them and they are one control repeated
- * — the same argument `chat-icon-button` above makes, and this is its smaller sibling: no border of
- * its own, since the bar around them draws one for the group.
+ * Here rather than in the class list because there are five of them and they are one control repeated.
+ *
+ * **`chat-icon-button` is not a rule and never was**, despite what this comment claimed until the header
+ * and thread-panel buttons wearing it were found to have no cursor, no hover and no padding — a plain
+ * `<button>` in a product whose every other button is shadcn's. It survives as a *layout hook* only
+ * (`[&_.chat-icon-button]:ml-auto` in `Conversation.vue`'s header); the look comes from `@note/ui/button`,
+ * which those buttons now use. Do not reach for it expecting a style, and do not give it one — a sixth
+ * appearance for a button is the thing this plugin has been careful not to grow.
  */
 .chat-action {
     display: flex;

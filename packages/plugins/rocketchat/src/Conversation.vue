@@ -15,6 +15,7 @@ import {
     type MessageInfo
 } from "./config";
 import { readSiteUrl } from "./config";
+import { Button } from "@note/ui/button";
 import { containerFromDrag, isContainerDrag, openMenu, type MenuItem } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -92,6 +93,27 @@ const shown = ref(PAGE);
 
 /** Which message's thread is open beside the transcript. View state: it survives a pane being split. */
 const threadOf = props.ctx.view.ref<string | undefined>(`thread:${props.roomId ?? props.ctx.containerId}`, undefined);
+
+/**
+ * How wide the thread panel is — in the view, like the room rail's width, so that it is remembered
+ * rather than reset every time a thread is opened.
+ *
+ * **Not keyed by room.** A reader who has decided threads should be wide has decided it about threads,
+ * not about `#deployments`; keying this the way `threadOf` is keyed would make the width something
+ * they had to set again in every room they opened one in.
+ *
+ * The default is wider than the 22rem it replaces: a reply is a conversation and not a footnote, and
+ * at the old width a quoted line plus an avatar left about thirty characters of it on screen.
+ */
+const threadWidth = props.ctx.view.ref("threadWidth", 448);
+const threadDragging = ref(false);
+/** The whole view's width, so the panel cannot be dragged over the transcript it belongs to. */
+const viewWidth = ref(0);
+
+/** Neither column may be squeezed away: the panel keeps a readable measure, the transcript keeps more. */
+const MIN_THREAD = 320;
+const MIN_TRANSCRIPT = 380;
+const THREAD_STEP = 24;
 const log = ref<HTMLElement>();
 
 /** The room this is showing — the one handed down, or the container this view belongs to. */
@@ -184,12 +206,55 @@ const threadReplies = computed<Entry[]>(() => {
         container: entry.container,
         info: entry.info,
         run: continues(rows[index - 1]?.info, entry.info),
-        day: ""
+        // Broken by day, exactly as the transcript is. A thread used to carry one hardcoded "Replies"
+        // rule instead, which told the reader something they could already see — the replies are the
+        // messages below the one that started them — while withholding the thing a thread needs to say
+        // more than the channel does: *when*. A thread is often answered days after it was opened, and
+        // the first reply's day is the one that is genuinely surprising.
+        day: index === 0 || !sameDay(rows[index - 1]!.info.at, entry.info.at) ? dayLabel(entry.info.at) : ""
     }));
 });
 
 function bodyOf(container: Container): string {
     return bodies.value.get(container.id) ?? "";
+}
+
+/**
+ * The thread panel's edge, which is also the handle that moves it — `ChatView`'s rail splitter, mirrored.
+ *
+ * Mirrored in the arithmetic as well as in the look: this panel is on the *right*, so a pointer moving
+ * left makes it wider, which is why the delta is subtracted where the rail's is added.
+ */
+function clampThread(px: number): number {
+    const available = viewWidth.value || px + MIN_TRANSCRIPT;
+    return Math.max(MIN_THREAD, Math.min(px, available - MIN_TRANSCRIPT));
+}
+
+function startThreadResize(event: PointerEvent): void {
+    const handle = event.currentTarget as HTMLElement;
+    const startX = event.clientX;
+    const startWidth = threadWidth.value;
+    handle.setPointerCapture(event.pointerId);
+    threadDragging.value = true;
+
+    const move = (moved: PointerEvent): void => {
+        threadWidth.value = clampThread(startWidth - (moved.clientX - startX));
+    };
+    const stop = (): void => {
+        threadDragging.value = false;
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", stop);
+        handle.removeEventListener("pointercancel", stop);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", stop);
+    handle.addEventListener("pointercancel", stop);
+    event.preventDefault();
+}
+
+/** The keyboard half of the same control: a separator nobody can reach with a key is not a control. */
+function nudgeThread(by: number): void {
+    threadWidth.value = clampThread(threadWidth.value + by);
 }
 
 /**
@@ -260,6 +325,20 @@ const now = ref(Date.now());
 onMounted(() => {
     const ticking = setInterval(() => (now.value = Date.now()), 15_000);
     props.ctx.onDispose(() => clearInterval(ticking));
+
+    // This view's own width, not the window's, for the same reason the rail measures the pane: a
+    // conversation is as often half a screen as all of it, and the thread panel's limit is the space
+    // it is actually sharing.
+    const element = view.value;
+    if (!element) {
+        return;
+    }
+    viewWidth.value = element.getBoundingClientRect().width;
+    const observer = new ResizeObserver((entries) => {
+        viewWidth.value = entries[0]?.contentRect.width ?? viewWidth.value;
+    });
+    observer.observe(element);
+    props.ctx.onDispose(() => observer.disconnect());
 });
 
 /** Whether this message's pencil should be there at all. */
@@ -963,8 +1042,10 @@ defineExpose({
                     {{ info.topic }}
                 </p>
             </div>
-            <button
-                class="chat-icon-button"
+            <Button
+                class="chat-icon-button size-8 text-muted-foreground"
+                variant="ghost"
+                size="icon"
                 type="button"
                 :disabled="refreshing"
                 :data-busy="refreshing || undefined"
@@ -982,7 +1063,7 @@ defineExpose({
                         stroke-linejoin="round"
                     />
                 </svg>
-            </button>
+            </Button>
         </header>
 
         <div class="flex min-h-0 flex-1">
@@ -1059,11 +1140,30 @@ defineExpose({
                 />
             </div>
 
+            <!-- The panel's edge, which is also the handle that moves it. The rail's splitter in
+                 `ChatView`, on the other side of the pane: same hairline, same hit strip, same
+                 highlight — a third look for the same gesture on one screen is what a reader
+                 notices. -->
+            <div
+                v-if="threadParent"
+                class="chat-splitter relative w-px flex-none touch-none cursor-col-resize self-stretch bg-border focus-visible:outline-none"
+                :data-dragging="threadDragging || undefined"
+                role="separator"
+                aria-orientation="vertical"
+                :aria-valuenow="Math.round(threadWidth)"
+                aria-label="Resize the thread"
+                tabindex="0"
+                @pointerdown="startThreadResize"
+                @keydown.left.prevent="nudgeThread(THREAD_STEP)"
+                @keydown.right.prevent="nudgeThread(-THREAD_STEP)"
+            ></div>
+
             <!-- The thread panel: the message that started it, its replies, and a box that answers
                  into the thread rather than into the room. -->
             <aside
                 v-if="threadParent"
-                class="relative flex min-h-0 flex-none basis-[22rem] flex-col border-l border-border"
+                class="relative flex min-h-0 flex-none flex-col"
+                :style="{ flexBasis: `${threadWidth}px` }"
                 aria-label="Thread"
                 @dragover="overDrop"
                 @drop="onDrop($event, 'thread')"
@@ -1072,10 +1172,13 @@ defineExpose({
                     class="flex flex-none items-center justify-between border-b border-border pr-2 pl-[0.85rem] font-semibold [block-size:var(--chat-head)]"
                 >
                     <span>Thread</span>
-                    <button
-                        class="chat-icon-button"
+                    <Button
+                        class="chat-icon-button size-8 text-muted-foreground"
+                        variant="ghost"
+                        size="icon"
                         type="button"
                         aria-label="Close the thread"
+                        data-tip="Close the thread"
                         @click="threadOf = undefined"
                     >
                         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -1087,7 +1190,7 @@ defineExpose({
                                 stroke-linecap="round"
                             />
                         </svg>
-                    </button>
+                    </Button>
                 </header>
                 <div class="min-h-0 flex-1 overflow-y-auto px-[0.6rem] py-2">
                     <MessageRow
@@ -1109,30 +1212,33 @@ defineExpose({
                         @jump="jumpTo"
                         @edit="threadComposer?.startCorrection($event.id)"
                     />
-                    <p class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground">
-                        <span>Replies</span>
-                    </p>
-                    <MessageRow
-                        v-for="reply in threadReplies"
-                        :key="reply.container.id"
-                        :ctx="ctx"
-                        :container="reply.container"
-                        :info="reply.info"
-                        :body="bodyOf(reply.container)"
-                        :run="reply.run"
-                        :avatars="avatars"
-                        :people="people"
-                        :server-id="server?.id ?? ''"
-                        :self="self"
-                        :correcting="reply.container.id === correctingId"
-                        :flash="reply.container.id === landedOn"
-                        :can-edit="canEdit(reply)"
-                        @person="card = $event"
-                        @menu="openMessageMenu(reply, $event, 'thread')"
-                        @quote="quote($event, 'thread')"
-                        @jump="jumpTo"
-                        @edit="threadComposer?.startCorrection($event.id)"
-                    />
+                    <template v-for="reply in threadReplies" :key="reply.container.id">
+                        <p
+                            v-if="reply.day"
+                            class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
+                        >
+                            <span>{{ reply.day }}</span>
+                        </p>
+                        <MessageRow
+                            :ctx="ctx"
+                            :container="reply.container"
+                            :info="reply.info"
+                            :body="bodyOf(reply.container)"
+                            :run="reply.run && !reply.day"
+                            :avatars="avatars"
+                            :people="people"
+                            :server-id="server?.id ?? ''"
+                            :self="self"
+                            :correcting="reply.container.id === correctingId"
+                            :flash="reply.container.id === landedOn"
+                            :can-edit="canEdit(reply)"
+                            @person="card = $event"
+                            @menu="openMessageMenu(reply, $event, 'thread')"
+                            @quote="quote($event, 'thread')"
+                            @jump="jumpTo"
+                            @edit="threadComposer?.startCorrection($event.id)"
+                        />
+                    </template>
                 </div>
                 <Composer
                     ref="threadComposer"

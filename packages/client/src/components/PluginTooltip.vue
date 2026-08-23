@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { activeTooltip, dismissTooltip } from "@/state/tooltip";
+import { activeTooltip, dismissTooltip, type TooltipSide } from "@/state/tooltip";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 /**
@@ -35,7 +35,9 @@ watch(activeTooltip, async (tip) => {
         return;
     }
 
-    const { anchor, side } = tip;
+    const { anchor } = tip;
+    const side =
+        fits(tip.side, anchor, size) || !fits(opposite[tip.side], anchor, size) ? tip.side : opposite[tip.side];
     const horizontal = side === "left" || side === "right";
     const left = horizontal
         ? side === "left"
@@ -56,6 +58,30 @@ watch(activeTooltip, async (tip) => {
 
 function clamp(value: number, low: number, high: number): number {
     return Math.max(low, Math.min(Math.max(low, high), value));
+}
+
+const opposite: Record<TooltipSide, TooltipSide> = { top: "bottom", bottom: "top", left: "right", right: "left" };
+
+/**
+ * Whether the label has room on that side of its trigger, between the trigger and the window's edge.
+ *
+ * The clamp below is not enough on its own: it keeps the label on screen, and at an edge it does that
+ * by sliding it **over the control it describes**. The chat header's "Check now" is the case that
+ * showed it — 49px from the top of the window, with a two-line label wanting 58 — so the label came to
+ * rest across the button it was explaining. Flipping to the other side is the answer everywhere except
+ * where neither side fits, and there the caller keeps its preference and the clamp does what it can.
+ */
+function fits(side: TooltipSide, anchor: DOMRect, size: DOMRect): boolean {
+    switch (side) {
+        case "top":
+            return anchor.top - size.height - offset >= margin;
+        case "bottom":
+            return anchor.bottom + size.height + offset <= window.innerHeight - margin;
+        case "left":
+            return anchor.left - size.width - offset >= margin;
+        default:
+            return anchor.right + size.width + offset <= window.innerWidth - margin;
+    }
 }
 
 const style = computed(() => ({

@@ -192,6 +192,21 @@ export function installTips(): () => void {
     const label = (element: HTMLElement): string => element.dataset.tip ?? "";
     const sideOf = (element: HTMLElement): TooltipSide => (element.dataset.tipSide as TooltipSide) ?? "top";
 
+    /**
+     * Which element the pointer is on, from `pointerover` **and** from `pointermove`.
+     *
+     * `pointerover` alone is the obvious binding and is not enough. It is an *enter* event: the browser
+     * only sends one when it decides the pointer has crossed from one element into another, and there
+     * are several ordinary ways for a plugin's button never to be the subject of one — a bar that is
+     * revealed under a pointer already standing still over it, an element that moves under the pointer
+     * rather than the other way round, and synthetic input, which dispatches moves without ever
+     * computing the enter/leave transitions (`Input.dispatchMouseEvent` sends `pointermove` and no
+     * `pointerover` at all, which is why no browser test could see this).
+     *
+     * `pointermove` has no such gap: while the pointer is on the element, it arrives. The early return
+     * above makes the extra events free — the same element is the same tooltip, and the work is one
+     * walk of `composedPath()` that stops at the first labelled node.
+     */
     const onOver = (event: PointerEvent): void => {
         const element = tipped(event);
         if (element === hovered) {
@@ -239,6 +254,7 @@ export function installTips(): () => void {
     };
 
     document.addEventListener("pointerover", onOver);
+    document.addEventListener("pointermove", onOver);
     document.addEventListener("pointerdown", onDown, { capture: true });
     document.addEventListener("focusin", onFocus);
     document.addEventListener("focusout", onBlur);
@@ -246,6 +262,7 @@ export function installTips(): () => void {
 
     return () => {
         document.removeEventListener("pointerover", onOver);
+        document.removeEventListener("pointermove", onOver);
         document.removeEventListener("pointerdown", onDown, { capture: true });
         document.removeEventListener("focusin", onFocus);
         document.removeEventListener("focusout", onBlur);

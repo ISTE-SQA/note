@@ -5,8 +5,12 @@ import {
     containerActionSchema,
     containerCrdtQuerySchema,
     containerCrdtSchema,
+    containerMirrorRequestSchema,
+    containerMirrorResponseSchema,
     containerPageSchema,
     containerSchema,
+    containerSearchQuerySchema,
+    containerSearchResponseSchema,
     containerTextQuerySchema,
     containerTextSchema,
     contentsQuerySchema,
@@ -130,6 +134,74 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 return app.textProjection.projectForOwnService(request.params.id);
             }
             return app.textProjection.project(request.principal!.userId, request.params.id);
+        }
+    );
+
+    /**
+     * What the **upstream** behind this container has, past what has been mirrored (ADR 0062).
+     *
+     * A different question from `/api/search`, deliberately. That one asks the platform's index — this
+     * instance, ranked, ACL-checked, instant — and for a mirror the index is a bounded subset by
+     * design (§7.7). This asks somebody else's server, through the plugin that holds its credentials,
+     * and answers with descriptions rather than containers: a hit here may never have been mirrored,
+     * so it has no id in this instance until {@link mirror} is asked for one.
+     *
+     * A `POST` for a read, which is the one thing here worth explaining: the query is a person's
+     * search terms, and putting them in a URL puts them in every access log between here and the
+     * plugin's service. The mirrors' own search endpoints take a body for the same reason.
+     */
+    routes.post(
+        "/api/containers/:id/search",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                body: containerSearchQuerySchema,
+                response: {
+                    200: containerSearchResponseSchema,
+                    400: apiErrorSchema,
+                    403: apiErrorSchema,
+                    404: apiErrorSchema
+                }
+            }
+        },
+        async (request) => {
+            const { q, limit } = containerSearchQuerySchema.parse(request.body);
+            return app.upstreamSearch.search(request.principal!.userId, request.params.id, { q, limit });
+        }
+    );
+
+    /**
+     * Mirror-on-demand: make one upstream thing a real container, and say what to open (ADR 0062).
+     *
+     * **`edit`, checked in the service, not `view`.** Searching reads; this writes into somebody's
+     * mailbox subtree, and a person who may read a mailbox but not change it may not cause a mail to
+     * be filed in it. That asymmetry is the whole reason searching and mirroring are two calls rather
+     * than one that quietly does both.
+     */
+    routes.post(
+        "/api/containers/:id/mirror",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                body: containerMirrorRequestSchema,
+                response: {
+                    200: containerMirrorResponseSchema,
+                    400: apiErrorSchema,
+                    403: apiErrorSchema,
+                    404: apiErrorSchema
+                }
+            }
+        },
+        async (request) => {
+            const body = containerMirrorRequestSchema.parse(request.body);
+            return app.upstreamSearch.mirror(request.principal!.userId, request.params.id, {
+                locator: body.locator,
+                ...(body.upstreamId && { upstreamId: body.upstreamId })
+            });
         }
     );
 

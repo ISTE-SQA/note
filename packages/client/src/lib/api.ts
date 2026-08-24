@@ -10,7 +10,11 @@ import type {
     ChatTranscript,
     Container,
     ContainerAction,
+    ContainerMirrorRequest,
+    ContainerMirrorResponse,
     ContainerPage,
+    ContainerSearchQuery,
+    ContainerSearchResponse,
     CopyContainerRequest,
     CreateChatRequest,
     CreateContainerRequest,
@@ -522,6 +526,36 @@ export class ApiClient {
             params.set("offset", String(query.offset));
         }
         return this.request<SearchResponse>(`/api/search?${params.toString()}`, { signal });
+    }
+
+    /**
+     * What the upstream behind a container has, past what has been mirrored (ADR 0062).
+     *
+     * `POST` for a read, which is worth one line: the body is a person's search terms, and a
+     * querystring puts them in every access log between here and somebody else's mail server.
+     *
+     * `signal` is not optional in spirit. This reaches an external service on every call, so an answer
+     * to a question the user has already retyped is not merely stale — it is a request that should
+     * never have been made.
+     */
+    async searchUpstream(
+        containerId: string,
+        query: ContainerSearchQuery,
+        signal?: AbortSignal
+    ): Promise<ContainerSearchResponse> {
+        return this.request<ContainerSearchResponse>(`/api/containers/${encodeURIComponent(containerId)}/search`, {
+            method: "POST",
+            body: query,
+            signal
+        });
+    }
+
+    /** Makes one upstream thing a real container, and answers with what to open (ADR 0062). */
+    async mirrorUpstream(containerId: string, request: ContainerMirrorRequest): Promise<ContainerMirrorResponse> {
+        return this.request<ContainerMirrorResponse>(`/api/containers/${encodeURIComponent(containerId)}/mirror`, {
+            method: "POST",
+            body: request
+        });
     }
 
     // --- view groups (§6.1, §6.3) -------------------------------------------------------------------

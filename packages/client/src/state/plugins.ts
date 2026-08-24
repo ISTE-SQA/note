@@ -529,6 +529,21 @@ const containerApi: ContainerApi = {
         });
         return response.hits.map((hit) => ({ id: hit.containerId, type: hit.type, title: hit.title }));
     },
+    /**
+     * The other search door (ADR 0062), handed to the plugin as-is.
+     *
+     * No re-shaping here on purpose: an upstream hit is not a container and must not be made to look
+     * like one on the way through. `search` above flattens the index's answer into `FoundContainer`
+     * because there every hit *is* a container; here half of them are not, and the half that are say
+     * so by carrying a `containerId`.
+     */
+    async searchUpstream(containerId, query, options) {
+        return api.searchUpstream(containerId, { q: query, limit: options?.limit ?? 20 }, options?.signal);
+    },
+    async mirror(containerId, locator, upstreamId) {
+        const answer = await api.mirrorUpstream(containerId, { locator, ...(upstreamId && { upstreamId }) });
+        return answer.containerId;
+    },
     onChanged(listener) {
         return connection.on((message) => {
             if (message.channel === "system" && message.type === "containerChanged") {

@@ -29,6 +29,7 @@ import { ContentWriter } from "../containers/content.js";
 import { SecretBox } from "../crypto/secretbox.js";
 import { DocumentProjection } from "../containers/projection.js";
 import { TextProjectionService } from "../containers/text.js";
+import { UpstreamSearchService } from "../containers/upstream.js";
 import { ContainerTypeRegistry } from "../containers/registry.js";
 import { registerContainerRoutes } from "../containers/routes.js";
 import { ContainerService } from "../containers/service.js";
@@ -145,6 +146,20 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         log: server.log
     });
     const searchService = new SearchService(db, acl, containerService, crdt, jobs, textProjection, server.log);
+    /**
+     * The other search door (ADR 0062): what a mirror has that this instance has not fetched.
+     *
+     * Beside `searchService` rather than inside it, because they answer different questions from
+     * different places — one reads an index we own, the other asks somebody else's server through the
+     * plugin holding its credentials — and folding them together would mean every search waiting for
+     * the slowest participant.
+     */
+    const upstreamSearch = new UpstreamSearchService({
+        acl,
+        containers: containerService,
+        plugins: pluginRegistry,
+        log: server.log
+    });
     const exportService = new ExportService(db, acl, blobService, jobs, config, server.log);
     const viewGroupService = new ViewGroupService(db);
     const notificationService = new NotificationService(db, acl, server.log);
@@ -172,6 +187,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("blobStorage", storage);
     server.decorate("blobService", blobService);
     server.decorate("searchService", searchService);
+    server.decorate("upstreamSearch", upstreamSearch);
     server.decorate("exportService", exportService);
     server.decorate("viewGroups", viewGroupService);
     server.decorate("notifications", notificationService);

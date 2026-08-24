@@ -6,7 +6,8 @@ import type {
     CreateContainerRequest,
     ExportFormat,
     PermissionLevel,
-    RenderMode
+    RenderMode,
+    UpstreamHit
 } from "@note/protocol";
 import type { LoroDoc } from "loro-crdt";
 import type { Component, Ref } from "vue";
@@ -94,6 +95,42 @@ export interface ContainerApi {
      * is a modal and stops what you were doing.
      */
     search(query: string, options?: { types?: string[]; limit?: number }): Promise<FoundContainer[]>;
+    /**
+     * What the **upstream** behind a container has, past what has been mirrored (ADR 0062).
+     *
+     * A different question from {@link search}, and the difference is the whole of why it is a
+     * separate method. That one reads the platform's index — this instance, ranked, already
+     * ACL-checked, and instant. This one is a network call to somebody else's server, made by *this
+     * plugin's own service*, with their idea of relevance and their rate limits.
+     *
+     * It only answers for a container whose type this plugin owns and whose service implements
+     * `container.search`; anything else is a `bad_request`, because "nothing to ask" and "asked and
+     * found nothing" must not look the same.
+     *
+     * **Pass the signal.** A search box that reaches somebody else's mail server on every keystroke
+     * is a denial-of-service attempt with good intentions. The panel debounces and aborts; a provider
+     * that drops the signal turns both of those off.
+     *
+     * A hit is **not a container** — see {@link UpstreamHit} — until {@link mirror} is asked to make
+     * one.
+     */
+    searchUpstream(
+        containerId: string,
+        query: string,
+        options?: { limit?: number; signal?: AbortSignal }
+    ): Promise<{ hits: UpstreamHit[]; truncated: boolean }>;
+    /**
+     * Makes one upstream thing a real container, and answers with what to open (ADR 0062).
+     *
+     * `locator` is the one from the hit, unchanged and uninspected — it means whatever this plugin's
+     * service meant by it.
+     *
+     * Needs `edit` on the container being mirrored into, where {@link searchUpstream} needs only
+     * `view`: this **writes**, and a person who may read a mailbox but not change it may not cause a
+     * mail to be filed in it. Rejects when the thing has gone upstream since the search, which is a
+     * case worth showing where the click was rather than opening a container that is not there.
+     */
+    mirror(containerId: string, locator: unknown, upstreamId?: string): Promise<string>;
     /**
      * Whether `containerId` may embed `targetId` without closing a loop — ask before writing an embed.
      *

@@ -55,4 +55,15 @@ export {
     type TextProjectionService
 } from "./projection.js";
 export { serveRpc, type RpcHandler, type RpcHandlers, type RpcServer, type RpcServerOptions } from "./rpc.js";
+export {
+    escapeSnippet,
+    mirrorAction,
+    readMirrorInput,
+    readSearchInput,
+    searchAction,
+    snippetAround,
+    type UpstreamMirrorInput,
+    type UpstreamSearchAnswer,
+    type UpstreamSearchInput
+} from "./upstream.js";
 export { definePluginService, type PluginService, type PluginServiceOptions } from "./service.js";

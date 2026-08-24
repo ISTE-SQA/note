@@ -50,6 +50,14 @@ function neverForwarded(action: string): void {
 }
 /** Flipped by a test to make the service refuse, so the platform's error path is exercised. */
 let backendFails = false;
+/**
+ * What the fake service answers, per action.
+ *
+ * Everything answered `{ sent: true }` while `send` was the only action worth forwarding. The two
+ * upstream doors (ADR 0062) have answers of their own shape, and the interesting cases are all about
+ * a service answering *badly* — so this is settable rather than fixed.
+ */
+const backendAnswers = new Map<string, unknown>();
 
 const owner = { id: uuidv7(), email: `${prefix}-owner@example.test`, token: "" };
 const stranger = { id: uuidv7(), email: `${prefix}-stranger@example.test`, token: "" };
@@ -116,8 +124,10 @@ beforeAll(async () => {
                 response.end(JSON.stringify({ error: "nope" }));
                 return;
             }
+            const action = (lastCall.body as { action?: string }).action ?? "";
+            const answer = backendAnswers.has(action) ? backendAnswers.get(action) : { sent: true };
             response.writeHead(200, { "content-type": "application/json" });
-            response.end(JSON.stringify({ result: { sent: true } }));
+            response.end(JSON.stringify({ result: answer }));
         })();
     });
     await new Promise<void>((resolve) => backend.listen(0, "127.0.0.1", resolve));
@@ -753,5 +763,196 @@ describe("calling a plugin service", () => {
         } finally {
             backendFails = false;
         }
+    });
+});
+
+/**
+ * Asking a mirror what it has not fetched (ADR 0062).
+ *
+ * The platform's index answers "what is in this instance", which for a mirror is a bounded subset by
+ * design. These two doors are how the rest is reached, and everything worth proving here is about the
+ * platform being the thing between a browser and somebody else's server: it checks the permission, it
+ * holds the bounds, and it never looks inside the locator.
+ */
+describe("searching what a mirror has not fetched", () => {
+    const hit = (id: string, title: string) => ({ id, title, snippet: `<mark>${title}</mark>` });
+
+    it("forwards the query, and answers with what the service found", async () => {
+        const { accountId } = await makeAccount();
+        await serviceToken();
+        backendAnswers.set("container.search", { hits: [hit("uid-1", "Invoice"), hit("uid-2", "Invoice again")] });
+
+        const response = await app.server.inject({
+            method: "POST",
+            url: `/api/containers/${accountId}/search`,
+            headers: auth(owner.token),
+            payload: { q: "invoice", limit: 10 }
+        });
+
+        expect(response.statusCode).toBe(200);
+        expect(response.json().hits.map((row: { id: string }) => row.id)).toEqual(["uid-1", "uid-2"]);
+        // The envelope names the user, the container and its type — a service reads at the *user's*
+        // authority, never its own.
+        expect(lastCall?.body).toMatchObject({
+            containerId: accountId,
+            containerType: "acct-account",
+            userId: owner.id,
+            action: "container.search",
+            permission: "view",
+            payload: { q: "invoice", limit: 10 }
+        });
+    });
+
+    it("hands the locator back untouched, and never reads it", async () => {
+        const { accountId } = await makeAccount();
+        await serviceToken();
+        // Deliberately not id-shaped and deliberately nested: the platform's only job is to carry it.
+        const locator = { mailbox: "INBOX/2024", uid: 8817, weird: { nested: [1, "two", null] } };
+        backendAnswers.set("container.search", { hits: [{ ...hit("uid-9", "Old mail"), locator }] });
+
+        const found = await app.server.inject({
+            method: "POST",
+            url: `/api/containers/${accountId}/search`,
+            headers: auth(owner.token),
+            payload: { q: "old" }
+        });
+        expect(found.json().hits[0].locator).toEqual(locator);
+
+        backendAnswers.set("container.mirror", { containerId: accountId });
+        const mirrored = await app.server.inject({
+            method: "POST",
+            url: `/api/containers/${accountId}/mirror`,
+            headers: auth(owner.token),
+            payload: { locator, upstreamId: "uid-9" }
+        });
+        expect(mirrored.statusCode).toBe(200);
+        expect(mirrored.json()).toEqual({ containerId: accountId });
+        expect(lastCall?.body).toMatchObject({
+            action: "container.mirror",
+            permission: "edit",
+            payload: { locator, upstreamId: "uid-9" }
+        });
+    });
+
+    it("drops a row that is not a hit rather than failing the whole answer", async () => {
+        const { accountId } = await makeAccount();
+        await serviceToken();
+        backendAnswers.set("container.search", {
+            // Nine good rows and one with no title. A mirror that returns rubbish in the middle of a
+            // page should show the rest of the page.
+            hits: [hit("a", "First"), { id: "b" }, hit("c", "Third")]
+        });
+
+        const response = await app.server.inject({
+            method: "POST",
+            url: `/api/containers/${accountId}/search`,
+            headers: auth(owner.token),
+            payload: { q: "anything" }
+        });
+        expect(response.json().hits.map((row: { id: string }) => row.id)).toEqual(["a", "c"]);
+    });
+
+    it("trims a service that answers with more than the platform will carry, and says so", async () => {
+        const { accountId } = await makeAccount();
+        await serviceToken();
+        backendAnswers.set("container.search", {
+            hits: Array.from({ length: 80 }, (_, index) => hit(`uid-${index}`, `Mail ${index}`))
+        });
+
+        const response = await app.server.inject({
+            method: "POST",
+            url: `/api/containers/${accountId}/search`,
+            headers: auth(owner.token),
+            payload: { q: "mail", limit: 5 }
+        });
+        expect(response.json().hits).toHaveLength(50);
+        // A reader shown fifty of eighty must not be told that eighty is fifty.
+        expect(response.json().truncated).toBe(true);
+    });
+
+    it("refuses a container the caller cannot see", async () => {
+        const { accountId } = await makeAccount();
+        await serviceToken();
+        lastCall = undefined;
+
+        const response = await app.server.inject({
+            method: "POST",
+            url: `/api/containers/${accountId}/search`,
+            headers: auth(stranger.token),
+            payload: { q: "invoice" }
+        });
+        expect(response.statusCode).toBe(404);
+        neverForwarded("container.search");
+    });
+
+    /**
+     * The asymmetry that makes these two operations rather than one.
+     *
+     * Searching reads; mirroring writes into somebody's mailbox subtree. A person who may read a
+     * mailbox but not change it may not cause a mail to be filed in it — so a viewer can search and
+     * cannot mirror, and the platform is what says so.
+     */
+    it("lets a viewer search and refuses to let one mirror", async () => {
+        const { accountId } = await makeAccount();
+        await serviceToken();
+        await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${accountId}/acl`,
+            headers: auth(owner.token),
+            payload: { grants: [{ subjectType: "user", subjectId: stranger.id, level: "view" }] }
+        });
+        backendAnswers.set("container.search", { hits: [hit("uid-1", "Readable")] });
+
+        const searched = await app.server.inject({
+            method: "POST",
+            url: `/api/containers/${accountId}/search`,
+            headers: auth(stranger.token),
+            payload: { q: "readable" }
+        });
+        expect(searched.statusCode).toBe(200);
+
+        lastCall = undefined;
+        const mirrored = await app.server.inject({
+            method: "POST",
+            url: `/api/containers/${accountId}/mirror`,
+            headers: auth(stranger.token),
+            payload: { locator: { uid: 1 } }
+        });
+        expect(mirrored.statusCode).toBe(403);
+        neverForwarded("container.mirror");
+    });
+
+    it("says there is nothing to ask for a type the platform owns outright", async () => {
+        const roots = await app.server.inject({
+            method: "GET",
+            url: "/api/containers/roots",
+            headers: auth(owner.token)
+        });
+        const rootId = roots.json()[0].id as string;
+
+        // A directory has no upstream. "Nothing to ask" and "asked and found nothing" must not look
+        // the same, or a plugin cannot tell whether to offer the door at all.
+        const response = await app.server.inject({
+            method: "POST",
+            url: `/api/containers/${rootId}/search`,
+            headers: auth(owner.token),
+            payload: { q: "anything" }
+        });
+        expect(response.statusCode).toBe(400);
+    });
+
+    it("reports a mirror that answers with nothing as gone rather than as a container", async () => {
+        const { accountId } = await makeAccount();
+        await serviceToken();
+        // Deleted upstream between the search and the click, which is the case this exists for.
+        backendAnswers.set("container.mirror", {});
+
+        const response = await app.server.inject({
+            method: "POST",
+            url: `/api/containers/${accountId}/mirror`,
+            headers: auth(owner.token),
+            payload: { locator: { uid: 404 } }
+        });
+        expect(response.statusCode).toBe(404);
     });
 });

@@ -100,3 +100,4 @@ Nothing outstanding.
 | [0059](0059-search-is-a-question-a-container-answers.md)                   | Search is a question a container answers                                            | accepted   |
 | [0060](0060-a-container-captures-its-subtrees-search.md)                   | A container can capture its subtree's search results                                | accepted   |
 | [0061](0061-the-local-copy-is-a-database.md)                               | The local copy is a database, not a cache of answers                                | accepted   |
+| [0062](0062-a-mirror-can-be-asked-what-it-has-not-fetched.md)              | A mirror can be asked what it has not fetched                                       | accepted   |

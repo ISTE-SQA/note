@@ -1,0 +1,91 @@
+/**
+ * The bar an event is drawn as, in the month's lane layer and in the week's all-day band.
+ *
+ * A function rather than a class string, and rather than the CSS rule this used to be. Every property
+ * that more than one state has an opinion about is decided **once**, by an `if`, and appears in the
+ * output exactly once. That is not a style preference: two utilities for the same property in one
+ * class list are resolved by the order Tailwind emits them in, not by the order they are written, so
+ * `w-full` and `w-auto` side by side is a coin toss that changes between minor versions. It is also
+ * how the first attempt at this file widened every chip in the last column of the month.
+ *
+ * Shared because a chip is one thing that appears in two views (`MonthGrid`, `TimeGrid`) and looked
+ * it: the month's bars and the week's all-day chips were the same rule and have to stay the same
+ * shape, or the same event changes appearance when you switch view.
+ */
+
+/** The plugin's chip radius, as an arbitrary value both corners can be given separately. */
+const RADIUS = "[calc(var(--radius)-4px)]";
+
+/**
+ * `text-[0.75rem]` and not `text-xs`, here and everywhere in this plugin that a rule set a size and
+ * nothing else. Tailwind's named sizes set a line height as well, and the rules these replaced
+ * inherited theirs — so `text-xs` silently shortened every row it touched. An arbitrary value sets
+ * the size alone, which is what was meant.
+ */
+const BASE =
+    "flex min-w-0 cursor-pointer gap-[0.3125rem] overflow-hidden border-0 px-[0.3125rem] py-px " +
+    "text-left font-[inherit] text-[0.75rem] whitespace-nowrap";
+
+export interface ChipState {
+    /** An all-day event, or a bar spanning more than one day: both are drawn filled. */
+    filled?: boolean;
+    /** Being dragged out and not saved yet. */
+    pending?: boolean;
+    /** In the month's lane layer rather than in the week's all-day band. */
+    lane?: boolean;
+    continuesBefore?: boolean;
+    continuesAfter?: boolean;
+}
+
+export function chipClass(state: ChipState = {}): string {
+    const out = [BASE];
+
+    /*
+     * A bar in the lane layer fills the columns it was given with a hair of air around it; a chip in
+     * the all-day band is one line in a stack and takes the whole width. Width, alignment and margin
+     * are all decided here, in one place, for that reason.
+     */
+    if (state.lane) {
+        out.push("h-[calc(var(--calendar-lane)-3px)] w-auto items-center self-center");
+        /*
+         * A run cut by the week boundary is drawn flat against it, and touching it. The square end is
+         * the only thing on screen that says "this continues" — without it, Sunday and the following
+         * Monday are two events with the same name.
+         */
+        out.push(state.continuesBefore ? "ml-0 rounded-l-none" : `ml-[2px] rounded-l-${RADIUS}`);
+        out.push(state.continuesAfter ? "mr-0 rounded-r-none" : `mr-[2px] rounded-r-${RADIUS}`);
+    } else {
+        out.push(`w-full items-baseline rounded-l-${RADIUS} rounded-r-${RADIUS}`);
+    }
+
+    if (state.pending) {
+        /*
+         * The finished shape — same lane, same columns, same ends — because the question a drag asks
+         * is "what will this look like", and a tinted range of cells answers a different one. The
+         * dashed ring is the only difference and says the one thing the shape cannot: not saved yet.
+         * It takes no pointers, so the drag drawing it goes on being drawn.
+         */
+        out.push("pointer-events-none cursor-default outline-1 outline-dashed -outline-offset-1");
+        out.push(
+            state.filled
+                ? "bg-[color-mix(in_oklch,var(--primary)_78%,transparent)] text-primary-foreground " +
+                      "outline-[color-mix(in_oklch,var(--primary-foreground)_70%,transparent)]"
+                : "bg-[color-mix(in_oklch,var(--primary)_20%,transparent)] text-foreground outline-primary"
+        );
+    } else if (state.filled) {
+        // Deliberately unchanged under the pointer, as the rule this replaced was: the fill is what
+        // says "all day", and swapping it for the hover colour says the event stopped being one.
+        out.push("bg-primary text-primary-foreground hover:bg-primary");
+    } else {
+        out.push("bg-transparent text-foreground hover:bg-accent");
+    }
+    return out.join(" ");
+}
+
+/** The time inside a chip. Inherits the colour when the chip is filled, so it reads against it. */
+export function chipTimeClass(filled: boolean): string {
+    return filled ? "flex-none tabular-nums text-inherit" : "flex-none tabular-nums text-muted-foreground";
+}
+
+/** The title inside a chip: whatever room is left, ellipsised. */
+export const CHIP_TITLE = "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap";

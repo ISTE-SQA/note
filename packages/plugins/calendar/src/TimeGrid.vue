@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { entriesOn, type CalendarEntry } from "./events";
+import { chipClass, CHIP_TITLE } from "./chip";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { anchorOf, untitled, type Draft, type MenuRequest, type Pending } from "./interaction";
 import { usesTwelveHourClock } from "./locale";
@@ -270,6 +271,33 @@ function openBandMenu(day: Date, event: MouseEvent): void {
  */
 const body = ref<HTMLElement>();
 
+/**
+ * The three rows of this view — the day headings, the all-day band and the hours — are one grid each
+ * and have to agree on where Tuesday is, so the track is stated once.
+ *
+ * It used to be `repeat(var(--columns, 7), …)` and nothing ever set `--columns`; the day view is the
+ * `is-single` case below, which is a different track and not a different count. The property is gone
+ * rather than kept as a hook nobody used.
+ */
+const single = computed(() => props.days.length === 1);
+const track = computed(() =>
+    single.value ? "grid-cols-[3.5rem_minmax(0,1fr)]" : "grid-cols-[3.5rem_repeat(7,minmax(0,1fr))]"
+);
+
+/**
+ * Today's column is tinted so the eye finds it from across the room without reading the headings —
+ * except in the day view, where today is the only column there is and a tinted pane says nothing.
+ */
+function tinted(day: Date): boolean {
+    return sameDay(day, props.today) && !single.value;
+}
+
+/** An event on the hour grid: absolutely positioned from arithmetic, and filled. */
+const blockClass =
+    "absolute right-0.5 left-0.5 flex cursor-pointer flex-col gap-[0.0625rem] overflow-hidden " +
+    "rounded-[calc(var(--radius)-4px)] border-0 bg-primary px-[0.3125rem] py-0.5 text-left " +
+    "font-[inherit] text-[0.75rem] text-primary-foreground";
+
 onMounted(() => {
     // reka's viewport is what has the offset; `body` is the grid inside it.
     const element = body.value?.closest<HTMLElement>("[data-slot=scroll-area-viewport]");
@@ -284,27 +312,36 @@ onMounted(() => {
 </script>
 
 <template>
-    <div class="grid" :class="{ 'is-single': days.length === 1, 'is-dragging': !!drag || !!bandDrag }">
-        <div class="grid-head">
-            <div class="grid-gutter-head"></div>
+    <div class="flex min-h-0 flex-1 flex-col" :class="(drag || bandDrag) && 'select-none'">
+        <div class="grid" :class="track">
+            <div class="px-2 py-1 text-right text-[0.6875rem] text-muted-foreground"></div>
+            <!-- The weekday quietly over the number, and today's number in the same filled disc the
+                 month view uses: one mark across the plugin rather than an emphasis per view. -->
             <div
                 v-for="(day, index) in days"
                 :key="day.toISOString()"
-                class="grid-dayhead"
-                :class="{ 'is-today': sameDay(day, today) }"
+                class="group flex flex-col items-center gap-[0.0625rem] border-l border-border px-2 py-1.5 text-center text-[0.75rem] font-medium text-muted-foreground"
+                :data-today="sameDay(day, today) ? '' : undefined"
             >
-                <span class="grid-dayname">{{ dayLabels[index].weekday }}</span>
-                <span class="grid-daynumber">{{ dayLabels[index].number }}</span>
+                <span class="text-[0.6875rem] tracking-[0.04em] uppercase">{{ dayLabels[index].weekday }}</span>
+                <span
+                    class="inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-[0.9375rem] font-semibold tabular-nums text-foreground group-data-[today]:bg-primary group-data-[today]:text-primary-foreground"
+                >
+                    {{ dayLabels[index].number }}
+                </span>
             </div>
         </div>
 
-        <div class="grid-allday">
-            <div class="grid-gutter-head grid-allday-label">All day</div>
+        <div class="grid min-h-7 border-y border-border" :class="track">
+            <div class="px-2 py-1 text-right text-[0.6875rem] text-muted-foreground">All day</div>
             <div
                 v-for="(day, index) in days"
                 :key="day.toISOString()"
-                class="grid-allday-cell"
-                :class="{ 'is-editable': canEdit, 'is-today': sameDay(day, today) }"
+                class="flex min-w-0 flex-col gap-0.5 border-l border-border p-0.5"
+                :class="[
+                    canEdit && 'cursor-cell',
+                    tinted(day) && 'bg-[color-mix(in_oklch,var(--primary)_6%,transparent)]'
+                ]"
                 :data-day="day.getTime()"
                 @pointerdown="beginBandDrag(day, $event)"
                 @pointerenter="extendBandDrag(day)"
@@ -313,44 +350,61 @@ onMounted(() => {
                 <button
                     v-for="entry in allDayOn(day)"
                     :key="entry.container.id"
-                    class="chip is-allday"
+                    :class="chipClass({ filled: true })"
                     type="button"
                     :title="blockLabel(entry)"
                     @pointerdown.stop
                     @click.stop="emit('open', entry.container.id)"
                     @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
                 >
-                    <span class="chip-title">{{ entry.title }}</span>
+                    <span :class="CHIP_TITLE">{{ entry.title }}</span>
                 </button>
 
-                <div v-if="previewChips[index]" class="chip is-allday is-pending">
-                    <span class="chip-title">{{ previewChips[index] }}</span>
+                <div v-if="previewChips[index]" :class="chipClass({ filled: true, pending: true })">
+                    <span :class="CHIP_TITLE">{{ previewChips[index] }}</span>
                 </div>
             </div>
         </div>
 
         <!-- The hours scroll; the day headings and the all-day band above them do not. -->
         <ScrollArea class="scroll-area-fill flex min-h-0 flex-1 flex-col">
-            <div ref="body" class="grid-body">
-                <div class="grid-gutter">
-                    <div v-for="(label, hour) in hourLabels" :key="hour" class="grid-hourlabel">
+            <div ref="body" class="grid min-h-0 flex-1" :class="track">
+                <!-- An hour's label sits *on* its line, so half of it is above the row it belongs to
+                     — except the first, whose line is the top of the scroller and which would be
+                     clipped by it. -->
+                <div class="flex flex-col">
+                    <div
+                        v-for="(label, hour) in hourLabels"
+                        :key="hour"
+                        class="relative h-12 pr-2 text-right text-[0.6875rem] text-muted-foreground [&>span]:relative [&>span]:-top-[0.5em] first:[&>span]:top-0"
+                    >
                         <span>{{ label }}</span>
                     </div>
                 </div>
                 <div
                     v-for="(day, index) in days"
                     :key="day.toISOString()"
-                    class="grid-column"
-                    :class="{ 'is-editable': canEdit, 'is-today': sameDay(day, today) }"
+                    class="relative border-l border-border"
+                    :class="[
+                        canEdit && 'cursor-cell',
+                        tinted(day) && 'bg-[color-mix(in_oklch,var(--primary)_6%,transparent)]'
+                    ]"
                     @pointerdown="beginDrag(day, $event)"
                     @contextmenu.prevent.stop="openColumnMenu(day, $event)"
                 >
-                    <div v-for="hour in hours" :key="hour" class="grid-hour"></div>
+                    <!-- The hours are lines, not targets: a drag has to be able to stop at half past,
+                         so the column takes the pointer and works the time out from where in it the
+                         pointer is — which is also why these must not swallow it on the way up. -->
+                    <div
+                        v-for="hour in hours"
+                        :key="hour"
+                        class="pointer-events-none h-12 border-t border-[color-mix(in_oklch,var(--border)_60%,transparent)]"
+                    ></div>
 
                     <button
                         v-for="entry in timedOn(day)"
                         :key="entry.container.id"
-                        class="grid-block"
+                        :class="blockClass"
                         type="button"
                         :style="blockStyle(entry, day)"
                         :title="blockLabel(entry)"
@@ -358,14 +412,24 @@ onMounted(() => {
                         @click.stop="emit('open', entry.container.id)"
                         @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
                     >
-                        <span class="grid-block-time">{{ startLabel(entry) }}</span>
-                        <span class="grid-block-title">{{ entry.title }}</span>
+                        <span class="tabular-nums opacity-85">{{ startLabel(entry) }}</span>
+                        <span class="overflow-hidden text-ellipsis whitespace-nowrap">{{ entry.title }}</span>
                     </button>
 
-                    <!-- The same block it will be once it is saved, drawn from the first pointer move. -->
-                    <div v-if="previewBlocks[index]" class="grid-block is-pending" :style="previewBlocks[index]!.style">
-                        <span class="grid-block-time">{{ previewBlocks[index]!.label }}</span>
-                        <span class="grid-block-title">{{ previewBlocks[index]!.title }}</span>
+                    <!-- The same block it will be once it is saved, drawn from the first pointer
+                         move, and ringed to say it is not saved yet. -->
+                    <div
+                        v-if="previewBlocks[index]"
+                        :class="[
+                            blockClass,
+                            'pointer-events-none cursor-default bg-[color-mix(in_oklch,var(--primary)_78%,transparent)] outline-1 outline-dashed -outline-offset-1 outline-[color-mix(in_oklch,var(--primary-foreground)_70%,transparent)]'
+                        ]"
+                        :style="previewBlocks[index]!.style"
+                    >
+                        <span class="tabular-nums opacity-85">{{ previewBlocks[index]!.label }}</span>
+                        <span class="overflow-hidden text-ellipsis whitespace-nowrap">
+                            {{ previewBlocks[index]!.title }}
+                        </span>
                     </div>
 
                     <div v-if="showsNow(day)" class="grid-now" :style="{ top: `${nowOffset}%` }"></div>

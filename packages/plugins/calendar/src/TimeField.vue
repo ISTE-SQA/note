@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Input } from "@note/ui/input";
+import { PICKER_FIELD, POPOVER_CARD } from "./picker";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { dismissible, keepOnScreen, type Anchor } from "./interaction";
 import { usesTwelveHourClock } from "./locale";
@@ -242,8 +243,8 @@ watch(
         <Input
             ref="fieldRef"
             v-model="typed"
-            class="field"
-            :class="{ 'is-open': showing }"
+            :class="PICKER_FIELD"
+            :data-open="showing ? '' : undefined"
             type="text"
             inputmode="numeric"
             autocomplete="off"
@@ -260,7 +261,7 @@ watch(
         <div
             v-if="showing"
             ref="popup"
-            class="fixed z-50 rounded-lg border border-border bg-popover text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/12%)] w-34 p-1"
+            :class="[POPOVER_CARD, 'w-34 p-1']"
             :style="{ left: `${position.left}px`, top: `${position.top}px` }"
             role="listbox"
             :aria-label="props.label"
@@ -268,12 +269,12 @@ watch(
             <!-- The cap is on the viewport rather than on the root: see `ContainerQuickPick`. About
                  eight rows, then it scrolls — enough to see the shape of an afternoon. -->
             <ScrollArea class="[&>[data-slot=scroll-area-viewport]]:max-h-56">
-                <div ref="list" class="times-list">
+                <div ref="list" class="flex flex-col">
                     <button
                         v-for="option in matching"
                         :key="option.value"
-                        class="times-option"
-                        :class="{ 'is-active': option.value === modelValue }"
+                        class="cursor-pointer rounded-[calc(var(--radius)/2)] border-0 bg-none px-2 py-[0.3rem] text-left font-[inherit] text-[0.8125rem] tabular-nums text-inherit hover:bg-accent hover:text-accent-foreground data-[active]:bg-primary data-[active]:text-primary-foreground"
+                        :data-active="option.value === modelValue ? '' : undefined"
                         type="button"
                         role="option"
                         :aria-selected="option.value === modelValue"

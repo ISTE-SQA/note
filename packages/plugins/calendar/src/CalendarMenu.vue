@@ -46,10 +46,10 @@ onMounted(async () => {
         role="menu"
     >
         <template v-for="item in props.items" :key="item.id">
-            <div v-if="item.danger" class="calendar-menu-sep"></div>
+            <div v-if="item.danger" class="my-1 h-px bg-border"></div>
             <button
-                class="calendar-menu-item"
-                :class="{ 'is-danger': item.danger }"
+                class="cursor-pointer rounded-[calc(var(--radius)/2)] border-0 bg-none px-[0.45rem] py-[0.3rem] text-left font-[inherit] text-[0.8125rem] text-inherit not-disabled:hover:bg-accent not-disabled:hover:text-accent-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-40 data-[danger]:text-destructive"
+                :data-danger="item.danger ? '' : undefined"
                 type="button"
                 role="menuitem"
                 :disabled="item.disabled"

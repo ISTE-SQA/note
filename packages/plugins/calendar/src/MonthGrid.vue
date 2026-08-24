@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { type CalendarEntry } from "./events";
+import { chipClass, chipTimeClass, CHIP_TITLE } from "./chip";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { anchorOf, untitled, type Draft, type MenuRequest, type Pending } from "./interaction";
 import {
@@ -325,34 +326,64 @@ function openDayMenu(day: Date, event: MouseEvent): void {
 </script>
 
 <template>
-    <div class="month">
-        <div class="month-weekdays">
-            <div v-for="name in weekdayNames" :key="name" class="month-weekday">{{ name }}</div>
+    <div class="flex min-h-0 flex-1 flex-col">
+        <div class="grid grid-cols-7">
+            <div
+                v-for="name in weekdayNames"
+                :key="name"
+                class="px-2 py-1.5 text-center text-[0.75rem] font-medium text-muted-foreground"
+            >
+                {{ name }}
+            </div>
         </div>
         <!-- Six rows share the pane's height and scroll only when it is too short for them; the
              `ScrollArea` is what scrolls and `scroll-area-fill` is what lets the grid keep filling it
              when it is not. -->
         <ScrollArea class="scroll-area-fill flex min-h-0 flex-1 flex-col">
-            <div ref="grid" class="month-grid" :class="{ 'is-dragging': !!drag }" @wheel="onWheel">
-                <div v-for="(week, weekIndex) in weeks" :key="weekIndex" class="month-week">
-                    <div class="month-week-cells" @pointermove="trackDrag">
+            <div
+                ref="grid"
+                class="grid min-h-0 flex-1 grid-rows-[repeat(6,minmax(4.5rem,1fr))]"
+                :class="drag && 'select-none'"
+                :data-dragging="drag ? '' : undefined"
+                @wheel="onWheel"
+            >
+                <!--
+                    A week is two layers: the day cells, which own the borders, the day number and
+                    every pointer gesture, and the lanes above them, which own the bars. They have to
+                    be separate — a bar spans columns, so it cannot live inside one of the cells it
+                    crosses.
+
+                    `month-week` stays a class rather than becoming a utility because it is a handle:
+                    a `ResizeObserver` finds the first one to work out how many lanes fit. Its two
+                    custom properties are the other half of that measurement and are in `style.css`
+                    with the JavaScript constants they have to agree with.
+
+                    `minmax(0, 1fr)` on both layers, which is what `grid-cols-7` compiles to, and
+                    never a bare `1fr`: that means `minmax(auto, 1fr)`, so a column refuses to shrink
+                    below the widest thing in it. The cells hold a number and never notice; the lanes
+                    hold titles, and one long one steals the width from the rest and slides every bar
+                    out of the day it belongs to. The two layers are drawn on top of each other and
+                    have to agree about where Thursday is.
+                -->
+                <div v-for="(week, weekIndex) in weeks" :key="weekIndex" class="month-week relative min-h-0">
+                    <div class="grid h-full min-h-0 grid-cols-7" @pointermove="trackDrag">
                         <div
                             v-for="day in week"
                             :key="day.toISOString()"
-                            class="month-cell"
-                            :class="{
-                                'is-other-month': isOtherMonth(day),
-                                'is-today': sameDay(day, today),
-                                'is-editable': canEdit
-                            }"
+                            class="group flex min-w-0 flex-col gap-1 border-t border-l border-border p-1 first:border-l-0 data-[editable]:cursor-cell data-[other-month]:bg-[color-mix(in_oklch,var(--muted)_45%,transparent)] data-[today]:bg-[color-mix(in_oklch,var(--primary)_6%,transparent)]"
+                            :data-other-month="isOtherMonth(day) ? '' : undefined"
+                            :data-today="sameDay(day, today) ? '' : undefined"
+                            :data-editable="canEdit ? '' : undefined"
                             :data-day="day.getTime()"
                             @pointerdown="beginDrag(day, $event)"
                             @pointerenter="extendDrag(day)"
                             @contextmenu.prevent.stop="openDayMenu(day, $event)"
                         >
-                            <div class="month-cell-head">
+                            <div class="flex items-center justify-between">
+                                <!-- Today's number in the same filled disc the week view uses: one
+                                     mark across the plugin rather than an emphasis per view. -->
                                 <button
-                                    class="month-daynumber"
+                                    class="cursor-pointer rounded-full border-0 bg-transparent px-1.5 py-[0.0625rem] font-[inherit] text-[0.75rem] text-muted-foreground hover:bg-accent hover:text-accent-foreground group-data-[today]:bg-primary group-data-[today]:font-semibold group-data-[today]:text-primary-foreground"
                                     type="button"
                                     @pointerdown.stop
                                     @click.stop="emit('day', day)"
@@ -361,7 +392,7 @@ function openDayMenu(day: Date, event: MouseEvent): void {
                                 </button>
                                 <button
                                     v-if="canEdit"
-                                    class="month-add"
+                                    class="invisible cursor-pointer border-0 bg-transparent px-1 font-[inherit] leading-none text-muted-foreground group-hover:visible focus-visible:visible"
                                     type="button"
                                     :aria-label="`New event on ${day.toDateString()}`"
                                     data-tip="New event"
@@ -375,22 +406,31 @@ function openDayMenu(day: Date, event: MouseEvent): void {
                     </div>
 
                     <!--
-                    The bars, in their own layer above the cells: a run belongs to the week rather
-                    than to any one of the days under it, and only a layer that spans the row can be
-                    given a column span at all.
-                -->
-                    <div class="month-week-lanes">
+                        The bars, in their own layer above the cells: a run belongs to the week rather
+                        than to any one of the days under it, and only a layer that spans the row can
+                        be given a column span at all.
+
+                        The layer is only a frame for the bars, so it takes no pointers and the cells
+                        underneath go on receiving the drags — and while a span is being drawn, even
+                        the bars step out of the way.
+                    -->
+                    <div
+                        class="pointer-events-none absolute inset-x-0 top-[var(--calendar-head)] bottom-0 grid auto-rows-[var(--calendar-lane)] grid-cols-7 [&>*]:pointer-events-auto"
+                        :class="drag && '[&>*]:pointer-events-none'"
+                    >
                         <button
                             v-for="segment in visible(layouts[weekIndex])"
                             :key="segment.entry.id"
-                            class="chip"
-                            :class="{
-                                'is-allday': segment.entry.fields.allDay,
-                                'is-span': segment.endIndex > segment.startIndex,
-                                'is-continued-before': segment.continuesBefore,
-                                'is-continued-after': segment.continuesAfter,
-                                'is-pending': !segment.entry.source
-                            }"
+                            class="group/chip"
+                            :class="
+                                chipClass({
+                                    lane: true,
+                                    filled: segment.entry.fields.allDay || segment.endIndex > segment.startIndex,
+                                    pending: !segment.entry.source,
+                                    continuesBefore: segment.continuesBefore,
+                                    continuesAfter: segment.continuesAfter
+                                })
+                            "
                             type="button"
                             :disabled="!segment.entry.source"
                             :style="{
@@ -402,17 +442,22 @@ function openDayMenu(day: Date, event: MouseEvent): void {
                             @click.stop="openBar(segment.entry)"
                             @contextmenu.prevent.stop="openBarMenu(segment.entry, $event)"
                         >
-                            <span v-if="segmentTime(segment.entry)" class="chip-time">
+                            <span
+                                v-if="segmentTime(segment.entry)"
+                                :class="
+                                    chipTimeClass(segment.entry.fields.allDay || segment.endIndex > segment.startIndex)
+                                "
+                            >
                                 {{ segmentTime(segment.entry) }}
                             </span>
-                            <span class="chip-title">{{ segment.entry.title }}</span>
+                            <span :class="CHIP_TITLE">{{ segment.entry.title }}</span>
                         </button>
 
                         <button
                             v-for="(day, dayIndex) in week"
                             v-show="hiddenOn(layouts[weekIndex], dayIndex) > 0"
                             :key="`more-${day.toISOString()}`"
-                            class="month-more"
+                            class="min-w-0 cursor-pointer self-center overflow-hidden border-0 bg-transparent px-1.5 text-left font-[inherit] text-[0.6875rem] whitespace-nowrap text-muted-foreground hover:text-foreground hover:underline"
                             type="button"
                             :style="{ gridColumn: dayIndex + 1, gridRow: laneLimit(layouts[weekIndex]) + 1 }"
                             @pointerdown.stop

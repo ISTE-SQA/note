@@ -36,10 +36,10 @@ watchEffect(async () => {
 </script>
 
 <template>
-    <article class="event-export" :data-export-ready="ready" data-testid="event-export">
-        <h1>{{ ctx.container.value.title || "Untitled event" }}</h1>
+    <article class="bg-background p-4 text-foreground" :data-export-ready="ready" data-testid="event-export">
+        <h1 class="text-[1.25rem]">{{ ctx.container.value.title || "Untitled event" }}</h1>
         <p><strong>When:</strong> {{ formatWhen(fields, locale) }}</p>
         <p v-if="fields.location"><strong>Where:</strong> {{ fields.location }}</p>
-        <MarkdownView v-if="notes.trim()" class="event-export-notes" :source="notes" />
+        <MarkdownView v-if="notes.trim()" class="whitespace-pre-wrap" :source="notes" />
     </article>
 </template>

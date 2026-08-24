@@ -43,11 +43,11 @@ void loadEntries(props.ctx.containers, props.ctx.containerId).then((result) => {
 </script>
 
 <template>
-    <div class="calendar-export">
-        <h1>{{ ctx.container.value.title || "Calendar" }}</h1>
+    <div class="bg-background p-4 text-foreground">
+        <h1 class="text-[1.25rem]">{{ ctx.container.value.title || "Calendar" }}</h1>
         <section v-for="group in groups" :key="group.day">
-            <h2>{{ group.day }}</h2>
-            <ul>
+            <h2 class="mb-1 text-[0.9375rem]">{{ group.day }}</h2>
+            <ul class="mt-0 mr-0 mb-3 ml-0 pl-5">
                 <li v-for="entry in group.entries" :key="entry.container.id">
                     <strong>{{ entry.title }}</strong>
                     <span> — {{ formatWhen(entry.fields, locale) }}</span>

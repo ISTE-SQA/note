@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { monthGrid, sameDay } from "./model";
+import { pickerCellClass } from "./picker";
 import { computed } from "vue";
 
 /**
@@ -39,20 +40,27 @@ function isOtherMonth(day: Date): boolean {
 </script>
 
 <template>
-    <div class="mini">
-        <div class="picker-weekdays">
-            <span v-for="(name, index) in weekdayNames" :key="index" class="picker-weekday">{{ name }}</span>
+    <div>
+        <div class="grid grid-cols-7 gap-px">
+            <span
+                v-for="(name, index) in weekdayNames"
+                :key="index"
+                class="text-center text-[0.6875rem] text-muted-foreground"
+            >
+                {{ name }}
+            </span>
         </div>
-        <div class="picker-days">
+        <div class="grid grid-cols-7 gap-px">
             <button
                 v-for="day in weeks.flat()"
                 :key="day.toISOString()"
-                class="picker-day"
-                :class="{
-                    'is-other-month': isOtherMonth(day),
-                    'is-active': selected ? sameDay(day, selected) : false,
-                    'is-today': sameDay(day, today)
-                }"
+                :class="
+                    pickerCellClass('day', {
+                        active: selected ? sameDay(day, selected) : false,
+                        today: sameDay(day, today),
+                        otherMonth: isOtherMonth(day)
+                    })
+                "
                 type="button"
                 @click="emit('pick', day)"
             >

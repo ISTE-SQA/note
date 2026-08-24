@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
+import { pickerCellClass, POPOVER_CARD } from "./picker";
 import { dismissible, keepOnScreen, type Anchor } from "./interaction";
 import MiniMonth from "./MiniMonth.vue";
 import { addMonths, sameMonth } from "./model";
@@ -156,12 +157,12 @@ onMounted(async () => {
 <template>
     <div
         ref="card"
-        class="picker"
+        :class="[POPOVER_CARD, 'flex w-[16.5rem] flex-col gap-2 p-2.5']"
         :style="{ left: `${position.left}px`, top: `${position.top}px` }"
         role="dialog"
         aria-label="Go to a day"
     >
-        <div class="picker-head">
+        <div class="flex items-center justify-between gap-1.5">
             <Button
                 variant="outline"
                 size="sm"
@@ -176,7 +177,7 @@ onMounted(async () => {
                 v-if="editing"
                 ref="field"
                 v-model="typed"
-                class="picker-year-field"
+                class="w-full min-w-0 flex-1 rounded-[calc(var(--radius)-2px)] border border-border bg-background px-2 py-[0.1875rem] text-center font-[inherit] text-[0.875rem] font-semibold tabular-nums text-foreground focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
                 type="text"
                 inputmode="numeric"
                 maxlength="4"
@@ -186,7 +187,7 @@ onMounted(async () => {
             />
             <button
                 v-else-if="pane === 'days'"
-                class="picker-title"
+                class="flex-1 cursor-pointer rounded-[calc(var(--radius)-2px)] border border-transparent bg-transparent px-2 py-[0.1875rem] font-[inherit] text-[0.875rem] font-semibold tabular-nums text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
                 type="button"
                 data-tip="Pick a month"
                 @click="openMonths"
@@ -195,7 +196,7 @@ onMounted(async () => {
             </button>
             <button
                 v-else
-                class="picker-title"
+                class="flex-1 cursor-pointer rounded-[calc(var(--radius)-2px)] border border-transparent bg-transparent px-2 py-[0.1875rem] font-[inherit] text-[0.875rem] font-semibold tabular-nums text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
                 type="button"
                 data-tip="Type a year"
                 aria-label="Year, press to type one"
@@ -215,7 +216,9 @@ onMounted(async () => {
             </Button>
         </div>
 
-        <div class="picker-stage">
+        <!-- As tall as the *day* grid, which is the taller of the two panes, so flipping to the
+             months does not make the card jump under the pointer that flipped it. -->
+        <div class="relative grid min-h-48 overflow-hidden">
             <Transition :name="transition">
                 <div :key="stageKey" class="picker-pane">
                     <MiniMonth
@@ -228,15 +231,21 @@ onMounted(async () => {
                         @pick="emit('pick', $event)"
                     />
 
-                    <div v-else class="picker-months">
+                    <!-- Three rows in a stage sized for six, centred in what is left rather than
+                         hugging the top of it. `flex-1` and not a percentage height: the pane is a
+                         flex column, and a percentage on one of its children has nothing to resolve
+                         against — the months sat at the top with a hole under them until this was a
+                         grow instead. -->
+                    <div v-else class="grid flex-1 grid-cols-4 content-center gap-1">
                         <button
                             v-for="month in months"
                             :key="month.label"
-                            class="picker-month"
-                            :class="{
-                                'is-active': sameMonth(month.date, anchor),
-                                'is-today': sameMonth(month.date, today)
-                            }"
+                            :class="
+                                pickerCellClass('month', {
+                                    active: sameMonth(month.date, anchor),
+                                    today: sameMonth(month.date, today)
+                                })
+                            "
                             type="button"
                             @click="showMonth(month.date)"
                         >

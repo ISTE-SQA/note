@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
+import { PICKER_FIELD, POPOVER_CARD } from "./picker";
 import { dismissible, keepOnScreen, type Anchor } from "./interaction";
 import MiniMonth from "./MiniMonth.vue";
 import { addMonths, formatDay, sameMonth } from "./model";
@@ -157,8 +158,8 @@ watch(
         <Button
             ref="fieldRef"
             variant="outline"
-            class="field justify-start font-normal"
-            :class="{ 'is-open': showing }"
+            :class="[PICKER_FIELD, 'justify-start font-normal']"
+            :data-open="showing ? '' : undefined"
             type="button"
             :disabled="disabled"
             :aria-label="`${props.label}: ${display}`"
@@ -174,21 +175,26 @@ watch(
         <div
             v-if="showing"
             ref="popup"
-            class="picker z-50"
+            :class="[POPOVER_CARD, 'flex w-[16.5rem] flex-col gap-2 p-2.5']"
             :style="{ left: `${position.left}px`, top: `${position.top}px` }"
             role="dialog"
             :aria-label="props.label"
         >
-            <div class="picker-head">
+            <div class="flex items-center justify-between gap-1.5">
                 <Button variant="outline" size="sm" type="button" aria-label="Previous month" @click="stepMonth(-1)">
                     ‹
                 </Button>
-                <span class="picker-title is-static">{{ monthLabel }}</span>
+                <!-- A label here, not a control: this popup has no year pane to turn into. -->
+                <span
+                    class="flex-1 px-2 py-[0.1875rem] text-center font-[inherit] text-[0.875rem] font-semibold tabular-nums text-foreground"
+                    >{{ monthLabel }}</span
+                >
                 <Button variant="outline" size="sm" type="button" aria-label="Next month" @click="stepMonth(1)"
                     >›</Button
                 >
             </div>
-            <div class="picker-stage is-compact">
+            <!-- One month tall: no year pane to leave room for. -->
+            <div class="relative grid overflow-hidden">
                 <Transition :name="transition">
                     <div :key="shown.getTime()" class="picker-pane">
                         <MiniMonth

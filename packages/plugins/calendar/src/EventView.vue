@@ -312,10 +312,10 @@ const summary = computed(() => formatWhen(fields.value, locale));
 
 <template>
     <ScrollArea class="scroll-area-fill h-full">
-        <div class="event">
+        <div class="flex flex-1 flex-col gap-3 bg-background p-4 text-foreground">
             <input
                 v-model="title"
-                class="event-title"
+                class="border-0 border-b border-b-transparent bg-transparent py-0.5 font-[inherit] text-[1.25rem] font-semibold text-foreground focus:border-b-border focus:outline-none"
                 type="text"
                 :readonly="!canEdit"
                 aria-label="Title"
@@ -323,10 +323,10 @@ const summary = computed(() => formatWhen(fields.value, locale));
                 @input="schedule"
             />
 
-            <p class="event-summary">{{ summary }}</p>
+            <p class="m-0 text-[0.8125rem] text-muted-foreground">{{ summary }}</p>
 
-            <div class="event-fields">
-                <Label class="event-check font-normal">
+            <div class="flex max-w-[32rem] flex-col gap-2.5">
+                <Label class="flex items-center gap-1.5 text-[0.8125rem] font-normal">
                     <Checkbox
                         :model-value="fields.allDay"
                         :disabled="!canEdit"
@@ -335,8 +335,8 @@ const summary = computed(() => formatWhen(fields.value, locale));
                     All day
                 </Label>
 
-                <div class="event-row">
-                    <Field class="event-label">
+                <div class="flex items-end gap-2">
+                    <Field class="flex flex-col gap-1 text-[0.75rem]">
                         <FieldLabel>Starts</FieldLabel>
                         <DateField
                             v-model="startDay"
@@ -358,8 +358,8 @@ const summary = computed(() => formatWhen(fields.value, locale));
                     />
                 </div>
 
-                <div class="event-row">
-                    <Field class="event-label">
+                <div class="flex items-end gap-2">
+                    <Field class="flex flex-col gap-1 text-[0.75rem]">
                         <FieldLabel>Ends</FieldLabel>
                         <DateField
                             v-model="endDay"
@@ -381,7 +381,7 @@ const summary = computed(() => formatWhen(fields.value, locale));
                     />
                 </div>
 
-                <Field class="event-label">
+                <Field class="flex flex-col gap-1 text-[0.75rem]">
                     <FieldLabel html-for="event-where">Where</FieldLabel>
                     <Input
                         id="event-where"
@@ -395,7 +395,7 @@ const summary = computed(() => formatWhen(fields.value, locale));
 
                 <!-- Who is coming, and how each of them will be told (§7.9). Below the where and above
                  the notes, which is the order the questions are asked in: what, when, where, who. -->
-                <Field class="event-label">
+                <Field class="flex flex-col gap-1 text-[0.75rem]">
                     <FieldLabel>People</FieldLabel>
                     <Invitees
                         :ctx="ctx"
@@ -411,7 +411,7 @@ const summary = computed(() => formatWhen(fields.value, locale));
                 <!-- The one field of an appointment that is prose, and therefore a page of its own
                  (ADR 0024): an agenda, a list of what to bring, the paper being discussed embedded
                  where it is being discussed. It appears in the tree once there is something on it. -->
-                <Field class="event-label">
+                <Field class="flex flex-col gap-1 text-[0.75rem]">
                     <FieldLabel>Notes</FieldLabel>
                     <ProseField
                         :ctx="ctx"
@@ -425,7 +425,7 @@ const summary = computed(() => formatWhen(fields.value, locale));
                 </Field>
             </div>
 
-            <p v-if="fields.source" class="event-source">
+            <p v-if="fields.source" class="m-0 flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
                 From
                 <Button variant="outline" size="sm" type="button" @click="ctx.ui.open(fields.source!)">
                     the message it came from

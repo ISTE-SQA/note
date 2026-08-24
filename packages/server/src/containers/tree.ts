@@ -32,9 +32,9 @@ import type { ContainerChangeEvent } from "./service.js";
  * - A change a **peer** makes arrives as a CRDT update on the sync channel; {@link reconcile} runs on
  *   settle and writes the columns from the document. It never writes back into the document, so the
  *   two directions cannot chase each other.
- * - {@link rebuild} is the third direction, columns to document, and runs exactly twice in a
- *   container's life: the backfill that builds the documents of an installation that predates them,
- *   and the repair when a document turns out to be missing what SQL knows about.
+ * - {@link rebuild} is the third direction, columns to document, and is the repair: it runs when a
+ *   document turns out to be missing what SQL knows about, and when a split gives an ACL root a
+ *   document of its own.
  */
 
 /** A container's structural columns, as the mirror wants to see them. */
@@ -235,8 +235,8 @@ export class TreeService {
 
     /**
      * Builds a document from the columns, adding whatever it is missing and taking out whatever SQL
-     * no longer has. Idempotent, and the only thing that ever writes a document from SQL — the
-     * backfill for an installation that predates tree documents, and the repair after a split.
+     * no longer has. Idempotent, and the only thing that ever writes a document from SQL — the first
+     * build of an ACL root's document, and the repair after a split.
      */
     async rebuild(docId: string): Promise<void> {
         const rows = await this.region(docId);
@@ -299,9 +299,8 @@ export class TreeService {
      * The write itself, with one retry through {@link rebuild}.
      *
      * A parent the document has never heard of is not a reason to refuse a create: it means this
-     * document is missing something the columns know, which the backfill exists to prevent and which
-     * a repair can fix on the spot. Refusing would leave an installation unable to make a container
-     * until somebody ran a job.
+     * document is missing something the columns know, and a repair can fix that on the spot.
+     * Refusing would leave an installation unable to make a container until somebody ran a job.
      */
     private async placing(
         docId: string,
@@ -330,9 +329,10 @@ export class TreeService {
      * Makes sure a document has at least its root node, so that the first thing placed in it lands
      * beside whatever was already there rather than in an empty tree.
      *
-     * The heavy case — a document that has never been built — is the backfill's job and is done once,
-     * by `npm run tree:backfill`, before an upgraded server takes traffic. This is the cheap guard for
-     * the ordinary case and the loud repair for the case the backfill missed.
+     * The heavy case — an ACL root whose document has never been built — happens once, the first
+     * time anything is placed under it. This is the cheap guard for the ordinary case, and it says so
+     * in the log when it turns out to be the heavy one, because by then SQL has children the document
+     * does not.
      */
     private async ensureDocument(docId: string): Promise<void> {
         const doc = await this.deps.crdt.document(docId, "tree");

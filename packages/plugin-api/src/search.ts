@@ -141,4 +141,17 @@ export interface ContainerSearchProvider {
      * the panel is useful before anybody implements this.
      */
     reveal?(ctx: ContainerContext, hit: ContainerSearchHit): boolean | void | Promise<boolean | void>;
+    /**
+     * What the panel says when this provider found nothing — in place of "Nothing here matches".
+     *
+     * For the case where **an empty answer means something other than absence**, and the reader would
+     * otherwise draw the wrong conclusion from it. A PDF that is a scan has no text layer at all, so
+     * every search in it returns nothing; "nothing matches" reads as *this document does not contain
+     * that*, when the truth is that this document does not contain any words at all.
+     *
+     * Called only when the result set is empty and there was a query, and only after `search` has
+     * finished — so it may consult whatever that left behind. Returning `undefined` keeps the
+     * shell's own wording, which is the right answer for a document that genuinely has no match.
+     */
+    emptyMessage?(ctx: ContainerContext): string | undefined;
 }

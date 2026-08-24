@@ -1,32 +1,15 @@
-<script lang="ts">
-/**
- * Every reader open in this tab, shared by all instances of this component — the plugin bundle is
- * loaded once and mounted many times, so module scope is exactly "the whole shell".
- *
- * It exists for one question, asked in `addressed()` below: when Ctrl+F arrives, is it for me?
- */
-const readers = new Set<() => HTMLElement | undefined>();
-</script>
-
 <script setup lang="ts">
 import PdfPage from "./PdfPage.vue";
+import type { ContainerContext } from "@note/plugin-api";
 import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
 import { openPdf, type PDFDocumentProxy } from "../lib/pdf";
 import { findMatches, joinTextItems } from "../lib/pdf-search";
+import { registerReader, type PdfMatch } from "../lib/readers";
+import { snippetAround } from "@note/ui/lib/snippet";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
-import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, Maximize2, Search, X, ZoomIn, ZoomOut } from "@lucide/vue";
-import {
-    computed,
-    nextTick,
-    onBeforeUnmount,
-    onMounted,
-    ref,
-    shallowRef,
-    useTemplateRef,
-    watch,
-    type ComponentPublicInstance
-} from "vue";
+import { ChevronDown, ChevronUp, Maximize2, ZoomIn, ZoomOut } from "@lucide/vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
  * A PDF, as a reader rather than as a slide projector.
@@ -41,15 +24,30 @@ import {
  *   time behind a Next button;
  * - **zoom** with Ctrl+wheel and trackpad pinch as well as the buttons, plus fit-to-width, which is
  *   also what a document opens at;
- * - **Ctrl+F searches the document**, not the rendered page: every hit is counted, boxed over the
- *   text layer, and walked with Enter, which the browser's own find cannot do because only the pages
- *   that have been drawn are in the DOM at all;
+ * - **the shell's find panel searches the document**, not the rendered page: this component extracts
+ *   every page's text, counts the hits and boxes the current one over the text layer, which the
+ *   browser's own find cannot do because only the pages that have been drawn are in the DOM at all.
+ *   The box, the input and the keyboard belong to the shell now (ADR 0059); what is left here is the
+ *   part only a reader can do, reached through `lib/readers.ts`;
  * - the pages carry a **text layer**, so selecting and copying still work.
  *
  * `preview` is the compact form used by `embed` and by the export projection: page one only, fit to
  * whatever width the host gives it, no toolbar, no text layer, nothing to interact with.
  */
-const props = withDefaults(defineProps<{ bytes: ArrayBuffer; preview?: boolean }>(), { preview: false });
+const props = withDefaults(
+    defineProps<{
+        bytes: ArrayBuffer;
+        preview?: boolean;
+        /**
+         * The container context this reader belongs to, when it has one.
+         *
+         * Absent for the export projection, which renders a page with nothing to search from. Present
+         * everywhere else, and it is the key the container type finds this reader by (ADR 0059).
+         */
+        ctx?: ContainerContext;
+    }>(),
+    { preview: false, ctx: undefined }
+);
 
 const emit = defineEmits<{ ready: []; failed: [message: string] }>();
 
@@ -68,13 +66,6 @@ const frame = useTemplateRef<HTMLElement>("frame");
 const scroller = computed(
     () => frame.value?.querySelector<HTMLElement>(".note-file-pdf-frame > [data-slot=scroll-area-viewport]") ?? null
 );
-/**
- * The find box is `@note/ui`'s `Input`, so the ref is the component and the element is its `$el` —
- * the same shape the shell's own inline rename uses for the same reason.
- */
-const searchInput = useTemplateRef<ComponentPublicInstance>("searchInput");
-const searchField = (): HTMLInputElement | undefined => searchInput.value?.$el as HTMLInputElement | undefined;
-
 const doc = shallowRef<PDFDocumentProxy>();
 const pageCount = ref(0);
 const currentPage = ref(1);
@@ -102,8 +93,7 @@ async function open(bytes: ArrayBuffer): Promise<void> {
     const mine = ++generation;
     loading.value = true;
     failure.value = undefined;
-    closeSearch();
-    pageTexts.value = undefined;
+    resetSearch();
     await destroy();
     try {
         const opened = await openPdf(bytes);
@@ -267,23 +257,22 @@ function onScroll(): void {
     });
 }
 
-// --- search -------------------------------------------------------------------------------------
+// --- search ------------------------------------------------------------------------------------
+//
+// The input, the result list and the keyboard are the shell's (ADR 0059). What is left here is the
+// half only a reader can do: extracting the text pdf.js has not drawn yet, counting the hits, and
+// putting the box on the current one. `lib/readers.ts` is how the container type reaches it.
 
-const searchOpen = ref(false);
 const query = ref("");
-const draft = ref("");
 const activeIndex = ref(0);
 /** Every page's text, extracted on demand. `undefined` until somebody searches. */
 const pageTexts = shallowRef<string[]>();
-const extracting = ref(false);
-
-let debounce: ReturnType<typeof setTimeout> | undefined;
-watch(draft, (value) => {
-    clearTimeout(debounce);
-    debounce = setTimeout(() => {
-        query.value = value;
-    }, 150);
-});
+/**
+ * In-flight extraction, so two searches in a row do not read the document twice — and so that the
+ * shell's panel, which awaits `find`, is the one thing saying "searching" rather than a second
+ * spinner here saying "reading".
+ */
+let extraction: Promise<void> | undefined;
 
 /**
  * The document's text, page by page, read when the first search is asked for rather than on open.
@@ -292,29 +281,31 @@ watch(draft, (value) => {
  * nobody asked for if they only wanted to read it. Awaiting each page yields between them, which
  * keeps the stutter to a page at a time.
  */
-async function extract(): Promise<void> {
+function extract(): Promise<void> {
     const opened = doc.value;
-    if (!opened || pageTexts.value || extracting.value) {
-        return;
+    if (!opened || pageTexts.value) {
+        return Promise.resolve();
     }
-    const mine = generation;
-    extracting.value = true;
-    const texts: string[] = new Array<string>(opened.numPages).fill("");
-    try {
-        for (let n = 1; n <= opened.numPages; n += 1) {
-            if (mine !== generation) {
-                return;
+    extraction ??= (async () => {
+        const mine = generation;
+        const texts: string[] = new Array<string>(opened.numPages).fill("");
+        try {
+            for (let n = 1; n <= opened.numPages; n += 1) {
+                if (mine !== generation) {
+                    return;
+                }
+                const page = await opened.getPage(n);
+                const content = await page.getTextContent();
+                texts[n - 1] = joinTextItems(content.items.flatMap((item) => ("str" in item ? [item.str] : []))).text;
             }
-            const page = await opened.getPage(n);
-            const content = await page.getTextContent();
-            texts[n - 1] = joinTextItems(content.items.flatMap((item) => ("str" in item ? [item.str] : []))).text;
+            if (mine === generation) {
+                pageTexts.value = texts;
+            }
+        } finally {
+            extraction = undefined;
         }
-        if (mine === generation) {
-            pageTexts.value = texts;
-        }
-    } finally {
-        extracting.value = false;
-    }
+    })();
+    return extraction;
 }
 
 /** Every hit in the document, in reading order: which page, and which hit on that page. */
@@ -335,15 +326,10 @@ const matches = computed<{ page: number; local: number }[]>(() => {
 });
 
 const activeMatch = computed(() => matches.value[activeIndex.value]);
-/** True once the text is in and none of it matched — as opposed to "still reading the document". */
-const searchedNothing = computed(
-    () => query.value.trim().length > 0 && pageTexts.value !== undefined && matches.value.length === 0
+/** False once the text is in and there is none of it — a scan. `undefined` while that is unknown. */
+const hasText = computed(() =>
+    pageTexts.value === undefined ? undefined : pageTexts.value.some((text) => text.trim().length > 0)
 );
-const hasText = computed(() => pageTexts.value?.some((text) => text.trim().length > 0) ?? true);
-
-watch(matches, () => {
-    activeIndex.value = 0;
-});
 
 watch(activeMatch, (match) => {
     if (match) {
@@ -352,99 +338,63 @@ watch(activeMatch, (match) => {
     }
 });
 
-function step(delta: number): void {
-    const count = matches.value.length;
-    if (count > 0) {
-        activeIndex.value = (activeIndex.value + delta + count) % count;
-    }
-}
-
-function openSearch(): void {
-    searchOpen.value = true;
-    void extract();
-    requestAnimationFrame(() => {
-        searchField()?.focus();
-        searchField()?.select();
-    });
-}
-
-function closeSearch(): void {
-    searchOpen.value = false;
-    draft.value = "";
-    query.value = "";
-}
-
 /** Which page's hits are this one's, for the page that owns the current hit. */
 function activeLocalOn(pageNumber: number): number {
     const match = activeMatch.value;
     return match && match.page === pageNumber ? match.local : -1;
 }
 
-// --- the keyboard -------------------------------------------------------------------------------
-
-function onScreen(element: HTMLElement | undefined): boolean {
-    return element !== undefined && element.getClientRects().length > 0;
-}
-
-/** The focused element, followed down through every shadow root that has one of its own. */
-function deepestActive(): Element | null {
-    let active = document.activeElement;
-    while (active?.shadowRoot?.activeElement) {
-        active = active.shadowRoot.activeElement;
-    }
-    return active;
-}
-
-/** …and back up again, crossing shadow boundaries, to see whether it is inside this reader. */
-function holdsFocus(element: HTMLElement): boolean {
-    let node: Node | null = deepestActive();
-    while (node) {
-        if (node === element) {
-            return true;
-        }
-        node = node instanceof ShadowRoot ? node.host : node.parentNode;
-    }
-    return false;
+/** Forgets what was searched — the document underneath has been replaced. */
+function resetSearch(): void {
+    query.value = "";
+    activeIndex.value = 0;
+    pageTexts.value = undefined;
+    extraction = undefined;
 }
 
 /**
- * Whether Ctrl+F is for this reader.
+ * The reader, as the container type sees it (`lib/readers.ts`).
  *
- * The shell mounts several plugin instances at once — two panes, a tab that has scrolled out of the
- * live window — and a keystroke arrives at all of them. The one the user has clicked in wins; if
- * nobody has clicked, the only one on screen takes it; and if two are on screen the key is left to
- * the browser, because guessing would take find-in-page away from whichever was meant.
+ * Registered only when there is a context and this is not a preview: a preview draws page one at the
+ * width its host gave it, with no scroller and no text layer, so there is nothing here it could show
+ * anybody.
  */
-function addressed(): boolean {
-    const own = frame.value;
-    if (props.preview || !onScreen(own ?? undefined) || !own) {
-        return false;
-    }
-    if (holdsFocus(own)) {
-        return true;
-    }
-    const visible = [...readers].map((get) => get()).filter(onScreen);
-    return visible.length === 1;
-}
-
-function onKeydown(event: KeyboardEvent): void {
-    if (event.key === "f" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
-        if (!doc.value || !addressed()) {
-            return;
-        }
-        event.preventDefault();
-        openSearch();
-    }
-}
-
-function onSearchKeydown(event: KeyboardEvent): void {
-    if (event.key === "Enter") {
-        event.preventDefault();
-        step(event.shiftKey ? -1 : 1);
-    } else if (event.key === "Escape") {
-        event.preventDefault();
-        closeSearch();
-    }
+if (props.ctx && !props.preview) {
+    const ctx = props.ctx;
+    cleanups.push(
+        registerReader(ctx, {
+            async find(term, signal): Promise<PdfMatch[]> {
+                query.value = term;
+                await extract();
+                if (signal.aborted) {
+                    return [];
+                }
+                const texts = pageTexts.value;
+                const needle = term.trim();
+                if (!texts || !needle) {
+                    return [];
+                }
+                const out: PdfMatch[] = [];
+                for (let index = 0; index < texts.length; index += 1) {
+                    const text = texts[index];
+                    findMatches(text, needle).forEach((match, local) => {
+                        out.push({ page: index + 1, local, snippet: snippetAround(text, match.start, match.end) });
+                    });
+                }
+                return out;
+            },
+            reveal(page, local): boolean {
+                const at = matches.value.findIndex((match) => match.page === page && match.local === local);
+                if (at === -1) {
+                    return false;
+                }
+                // The watcher on `activeMatch` scrolls the page in; `activeLocalOn` boxes the hit.
+                activeIndex.value = at;
+                return true;
+            },
+            hasText: () => hasText.value
+        })
+    );
 }
 
 // --- wiring the listeners that need options -----------------------------------------------------
@@ -452,15 +402,6 @@ function onSearchKeydown(event: KeyboardEvent): void {
 let observer: ResizeObserver | undefined;
 
 onMounted(() => {
-    const reader = (): HTMLElement | undefined => frame.value ?? undefined;
-    readers.add(reader);
-    cleanups.push(() => readers.delete(reader));
-
-    if (!props.preview) {
-        window.addEventListener("keydown", onKeydown);
-        cleanups.push(() => window.removeEventListener("keydown", onKeydown));
-    }
-
     // Non-passive, or `preventDefault` on a wheel does nothing and the browser zooms the whole shell.
     const host = frame.value;
     if (host && !props.preview) {
@@ -573,71 +514,13 @@ const zoomPercent = computed(() => Math.round(scale.value * 100));
                 <Maximize2 class="rotate-45" />
                 Fit
             </Button>
-            <Button
-                :variant="searchOpen ? 'secondary' : 'ghost'"
-                size="sm"
-                title="Find in this document (Ctrl+F)"
-                :data-open="searchOpen"
-                data-testid="file-pdf-search-toggle"
-                class="text-[0.8125rem]"
-                @click="searchOpen ? closeSearch() : openSearch()"
-            >
-                <Search />
-                Find
-            </Button>
         </div>
 
-        <div v-if="searchOpen && !preview" class="flex items-center gap-1" data-testid="file-pdf-search">
-            <div class="relative min-w-24 flex-1">
-                <Search class="absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                    ref="searchInput"
-                    v-model="draft"
-                    class="h-8 pr-2 pl-7 text-[0.8125rem]"
-                    type="text"
-                    placeholder="Find in this document"
-                    aria-label="Find in this document"
-                    data-testid="file-pdf-search-input"
-                    @keydown="onSearchKeydown"
-                />
-            </div>
-            <span
-                class="text-[0.8125rem] whitespace-nowrap text-muted-foreground tabular-nums"
-                data-testid="file-pdf-search-count"
-            >
-                <template v-if="extracting && !pageTexts">reading…</template>
-                <template v-else-if="matches.length">{{ activeIndex + 1 }} / {{ matches.length }}</template>
-                <template v-else-if="searchedNothing">no matches</template>
-            </span>
-            <Button
-                variant="ghost"
-                size="icon-sm"
-                :disabled="!matches.length"
-                title="Previous match"
-                aria-label="Previous match"
-                @click="step(-1)"
-            >
-                <ArrowUp />
-            </Button>
-            <Button
-                variant="ghost"
-                size="icon-sm"
-                :disabled="!matches.length"
-                title="Next match"
-                aria-label="Next match"
-                @click="step(1)"
-            >
-                <ArrowDown />
-            </Button>
-            <Button variant="ghost" size="icon-sm" title="Close" aria-label="Close the find bar" @click="closeSearch">
-                <X />
-            </Button>
-        </div>
-        <!-- A scan with no text in it: say so, rather than let "no matches" read as "not here". -->
-        <p v-if="searchOpen && pageTexts && !hasText" class="text-[0.8125rem] text-muted-foreground">
-            This PDF is a scan with no text in it, so there is nothing to search.
-        </p>
-
+        <!--
+            The find bar that used to be here is the shell's panel now (ADR 0059). It is not a
+            smaller version of what was here: it lists the matches with the words around each, which
+            a "3 / 17" stepper cannot do, and it is the same panel in every container.
+        -->
         <p v-if="failure" class="text-[0.875rem] text-muted-foreground" data-testid="file-pdf-error">{{ failure }}</p>
 
         <!-- Both axes: a page zoomed past the pane's width is why the horizontal bar is here, and

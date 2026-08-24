@@ -1,4 +1,5 @@
 import type { ContainerContext, ContainerSearchHit, ContainerSearchRequest } from "@note/plugin-api";
+import { snippetAround } from "@note/ui/lib/snippet";
 
 /**
  * Finding inside one document (ADR 0059).
@@ -16,31 +17,6 @@ import type { ContainerContext, ContainerSearchHit, ContainerSearchRequest } fro
  * for `note` matches the `note` in a link target. That is how every source-mode find bar behaves, and
  * it is the honest consequence of the editor being over the source.
  */
-
-/** Either side of a match, in characters. Enough to see the sentence; short enough for one row. */
-const context = 48;
-
-/**
- * The one place a container search hit's `snippet` is built by hand rather than by `ts_headline`.
- *
- * Same contract as the server's: everything is escaped, `<mark>` is the only tag that may appear, and
- * the shell rebuilds the marks as elements rather than trusting the string. Ampersand first, or the
- * escapes escape each other.
- */
-function escape(text: string): string {
-    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-function snippetAround(source: string, from: number, to: number): string {
-    const start = Math.max(0, from - context);
-    const end = Math.min(source.length, to + context);
-    const head = start > 0 ? "…" : "";
-    const tail = end < source.length ? "…" : "";
-    // Newlines become spaces: a snippet is one line in a narrow column, and a match that spans a
-    // paragraph break would otherwise push the rest of the row out of view.
-    const flatten = (text: string): string => escape(text).replace(/\s+/g, " ");
-    return `${head}${flatten(source.slice(start, from))}<mark>${flatten(source.slice(from, to))}</mark>${flatten(source.slice(to, end))}${tail}`;
-}
 
 /** Where a hit is, in the source. Handed back to `reveal` untouched. */
 export interface SourceRange {

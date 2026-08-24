@@ -2,6 +2,37 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-24, later still: the PDF reader answers the shell's find panel, and the exemption list is
+gone** — phase 2b, which closes phase 2 of `docs/proposals/search-in-every-container.md`. There is one
+find bar in the product now, in every container type without exception.
+
+- **`PdfViewer` lost about 90 lines**: the module-scope `readers` set, `addressed()` and the three
+  DOM-walking helpers under it, the window `keydown` listener, `searchOpen`/`draft`/`step`, the find
+  bar, the Find toolbar button and the `extracting` flag. What stayed is the half only a reader can
+  do — extracting the text of pages pdf.js has not drawn, counting hits, and boxing the current one
+  over the text layer. `lib/readers.ts` bridges it to the type, a `WeakMap` on the `ContainerContext`,
+  the same shape the document plugin uses.
+- **`addressed()` is worth a moment.** It answered "several readers are mounted, is this keystroke
+  mine?" — a real question, correctly answered, that the shell was always better placed to answer
+  because only the shell knows which pane has focus. It is gone rather than moved.
+- **The seam gained one optional member: `emptyMessage`.** A PDF that is a scan has no text layer, so
+  every search in it returns nothing, and "Nothing here matches" would have a reader conclude the
+  words are not in the document rather than that the document has no words. The file type uses it
+  twice: for a scan, and for a non-PDF file, which cannot be searched inside at all here.
+- **`@note/ui/lib/snippet.ts` is new**, because two plugins now build the same escaped-and-marked
+  snippet the server's `ts_headline` produces, and a plugin may never import another (§2.5).
+
+### One thing that surprised me
+
+`vue-tsc` does **not** catch a component used in a template whose import has been deleted. Removing
+the find bar took the `Input` import with it, and the page-number field in the toolbar still used
+`<Input>`; typecheck passed. ESLint did not flag it either. It was caught by reading the diff. Worth
+knowing when deleting UI from a `.vue` file: grep the template for every symbol whose import goes.
+
+Full e2e 69 passed / 9 skipped. Unit groups 747 across client, plugins and ui.
+
+---
+
 **2026-08-24, later still: a container type can answer its own `Ctrl+F`** — phase 2 of
 `docs/proposals/search-in-every-container.md`, **less the PDF reader**, which still binds the chord
 itself and is still on the exemption list in `lib/shell-bindings.ts`. Everything else of ADR 0059 is in.

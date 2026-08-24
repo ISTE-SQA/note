@@ -62,6 +62,18 @@ const instance = computed(() => containerInstance(props.viewKey));
  */
 const cannotScope = computed(() => answeringOffline.value && instance.value?.impl.search === undefined);
 
+/**
+ * What to say when there is nothing, which is not always "nothing matched".
+ *
+ * A provider gets to answer, because for some types an empty result means something else entirely: a
+ * PDF that is a scan has no text layer, so every search in it comes back empty and the shell's own
+ * wording would be a wrong conclusion rather than a short one.
+ */
+const emptyMessage = computed(() => {
+    const provided = instance.value?.impl.emptyMessage?.(instance.value.ctx);
+    return provided ?? "Nothing here matches.";
+});
+
 /** Whether this hit's own type draws its own row, or the shell draws it. Asked per hit, not per panel. */
 function drawnByPlugin(hit: ContainerSearchHit): boolean {
     return containerTypeFor(hit.type)?.impl.renderHit !== undefined && instance.value !== undefined;
@@ -271,7 +283,7 @@ function onKeydown(event: KeyboardEvent): void {
                     class="px-2 py-6 text-center text-sm text-muted-foreground"
                     data-testid="container-search-empty"
                 >
-                    Nothing here matches.
+                    {{ emptyMessage }}
                 </p>
             </div>
         </ScrollArea>

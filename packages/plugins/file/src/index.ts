@@ -1,10 +1,11 @@
 import FileExport from "./views/FileExport.vue";
 import FileView from "./views/FileView.vue";
+import { readerFor } from "./lib/readers";
 import "./style.css";
 import { manifest } from "../manifest";
 import { readFileConfig } from "./lib/config";
 import { createFileContainer, fileFromArgs, parentFromArgs } from "./lib/upload";
-import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import type { ContainerSearchHit, ContainerSearchRequest, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 
 /**
@@ -23,6 +24,71 @@ const file: ContainerTypeImpl = {
      */
     render(): Component {
         return FileView;
+    },
+
+    /**
+     * `Ctrl+F` inside a PDF: every occurrence, with the words around it (ADR 0059).
+     *
+     * The platform's index cannot answer this and the reason is worth stating, because it looks as
+     * though it could: the extraction pipeline *does* put a PDF's whole text in the index (see
+     * `toText` below). But the index holds one row per container, so the most it can say is that this
+     * file matched — once — and what somebody pressing `Ctrl+F` in a reader wants is *where*, on which
+     * page, and how many. Only the reader knows that, because only the reader has the page geometry
+     * to box the hit on.
+     *
+     * Non-PDF files yield nothing and say why through {@link emptyMessage}.
+     */
+    async *search(ctx, request: ContainerSearchRequest): AsyncGenerator<ContainerSearchHit> {
+        const reader = readerFor(ctx);
+        if (!reader) {
+            return;
+        }
+        const container = ctx.container.value;
+        for (const match of await reader.find(request.query, request.signal)) {
+            if (request.signal.aborted) {
+                return;
+            }
+            yield {
+                // The page and the ordinal on it, which is what `reveal` is given back. Stable while
+                // the query is, which is all a result list needs.
+                id: `${ctx.containerId}#${match.page}:${match.local}`,
+                containerId: ctx.containerId,
+                type: container.type,
+                // A hit in a reader is a place, and the place a reader navigates by is the page. The
+                // file's own name is in the tab strip, on screen, already.
+                title: `Page ${match.page}`,
+                icon: container.icon,
+                snippet: match.snippet,
+                locator: { page: match.page, local: match.local }
+            };
+        }
+    },
+
+    /** Boxes the match and brings its page in. `false` once the document underneath has changed. */
+    reveal(ctx, hit) {
+        const locator = hit.locator as { page?: number; local?: number } | undefined;
+        if (typeof locator?.page !== "number" || typeof locator.local !== "number") {
+            return false;
+        }
+        return readerFor(ctx)?.reveal(locator.page, locator.local) ?? false;
+    },
+
+    /**
+     * Why there was nothing, when "nothing matches" would be the wrong conclusion to draw.
+     *
+     * Two cases, and they are different sentences. A **scan** has no text layer at all, so every
+     * search in it comes back empty and a reader told "nothing matches" would conclude the words are
+     * not in the document. Anything that is **not a PDF** has no reader here to search with, which is
+     * a limit of this plugin rather than a fact about the file.
+     */
+    emptyMessage(ctx) {
+        const reader = readerFor(ctx);
+        if (!reader) {
+            return "Only PDFs can be searched inside for now.";
+        }
+        return reader.hasText() === false
+            ? "This PDF is a scan with no text in it, so there is nothing to search."
+            : undefined;
     },
 
     /**

@@ -37,20 +37,6 @@ const shellCommands = createCommandRegistry(shellOwnerId);
 /** Only while there is a session: these are all shell actions, and the login view has no shell. */
 const signedIn = () => authStatus.value === "authenticated";
 
-/**
- * Types whose own view still binds `Ctrl+F` for itself, and which the shell therefore leaves alone.
- *
- * `PdfViewer` counts every hit in a document that is nowhere near the DOM, boxes each one over the
- * page and steps between them — an answer the shell's index cannot give, because the index holds one
- * row per container and would say "this file matched" once. It becomes a search provider in phase 6
- * of `docs/proposals/search-in-every-container.md` and this list goes with it.
- *
- * It has to be a list here rather than a refusal there. `installKeybindings` listens on the capture
- * phase, so a chord the shell claims never reaches a plugin at all; the only way for the reader to
- * keep the key is for the shell not to match on it, which is what the `when` guard below does.
- */
-const findsForItself = new Set(["file"]);
-
 /** The view `Ctrl+F` would search, or nothing — an empty pane, the start page, a plugin's own view. */
 function searchTarget(): { tabId: string; containerId: string } | undefined {
     const tabId = activeTabId.value;
@@ -61,9 +47,6 @@ function searchTarget(): { tabId: string; containerId: string } | undefined {
     // A link is a second name for something that lives elsewhere (§2.3), and `ContainerHost` mounts
     // what it points at — so the panel beside it must search the same subtree the pane is showing.
     const resolved = containersById.get(containerId)?.linkTo ?? containerId;
-    if (findsForItself.has(containersById.get(resolved)?.type ?? "")) {
-        return undefined;
-    }
     return { tabId, containerId: resolved };
 }
 
@@ -114,7 +97,10 @@ const actions: ShellAction[] = [
          * reading, which is what the key means in every other application a person uses.
          *
          * The browser's own find-in-page is what is being taken, and taking it is the point: the shell
-         * cannot let the browser search a shadow root's worth of virtualised list and call it an answer.
+         * cannot let the browser search a shadow root's worth of virtualised list and call it an
+         * answer. There is **no exemption list** any more — `file` was on one while the PDF reader
+         * bound this chord itself, and that reader is a search provider now (ADR 0059), so every
+         * container type comes through here.
          */
         id: "findInContainer",
         label: "Find in this container",

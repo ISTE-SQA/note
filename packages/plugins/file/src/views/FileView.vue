@@ -486,6 +486,7 @@ const action =
                 ></div>
                 <PdfViewer
                     v-else-if="kind === 'pdf' && bytes"
+                    :ctx="ctx"
                     :bytes="bytes"
                     :preview="ctx.mode !== 'full'"
                     @failed="failure = $event"

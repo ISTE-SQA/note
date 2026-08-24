@@ -219,4 +219,52 @@ test.describe("files, search and export", () => {
 
         await api.dispose();
     });
+    /**
+     * The reader answers the shell's find panel (ADR 0059, phase 2b).
+     *
+     * It used to bind `Ctrl+F` itself and draw its own bar, which was the last exemption in
+     * `lib/shell-bindings.ts`. What only the reader can do is still the reader's — extracting the text
+     * of pages pdf.js has not drawn, and boxing the hit over the text layer — but the chord, the input
+     * and the list are the shell's, and the same in every container.
+     */
+    test("answers the shell's find panel from inside the PDF, and boxes the hit", async ({ page }) => {
+        const { api, token } = await adminApi();
+        const title = `Findable ${Date.now()}.pdf`;
+        await seed({ api, token }, "file", title);
+        await api.dispose();
+
+        await signIn(page);
+        await openFixtures(page, title);
+        await row(page, title).click();
+        await page.getByTestId("file-input").setInputFiles(upload(title));
+        await expect(page.getByTestId("file-viewer")).toBeVisible({ timeout: 30_000 });
+
+        const live = page.locator("[data-testid=layout-instance][data-visible]");
+        // The reader's own find bar is gone; there is one find bar in the product now.
+        await expect(page.getByTestId("file-pdf-search-toggle")).toHaveCount(0);
+
+        await page.keyboard.press("Control+f");
+        const panel = live.getByTestId("container-search");
+        await expect(panel).toBeVisible();
+        await panel.getByTestId("container-search-input").fill("zibblefrump");
+
+        // The reader answered, not the index — which holds one row per container and could only say
+        // that this file matched, once, with no page and nothing to draw a box on.
+        await expect(panel).toHaveAttribute("data-source", "plugin", { timeout: 30_000 });
+        const hits = panel.getByTestId("container-search-hit");
+        await expect(hits).toHaveCount(1);
+        await expect(hits.first()).toContainText("Page 1");
+
+        const tabsBefore = await page.getByTestId("layout-tab").count();
+        await hits.first().click();
+
+        // Revealed in place: the box is on the word, and no second copy of the file was opened.
+        await expect(page.getByTestId("layout-tab")).toHaveCount(tabsBefore);
+        await expect(live.locator("mark").first()).toBeVisible({ timeout: 10_000 });
+
+        // A term that is not in it says so plainly — this PDF has a text layer, so the scan wording
+        // would be the wrong sentence.
+        await panel.getByTestId("container-search-input").fill("qqzzxxnothing");
+        await expect(panel.getByTestId("container-search-empty")).toHaveText("Nothing here matches.");
+    });
 });

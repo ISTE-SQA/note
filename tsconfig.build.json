@@ -6,6 +6,9 @@
             "path": "packages/protocol"
         },
         {
+            "path": "packages/search-sql"
+        },
+        {
             "path": "packages/container-model"
         },
         {

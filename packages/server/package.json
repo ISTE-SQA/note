@@ -28,6 +28,7 @@
         "@node-rs/argon2": "^2.0.2",
         "@note/editor-model": "^0.1.0",
         "@note/protocol": "^0.1.0",
+        "@note/search-sql": "^0.1.0",
         "bullmq": "^5.81.3",
         "drizzle-orm": "^0.45.2",
         "fastify": "^5.11.3",

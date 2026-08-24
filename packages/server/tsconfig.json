@@ -5,7 +5,17 @@
         "outDir": "dist",
         "types": ["node"]
     },
-    "references": [{ "path": "../protocol" }, { "path": "../editor-model" }],
+    "references": [
+        {
+            "path": "../protocol"
+        },
+        {
+            "path": "../editor-model"
+        },
+        {
+            "path": "../search-sql"
+        }
+    ],
     "include": ["src/**/*.ts"],
     "exclude": ["dist", "node_modules"]
 }

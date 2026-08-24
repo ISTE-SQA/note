@@ -1,4 +1,5 @@
 import type { UserSettings } from "@note/protocol";
+import { searchVectorSql } from "@note/search-sql";
 import { sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
@@ -445,9 +446,9 @@ export const searchDocuments = pgTable(
         type: text("type").notNull(),
         title: text("title").notNull().default(""),
         body: text("body").notNull().default(""),
-        tsv: tsvector("tsv").generatedAlwaysAs(
-            sql`setweight(to_tsvector('simple', coalesce(title, '')), 'A') || setweight(to_tsvector('simple', coalesce(body, '')), 'B')`
-        ),
+        // From `@note/search-sql`, because the desktop app's PGlite index generates the same column
+        // and a different weighting there would rank the same containers differently offline.
+        tsv: tsvector("tsv").generatedAlwaysAs(sql.raw(searchVectorSql())),
         /** The container's own `updated_at` at index time, for recency ranking and date filters. */
         updatedAt
     },
@@ -459,8 +460,13 @@ export const searchDocuments = pgTable(
     ]
 );
 
-/** The text search configuration the generated column above is built with. Queries must match it. */
-export const searchTextConfig = "simple";
+/**
+ * The text search configuration the generated column above is built with. Queries must match it.
+ *
+ * Re-exported rather than declared: it is shared with the desktop app's index (ADR 0061), and two
+ * databases answering the same question must name the same configuration.
+ */
+export { searchTextConfig } from "@note/search-sql";
 
 // --- exports (D13) -----------------------------------------------------------------------------------
 

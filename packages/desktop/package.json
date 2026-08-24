@@ -21,7 +21,9 @@
     "description": "Note as a desktop application",
     "author": "Note",
     "dependencies": {
+        "@electric-sql/pglite": "^0.5.7",
         "@note/protocol": "^0.1.0",
+        "@note/search-sql": "^0.1.0",
         "loro-crdt": "^1.14.1",
         "undici": "^7.29.0",
         "ws": "^8.18.0"

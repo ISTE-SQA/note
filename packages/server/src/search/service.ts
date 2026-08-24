@@ -5,7 +5,8 @@ import type { ContainerService } from "../containers/service.js";
 import type { TextProjectionService } from "../containers/text.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
-import { containers, searchDocuments, searchTextConfig } from "../db/schema.js";
+import { containers, searchDocuments } from "../db/schema.js";
+import { escapeHtmlSql, searchTextConfig, snippetSql } from "@note/search-sql";
 import type { Jobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
 
@@ -46,21 +47,17 @@ const maxScanRounds = 4;
 const maxScanBatch = 512;
 
 /**
- * `ts_headline`'s markup. The body it is given is HTML-escaped first (see {@link escapedBody}), so
- * these two are the only tags that can appear in a snippet.
- */
-const headlineOptions = "StartSel=<mark>,StopSel=</mark>,MaxFragments=2,MinWords=5,MaxWords=25";
-
-/**
- * The body, with the three characters that could start a tag replaced before `ts_headline` inserts
- * its own. **The server owns this escaping, not the client.** `ts_headline` is a text function: it
+ * **The server owns the snippet's escaping, not the client.** `ts_headline` is a text function: it
  * will happily hand back a `<script>` that was in the document, and a snippet is the one field the UI
  * has to render as markup rather than text in order to show the highlight. Escaping here means the
- * client may render the snippet with only `<mark>` allowed and be certain that is all it can contain;
+ * client may render a snippet with only `<mark>` allowed and be certain that is all it can contain;
  * escaping there would mean every consumer — the search panel, the agent, a future mail digest — has
- * to remember. Ampersand first, or the escapes would escape each other.
+ * to remember.
+ *
+ * The rule itself lives in `@note/search-sql`, along with the headline options and the text search
+ * configuration below: the desktop app's PGlite index has to spell all three identically, or a
+ * snippet means something different depending on whether the network was up (ADR 0061).
  */
-const escapedBody = sql`replace(replace(replace(sd.body, '&', '&amp;'), '<', '&lt;'), '>', '&gt;')`;
 
 /** The text search configuration, cast because `websearch_to_tsquery(text, text)` does not exist. */
 const textConfig = sql`${searchTextConfig}::regconfig`;
@@ -492,10 +489,7 @@ export class SearchService {
         // body dressed as a match. The opening of the text is still the most useful thing to show, so
         // it is taken plainly — escaped exactly as the highlighted one is, since the client renders a
         // snippet as markup either way.
-        const snippet =
-            q === ""
-                ? sql`left(${escapedBody}, 200)`
-                : sql`ts_headline(${textConfig}, ${escapedBody}, query.tsq, ${headlineOptions})`;
+        const snippet = sql.raw(snippetSql(escapeHtmlSql("sd.body"), "query.tsq", q !== ""));
         const rank = q === "" ? sql`0` : sql`ts_rank_cd(sd.tsv, query.tsq)`;
         const idList = sql.join(
             ids.map((id) => sql`${id}::uuid`),

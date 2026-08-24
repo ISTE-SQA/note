@@ -534,66 +534,6 @@ function onCanvasDrop(event: DragEvent): void {
     void addContainer(drag.containerId, at);
 }
 
-/**
- * The nearest free spot at or below a point, against what the boxes **measure**.
- *
- * `placementFor` compares against nominal sizes, which is close enough when it is stacking identical
- * new cards. This one drops a small box beside whatever is already there — a read step with five
- * output ports is half as tall again as the constant — so it asks the library for the real bounds and
- * falls back to the nominal ones only for a node it has not sized yet.
- */
-function free(at: { x: number; y: number }): { x: number; y: number } {
-    const card = { width: 260, height: 120 };
-    const gap = 24;
-    const boxOf = (id: string) => {
-        const found = findNode(id);
-        return { width: found?.dimensions?.width || 260, height: found?.dimensions?.height || 180 };
-    };
-    let { y } = at;
-    for (let tries = 0; tries < 20; tries += 1) {
-        const clash = graph.graph.value.nodes.some((node) => {
-            const box = boxOf(node.id);
-            return (
-                at.x < node.x + box.width + gap &&
-                at.x + card.width + gap > node.x &&
-                y < node.y + box.height + gap &&
-                y + card.height + gap > node.y
-            );
-        });
-        if (!clash) {
-            break;
-        }
-        y += 60;
-    }
-    return { x: at.x, y };
-}
-
-/**
- * A container that was picked in the panel, moved onto the canvas (ADR 0056).
- *
- * To the **left** of the step that was using it, because that is the direction a wire into an input
- * comes from and a graph is read left to right. Stacked downwards if something is already there, the
- * same way a newly added step is.
- */
-async function promote(nodeId: string, port: WorkflowPort, containerId: string): Promise<void> {
-    const target = graph.graph.value.nodes.find((node) => node.id === nodeId);
-    if (!target) {
-        return;
-    }
-    try {
-        const container = await props.ctx.containers.get(containerId);
-        graph.promote(
-            { nodeId, portId: port.id },
-            { id: container.id, title: container.title, type: container.type },
-            free({ x: target.x - 320, y: target.y })
-        );
-        void nextTick(() => updateNodeInternals());
-    } catch (error) {
-        props.ctx.log.warn("could not put the container on the canvas", { error: describe(error) });
-        props.ctx.ui.toast("That container could not be added", { kind: "error", description: describe(error) });
-    }
-}
-
 async function addContainer(containerId: string, at: { x: number; y: number }): Promise<void> {
     try {
         const dropped = await props.ctx.containers.get(containerId);
@@ -1118,7 +1058,6 @@ const fatal = computed(() => graph.plan.value.problems.filter((problem) => probl
                     @configure="graph.configure(selectedNode.id, $event)"
                     @rename="graph.rename(selectedNode.id, $event)"
                     @open="ctx.ui.open($event)"
-                    @promote="promote(selectedNode.id, $event.port, $event.containerId)"
                     @remove="
                         graph.remove(selectedNode.id);
                         selectedNodeId = undefined;

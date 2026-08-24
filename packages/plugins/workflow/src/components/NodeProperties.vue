@@ -55,11 +55,6 @@ const emit = defineEmits<{
     remove: [];
     /** Open the container this node names, in a tab. */
     open: [containerId: string];
-    /**
-     * Put a container that was picked in this panel onto the canvas instead, and wire it in
-     * (ADR 0056). See {@link legacy}.
-     */
-    promote: [move: { port: WorkflowPort; containerId: string }];
 }>();
 
 const context = computed<NodeContext>(() => ({ templates: props.templates }));
@@ -116,35 +111,6 @@ const bindable = computed(() =>
  * end of the wire. The unwired ones say what to do instead, which is drag one in.
  */
 const containerPorts = computed(() => shape.value.inputs.filter((port) => port.type === "container"));
-
-/**
- * A container that was picked in this panel before ADR 0056, still sitting in `config.bindings`.
- *
- * It goes on working — the runner has always read bindings and still does, and a graph that ran
- * yesterday runs today. But it is now unreachable: there is no control here that would show it, let
- * alone change it, so leaving it silent would be a folder nobody can see deciding where a step
- * writes. So the panel names it and offers the one-click move onto the canvas, which is a migration
- * somebody performs rather than one that happens to their graph while they are not looking.
- */
-function legacy(port: WorkflowPort): string {
-    const value = bindings.value[port.id];
-    return typeof value === "string" ? value : "";
-}
-
-const legacyTitles = ref(new Map<string, string>());
-watch(
-    [() => props.node.id, containerPorts],
-    async () => {
-        for (const port of containerPorts.value) {
-            const id = legacy(port);
-            if (id && !legacyTitles.value.has(id)) {
-                const title = await props.picking.title(id).catch(() => undefined);
-                legacyTitles.value = new Map(legacyTitles.value).set(id, title || id);
-            }
-        }
-    },
-    { immediate: true }
-);
 
 /**
  * Whether a required input already has an answer — a wire, or a value in the node's configuration.
@@ -657,23 +623,6 @@ const reach = computed(() => (props.node.config.reach === "container" ? "contain
                     <p v-if="wiredInputs.has(port.id)" class="text-muted-foreground text-xs">
                         Wired in from the canvas.
                     </p>
-                    <template v-else-if="legacy(port)">
-                        <p class="text-muted-foreground text-xs">
-                            Set to <span class="text-foreground">{{ legacyTitles.get(legacy(port)) ?? "…" }}</span> in
-                            this panel, before containers were boxes. It still works, and it is not on the canvas where
-                            anybody can see it.
-                        </p>
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            class="self-start"
-                            :data-testid="`workflow-promote-${port.id}`"
-                            @click="emit('promote', { port, containerId: legacy(port) })"
-                        >
-                            Put it on the canvas
-                        </Button>
-                    </template>
                     <p v-else class="text-muted-foreground text-xs">
                         Drag a container from the sidebar onto the canvas and wire it in here.
                     </p>

@@ -88,18 +88,6 @@ export interface WorkflowGraphBinding {
      */
     addContainer(container: { id: string; title: string; type: string }, at: { x: number; y: number }): string;
     /**
-     * Turns a container that was picked in the properties panel into a box on the canvas, wired to
-     * the port it was answering (ADR 0056).
-     *
-     * One transaction — the node, the wire, and the old binding removed together — so a graph is
-     * never briefly answering one port two ways, and one Ctrl-Z puts it back as it was.
-     */
-    promote(
-        target: { nodeId: string; portId: string },
-        container: { id: string; title: string; type: string },
-        at: { x: number; y: number }
-    ): void;
-    /**
      * Moves nodes — one, or all of them — as **one** change. A drag writes through here, and so does
      * the automatic layout.
      *
@@ -300,30 +288,6 @@ export function useWorkflowGraph(
         return moved;
     }
 
-    /**
-     * The node's config without the fixed value for one port, or `undefined` when there was none.
-     *
-     * One caller left: {@link WorkflowGraphBinding.promote}, which turns a container picked in the
-     * panel before ADR 0056 into a box wired to the port it was answering — the one remaining way a
-     * wire and a fixed value meet, and it resolves them in a single transaction.
-     */
-    function withoutBinding(node: WorkflowNode | undefined, portId: string): Record<string, unknown> | undefined {
-        if (!node) {
-            return undefined;
-        }
-        const bound = node.config.bindings;
-        if (bound === null || typeof bound !== "object" || Array.isArray(bound)) {
-            return undefined;
-        }
-        const bindings = bound as Record<string, unknown>;
-        if (!(portId in bindings)) {
-            return undefined;
-        }
-        const next = { ...bindings };
-        delete next[portId];
-        return { ...node.config, bindings: next };
-    }
-
     function canConnect(from: { node: string; port: string }, to: { node: string; port: string }): boolean {
         if (from.node === to.node) {
             return false;
@@ -408,33 +372,6 @@ export function useWorkflowGraph(
             };
             write((doc) => putNode(doc, node));
             return node.id;
-        },
-
-        promote(target, container, at) {
-            const node: WorkflowNode = {
-                id: uuidv7(),
-                kind: "container",
-                x: Math.round(at.x),
-                y: Math.round(at.y),
-                config: { container: container.id, title: container.title, containerType: container.type }
-            };
-            const cleared = withoutBinding(
-                graph.value.nodes.find((entry) => entry.id === target.nodeId),
-                target.portId
-            );
-            write((doc) => {
-                putNode(doc, node);
-                putEdge(doc, {
-                    id: uuidv7(),
-                    from: node.id,
-                    fromPort: "container",
-                    to: target.nodeId,
-                    toPort: target.portId
-                });
-                if (cleared) {
-                    configureNode(doc, target.nodeId, cleared);
-                }
-            });
         },
 
         arrange(positions, routes) {

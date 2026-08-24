@@ -6,7 +6,7 @@
 // Testing it against a real parser is the point — a hand-rolled string check would agree with a
 // hand-rolled sanitiser and prove nothing.
 
-import { renderableDocument, sanitiseMailHtml, withImages } from "../src/html";
+import { renderableDocument, sanitiseMailHtml, withImages } from "../src/lib/html";
 import { describe, expect, it } from "vitest";
 
 describe("sanitiseMailHtml", () => {

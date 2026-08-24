@@ -13,7 +13,7 @@ import {
     writeElements,
     writeFile,
     type StoredElement
-} from "../src/scene.js";
+} from "../src/lib/scene.js";
 import { LoroDoc } from "loro-crdt";
 import { describe, expect, it } from "vitest";
 

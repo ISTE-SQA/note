@@ -22,7 +22,7 @@ import {
     timedRange,
     weekDays,
     type EventFields
-} from "../src/model.js";
+} from "../src/lib/model.js";
 import { describe, expect, it } from "vitest";
 
 /**

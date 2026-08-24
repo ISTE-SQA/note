@@ -1,5 +1,5 @@
-import PageView from "./PageView.vue";
-import { readPage } from "./config";
+import PageView from "./views/PageView.vue";
+import { readPage } from "./lib/config";
 import { manifest } from "../manifest.js";
 import { CONTENT } from "@note/editor-document";
 import { toPlainText } from "@note/editor-model";

@@ -1,4 +1,4 @@
-import { pipeTable } from "../src/pipe-table.js";
+import { pipeTable } from "../src/lib/pipe-table.js";
 import { describe, expect, it } from "vitest";
 
 /**

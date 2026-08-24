@@ -1,0 +1,1282 @@
+<script setup lang="ts">
+import Composer from "../components/Composer.vue";
+import { ScrollArea } from "@note/ui/scroll-area";
+import MessageRow from "../components/MessageRow.vue";
+import PersonCard from "../components/PersonCard.vue";
+import RoomMark from "../components/RoomMark.vue";
+import {
+    continues,
+    dayLabel,
+    editable,
+    readAvatars,
+    readEditPolicy,
+    readMessage,
+    readRoom,
+    sameDay,
+    type MessageInfo
+} from "../lib/config";
+import { readSiteUrl } from "../lib/config";
+import { Button } from "@note/ui/button";
+import { containerFromDrag, isContainerDrag, openMenu, type MenuItem } from "@note/editor-document";
+import type { ContainerContext } from "@note/plugin-api";
+import type { Container } from "@note/protocol";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
+
+/**
+ * One room: its transcript, its threads and the box you write in (§7.7).
+ *
+ * The transcript is the channel's messages in order, grouped into runs and broken by day — and it
+ * holds only what was said *in the room*. A threaded reply is not in it, because in RocketChat it is
+ * not in the channel either: it hangs off the message it answers, and a mirror that flattened the two
+ * together would show four people talking past each other.
+ *
+ * So a message with replies carries a count, and clicking it opens the thread beside the transcript,
+ * which is exactly what RocketChat's own client does and for the same reason: the reply belongs to
+ * its parent, and the channel carries on underneath.
+ *
+ * **A room is opened, not loaded.** What is on screen is the last page of it; scrolling up asks for
+ * the page above, and when the mirror runs out it asks RocketChat for one more. Adding an account
+ * mirrors no messages at all, so the first time a room is opened this is what fetches it.
+ *
+ * **Nothing is drawn until all of it can be.** Every message's text and every face is in hand before
+ * the first paint, which costs a moment on opening and buys a conversation that does not rearrange
+ * itself under the reader — the thing a chat client must never do, and the thing this one did.
+ */
+const props = withDefaults(
+    defineProps<{
+        ctx: ContainerContext;
+        /**
+         * The room to show. Absent when this component *is* the room's own view: the shell mounts a
+         * container type's component with `ctx` and nothing else, so the room is `ctx.containerId`.
+         * The rail passes one because there it is showing a room other than the container it is.
+         */
+        roomId?: string;
+        /** The room's own strip: its name, its topic and "check now". */
+        showHeader?: boolean;
+    }>(),
+    // Spelled out, and load-bearing: Vue casts an *absent* boolean prop to `false`, so leaving this
+    // implicit is how the header went missing everywhere the rail draws a conversation. `roomId` has
+    // no default worth writing here — the answer is `ctx.containerId`, which is a prop away.
+    { showHeader: true, roomId: undefined }
+);
+
+interface Entry {
+    container: Container;
+    info: MessageInfo;
+    run: boolean;
+    /** The divider above this message, on the first message of each day. */
+    day: string;
+}
+
+interface Stored {
+    container: Container;
+    info: MessageInfo;
+}
+
+/** How many messages are on screen to begin with, and how many more each step upwards adds. */
+const PAGE = 40;
+/** How close to the top counts as "at the top", in pixels. A page arrives before the reader lands. */
+const NEAR_TOP = 240;
+
+const room = shallowRef<Container>();
+const server = shallowRef<Container>();
+const messages = shallowRef<Stored[]>([]);
+/** `containerId → markdown`, read once each. A mirrored message is not a document anybody is typing. */
+const bodies = shallowRef(new Map<string, string>());
+const loading = ref(true);
+const failure = ref("");
+const refreshing = ref(false);
+/** A page of history is on its way; the reader is told, and a second request is not made. */
+const paging = ref(false);
+const reachedStart = ref(false);
+/** How many of the mirrored messages are drawn, counted from the newest. */
+const shown = ref(PAGE);
+
+/** Which message's thread is open beside the transcript. View state: it survives a pane being split. */
+const threadOf = props.ctx.view.ref<string | undefined>(`thread:${props.roomId ?? props.ctx.containerId}`, undefined);
+
+/**
+ * How wide the thread panel is — in the view, like the room rail's width, so that it is remembered
+ * rather than reset every time a thread is opened.
+ *
+ * **Not keyed by room.** A reader who has decided threads should be wide has decided it about threads,
+ * not about `#deployments`; keying this the way `threadOf` is keyed would make the width something
+ * they had to set again in every room they opened one in.
+ *
+ * The default is wider than the 22rem it replaces: a reply is a conversation and not a footnote, and
+ * at the old width a quoted line plus an avatar left about thirty characters of it on screen.
+ */
+const threadWidth = props.ctx.view.ref("threadWidth", 448);
+const threadDragging = ref(false);
+/** The whole view's width, so the panel cannot be dragged over the transcript it belongs to. */
+const viewWidth = ref(0);
+
+/** Neither column may be squeezed away: the panel keeps a readable measure, the transcript keeps more. */
+const MIN_THREAD = 320;
+const MIN_TRANSCRIPT = 380;
+const THREAD_STEP = 24;
+
+/** The room this is showing — the one handed down, or the container this view belongs to. */
+const roomId = computed(() => props.roomId ?? props.ctx.containerId);
+
+const info = computed(() => (room.value ? readRoom(room.value) : undefined));
+const avatars = computed(() => readAvatars(server.value));
+
+/**
+ * Who these people *are*, by handle: the person containers the mirror keeps under the server (§7.7).
+ *
+ * Loaded once per room rather than per message, and used for two things a username alone cannot do —
+ * the status dot beside a face, and the profile a click on that face opens. A room whose server has
+ * no people folder yet simply has neither, which is what the mirror's first pass looks like.
+ */
+const people = shallowRef(new Map<string, { containerId: string; status: string }>());
+
+/** The person card, and where it is pinned. One at a time: a second click moves this one. */
+const card = ref<{ containerId: string; anchor: { x: number; y: number; width: number; height: number } }>();
+
+async function loadPeople(owner: Container | undefined): Promise<void> {
+    if (!owner) {
+        people.value = new Map();
+        return;
+    }
+    try {
+        const sections = await props.ctx.containers.children(owner.id, { limit: 20 });
+        const folder = sections.items.find((entry) => entry.type === "rocketchat-people");
+        if (!folder) {
+            people.value = new Map();
+            return;
+        }
+        const page = await props.ctx.containers.children(folder.id, { limit: 500 });
+        const found = new Map<string, { containerId: string; status: string }>();
+        for (const person of page.items) {
+            const config = (person.config as Record<string, unknown> | null) ?? {};
+            const username = typeof config.username === "string" ? config.username : "";
+            if (username) {
+                found.set(username, {
+                    containerId: person.id,
+                    status: typeof config.status === "string" ? config.status : "offline"
+                });
+            }
+        }
+        people.value = found;
+    } catch {
+        // A face without a dot is the same face. Nothing here is worth failing a conversation for.
+        people.value = new Map();
+    }
+}
+/**
+ * Whose messages are mine — the handle the mirror resolved from the session, not the one somebody
+ * typed into the account dialog.
+ *
+ * `username` is the fallback for a server whose mirror has not run since this was added; it is also
+ * empty for every account that signs in with a personal access token (ADR 0033), which is the reason
+ * the mirrored answer had to exist at all: without it, ↑ never offered a correction to those accounts.
+ */
+const self = computed(() => {
+    const config = (server.value?.config as Record<string, unknown> | null) ?? {};
+    const mirrored = typeof config.selfUsername === "string" ? config.selfUsername : "";
+    return mirrored || (typeof config.username === "string" ? config.username : "");
+});
+
+/** Everything said in the room itself — a thread's replies live in the panel, not in the channel. */
+const channel = computed(() => messages.value.filter((entry) => !entry.info.threadId));
+/** Whether anything above what is drawn can still be reached, here or on the server. */
+const hasOlder = computed(() => shown.value < channel.value.length || !reachedStart.value);
+
+const transcript = computed<Entry[]>(() => {
+    const rows = channel.value.slice(Math.max(0, channel.value.length - shown.value));
+    return rows.map((entry, index) => ({
+        container: entry.container,
+        info: entry.info,
+        run: continues(rows[index - 1]?.info, entry.info),
+        day: index === 0 || !sameDay(rows[index - 1]!.info.at, entry.info.at) ? dayLabel(entry.info.at) : ""
+    }));
+});
+
+const threadParent = computed(() => messages.value.find((entry) => entry.container.id === threadOf.value));
+
+/** A thread is its parent and everything whose `threadId` names it, oldest first. */
+const threadReplies = computed<Entry[]>(() => {
+    const parentId = threadParent.value?.info.messageId;
+    if (!parentId) {
+        return [];
+    }
+    const rows = messages.value.filter((entry) => entry.info.threadId === parentId);
+    return rows.map((entry, index) => ({
+        container: entry.container,
+        info: entry.info,
+        run: continues(rows[index - 1]?.info, entry.info),
+        // Broken by day, exactly as the transcript is. A thread used to carry one hardcoded "Replies"
+        // rule instead, which told the reader something they could already see — the replies are the
+        // messages below the one that started them — while withholding the thing a thread needs to say
+        // more than the channel does: *when*. A thread is often answered days after it was opened, and
+        // the first reply's day is the one that is genuinely surprising.
+        day: index === 0 || !sameDay(rows[index - 1]!.info.at, entry.info.at) ? dayLabel(entry.info.at) : ""
+    }));
+});
+
+function bodyOf(container: Container): string {
+    return bodies.value.get(container.id) ?? "";
+}
+
+/**
+ * The thread panel's edge, which is also the handle that moves it — `ChatView`'s rail splitter, mirrored.
+ *
+ * Mirrored in the arithmetic as well as in the look: this panel is on the *right*, so a pointer moving
+ * left makes it wider, which is why the delta is subtracted where the rail's is added.
+ */
+function clampThread(px: number): number {
+    const available = viewWidth.value || px + MIN_TRANSCRIPT;
+    return Math.max(MIN_THREAD, Math.min(px, available - MIN_TRANSCRIPT));
+}
+
+function startThreadResize(event: PointerEvent): void {
+    const handle = event.currentTarget as HTMLElement;
+    const startX = event.clientX;
+    const startWidth = threadWidth.value;
+    handle.setPointerCapture(event.pointerId);
+    threadDragging.value = true;
+
+    const move = (moved: PointerEvent): void => {
+        threadWidth.value = clampThread(startWidth - (moved.clientX - startX));
+    };
+    const stop = (): void => {
+        threadDragging.value = false;
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", stop);
+        handle.removeEventListener("pointercancel", stop);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", stop);
+    handle.addEventListener("pointercancel", stop);
+    event.preventDefault();
+}
+
+/** The keyboard half of the same control: a separator nobody can reach with a key is not a control. */
+function nudgeThread(by: number): void {
+    threadWidth.value = clampThread(threadWidth.value + by);
+}
+
+/**
+ * The last thing this account said that the server would still take a correction to — what ↑ in an
+ * empty box picks up.
+ *
+ * Decided here because this is what holds the three facts it takes: the transcript, this account's
+ * handle, and the server's own editing policy, which is mirrored onto the server container because
+ * the browser cannot ask a host it is not allowed to talk to (`config.ts`).
+ *
+ * **`Date.now()` is read when the composer asks, not here.** A computed that read the clock would be
+ * a computed that never re-ran as the clock moved, so a message would stay "correctable" for as long
+ * as the tab was open — the one thing a *time* limit must not do. The offer is therefore a function
+ * of the transcript, evaluated freshly on every keystroke of ↑ by way of `correctable()` below.
+ */
+const policy = computed(() => readEditPolicy(server.value));
+
+function lastCorrectable(): { containerId: string } | undefined {
+    const now = Date.now();
+    for (let index = channel.value.length - 1; index >= 0; index -= 1) {
+        const entry = channel.value[index]!;
+        if (!editable(entry.info, policy.value, self.value, now)) {
+            // Only the newest of mine is offered — ↑↑ walking back through a conversation is a
+            // different gesture, and one whose ↓ half has to exist too. The scan continues past
+            // somebody else's messages and stops at the first of mine that is out of the window.
+            if (entry.info.username === self.value) {
+                return undefined;
+            }
+            continue;
+        }
+        // The id only. The *text* is fetched by the composer when it takes the offer, because the
+        // transcript's copy is a cache filled when the message came into view — and a message sent a
+        // second ago may not have been readable when that ran, which is exactly the message ↑ is for.
+        // A correction built on a cached blank rewrites somebody's sentence to nothing.
+        return { containerId: entry.container.id };
+    }
+    return undefined;
+}
+
+/**
+ * Handed to the composer as a **function** rather than as a value, which is the whole point of the
+ * paragraph above: a value would be computed at some earlier moment and the window would have been
+ * open then. Asked at the keystroke, it answers about now.
+ */
+const correctable = (): { containerId: string } | undefined => lastCorrectable();
+
+/**
+ * The message the box below is rewriting, while it is rewriting one — told to us by the composer.
+ *
+ * It is lit up in the transcript, because "which message" is a question the words above the box
+ * cannot answer without repeating them, and because a rewrite aimed at the wrong line is the failure
+ * this feature has: ↑ picks the last thing *you* said, which in a busy room is several lines up.
+ */
+const correctingId = ref<string>();
+
+/**
+ * A coarse clock, so that "still editable" stops being true **on the screen** and not only in the
+ * answer given at the keystroke.
+ *
+ * The pencil on a message's hover bar is drawn from the same `editable()` as everything else, and a
+ * computed that read `Date.now()` would never re-run — a message would keep offering its pencil for
+ * as long as the tab stayed open, which is precisely what a *time* limit must not do. Fifteen seconds
+ * is finer than any window a server configures and coarse enough to cost nothing; the menu and the
+ * click itself still read the real clock, so the offer is never more generous than the truth by more
+ * than that.
+ */
+const now = ref(Date.now());
+onMounted(() => {
+    const ticking = setInterval(() => (now.value = Date.now()), 15_000);
+    props.ctx.onDispose(() => clearInterval(ticking));
+
+    // This view's own width, not the window's, for the same reason the rail measures the pane: a
+    // conversation is as often half a screen as all of it, and the thread panel's limit is the space
+    // it is actually sharing.
+    const element = view.value;
+    if (!element) {
+        return;
+    }
+    viewWidth.value = element.getBoundingClientRect().width;
+    const observer = new ResizeObserver((entries) => {
+        viewWidth.value = entries[0]?.contentRect.width ?? viewWidth.value;
+    });
+    observer.observe(element);
+    props.ctx.onDispose(() => observer.disconnect());
+});
+
+/** Whether this message's pencil should be there at all. */
+function canEdit(entry: Entry): boolean {
+    return props.ctx.permission.value !== "view" && editable(entry.info, policy.value, self.value, now.value);
+}
+
+/** The address the chat server calls itself by — what a quote has to be written against. */
+const siteUrl = computed(() => readSiteUrl(server.value));
+
+/**
+ * Quoting: the message goes into the box below as an **embed of itself**.
+ *
+ * Which is all a quote is here, and what makes it more than a screenshot of one — the card in the
+ * message being written is the real container, so it opens, it has a backlink, and it survives being
+ * dragged into a page. On the way out it becomes the link RocketChat expects (`quote.ts`), and a
+ * quote arriving from RocketChat becomes exactly this embed on the way in.
+ */
+async function quote(container: Container, where: "room" | "thread"): Promise<void> {
+    const box = where === "thread" ? threadComposer.value : composer.value;
+    await box?.accept(container.id, "embed");
+}
+
+/** The message a jump has just landed on, lit for a moment so the eye can find it. */
+const landedOn = ref("");
+let landingLight: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Going to the message a quote quotes — what clicking the quote card does (`MessageBody`).
+ *
+ * A scroll rather than a tab, whenever the message is one of the rows already on the reel, because a
+ * quote of something said in this room a minute ago is a pointer *within the conversation* and
+ * opening it elsewhere loses the thing the reader was doing. The row is found in the DOM rather than
+ * in `transcript`, which is the same question asked of the thing that actually has a position, and it
+ * answers "and is it drawn right now" at the same time — a message paged out of the top is in neither.
+ *
+ * When it is not there, the shell's one door: the message opens as its own tab, which is what a link
+ * to something out of reach has always done here.
+ */
+function jumpTo(containerId: string): void {
+    const row = view.value?.querySelector<HTMLElement>(`[data-container-id="${CSS.escape(containerId)}"]`);
+    if (!row) {
+        props.ctx.ui.open(containerId);
+        return;
+    }
+    // Centred, not merely "into view": a quoted message scrolled to the very bottom edge of the pane
+    // arrives with nothing above it and reads as the end of the room rather than as an answer.
+    row.scrollIntoView({ block: "center", behavior: "smooth" });
+    landedOn.value = containerId;
+    clearTimeout(landingLight);
+    landingLight = setTimeout(() => {
+        landedOn.value = "";
+    }, 1600);
+}
+
+onBeforeUnmount(() => clearTimeout(landingLight));
+
+/**
+ * Every mirrored message in the room, in the order it was said.
+ *
+ * Paged through to the end, because the newest are at the end: children come back oldest first, and
+ * the last page is the one a conversation opens on. The cap is a backstop against a room somebody has
+ * scrolled a very long way up — what bounds this in practice is the mirror, which only holds what has
+ * been asked for.
+ */
+async function readMessages(): Promise<Stored[]> {
+    const rows: Stored[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < 12; page += 1) {
+        const answer = await props.ctx.containers.children(roomId.value, { limit: 200, after });
+        for (const child of answer.items) {
+            if (child.type === "rocketchat-message") {
+                rows.push({ container: child, info: readMessage(child) });
+            }
+        }
+        if (!answer.nextCursor) {
+            break;
+        }
+        after = answer.nextCursor;
+    }
+    return rows.sort((left, right) => Date.parse(left.info.at) - Date.parse(right.info.at));
+}
+
+/**
+ * The text of every message about to be drawn, fetched before it is — in **one** request.
+ *
+ * This used to ask for each message on its own, eight at a time. Forty messages is a page of this
+ * transcript, so a page cost forty round trips and forty permission checks, and paging up cost forty
+ * more; it is the whole of what "the chat takes seconds to load" measured, and what "countless small
+ * requests" was looking at. `contents` asks for all of them together (§5, `ContainerApi.contents`).
+ */
+async function loadBodies(rows: Stored[]): Promise<void> {
+    const wanted = rows.filter((entry) => !bodies.value.has(entry.container.id)).map((entry) => entry.container.id);
+    if (wanted.length === 0) {
+        return;
+    }
+    const texts = await props.ctx.containers.contents(wanted).catch(() => new Map<string, string>());
+    const next = new Map(bodies.value);
+    // Recorded either way: a message whose body did not come back is a message that has none, and a
+    // miss that is not remembered is asked for again on every reload of the room.
+    for (const id of wanted) {
+        next.set(id, texts.get(id) ?? "");
+    }
+    bodies.value = next;
+}
+
+/** The messages that will be on screen: the visible tail, plus whatever an open thread holds. */
+function visible(rows: Stored[], count: number): Stored[] {
+    const channelRows = rows.filter((entry) => !entry.info.threadId);
+    const tail = channelRows.slice(Math.max(0, channelRows.length - count));
+    const parent = rows.find((entry) => entry.container.id === threadOf.value);
+    if (!parent) {
+        return tail;
+    }
+    return [...tail, parent, ...rows.filter((entry) => entry.info.threadId === parent.info.messageId)];
+}
+
+/**
+ * Opening a room, and every reload after that.
+ *
+ * **Nothing here talks to RocketChat.** What is on screen comes from the platform's own copy — the
+ * room row, its messages, their text — so opening a conversation costs what reading our database
+ * costs, and a chat server that is slow, unreachable or asleep cannot make this pane slow. Fetching
+ * is `opened()`'s job, after the transcript is up.
+ *
+ * The order still matters within that: the messages, their text and the faces are all in hand before
+ * any of them is drawn, which is the whole of the "no flicker" story.
+ */
+async function load(options: { keepShown?: boolean } = {}): Promise<void> {
+    failure.value = "";
+    try {
+        const container = await props.ctx.containers.get(roomId.value);
+        reachedStart.value = readRoom(container).reachedStart;
+
+        const [rows, owner] = await Promise.all([readMessages(), findServer(container)]);
+        if (!options.keepShown) {
+            shown.value = PAGE;
+        }
+        await loadBodies(visible(rows, shown.value));
+
+        room.value = container;
+        server.value = owner;
+        messages.value = rows;
+        void loadPeople(owner);
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : String(error);
+    } finally {
+        loading.value = false;
+    }
+}
+
+/**
+ * The server this room is under, for the faces and for our own handle.
+ *
+ * Walked rather than counted: a room is two levels under its server now that the sections are
+ * containers, and it was one before them. Both trees exist.
+ */
+async function findServer(from: Container): Promise<Container | undefined> {
+    let current: Container | undefined = from;
+    for (let step = 0; step < 4 && current?.parentId; step += 1) {
+        current = await props.ctx.containers.get(current.parentId).catch(() => undefined);
+        if (current?.type === "rocketchat-server") {
+            return current;
+        }
+    }
+    return undefined;
+}
+
+/** Asks the service for one more page of this room's past. Returns whether the room began there. */
+async function pull(): Promise<boolean> {
+    const answer = (await props.ctx.rpc({ containerId: roomId.value, action: "history" })) as {
+        reachedStart?: boolean;
+    };
+    return answer?.reachedStart === true;
+}
+
+/**
+ * Scrolling upwards: more of what is mirrored, and then more of what is not.
+ *
+ * The reader's place is kept by measuring from the *bottom* — content is being inserted above them,
+ * so the distance to the end is the thing that has not changed. Scroll position measured from the top
+ * would move by exactly the height of what just arrived, which is the classic version of this bug.
+ */
+async function showOlder(): Promise<boolean> {
+    if (paging.value || loading.value || !hasOlder.value) {
+        return false;
+    }
+    paging.value = true;
+    const element = log.value;
+    const fromBottom = element ? element.scrollHeight - element.scrollTop : 0;
+    const before = shown.value;
+    try {
+        if (shown.value >= channel.value.length) {
+            reachedStart.value = await pull();
+            await load({ keepShown: true });
+        }
+        shown.value = Math.min(shown.value + PAGE, channel.value.length);
+        await loadBodies(visible(messages.value, shown.value));
+        await nextTick();
+        if (element) {
+            element.scrollTop = element.scrollHeight - fromBottom;
+            seenTop = element.scrollTop;
+            seenHeight = element.scrollHeight;
+        }
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : String(error);
+        // A page that could not be fetched is not a page that will arrive if asked again immediately.
+        return false;
+    } finally {
+        paging.value = false;
+    }
+    return shown.value > before;
+}
+
+/**
+ * More history until there is enough of it to scroll.
+ *
+ * A page that does not fill the pane cannot be scrolled to the top of, so without this a short first
+ * page is where the conversation stops — the reader has nothing to pull on and no button to press,
+ * because this is a scroll and not a button.
+ */
+async function fillTheView(): Promise<void> {
+    // Bounded, and it stops the moment a round adds nothing.
+    //
+    // This used to be `showOlder()` calling `fillTheView()` calling `showOlder()`, with no floor under
+    // it: a room whose history could not be fetched — an empty one, a request that failed — never
+    // reached its start, never gained a message, and asked again as fast as the browser could send it.
+    // Four hundred requests a second, of which the visible symptom is "chat is slow".
+    for (let round = 0; round < 20; round += 1) {
+        const element = log.value;
+        if (!element || !hasOlder.value || paging.value) {
+            return;
+        }
+        if (element.scrollHeight > element.clientHeight + NEAR_TOP) {
+            return;
+        }
+        if (!(await showOlder())) {
+            return;
+        }
+    }
+}
+
+function onScroll(): void {
+    const element = log.value;
+    if (!element) {
+        return;
+    }
+    /*
+     * Reading upwards gives up the pin, and coming back to the end takes it again. This is the only
+     * place the reader decides it; everywhere else it is decided by what arrived.
+     *
+     * Two things are not the reader, and both were read as one:
+     *
+     * - a scroller whose content **shrank** moved itself, because the browser clamps a `scrollTop`
+     *   that is now past the end (`seenHeight`);
+     * - a **few pixels** of drift while the transcript is settling. Measured in a room where an image
+     *   was still loading: `top=2153 seen=2162 h=3071 seenH=3007` — nine pixels up while the content
+     *   grew sixty-four, with nobody touching anything. A reader who leaves the end moves tens of
+     *   pixels; nine is layout.
+     *
+     * So being at the end vetoes giving it up, and "at the end" is the tolerance the stick already
+     * has (`STICK_WITHIN`). Note the asymmetry: this may *keep* the pin on a measurement of where we
+     * are, and may never take it — asking "am I at the bottom now" and answering *no* is what dropped
+     * the pin on the first thing that loaded, twice, in two earlier versions of this file.
+     */
+    const shrank = element.scrollHeight < seenHeight;
+    if (atBottom()) {
+        pinned.value = true;
+    } else if (element.scrollTop < seenTop - 1 && !shrank) {
+        pinned.value = false;
+    }
+    seenTop = element.scrollTop;
+    seenHeight = element.scrollHeight;
+    if (element.scrollTop < NEAR_TOP) {
+        void showOlder();
+    }
+}
+
+/** Opening a thread: its replies are fetched before the panel appears, for the same reason. */
+async function openThread(container: Container): Promise<void> {
+    const parent = messages.value.find((entry) => entry.container.id === container.id);
+    const replies = parent ? messages.value.filter((entry) => entry.info.threadId === parent.info.messageId) : [];
+    await loadBodies([...(parent ? [parent] : []), ...replies]);
+    threadOf.value = container.id;
+}
+
+/** "Check now": the platform forwards it to this plugin's service, which reads the server (ADR 0010). */
+async function refresh(): Promise<void> {
+    refreshing.value = true;
+    try {
+        await props.ctx.rpc({ containerId: roomId.value, action: "refresh" });
+        await load({ keepShown: true });
+    } catch (error) {
+        failure.value = error instanceof Error ? error.message : String(error);
+    } finally {
+        refreshing.value = false;
+    }
+}
+
+/**
+ * Reading a room is what marks it read (§7.7's badge, and every chat client there is).
+ *
+ * The service does both halves — it tells RocketChat, then zeroes `config.unread` — because the count
+ * is the server's and not ours: zeroing it here alone would last until the next mirror pass read the
+ * subscription back. So this is one call and no local edit, and the badge goes out when the container
+ * change arrives, the same way it would if somebody had read the room on their phone.
+ *
+ * Driven by the count rather than by the mount, which is what makes it cover the second case: a
+ * message arriving in a room that is already open on screen. That is a conversation being read as it
+ * happens, and a badge for a line the reader is looking at is the thing this whole feature is about.
+ *
+ * Bounded three ways, because the trigger is a value the poll rewrites every thirty seconds: one call
+ * in flight at a time, nothing at all when the count is already zero, and nothing ever again on this
+ * room once the platform has refused — a reader with `view` on somebody else's account may not mark
+ * anything, and asking again on every pass would be a request a minute for an answer that will not
+ * change.
+ */
+let marking = false;
+let markRefused = false;
+
+async function markRead(): Promise<void> {
+    if (marking || markRefused || (info.value?.unread ?? 0) <= 0) {
+        return;
+    }
+    marking = true;
+    try {
+        await props.ctx.rpc({ containerId: roomId.value, action: "read" });
+    } catch (error) {
+        // Never on screen. Failing to mark a room read is not something the reader asked for and not
+        // something they can act on, and a red bar over a conversation they can otherwise read would
+        // be the most alarming possible way to say "the badge is still there".
+        markRefused = true;
+        props.ctx.log.debug("could not mark this room read", { error: String(error) });
+    } finally {
+        marking = false;
+    }
+}
+
+watch(
+    () => info.value?.unread ?? 0,
+    () => void markRead()
+);
+
+/**
+ * Keeping the newest message in sight.
+ *
+ * Only when the reader is already at the bottom: a conversation that yanks itself downwards while
+ * somebody is reading yesterday's messages is the single most irritating thing a chat client does.
+ */
+const STICK_WITHIN = 120;
+
+function atBottom(): boolean {
+    const element = log.value;
+    return !element || element.scrollHeight - element.scrollTop - element.clientHeight < STICK_WITHIN;
+}
+
+/**
+ * **Whether the end is where we mean to be**, which is not the same question as whether we are there.
+ *
+ * Scrolling to the bottom once, on the tick after the messages render, is not enough and was what this
+ * did. A message is not finished when it is in the DOM: an attachment loads, a picture decodes, and an
+ * embedded container is mounted through the platform — a whole plugin instance in a shadow root, two
+ * async hops away — and every one of those arrives *after* the scroll and adds its height below the
+ * reader. Measured on opening a DM with eleven embeds in it: the transcript settled 1283px short, a
+ * page and a half above the newest message, and stayed there. It reads as a chat client that opens in
+ * the middle of last week.
+ *
+ * So the intent is kept rather than the position, and the observer below re-applies it every time the
+ * transcript changes height. It is dropped the moment the reader scrolls away from the end, which is
+ * the rule this had already: `onScroll` is what clears it, and coming back within `STICK_WITHIN`
+ * restores it.
+ */
+const pinned = ref(true);
+
+/**
+ * The last position anybody saw, so that a scroll the **reader** made can be told from one we made.
+ *
+ * Every move of the scroller fires the same event, and ours is delivered a frame later — by which time
+ * the next embed has grown the transcript underneath it. Asking "is it at the bottom now" in the
+ * handler therefore answers *no* about a scroll whose whole purpose was to go there, and drops the pin
+ * on the first thing that loads. Measured while getting this wrong: the transcript settled 292px short
+ * at 400ms and then 1095px short as the rest arrived, without a single reader gesture in it.
+ *
+ * Going **up** is the reader leaving the end, and that is the only thing that gives up the pin. Pinning
+ * only ever moves the scroller down, and content growing does not move it at all.
+ */
+let seenTop = 0;
+
+/**
+ * How tall the transcript was when we last looked — and the second half of telling a reader's scroll
+ * from ours.
+ *
+ * **Content that goes away moves the scroller by itself.** A scroller whose content shrinks below its
+ * own `scrollTop` has that value clamped by the browser, and the clamp arrives as an ordinary scroll
+ * event with a smaller `scrollTop` — indistinguishable, on its own, from somebody dragging upwards.
+ * Clicking from one room to another does exactly that twice over: the transcript is emptied before the
+ * next one is read, and the embeds of the room being left are torn down a beat later, each one taking
+ * its height with it. So the pin was given up by the act of *arriving* in a room, and the room then
+ * opened wherever the scrollbar happened to land. Measured, clicking between four rooms with a second
+ * in each: the room with embeds in it opened 958px and 601px short of its newest message, while the
+ * three without embeds were fine every time.
+ *
+ * A shrink therefore explains the smaller `scrollTop` and is not the reader.
+ */
+let seenHeight = 0;
+
+function toBottom(): void {
+    const element = log.value;
+    if (!element) {
+        return;
+    }
+    element.scrollTop = element.scrollHeight;
+    seenTop = element.scrollTop;
+    seenHeight = element.scrollHeight;
+}
+
+/**
+ * **This may raise the pin and must never lower it.** Only the reader gives it up, by scrolling away
+ * from the end, and `onScroll` is the one place that decides that.
+ *
+ * It used to be `pinned.value = force || atBottom()`, and the difference is the whole bug the
+ * reporter kept seeing. One of the callers is a **picture finishing loading** (`MessageBody` emits
+ * `shown` from an image's `load`), and a picture that has just loaded is a picture that has just made
+ * the transcript several hundred pixels taller — so `atBottom()` at that instant is *false*, and the
+ * event whose entire purpose was to restore the end was the event that gave it up. Nothing afterwards
+ * could put it back: the reel's observer only re-pins something still pinned. Measured on a room with
+ * one 1400×900 screenshot in it: 733px short of the newest message, and it stayed there for as long
+ * as the room was open.
+ */
+async function stickToBottom(force = false): Promise<void> {
+    if (force || atBottom()) {
+        pinned.value = true;
+    }
+    await nextTick();
+    if (pinned.value) {
+        toBottom();
+    }
+}
+
+/**
+ * The transcript's height, watched.
+ *
+ * On the **reel** rather than on the scroller: a `ResizeObserver` reports an element's own box, and
+ * the scroller's box is the pane — it does not change when a picture inside it doubles in height. The
+ * reel is the one element that wraps everything in the log, so its box *is* the content's height.
+ */
+const reel = useTemplateRef<HTMLElement>("reel");
+
+onMounted(() => {
+    const element = reel.value;
+    if (!element) {
+        return;
+    }
+    let seen = element.getBoundingClientRect().height;
+    const observer = new ResizeObserver((entries) => {
+        const height = entries[0]?.contentRect.height ?? seen;
+        if (height === seen) {
+            return;
+        }
+        seen = height;
+        if (pinned.value) {
+            toBottom();
+        }
+    });
+    observer.observe(element);
+    onBeforeUnmount(() => observer.disconnect());
+});
+
+/**
+ * Opening this room: what we have, immediately — then, if this room has never been read, what the
+ * server has.
+ *
+ * Adding an account mirrors no messages (see `mirror.ts`), so the first opening of a room is the
+ * request that fetches it. That request goes over the internet to somebody else's server, and it used
+ * to be *in front of* the first paint: opening a channel meant waiting on RocketChat before seeing a
+ * single line, including the lines already sitting in our own database. Now the mirror's copy is drawn
+ * first and the fetch lands underneath it.
+ */
+async function opened(): Promise<void> {
+    await load();
+    await stickToBottom(true);
+    if (room.value && !readRoom(room.value).lastSync) {
+        try {
+            await pull();
+        } catch (error) {
+            failure.value = error instanceof Error ? error.message : String(error);
+            return;
+        }
+        await load({ keepShown: true });
+        await stickToBottom(true);
+    }
+    await fillTheView();
+}
+
+watch(
+    () => transcript.value.at(-1)?.container.id,
+    () => void stickToBottom()
+);
+watch(roomId, () => {
+    loading.value = true;
+    messages.value = [];
+    bodies.value = new Map();
+    // Nothing seen in the room being left says anything about the one being opened.
+    seenTop = 0;
+    seenHeight = 0;
+    // A refusal belongs to the room it was refused for: the rail shows one room after another
+    // through this same component, and a shared account among them is the normal case.
+    markRefused = false;
+    void opened();
+});
+
+onMounted(() => {
+    void opened();
+
+    /**
+     * Reloading when the mirror writes something.
+     *
+     * Coalesced, because a page of history arrives as forty separate creations in the space of a
+     * second and each one of them is a change on this room. Forty reloads of the same conversation
+     * is work nobody sees the result of, and while they were in flight the view spent the second
+     * re-reading containers rather than drawing them.
+     */
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    const stop = props.ctx.containers.onChanged((event) => {
+        // The **server** container as well as the room: it is where the mirror writes the editing
+        // policy, and an open conversation that never re-read it went on offering Edit for hours
+        // after an administrator turned editing off. Measured: the menu still offered it four seconds
+        // after `Message_AllowEditing` went false and the mirror had written the change.
+        if (
+            event.parentId !== roomId.value &&
+            event.containerId !== roomId.value &&
+            event.containerId !== server.value?.id
+        ) {
+            return;
+        }
+        clearTimeout(pending);
+        pending = setTimeout(() => void load({ keepShown: true }), 300);
+    });
+    props.ctx.onDispose(() => {
+        clearTimeout(pending);
+        stop();
+    });
+});
+
+/* --- what may be done to a message ------------------------------------------------------------- */
+
+/**
+ * The right-click menu on a message.
+ *
+ * **The editor's own menu, not a new one.** The box at the bottom of this room *is* that editor, and a
+ * right-click three centimetres above it that opened a differently-shaped popup would read as two
+ * products stitched together. It is also the only menu whose stylesheet is already inside this shadow
+ * root, and the only one that has already been through the `composedPath` dismissal problem every menu
+ * inside a shadow root has to solve (`editor-document/editor/menu.ts`).
+ *
+ * **Edit is the point of it.** ↑ in an empty box corrects the last thing you said, which is the fast
+ * path and the wrong one for a message four lines up — that is what this is for, and it is why the item
+ * is only on your own messages. When the server's window has closed it stays and is greyed: "yours, but
+ * not any more" is worth saying, and an item that comes and goes is an item nobody can look for.
+ */
+const view = useTemplateRef<HTMLElement>("view");
+
+/**
+ * The transcript's scrolling box.
+ *
+ * Not an element this component writes: the transcript is a `ScrollArea` (CLAUDE.md §3) and reka puts
+ * the box that actually scrolls one level inside it. Everything below — sticking to the bottom,
+ * telling a shrink from a drag, restoring the offset after a page of history is prepended — reads and
+ * writes `scrollTop` on this, exactly as it did when it was a `<div>` with `overflow-y: auto`.
+ *
+ * A `computed` rather than a `ref`, because the viewport is reka's element and there is nothing for a
+ * template `ref` to attach to. It is scoped to `[data-slot=chat-log]` so it cannot find the thread
+ * panel's viewport instead, which is a second `ScrollArea` inside the same root.
+ */
+const log = computed(
+    () => view.value?.querySelector<HTMLElement>("[data-slot=chat-log] > [data-slot=scroll-area-viewport]") ?? undefined
+);
+
+function openMessageMenu(entry: Entry, at: { x: number; y: number }, where: "room" | "thread"): void {
+    const root = view.value;
+    if (!root) {
+        return;
+    }
+    // The box beside the message that was clicked: in the thread panel that is the thread's own.
+    const box = where === "thread" ? threadComposer.value : composer.value;
+    const mine = self.value.length > 0 && entry.info.username === self.value;
+    const items: MenuItem[] = [];
+    if (mine) {
+        items.push({
+            label: "Edit",
+            icon: "pencil",
+            // The clock is read here, at the click, for the same reason `correctable` is a function:
+            // the window closes while the room is open, and an item decided earlier lies about now.
+            disabled:
+                props.ctx.permission.value === "view" || !editable(entry.info, policy.value, self.value, Date.now()),
+            run: () => void box?.startCorrection(entry.container.id)
+        });
+    }
+    items.push({ label: "Quote", icon: "quote", run: () => void quote(entry.container, where) });
+    if (where === "room") {
+        items.push({
+            label: entry.info.replyCount > 0 ? "Open the thread" : "Reply in a thread",
+            icon: "message",
+            run: () => void openThread(entry.container)
+        });
+    }
+    items.push({ label: "Copy the text", icon: "copy", run: () => void copyText(entry.container) });
+    openMenu(root, at.x, at.y, items);
+}
+
+/**
+ * The message's markdown, on the clipboard.
+ *
+ * What is copied is the text the mirror stored rather than the rendered HTML: this is "give me what
+ * they said", and pasting it into a document should be the words and not a piece of somebody's
+ * transcript.
+ */
+async function copyText(container: Container): Promise<void> {
+    const body = bodyOf(container);
+    if (!body) {
+        return;
+    }
+    try {
+        await navigator.clipboard.writeText(body);
+    } catch (error) {
+        // The one failure worth a word: a browser that refuses the clipboard leaves no other sign.
+        props.ctx.ui.toast("The clipboard would not take it", { kind: "error", description: String(error) });
+    }
+}
+
+/**
+ * Dropping a container **on the room**, rather than into the box at the bottom of it.
+ *
+ * The transcript is nearly all of what a chat window is, and it was the one part that refused a
+ * drag: only the composer accepted one, and only after somebody had clicked into it and turned it
+ * into an editor. So "put this diagram in my message" — a drag from the sidebar onto the conversation
+ * — did nothing, twice over, and there was no way to find out why.
+ *
+ * Anywhere over the room now means the message being written; anywhere over the thread panel means
+ * the reply. Two targets rather than one because they are two messages, and which one somebody meant
+ * is exactly what the pointer says.
+ */
+interface ComposerBox {
+    accept(containerId: string, mode: "embed" | "link"): Promise<void>;
+    startCorrection(containerId: string): Promise<void>;
+}
+const composer = useTemplateRef<ComposerBox>("composer");
+const threadComposer = useTemplateRef<ComposerBox>("threadComposer");
+function overDrop(event: DragEvent): void {
+    // The room's target is the whole view and the thread panel sits inside it, so the panel — which
+    // is the inner element and therefore first — has already answered by the time this runs there.
+    if (event.defaultPrevented || !isContainerDrag(event)) {
+        return;
+    }
+    // Both halves matter: `preventDefault` is what makes this a drop target at all, and the effect is
+    // what draws the badge saying which of the two things shift is about to do. Nothing else is
+    // drawn: the pointer carries the badge, and the pane not offering to split is the rest of the
+    // answer — a dashed panel over half the window to say "you may let go here" is a lot of furniture
+    // for a fact the cursor already carries.
+    event.preventDefault();
+    if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+    }
+}
+
+async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void> {
+    if (event.defaultPrevented) {
+        return;
+    }
+    const dropped = containerFromDrag(event);
+    if (!dropped) {
+        return;
+    }
+    event.preventDefault();
+    const target = where === "thread" ? threadComposer.value : composer.value;
+    await target?.accept(dropped.containerId, dropped.mode);
+}
+
+/**
+ * The same insertion, for `ChatView` — the room list beside a conversation is part of the same pane,
+ * and a drag that ends there means the message being written in the room that is open.
+ */
+defineExpose({
+    async accept(containerId: string, mode: "embed" | "link"): Promise<void> {
+        await composer.value?.accept(containerId, mode);
+    }
+});
+</script>
+
+<template>
+    <!-- `relative` is load-bearing: the right-click menu is positioned inside this element, and this
+         is the one box that contains both the transcript and the thread panel without being a
+         scroller — a menu opened inside either of those would be clipped by it. -->
+    <div
+        ref="view"
+        class="chat-conversation relative flex h-full min-h-0 min-w-0 flex-col text-[0.875rem] text-foreground"
+        data-slot="chat-conversation"
+        @dragover="overDrop"
+        @drop="onDrop($event, 'room')"
+    >
+        <header
+            v-if="showHeader"
+            class="flex flex-none items-center gap-2 border-b border-border px-4 [block-size:var(--chat-head)] [&_.chat-icon-button]:ml-auto"
+        >
+            <!-- The name and the topic share a baseline; the group of them is centred in a bar whose
+                 height is the rail's (`--chat-head`). Two alignments, so two boxes. -->
+            <div class="flex min-w-0 flex-1 items-baseline gap-2">
+                <h1 class="flex items-baseline gap-[0.3rem] text-[1rem] font-semibold">
+                    <RoomMark
+                        class="text-muted-foreground"
+                        :kind="info?.kind ?? 'c'"
+                        :discussion="Boolean(info?.parentRoomId)"
+                    />
+                    {{ room?.title ?? "" }}
+                </h1>
+                <p v-if="info?.topic" class="min-w-0 flex-1 truncate text-[0.8125rem] text-muted-foreground">
+                    {{ info.topic }}
+                </p>
+            </div>
+            <Button
+                class="chat-icon-button size-8 text-muted-foreground"
+                variant="ghost"
+                size="icon"
+                type="button"
+                :disabled="refreshing"
+                :data-busy="refreshing || undefined"
+                aria-label="Check for new messages now"
+                data-tip="Check now — the server checks on its own every half minute"
+                @click="refresh"
+            >
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                    <path
+                        d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                    />
+                </svg>
+            </Button>
+        </header>
+
+        <div class="flex min-h-0 flex-1">
+            <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
+                <ScrollArea class="min-h-0 flex-1" data-slot="chat-log" @scroll.capture="onScroll">
+                    <!-- One element around everything in the scroller, so that its height can be
+                         watched: a `ResizeObserver` on the scroller itself would report the pane,
+                         which does not change when an embed inside it finishes mounting. -->
+                    <div ref="reel" class="px-4 pt-3 pb-4">
+                        <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
+                        <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground">Loading…</p>
+                        <p v-else-if="transcript.length === 0" class="mt-[0.4rem] px-4 text-muted-foreground">
+                            Nothing has been said in here yet.
+                        </p>
+
+                        <!-- The top of what is loaded. Reaching it *is* the request for more, so there is
+                         nothing to press here: either a page is on its way, or this is the beginning
+                         of the room and there is no page to ask for. -->
+                        <p
+                            v-else-if="paging"
+                            class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground"
+                        >
+                            <span>Loading earlier messages…</span>
+                        </p>
+                        <p
+                            v-else-if="!hasOlder"
+                            class="mt-1 mb-3 flex justify-center text-[0.75rem] text-muted-foreground opacity-70"
+                        >
+                            <span>The beginning of the conversation</span>
+                        </p>
+
+                        <template v-for="entry in transcript" :key="entry.container.id">
+                            <p
+                                v-if="entry.day"
+                                class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
+                            >
+                                <span>{{ entry.day }}</span>
+                            </p>
+                            <MessageRow
+                                :ctx="ctx"
+                                :container="entry.container"
+                                :info="entry.info"
+                                :body="bodyOf(entry.container)"
+                                :run="entry.run && !entry.day"
+                                :avatars="avatars"
+                                :people="people"
+                                :server-id="server?.id ?? ''"
+                                :self="self"
+                                :active="entry.container.id === threadOf"
+                                :correcting="entry.container.id === correctingId"
+                                :flash="entry.container.id === landedOn"
+                                :can-edit="canEdit(entry)"
+                                @person="card = $event"
+                                @open-thread="openThread"
+                                @shown="stickToBottom()"
+                                @menu="openMessageMenu(entry, $event, 'room')"
+                                @quote="quote($event, 'room')"
+                                @jump="jumpTo"
+                                @edit="composer?.startCorrection($event.id)"
+                            />
+                        </template>
+                    </div>
+                </ScrollArea>
+
+                <Composer
+                    ref="composer"
+                    :ctx="ctx"
+                    :room-id="roomId"
+                    :correctable="correctable"
+                    :site-url="siteUrl"
+                    @sent="stickToBottom(true)"
+                    @edited="stickToBottom()"
+                    @correcting="correctingId = $event"
+                />
+            </div>
+
+            <!-- The panel's edge, which is also the handle that moves it. The rail's splitter in
+                 `ChatView`, on the other side of the pane: same hairline, same hit strip, same
+                 highlight — a third look for the same gesture on one screen is what a reader
+                 notices. -->
+            <div
+                v-if="threadParent"
+                class="note-resizer"
+                :data-dragging="threadDragging || undefined"
+                role="separator"
+                aria-orientation="vertical"
+                :aria-valuenow="Math.round(threadWidth)"
+                aria-label="Resize the thread"
+                tabindex="0"
+                @pointerdown="startThreadResize"
+                @keydown.left.prevent="nudgeThread(THREAD_STEP)"
+                @keydown.right.prevent="nudgeThread(-THREAD_STEP)"
+            ></div>
+
+            <!-- The thread panel: the message that started it, its replies, and a box that answers
+                 into the thread rather than into the room. -->
+            <aside
+                v-if="threadParent"
+                class="relative flex min-h-0 flex-none flex-col"
+                :style="{ flexBasis: `${threadWidth}px` }"
+                aria-label="Thread"
+                @dragover="overDrop"
+                @drop="onDrop($event, 'thread')"
+            >
+                <header
+                    class="flex flex-none items-center justify-between border-b border-border pr-2 pl-[0.85rem] font-semibold [block-size:var(--chat-head)]"
+                >
+                    <span>Thread</span>
+                    <Button
+                        class="chat-icon-button size-8 text-muted-foreground"
+                        variant="ghost"
+                        size="icon"
+                        type="button"
+                        aria-label="Close the thread"
+                        data-tip="Close the thread"
+                        @click="threadOf = undefined"
+                    >
+                        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                            <path
+                                d="M18 6 6 18M6 6l12 12"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                            />
+                        </svg>
+                    </Button>
+                </header>
+                <ScrollArea class="min-h-0 flex-1">
+                    <div class="px-[0.6rem] py-2">
+                        <MessageRow
+                            :ctx="ctx"
+                            :container="threadParent.container"
+                            :info="threadParent.info"
+                            :body="bodyOf(threadParent.container)"
+                            :run="false"
+                            :avatars="avatars"
+                            :people="people"
+                            :server-id="server?.id ?? ''"
+                            :self="self"
+                            :correcting="threadParent.container.id === correctingId"
+                            :flash="threadParent.container.id === landedOn"
+                            :can-edit="canEdit({ ...threadParent, run: false, day: '' })"
+                            @person="card = $event"
+                            @menu="openMessageMenu({ ...threadParent, run: false, day: '' }, $event, 'thread')"
+                            @quote="quote($event, 'thread')"
+                            @jump="jumpTo"
+                            @edit="threadComposer?.startCorrection($event.id)"
+                        />
+                        <template v-for="reply in threadReplies" :key="reply.container.id">
+                            <p
+                                v-if="reply.day"
+                                class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
+                            >
+                                <span>{{ reply.day }}</span>
+                            </p>
+                            <MessageRow
+                                :ctx="ctx"
+                                :container="reply.container"
+                                :info="reply.info"
+                                :body="bodyOf(reply.container)"
+                                :run="reply.run && !reply.day"
+                                :avatars="avatars"
+                                :people="people"
+                                :server-id="server?.id ?? ''"
+                                :self="self"
+                                :correcting="reply.container.id === correctingId"
+                                :flash="reply.container.id === landedOn"
+                                :can-edit="canEdit(reply)"
+                                @person="card = $event"
+                                @menu="openMessageMenu(reply, $event, 'thread')"
+                                @quote="quote($event, 'thread')"
+                                @jump="jumpTo"
+                                @edit="threadComposer?.startCorrection($event.id)"
+                            />
+                        </template>
+                    </div>
+                </ScrollArea>
+                <Composer
+                    ref="threadComposer"
+                    :ctx="ctx"
+                    :room-id="roomId"
+                    :thread-id="threadParent.info.messageId"
+                    :site-url="siteUrl"
+                    placeholder="Reply in this thread…"
+                    @correcting="correctingId = $event"
+                />
+            </aside>
+        </div>
+
+        <!-- Who that is, beside where it was asked. One at a time, in front of everything. -->
+        <PersonCard
+            v-if="card"
+            :ctx="ctx"
+            :container-id="card.containerId"
+            :anchor="card.anchor"
+            @close="card = undefined"
+        />
+    </div>
+</template>

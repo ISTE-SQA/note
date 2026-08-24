@@ -1,10 +1,10 @@
-import ChatView from "./ChatView.vue";
-import Conversation from "./Conversation.vue";
-import DraftView from "./DraftView.vue";
-import MessageView from "./MessageView.vue";
-import UserView from "./UserView.vue";
-import { readMessage, readRoom, speakerName } from "./config";
-import { searchContacts, sendInvitation } from "./contacts";
+import ChatView from "./views/ChatView.vue";
+import Conversation from "./views/Conversation.vue";
+import DraftView from "./views/DraftView.vue";
+import MessageView from "./views/MessageView.vue";
+import UserView from "./views/UserView.vue";
+import { readMessage, readRoom, speakerName } from "./lib/config";
+import { searchContacts, sendInvitation } from "./lib/contacts";
 import { manifest } from "../manifest.js";
 import { CONTENT } from "@note/editor-document";
 import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";

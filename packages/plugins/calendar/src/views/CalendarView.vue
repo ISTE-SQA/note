@@ -1,0 +1,625 @@
+<script setup lang="ts">
+import { Button } from "@note/ui/button";
+import CalendarMenu, { type MenuItem } from "../components/CalendarMenu.vue";
+import QuickCreate from "../components/QuickCreate.vue";
+import { loadEntries, type CalendarEntries, type CalendarEntry, type Window } from "../lib/events";
+import { anchorOf, type Anchor, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
+import { weekStartsOn as weekStartFor } from "../lib/locale";
+import MonthGrid from "../components/MonthGrid.vue";
+import PeriodPicker from "../components/PeriodPicker.vue";
+import TimeGrid from "../components/TimeGrid.vue";
+import {
+    addDays,
+    addMonths,
+    allDayRange,
+    endsAt,
+    eventConfig,
+    formatDay,
+    formatWhen,
+    monthGrid,
+    movedToToday,
+    startOfDay,
+    startsAt,
+    timedRange,
+    weekDays,
+    type EventFields
+} from "../lib/model";
+import { fileFor, periodOf, refile } from "../lib/periods";
+import type { ContainerContext } from "@note/plugin-api";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+
+/**
+ * A calendar (`Note.md` §7.9): month, week and day over the entries that are its children.
+ *
+ * **Which view you were on belongs to the view, not to the container** (ADR 0013): two people, or
+ * two panes, looking at the same calendar are not obliged to look at the same week, and a pane
+ * rebuilt by a split must come back where it was. So the mode and the anchor date live in
+ * `ctx.view`, which survives exactly that and nothing more.
+ *
+ * **Embedded, it is an agenda.** A month grid in a paragraph of a document is unreadable at the size
+ * a document gives it, and the useful thing to put in a page is what is coming up — so `embed` mode
+ * draws the next entries as a list. The container contract asks for three modes, not for the same
+ * picture three times.
+ */
+const props = defineProps<{ ctx: ContainerContext }>();
+
+type Mode = "month" | "week" | "day";
+
+const mode = props.ctx.view.ref<Mode>("mode", "month");
+const anchorDay = props.ctx.view.ref<string>("anchor", formatDay(new Date()));
+
+const entries = ref<CalendarEntry[]>([]);
+const truncated = ref(false);
+const status = ref<"loading" | "ready" | "failed">("loading");
+
+const locale = props.ctx.platform.locale;
+const weekStartsOn = weekStartFor(locale);
+const canEdit = computed(() => props.ctx.permission.value !== "view");
+const isEmbed = props.ctx.mode === "embed";
+
+const anchor = computed(() => {
+    const [year, month, day] = anchorDay.value.split("-").map(Number);
+    return new Date(year, (month || 1) - 1, day || 1, 0, 0, 0, 0);
+});
+
+/**
+ * "Now", re-read once a minute. It draws the line across today's column and decides which cell is
+ * highlighted — both of which are wrong for as long as nothing re-reads them, and a calendar left
+ * open overnight is the normal case rather than the exotic one.
+ */
+const now = ref(new Date());
+const clock = setInterval(() => (now.value = new Date()), 60_000);
+onBeforeUnmount(() => clearInterval(clock));
+
+const days = computed(() => (mode.value === "day" ? [anchor.value] : weekDays(anchor.value, weekStartsOn)));
+
+const heading = computed(() => {
+    if (mode.value === "month") {
+        return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }).format(anchor.value);
+    }
+    if (mode.value === "day") {
+        return new Intl.DateTimeFormat(locale, {
+            weekday: "long",
+            day: "numeric",
+            month: "long",
+            year: "numeric"
+        }).format(anchor.value);
+    }
+    const week = days.value;
+    const first = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(week[0]);
+    const last = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric" }).format(
+        week[week.length - 1]
+    );
+    return `${first} – ${last}`;
+});
+
+/** The next fifteen entries from the start of today — what `embed` mode shows. */
+const agenda = computed(() => {
+    const from = startOfDay(now.value).getTime();
+    return entries.value.filter((entry) => endsAt(entry.fields).getTime() >= from).slice(0, 15);
+});
+
+// --- loading -------------------------------------------------------------------------------------
+
+/**
+ * What is on screen, which is also all that is read.
+ *
+ * Entries live under `year / month` (see `periods.ts`), so a view that knows its own dates can ask
+ * for three folders instead of a calendar's whole history. Embedded, the question is not "this
+ * month" but "what is coming up", so the window is today and the quarter after it.
+ */
+const visible = computed<Window>(() => {
+    if (isEmbed) {
+        const from = startOfDay(now.value);
+        return { from, to: new Date(from.getFullYear(), from.getMonth() + 3, 1) };
+    }
+    if (mode.value === "month") {
+        const weeks = monthGrid(anchor.value, weekStartsOn);
+        return { from: weeks[0][0], to: weeks[weeks.length - 1][6] };
+    }
+    return { from: days.value[0], to: days.value[days.value.length - 1] };
+});
+
+/**
+ * Which *months* are on screen. Reloading is keyed to this rather than to the window itself: paging
+ * a week inside one month needs no new entries, and refetching on every step would put a request
+ * behind every arrow press.
+ */
+const windowKey = computed(() => {
+    const { from, to } = visible.value;
+    return `${from.getFullYear()}-${from.getMonth()}:${to.getFullYear()}-${to.getMonth()}`;
+});
+
+let generation = 0;
+
+async function load(): Promise<void> {
+    const mine = ++generation;
+    try {
+        const result: CalendarEntries = await loadEntries(props.ctx.containers, props.ctx.containerId, visible.value);
+        if (mine !== generation) {
+            return;
+        }
+        entries.value = result.entries;
+        truncated.value = result.truncated;
+        status.value = "ready";
+    } catch (error) {
+        if (mine === generation) {
+            status.value = "failed";
+        }
+        props.ctx.log.warn("could not read the calendar's entries", { error: String(error) });
+    }
+}
+
+void load();
+
+/**
+ * Entries arrive from elsewhere — the mail reader adding an invitation, the agent, another browser —
+ * so a calendar left open has to notice. Coalesced, for the same reason the directory plugin
+ * coalesces: one drag or one mirror pass produces a burst of these.
+ */
+let reloadTimer: ReturnType<typeof setTimeout> | undefined;
+const unsubscribe = props.ctx.containers.onChanged((event) => {
+    const mine = event.parentId === props.ctx.containerId || event.containerId === props.ctx.containerId;
+    const known = entries.value.some((entry) => entry.container.id === event.containerId);
+    if (mine || known) {
+        clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(() => void load(), 60);
+    }
+});
+
+props.ctx.onDispose(() => {
+    unsubscribe();
+    clearTimeout(reloadTimer);
+});
+
+watch(
+    () => props.ctx.containerId,
+    () => void load()
+);
+
+// Moving to a month that has not been read yet is the other reason to load. The entries already on
+// screen stay there until the new ones arrive, so paging does not blink through an empty grid.
+watch(windowKey, () => void load());
+
+// --- moving about --------------------------------------------------------------------------------
+
+/**
+ * The grid moving, as a nudge rather than as a journey.
+ *
+ * It is animated **imperatively, on the surface**, rather than by keying the grids and letting a
+ * `<Transition>` cross-fade them. Keying rebuilds the component on every step, and `TimeGrid` opens
+ * itself at the working hour when it mounts — so paging a week would throw away wherever the reader
+ * had scrolled to, every time. The wrapper survives, so nothing inside it has to be rebuilt to make
+ * it move.
+ *
+ * **A burst does not animate.** Holding the arrow down, or a continuous trackpad scroll, arrives as
+ * steps a couple of hundred milliseconds apart; sliding each one turns a fast scan through the year
+ * into a queue of little animations lagging behind the pointer. So a step that follows hard on the
+ * last one cancels what is running and simply lands, which is what Google Calendar does and is the
+ * behaviour people are already used to.
+ */
+const surface = ref<HTMLElement>();
+const stillness = 260;
+let movedAt = 0;
+let moving: Animation | undefined;
+
+function sweep(direction: -1 | 0 | 1): void {
+    const element = surface.value;
+    // Not the `now` ref above: that one is the clock, and this is only how long since the last step.
+    const at = Date.now();
+    const rapid = at - movedAt < stillness;
+    movedAt = at;
+
+    moving?.cancel();
+    if (!element || rapid || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        return;
+    }
+    // A step travels; a change of mode is the same view of the same days, so it only fades.
+    const from = direction === 0 ? "none" : `translateX(${direction * 1.25}rem)`;
+    moving = element.animate(
+        [
+            { transform: from, opacity: 0.35 },
+            { transform: "none", opacity: 1 }
+        ],
+        {
+            duration: 170,
+            easing: "ease-out"
+        }
+    );
+}
+
+/** Moves the calendar and lets the surface follow, working the direction out from the dates. */
+async function goTo(day: Date): Promise<void> {
+    const direction = day.getTime() === anchor.value.getTime() ? 0 : day.getTime() > anchor.value.getTime() ? 1 : -1;
+    anchorDay.value = formatDay(day);
+    // After the render, so the nudge carries the days it is moving to rather than the ones it left.
+    await nextTick();
+    sweep(direction);
+}
+
+function step(direction: -1 | 1): void {
+    if (mode.value === "month") {
+        void goTo(addMonths(anchor.value, direction));
+        return;
+    }
+    void goTo(addDays(anchor.value, direction * (mode.value === "week" ? 7 : 1)));
+}
+
+function goToday(): void {
+    void goTo(new Date());
+}
+
+/** The three view buttons. The days do not change, so this fades rather than travels. */
+async function setMode(next: Mode): Promise<void> {
+    if (next === mode.value) {
+        return;
+    }
+    mode.value = next;
+    await nextTick();
+    sweep(0);
+}
+
+/**
+ * The heading is a control: it opens a year of months to jump to.
+ *
+ * Paging is fine for "last month" and hopeless for "next March", which is eight presses of an arrow
+ * with a redraw between each — so the thing that names where you are is also the way to leave.
+ */
+const picker = ref<Anchor | null>(null);
+
+function openPicker(event: MouseEvent): void {
+    draft.value = null;
+    menu.value = null;
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    picker.value = { x: rect.left, y: rect.bottom + 4 };
+}
+
+/**
+ * The picker lands on a day, not on a month — in week and day view a month is not somewhere the
+ * calendar can go, and choosing which day is the whole point of opening it there.
+ */
+function goToDay(day: Date): void {
+    picker.value = null;
+    void goTo(day);
+}
+
+function openDay(day: Date): void {
+    mode.value = "day";
+    void goTo(day);
+}
+
+// --- creating ------------------------------------------------------------------------------------
+
+/**
+ * The span the user has drawn and not yet agreed to.
+ *
+ * Nothing is written while this is open. A click on the grid is how you *read* a calendar, and a
+ * grid that answered it by creating a container put "New event" into everybody else's copy of the
+ * week as well as this one — so the gesture opens {@link QuickCreate} and Escape leaves no trace.
+ */
+const draft = ref<Draft | null>(null);
+
+/**
+ * The same event once Save has been pressed and before the calendar has read it back.
+ *
+ * Without this the bar the user was looking at blinks out on save and returns a moment later as the
+ * real thing, which reads as "it did not work" for exactly as long as the round trip takes.
+ */
+const writing = ref<Pending | null>(null);
+
+/** What the grids draw as not yet real. One at a time, by construction: saving closes the popup. */
+const preview = computed<Pending | null>(() =>
+    draft.value ? { fields: draft.value.fields, title: draft.value.title } : writing.value
+);
+
+function openDraft(request: Draft): void {
+    if (!canEdit.value) {
+        return;
+    }
+    menu.value = null;
+    draft.value = request;
+}
+
+/** The popup edits its own copy of the fields; this is how the bar behind it hears about that. */
+function reviseDraft(input: { title: string; fields: EventFields }): void {
+    if (draft.value) {
+        draft.value = { ...draft.value, title: input.title, fields: input.fields };
+    }
+}
+
+/** The bar's button, anchored under itself rather than at a pointer that was never on the grid. */
+function draftFromBar(event: MouseEvent): void {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const start = startOfDay(anchor.value);
+    start.setHours(9);
+    openDraft({
+        title: "",
+        fields: timedRange(start, new Date(start.getTime() + 3_600_000)),
+        at: { x: rect.left, y: rect.bottom + 4 }
+    });
+}
+
+/**
+ * Where an entry goes: `calendar / 2026 / August`, made on the way if this is the first thing that
+ * month.
+ *
+ * A calendar that cannot be filed into still takes the event — loose, as its direct child, which is
+ * where everything used to live and which every reader still handles. Filing is how the tree stays
+ * legible; it is not a condition of being allowed to keep an appointment.
+ */
+async function fileInto(fields: EventFields): Promise<string> {
+    try {
+        return await fileFor(props.ctx.containers, props.ctx.containerId, periodOf(fields), locale);
+    } catch (error) {
+        props.ctx.log.warn("could not file the entry under its month", { error: String(error) });
+        return props.ctx.containerId;
+    }
+}
+
+/** Writes the draft: Save is the only thing in the popup that creates anything. */
+async function create(input: { title: string; fields: EventFields }): Promise<void> {
+    draft.value = null;
+    writing.value = { title: input.title, fields: input.fields };
+    try {
+        await props.ctx.containers.create({
+            type: "calendar-event",
+            parentId: await fileInto(input.fields),
+            title: input.title,
+            config: eventConfig(input.fields)
+        });
+        await load();
+    } catch (error) {
+        props.ctx.ui.toast("Could not create the event", { kind: "error", description: String(error) });
+    } finally {
+        // Handed over to the real entry, or given up on: either way it stops being drawn here.
+        writing.value = null;
+    }
+}
+
+// --- the context menu ----------------------------------------------------------------------------
+
+const menu = ref<MenuRequest | null>(null);
+
+function openMenu(request: MenuRequest): void {
+    draft.value = null;
+    menu.value = request;
+}
+
+/**
+ * What may be done to what was right-clicked.
+ *
+ * Reading is always offered and editing is offered greyed out rather than hidden: a menu whose
+ * length depends on your permission is one where the item you are looking for has silently moved.
+ */
+const menuItems = computed<MenuItem[]>(() => {
+    const request = menu.value;
+    if (!request) {
+        return [];
+    }
+    if (request.target.kind === "event") {
+        return [
+            { id: "open", label: "Open" },
+            { id: "duplicate", label: "Duplicate", disabled: !canEdit.value },
+            { id: "today", label: "Move to today", disabled: !canEdit.value },
+            { id: "delete", label: "Delete", danger: true, disabled: !canEdit.value }
+        ];
+    }
+    return [
+        { id: "new", label: "New event", disabled: !canEdit.value },
+        { id: "new-all-day", label: "New all-day event", disabled: !canEdit.value },
+        { id: "open-day", label: "Open this day" }
+    ];
+});
+
+/**
+ * Closes first, then acts. A `confirm` raised while the menu was still up would be drawn behind it,
+ * and an action that re-read `menu.value` afterwards would find the null this just wrote.
+ */
+function runMenu(id: string): void {
+    const request = menu.value;
+    menu.value = null;
+    if (request) {
+        void act(id, request);
+    }
+}
+
+async function act(id: string, request: MenuRequest): Promise<void> {
+    const target = request.target;
+    try {
+        if (target.kind === "event") {
+            const entry = target.entry;
+            if (id === "open") {
+                props.ctx.ui.open(entry.container.id);
+            } else if (id === "duplicate") {
+                await props.ctx.containers.create({
+                    type: "calendar-event",
+                    parentId: await fileInto(entry.fields),
+                    title: `${entry.title} (copy)`,
+                    config: eventConfig(entry.fields)
+                });
+                await load();
+            } else if (id === "today") {
+                const moved = movedToToday(entry.fields, new Date());
+                await props.ctx.containers.update(entry.container.id, { config: eventConfig(moved) });
+                // Today is very often a different month from wherever it was, and an entry that keeps
+                // its old folder after its date changes is what makes the filing stop meaning anything.
+                await refile(props.ctx.containers, entry.container, moved, locale);
+                await load();
+            } else if (id === "delete") {
+                if (await props.ctx.ui.confirm(`Delete “${entry.title}”?`)) {
+                    await props.ctx.containers.remove(entry.container.id);
+                    await load();
+                }
+            }
+            return;
+        }
+
+        if (id === "open-day") {
+            openDay(target.at);
+        } else if (id === "new-all-day") {
+            openDraft({ title: "", fields: allDayRange(target.at, target.at), at: request.at });
+        } else if (id === "new") {
+            // A slot on the all-day band has no hour of its own; the morning is what it means.
+            const start = new Date(target.at);
+            if (target.allDay) {
+                start.setHours(9, 0, 0, 0);
+            }
+            openDraft({
+                title: "",
+                fields: timedRange(start, new Date(start.getTime() + 3_600_000)),
+                at: request.at
+            });
+        }
+    } catch (error) {
+        props.ctx.ui.toast("That did not work", { kind: "error", description: String(error) });
+    }
+}
+
+/** An agenda row has the same menu as anything else that draws an event. */
+function openEntryMenu(entry: CalendarEntry, event: MouseEvent): void {
+    openMenu({ target: { kind: "event", entry }, at: anchorOf(event) });
+}
+
+function whenLabel(entry: CalendarEntry): string {
+    return formatWhen(entry.fields, locale);
+}
+
+function agendaDay(entry: CalendarEntry): string {
+    return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(startsAt(entry.fields));
+}
+</script>
+
+<template>
+    <div class="flex flex-col bg-background text-foreground" :class="isEmbed ? 'h-auto' : 'h-full min-h-0'">
+        <header
+            v-if="!isEmbed"
+            class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2.5"
+        >
+            <div class="flex items-center gap-1">
+                <Button variant="outline" size="sm" type="button" aria-label="Previous" @click="step(-1)">‹</Button>
+                <Button variant="outline" size="sm" type="button" @click="goToday">Today</Button>
+                <Button variant="outline" size="sm" type="button" aria-label="Next" @click="step(1)">›</Button>
+            </div>
+            <h2 class="text-[0.9375rem] font-semibold">
+                <button
+                    class="cursor-pointer rounded-md border border-transparent bg-transparent px-2 py-0.5 hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                    type="button"
+                    data-tip="Go to month"
+                    @click="openPicker"
+                >
+                    {{ heading }}
+                </button>
+            </h2>
+            <div class="flex items-center gap-1">
+                <!-- The view you are on is the button that is filled, which is what `secondary` is
+                     for. It used to be a `.is-active` class on a hand-written skin. -->
+                <Button
+                    v-for="option in ['month', 'week', 'day'] as Mode[]"
+                    :key="option"
+                    :variant="mode === option ? 'secondary' : 'outline'"
+                    size="sm"
+                    type="button"
+                    @click="setMode(option)"
+                >
+                    {{ option[0].toUpperCase() + option.slice(1) }}
+                </Button>
+                <Button v-if="canEdit" size="sm" type="button" @click="draftFromBar"> New event </Button>
+            </div>
+        </header>
+
+        <p v-if="status === 'failed'" class="flex items-center gap-2 px-3 py-2 text-[0.8125rem] text-muted-foreground">
+            The entries could not be read.
+            <Button variant="outline" size="sm" type="button" @click="load()">Try again</Button>
+        </p>
+        <p v-else-if="truncated" class="flex items-center gap-2 px-3 py-2 text-[0.8125rem] text-muted-foreground">
+            This calendar has more entries than one view reads; the most recent are shown.
+        </p>
+
+        <!-- The thing that moves when the calendar does. It survives every step; only what it holds changes. -->
+        <!-- What moves when the calendar moves. A wrapper and nothing else — the grids inside keep their
+             own scrolling, and the clip is here so the nudge cannot push a horizontal scrollbar onto
+             the pane. An embed has no pane to clip against and is as tall as its agenda. -->
+        <div
+            ref="surface"
+            class="calendar-surface flex min-h-0 flex-col"
+            :class="isEmbed ? 'flex-none overflow-visible' : 'flex-1 overflow-hidden'"
+        >
+            <template v-if="isEmbed">
+                <ul class="flex list-none flex-col p-1">
+                    <li v-for="entry in agenda" :key="entry.container.id" class="agenda-row">
+                        <button
+                            class="agenda-button"
+                            type="button"
+                            @click="ctx.ui.open(entry.container.id)"
+                            @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
+                        >
+                            <span class="text-muted-foreground tabular-nums">{{ agendaDay(entry) }}</span>
+                            <span class="agenda-title">{{ entry.title }}</span>
+                            <span class="text-[0.75rem] text-muted-foreground">{{ whenLabel(entry) }}</span>
+                        </button>
+                    </li>
+                    <li
+                        v-if="agenda.length === 0 && status === 'ready'"
+                        class="p-2 text-[0.8125rem] text-muted-foreground"
+                    >
+                        Nothing coming up.
+                    </li>
+                </ul>
+            </template>
+
+            <MonthGrid
+                v-else-if="mode === 'month'"
+                :entries="entries"
+                :pending="preview"
+                :anchor="anchor"
+                :today="now"
+                :week-starts-on="weekStartsOn"
+                :locale="locale"
+                :can-edit="canEdit"
+                @open="ctx.ui.open($event)"
+                @draft="openDraft"
+                @menu="openMenu"
+                @day="openDay"
+                @step="step"
+            />
+            <TimeGrid
+                v-else
+                :entries="entries"
+                :pending="preview"
+                :days="days"
+                :today="now"
+                :now="now"
+                :locale="locale"
+                :can-edit="canEdit"
+                @open="ctx.ui.open($event)"
+                @draft="openDraft"
+                @menu="openMenu"
+            />
+        </div>
+
+        <QuickCreate
+            v-if="draft"
+            :ctx="ctx"
+            :fields="draft.fields"
+            :at="draft.at"
+            :surface="surface"
+            :locale="locale"
+            :week-starts-on="weekStartsOn"
+            :today="now"
+            @save="create"
+            @change="reviseDraft"
+            @cancel="draft = null"
+        />
+        <CalendarMenu v-if="menu" :items="menuItems" :at="menu.at" @pick="runMenu" @close="menu = null" />
+        <PeriodPicker
+            v-if="picker"
+            :anchor="anchor"
+            :today="now"
+            :week-starts-on="weekStartsOn"
+            :at="picker"
+            :locale="locale"
+            @pick="goToDay"
+            @cancel="picker = null"
+        />
+    </div>
+</template>

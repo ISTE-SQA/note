@@ -1,4 +1,4 @@
-import { editable, readEditPolicy, type MessageInfo } from "../src/config.js";
+import { editable, readEditPolicy, type MessageInfo } from "../src/lib/config.js";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
 

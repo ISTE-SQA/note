@@ -5,7 +5,7 @@ import { ImapMailProvider } from "./imap.js";
 // Shared with the browser half deliberately: the mirror computes a preview when a mail arrives, and
 // the list computes one for anything mirrored before previews existed. Two implementations would mean
 // two answers for the same message depending on when it landed.
-import { previewOf } from "../src/preview.js";
+import { previewOf } from "../src/lib/preview.js";
 import { readSettings, type MailMessage, type MailProvider } from "./provider.js";
 
 /**

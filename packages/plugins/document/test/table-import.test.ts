@@ -1,4 +1,4 @@
-import { firstTable } from "../src/table-import.js";
+import { firstTable } from "../src/lib/table-import.js";
 import { markdown } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
 import { noteMarkdownExtensions } from "@note/editor-model";

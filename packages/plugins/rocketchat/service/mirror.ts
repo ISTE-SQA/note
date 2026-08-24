@@ -1,8 +1,8 @@
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { RocketChatSource } from "./rocketchat.js";
-import { fromRocketChat } from "../src/outbound.js";
-import { embedQuotes } from "../src/quote.js";
+import { fromRocketChat } from "../src/lib/outbound.js";
+import { embedQuotes } from "../src/lib/quote.js";
 import {
     groupOf,
     missingCredential,

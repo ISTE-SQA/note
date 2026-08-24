@@ -1,4 +1,4 @@
-import { placeBeside, type Box } from "../src/interaction.js";
+import { placeBeside, type Box } from "../src/lib/interaction.js";
 import { describe, expect, it } from "vitest";
 
 /**

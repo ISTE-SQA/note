@@ -1,4 +1,4 @@
-import { CANVAS_PICKS, TRANSPARENT } from "../scene.js";
+import { CANVAS_PICKS, TRANSPARENT } from "../lib/scene.js";
 import { CaptureUpdateAction } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { useEffect, useState, type CSSProperties, type JSX } from "react";

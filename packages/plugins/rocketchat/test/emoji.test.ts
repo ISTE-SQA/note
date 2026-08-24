@@ -1,4 +1,4 @@
-import { ALL_EMOJI, EMOJI_SECTIONS, emojiFor, searchEmoji } from "../src/emoji.js";
+import { ALL_EMOJI, EMOJI_SECTIONS, emojiFor, searchEmoji } from "../src/lib/emoji.js";
 import { describe, expect, it } from "vitest";
 
 /**

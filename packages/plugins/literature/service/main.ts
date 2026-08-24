@@ -1,4 +1,4 @@
-import { readSource, sourceToText } from "../src/model.js";
+import { readSource, sourceToText } from "../src/lib/model.js";
 import { attachPdf } from "./attach.js";
 import { lookup, type LookupDeps } from "./sources.js";
 import type { PluginRpcEnvelope } from "@note/protocol";

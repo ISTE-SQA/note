@@ -1,4 +1,4 @@
-import { findMatches, joinTextItems, matchItemRanges } from "../src/pdf-search";
+import { findMatches, joinTextItems, matchItemRanges } from "../src/lib/pdf-search";
 import { describe, expect, it } from "vitest";
 
 /**

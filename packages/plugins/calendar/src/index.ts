@@ -1,9 +1,9 @@
-import CalendarExport from "./CalendarExport.vue";
-import CalendarView from "./CalendarView.vue";
-import EventEmbed from "./EventEmbed.vue";
-import EventExport from "./EventExport.vue";
-import EventView from "./EventView.vue";
-import { calendarToText, eventType, loadEntries, toEntry } from "./events.js";
+import CalendarExport from "./views/CalendarExport.vue";
+import CalendarView from "./views/CalendarView.vue";
+import EventEmbed from "./views/EventEmbed.vue";
+import EventExport from "./views/EventExport.vue";
+import EventView from "./views/EventView.vue";
+import { calendarToText, eventType, loadEntries, toEntry } from "./lib/events.js";
 import {
     allChildren,
     comparePeriods,
@@ -13,8 +13,8 @@ import {
     readPeriod,
     refile,
     type Period
-} from "./periods.js";
-import { findEventInText, looksLikeIcs, parseIcs, type ParsedEvent } from "./ics.js";
+} from "./lib/periods.js";
+import { findEventInText, looksLikeIcs, parseIcs, type ParsedEvent } from "./lib/ics.js";
 import {
     compareEvents,
     eventConfig,
@@ -24,7 +24,7 @@ import {
     movedToToday,
     readEvent,
     type EventFields
-} from "./model.js";
+} from "./lib/model.js";
 import "./style.css";
 import { createEventArgs, manifest, readInvitationArgs } from "../manifest.js";
 import { proseText, type ContainerContext, type ContainerTypeImpl, type NotePlugin } from "@note/plugin-api";
@@ -370,4 +370,4 @@ const plugin: NotePlugin = {
 };
 
 export default plugin;
-export { eventConfig, readEvent, type EventFields } from "./model.js";
+export { eventConfig, readEvent, type EventFields } from "./lib/model.js";

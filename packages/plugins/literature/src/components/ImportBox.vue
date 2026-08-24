@@ -1,0 +1,258 @@
+<script setup lang="ts">
+import { Button } from "@note/ui/button";
+import { Textarea } from "@note/ui/textarea";
+import { parseBibtex } from "../lib/bibtex";
+import { fromBibtex, type SourceFields } from "../lib/model";
+import type { ContainerContext } from "@note/plugin-api";
+import { computed, ref } from "vue";
+
+/**
+ * "Paste anything" — the box §7.10's JabRef comparison is really about.
+ *
+ * Filling twelve fields by hand is not how a bibliography gets made; pasting a DOI is. So this takes
+ * a DOI, an arXiv id, an ISBN, a URL or a whole BibTeX entry, works out which it is, and fills the
+ * source in front of you.
+ *
+ * **BibTeX never leaves the browser.** Somebody who pastes an entry has already done the lookup, and
+ * a round trip to a service to be told what we can read here would be latency for nothing. Everything
+ * else goes to this plugin's backend service through `ctx.rpc`, because `doi.org` is a foreign origin
+ * and plugin code in the browser may not reach one (D4). The platform checks the caller's permission
+ * on this container before the service hears about it (ADR 0010).
+ *
+ * A paste with **several** entries in it — a `.bib` file — fills this one and creates the rest beside
+ * it through `literature.fromBibtex`, which is the same capability the agent will use.
+ *
+ * **Two hosts, one box.** A source shows it to fill *itself*; a library shows it to add a source it
+ * does not have yet, and says so by naming where they go (`createIn`). Everything above that — what a
+ * DOI is, how a paste with six entries in it behaves, when the PDF is fetched — is the same question
+ * with the same answer, and a second box for the second host would be a second set of answers to keep
+ * in step.
+ */
+const props = defineProps<{
+    ctx: ContainerContext;
+    dense?: boolean;
+    /**
+     * Where a looked-up entry becomes a container, for a host that is a **place** rather than a
+     * record. Absent means this box fills the container it is drawn in, which is what a source does.
+     */
+    createIn?: string;
+}>();
+const emit = defineEmits<{ applied: [source: SourceFields, title: string]; created: [ids: string[]] }>();
+
+const query = ref("");
+const state = ref<"idle" | "looking" | "failed">("idle");
+const message = ref("");
+/** The PDF is fetched after the fields land, so it gets its own line rather than the Add button. */
+const attaching = ref(false);
+const busy = computed(() => state.value === "looking" || attaching.value);
+
+interface LookupAnswer {
+    ok?: boolean;
+    bibtex?: string;
+    from?: string;
+    message?: string;
+    /** Where the paper itself is, when the source said. See `LookupResult.pdfUrl` in the service. */
+    pdfUrl?: string;
+    pdfName?: string;
+}
+
+async function bibtexFor(input: string): Promise<LookupAnswer & { bibtex: string; from: string }> {
+    if (/@[a-z]+\s*[{(]/i.test(input)) {
+        return { bibtex: input, from: "bibtex" };
+    }
+    const answer = (await props.ctx.rpc({
+        containerId: props.ctx.containerId,
+        action: "lookup",
+        payload: { query: input },
+        permission: "edit"
+    })) as LookupAnswer;
+
+    if (!answer?.ok || !answer.bibtex) {
+        throw new Error(answer?.message || "That could not be looked up.");
+    }
+    return { ...answer, bibtex: answer.bibtex, from: answer.from ?? "" };
+}
+
+/**
+ * Fetches the paper, once the citation is in place.
+ *
+ * **After the fields, and never in front of them.** The lookup is what the user is waiting for, and a
+ * thirty-megabyte download between pressing Add and seeing the title would make an import feel like a
+ * failure. So this runs on its own, says what it is doing, and reports either way — a paywalled PDF
+ * is an ordinary outcome and leaves a perfectly good citation behind.
+ *
+ * The service does the fetching, because `arxiv.org` is a foreign origin (D4).
+ */
+async function fetchPdf(answer: LookupAnswer, into: string): Promise<void> {
+    if (!answer.pdfUrl) {
+        return;
+    }
+    attaching.value = true;
+    try {
+        const result = (await props.ctx.rpc({
+            containerId: into,
+            action: "attachPdf",
+            payload: { url: answer.pdfUrl, filename: answer.pdfName ?? "paper.pdf" },
+            permission: "edit"
+        })) as { ok?: boolean; attached?: boolean; message?: string };
+
+        if (result?.ok && result.attached) {
+            props.ctx.ui.toast(result.message ?? "The PDF is attached", { kind: "success" });
+        } else if (!result?.ok) {
+            props.ctx.ui.toast("The PDF could not be fetched", {
+                kind: "warning",
+                description: result?.message
+            });
+        }
+    } catch (error) {
+        props.ctx.ui.toast("The PDF could not be fetched", {
+            kind: "warning",
+            description: error instanceof Error ? error.message : undefined
+        });
+    } finally {
+        attaching.value = false;
+    }
+}
+
+async function run(): Promise<void> {
+    const input = query.value.trim();
+    if (!input || busy.value) {
+        return;
+    }
+    state.value = "looking";
+    message.value = "";
+    try {
+        const answer = await bibtexFor(input);
+        const { bibtex, from } = answer;
+        const entries = parseBibtex(bibtex);
+        if (entries.length === 0) {
+            throw new Error("Nothing in that could be read as an entry.");
+        }
+
+        // Where the PDF goes at the end: the source this box just filled, or the first of the ones it
+        // just made. Either way it must be a `literature` container — the service refuses to attach a
+        // paper to anything else, which is the check saying which end was wrong.
+        let pdfInto = props.ctx.containerId;
+
+        if (props.createIn) {
+            // A library: every entry becomes a source here, including the first, because there is no
+            // record in front of the user for it to fill.
+            const capability = await props.ctx.capabilities.get("literature.fromBibtex");
+            const created = (await capability?.invoke({
+                containerId: props.ctx.containerId,
+                bibtex,
+                parentId: props.createIn
+            })) as { ids?: string[] } | undefined;
+            const ids = created?.ids ?? [];
+            if (ids.length === 0) {
+                throw new Error("That could not be stored as a source.");
+            }
+            pdfInto = ids[0];
+            emit("created", ids);
+            props.ctx.ui.toast(
+                ids.length === 1
+                    ? `Added “${fromBibtex(entries[0]).title || "a source"}”`
+                    : `Added ${ids.length} sources`,
+                { kind: "success" }
+            );
+        } else {
+            const first = fromBibtex(entries[0]);
+            emit("applied", first.source, first.title);
+
+            if (entries.length > 1) {
+                const capability = await props.ctx.capabilities.get("literature.fromBibtex");
+                const created = (await capability?.invoke({
+                    containerId: props.ctx.containerId,
+                    bibtex,
+                    parentId: props.ctx.container.value.parentId,
+                    skipFirst: true
+                })) as { ids?: string[] } | undefined;
+                const count = created?.ids?.length ?? 0;
+                if (count > 0) {
+                    props.ctx.ui.toast(`Added ${count} more ${count === 1 ? "source" : "sources"}`, {
+                        kind: "success"
+                    });
+                }
+            } else if (from && from !== "bibtex") {
+                props.ctx.ui.toast(`Filled in from the ${label(from)}`, { kind: "success" });
+            }
+        }
+
+        query.value = "";
+        state.value = "idle";
+
+        // Last, and awaited rather than left running: while this box is still on screen it says what
+        // is happening and refuses a second Add, and when it is not — the view swaps it out once the
+        // source has fields — the toasts are what report the outcome.
+        await fetchPdf(answer, pdfInto);
+    } catch (error) {
+        state.value = "failed";
+        message.value = error instanceof Error ? error.message : String(error);
+    }
+}
+
+function label(from: string): string {
+    return { doi: "DOI", arxiv: "arXiv record", isbn: "ISBN", url: "page" }[from] ?? from;
+}
+
+/**
+ * Enter looks it up; Shift+Enter is a newline, because a pasted BibTeX entry is several lines and
+ * this is the same box.
+ */
+function onKeydown(event: KeyboardEvent): void {
+    if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        void run();
+    }
+}
+
+/** Sample text under the box, so nobody has to guess what it accepts. */
+const examples = "10.1145/3292500.3330701 · arXiv:1706.03762 · 978-0-201-13447-6 · a link · a BibTeX entry";
+
+const input = ref<HTMLTextAreaElement | { $el?: HTMLElement }>();
+
+/**
+ * For a host that *reveals* this box rather than always drawing it — a library's Add button. A box
+ * that appears with the caret somewhere else is a box you have to click before you can paste into.
+ */
+defineExpose({
+    focus(): void {
+        const element = input.value;
+        const node = element instanceof HTMLElement ? element : (element?.$el as HTMLElement | undefined);
+        (node instanceof HTMLTextAreaElement ? node : node?.querySelector("textarea"))?.focus();
+    }
+});
+</script>
+
+<template>
+    <section
+        class="import-box flex max-w-[52rem] flex-col gap-1.5 rounded-md border border-border bg-[color-mix(in_oklch,var(--muted)_55%,transparent)]"
+        :class="dense ? 'px-2.5 py-2' : 'p-3'"
+    >
+        <label class="text-[0.75rem] font-medium text-muted-foreground" :for="`import-${ctx.containerId}`">
+            Paste a DOI, an arXiv id, an ISBN, a link, or BibTeX
+        </label>
+        <div class="flex items-start gap-2">
+            <Textarea
+                :id="`import-${ctx.containerId}`"
+                ref="input"
+                v-model="query"
+                class="flex-1 resize-none font-mono"
+                :rows="dense ? 1 : 2"
+                spellcheck="false"
+                placeholder="10.1145/3292500.3330701"
+                :disabled="busy"
+                @keydown="onKeydown"
+            />
+            <Button size="sm" type="button" :disabled="busy" @click="run">
+                {{ state === "looking" ? "Looking…" : "Add" }}
+            </Button>
+        </div>
+        <p v-if="state === 'failed'" class="text-[0.75rem] text-destructive">{{ message }}</p>
+        <!-- The citation is already on screen by now; this says the paper is still coming. -->
+        <p v-else-if="attaching" class="text-[0.75rem] text-muted-foreground" data-testid="import-fetching">
+            Fetching the PDF…
+        </p>
+        <p v-else class="text-[0.75rem] text-muted-foreground">{{ examples }}</p>
+    </section>
+</template>

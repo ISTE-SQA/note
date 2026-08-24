@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { elkLayout, type MeasuredNode } from "../src/layout";
+import { elkLayout, type MeasuredNode } from "../src/lib/layout";
 import type { WorkflowGraph } from "@note/protocol";
 
 /**

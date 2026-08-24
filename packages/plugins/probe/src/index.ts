@@ -1,8 +1,8 @@
 import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 import { manifest } from "../manifest";
-import ProbePanel from "./ProbePanel.vue";
-import { probeExternalFetch, probeExternalWebSocket } from "./probes";
+import ProbePanel from "./views/ProbePanel.vue";
+import { probeExternalFetch, probeExternalWebSocket } from "./lib/probes";
 import "./style.css";
 
 /**

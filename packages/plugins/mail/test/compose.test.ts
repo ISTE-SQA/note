@@ -1,5 +1,5 @@
-import type { MessageInfo } from "../src/config";
-import { draftFor, parseAddresses, prefixed, quote } from "../src/compose";
+import type { MessageInfo } from "../src/lib/config";
+import { draftFor, parseAddresses, prefixed, quote } from "../src/lib/compose";
 import { describe, expect, it } from "vitest";
 
 const message: MessageInfo = {

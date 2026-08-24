@@ -1,4 +1,4 @@
-import { formatBibtex, parseBibtex, suggestKey } from "../src/bibtex.js";
+import { formatBibtex, parseBibtex, suggestKey } from "../src/lib/bibtex.js";
 import {
     formatAuthors,
     formatCitation,
@@ -9,7 +9,7 @@ import {
     sourceToText,
     sourceUrl,
     toBibtex
-} from "../src/model.js";
+} from "../src/lib/model.js";
 import { describe, expect, it } from "vitest";
 
 /**

@@ -1,5 +1,5 @@
-import DocumentExport from "./DocumentExport.vue";
-import DocumentView from "./DocumentView.vue";
+import DocumentExport from "./views/DocumentExport.vue";
+import DocumentView from "./views/DocumentView.vue";
 import "./style.css";
 import { manifest } from "../manifest";
 import { documentText } from "@note/editor-document";

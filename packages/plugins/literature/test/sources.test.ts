@@ -1,5 +1,5 @@
 import { downloadPdf, identify, isPrivate, isValidIsbn, lookup, type LookupDeps } from "../service/sources.js";
-import { parseBibtex } from "../src/bibtex.js";
+import { parseBibtex } from "../src/lib/bibtex.js";
 import { describe, expect, it } from "vitest";
 
 /**

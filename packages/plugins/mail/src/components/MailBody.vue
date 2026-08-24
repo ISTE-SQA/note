@@ -1,0 +1,313 @@
+<script setup lang="ts">
+import { Button } from "@note/ui/button";
+import MailHtmlView from "./MailHtmlView.vue";
+import { startMailDrag } from "../lib/drag";
+import { addToCalendar, detectEvent, invitationAttachments, type DetectedEvent } from "../lib/invitation";
+import { text, type MessageInfo } from "../lib/config";
+import type { ContainerContext } from "@note/plugin-api";
+import type { Container, RenderMode } from "@note/protocol";
+import { CONTENT, EmbedHost, MarkdownView, exportSources } from "@note/editor-document";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+
+/**
+ * One message's body and its attachments.
+ *
+ * **The mail is shown as it was sent** whenever the sender wrote any HTML — in an isolated frame
+ * (`MailHtmlView.vue`) — because a mail that was written as a layout is not the same document once it
+ * has been flattened into a column of text: an invoice, a booking, a newsletter all lose the thing that
+ * made them readable.
+ *
+ * There was a switch here offering the converted markdown as a second view, and it is gone. The
+ * markdown has not gone anywhere — it is what the platform stores, what search indexed, what the agent
+ * reads, and what a copy into a document produces — but that makes it the *representation*, not a
+ * second reading of the mail. Offering both asked the reader a question ("which of these two is the
+ * message?") that has one answer, and put a control above every single mail to ask it.
+ *
+ * A plain-text mail, and anything mirrored before the HTML was kept, is rendered from that markdown
+ * with the platform's own renderer. Same component, no choice to make.
+ *
+ * Attachments are File containers (§7.6), so they are *embedded* rather than drawn here. The file
+ * plugin already knows how to preview a PDF and how to refuse to show something nobody has marked
+ * safe, and mail is not the place to have a second opinion about either.
+ */
+const props = defineProps<{ ctx: ContainerContext; container: Container; info: MessageInfo }>();
+
+const body = ref("");
+const children = shallowRef<Container[]>([]);
+const loading = ref(true);
+const html = ref("");
+const htmlFailure = ref("");
+
+const htmlBlobId = computed(() => text(props.container, "htmlBlobId"));
+
+/**
+ * What the sender attached — which is not the same set as the message's files.
+ *
+ * A remote image the reader agreed to load is stored as a file container of this message too
+ * (`loadImages`), because that is how this product keeps bytes: addressable, permissioned, and never
+ * fetched from a stranger's server twice. But it is not an attachment. A newsletter has fifteen of
+ * them, they are already on screen inside the message, and listing them here buries the one thing in
+ * the strip that somebody actually sent — the invoice.
+ */
+const attachments = computed(() => children.value.filter((child) => !text(child, "remoteUrl")));
+
+/**
+ * The calendar pairing (§7.6): a message that is about a date offers to become one.
+ *
+ * The detection is the calendar plugin's (`invitation.ts`), and the offer is a bar rather than an
+ * action taken quietly, because "there is a date in this mail" is a guess and "put it in my
+ * calendar" is a decision. An `.ics` attachment is a good guess; a date in the prose is a weaker one,
+ * and the bar says which it is.
+ */
+const detected = ref<DetectedEvent | undefined>();
+const added = ref<string | undefined>();
+const adding = ref(false);
+
+/**
+ * When the invitation *is* an event that exists here, the mail shows the event itself.
+ *
+ * A message offering "Add to calendar" for an appointment already in your calendar — the copy in
+ * `Sent` of an invitation you sent an hour ago — offers to make a second one. The calendar answers
+ * which case this is (`readInvitation` returns the container when its `UID` names one you may read),
+ * and the real thing is mounted through `ctx.ui.embed`, live, so a meeting that moves is not a stale
+ * sentence in a mailbox.
+ */
+/** What turns a link to a container in this instance into that container. See `nodes.ts`. */
+const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
+    props.ctx.ui.embed(containerId, element, options);
+
+const eventHolder = ref<HTMLElement>();
+let disposeEvent: (() => void) | undefined;
+
+async function drawEvent(containerId: string | undefined): Promise<void> {
+    disposeEvent?.();
+    disposeEvent = undefined;
+    await nextTick();
+    // The body may already carry a link to it, which the *markdown* renderer draws as the event — an
+    // invitation written before ADR 0030 has one — and drawing it again would be the same appointment
+    // twice in one mail. Only when the markdown is what is on screen, though: a mail with HTML is
+    // shown as its HTML (`MailHtmlView`), where a link is a link, so deferring to a renderer that is
+    // not running left the event drawn by nobody. `htmlBlobId` and not `html`, because which of the
+    // two will be shown is known from the container's config and the markup is a fetch away.
+    const drawnByTheRenderer = !htmlBlobId.value && body.value.includes(`/c/${containerId}`);
+    if (!containerId || !eventHolder.value || drawnByTheRenderer) {
+        return;
+    }
+    try {
+        disposeEvent = await props.ctx.ui.embed(containerId, eventHolder.value, { mode: "embed", readonly: true });
+        // The event may be gone — an invitation outlives the appointment it was about. The offer bar
+        // underneath is the better answer then, so this drops the shell's placeholder rather than
+        // leaving an empty card above it. See `UiApi.embed`.
+        if (eventHolder.value.dataset.noteEmbedState === "unavailable") {
+            disposeEvent();
+            disposeEvent = undefined;
+        }
+    } catch (error) {
+        // The offer bar is still there underneath; an embed that will not mount is not a reason to
+        // tell somebody nothing about a date in their mail.
+        props.ctx.log.debug("could not draw the invitation as an event", { error: String(error) });
+    }
+}
+
+watch(
+    () => detected.value?.containerId,
+    (containerId) => void drawEvent(containerId)
+);
+onBeforeUnmount(() => disposeEvent?.());
+
+async function detect(): Promise<void> {
+    detected.value = undefined;
+    added.value = undefined;
+    detected.value = await detectEvent(props.ctx, props.container, children.value, body.value);
+}
+
+async function onAddToCalendar(): Promise<void> {
+    if (!detected.value || adding.value) {
+        return;
+    }
+    adding.value = true;
+    try {
+        added.value = await addToCalendar(props.ctx, props.container, detected.value);
+        if (added.value) {
+            props.ctx.ui.toast("Added to the calendar", { kind: "success", description: detected.value.label });
+        }
+    } finally {
+        adding.value = false;
+    }
+}
+
+/**
+ * An invitation attachment is not listed among the files: it is the thing the bar above is about, and
+ * a reader who has been offered "Projektbesprechung, Thursday" has no use for `invite.ics` as well.
+ */
+const invitations = computed(() => new Set(invitationAttachments(children.value).map((child) => child.id)));
+
+/**
+ * An attachment that is the **export of something in here**, drawn as that thing (§7.7).
+ *
+ * A table or a diagram written into a mail leaves as a rendered file, because SMTP has nowhere to put
+ * a container. The copy in `Sent` should still hold the real one — and it can, without a word about it
+ * in the message: what came back is byte-for-byte what went out, so it is the same blob, and the blob
+ * still carries the `export` reference the render wrote (`exportSources`). No link to this instance
+ * travels to the recipient, and nothing depends on the mail client leaving the body alone.
+ */
+const sources = ref<Map<string, string>>(new Map());
+
+async function load(): Promise<void> {
+    loading.value = true;
+    try {
+        const [handle, page] = await Promise.all([
+            props.ctx.document(props.container.id),
+            props.ctx.containers.children(props.container.id, { limit: 50 })
+        ]);
+        await handle.ready;
+        body.value = handle.doc.getText(CONTENT).toString();
+        // Files only. A message is a `document@1` container, so the document projection creates a
+        // `document.section` child per heading in its body (ADR 0011) — and a newsletter with an
+        // `<h1>` in it was listing "Three things happened this week" as an attachment.
+        children.value = page.items.filter((child) => child.type === "file");
+    } finally {
+        loading.value = false;
+    }
+    // After the body and the files, because it needs both. Not awaited by `load`'s callers: a
+    // capability call into another plugin must not be what a message waits for to appear.
+    void detect();
+    void exportSources(
+        props.ctx,
+        children.value.map((file) => ({ id: file.id, blobId: text(file, "blobId") }))
+    ).then((found) => {
+        sources.value = found;
+    });
+}
+
+/**
+ * Unhooked when *this* component goes, not when the container instance does: a thread collapses and
+ * re-expands its messages as they are read, and `ctx.onDispose` would keep one subscription per
+ * expansion for as long as the thread is open.
+ */
+let unsubscribe: (() => void) | undefined;
+
+onMounted(() => {
+    void load();
+    // Loading a mail's images creates file containers under it. Without this the pictures appear only
+    // on the next visit, because the frame is told about them through this list.
+    unsubscribe = props.ctx.containers.onChanged((event) => {
+        if (event.parentId === props.container.id) {
+            void load();
+        }
+    });
+});
+
+onBeforeUnmount(() => unsubscribe?.());
+
+/**
+ * The sender's HTML, read as bytes rather than pointed at.
+ *
+ * `blobs.bytes` and not `contentUrl`, because the markup has to be *parsed* before it is rendered —
+ * that is where the images are held back — and because the frame it ends up in is allowed to load
+ * nothing but `data:` and could not fetch a URL of ours anyway.
+ */
+watch(
+    htmlBlobId,
+    async (blobId) => {
+        html.value = "";
+        htmlFailure.value = "";
+        if (!blobId) {
+            return;
+        }
+        try {
+            const bytes = await props.ctx.blobs.bytes(blobId, props.container.id);
+            html.value = new TextDecoder().decode(bytes);
+        } catch (error) {
+            // A mail whose HTML cannot be read is a mail that reads as text. Worth saying once, quietly,
+            // rather than replacing the message with an error: the words are all still there.
+            htmlFailure.value = error instanceof Error ? error.message : "The original could not be read.";
+        }
+    },
+    { immediate: true }
+);
+</script>
+
+<template>
+    <div class="p-0">
+        <!--
+            `htmlBlobId` and not `html`: whether this mail has an original is known from its config,
+            synchronously, while the markup itself takes a fetch to arrive. Rendering the markdown in
+            the meantime drew the mail twice — and because a converted body still names the sender's
+            image URLs, the first of those two drew them from *this page*, where the platform's CSP
+            refused them one console error at a time.
+        -->
+        <p v-if="loading" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
+        <MailHtmlView v-else-if="html" :ctx="ctx" :source="html" :container-id="container.id" :attachments="children" />
+        <p v-else-if="htmlBlobId && !htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
+        <MarkdownView v-else :source="body" :embed="embed" />
+
+        <p v-if="htmlFailure" class="px-[0.1rem] py-2 text-muted-foreground">{{ htmlFailure }}</p>
+
+        <!-- What was embedded when this was written, still embedded. The recipient got the rendered
+             file; here it is the container it was rendered from. -->
+        <EmbedHost
+            v-for="[fileId, sourceId] in sources"
+            :key="fileId"
+            class="mt-3"
+            :container-id="sourceId"
+            mode="embed"
+            :render="embed"
+        />
+
+        <!-- The invitation as the event itself, when it is one this instance has. Mounted through
+             the shell, so this file knows that events exist and nothing about how one is drawn. -->
+        <div
+            v-show="detected?.containerId"
+            ref="eventHolder"
+            class="mt-3 max-w-full overflow-hidden rounded-md border border-border data-[note-embed-size=natural]:w-fit"
+        ></div>
+
+        <!-- The offer, for a date this product does not already have: an invitation from somebody
+             else's client, or a date noticed in the prose. Absent entirely with no calendar plugin. -->
+        <div
+            v-if="detected && !detected.containerId"
+            class="mt-3 flex items-center justify-between gap-3 rounded-md border border-border bg-[color-mix(in_oklch,var(--muted)_60%,transparent)] px-3 py-2"
+        >
+            <div class="[&_p]:m-0">
+                <p class="text-[0.875rem] font-medium">{{ detected.title }}</p>
+                <p class="text-[0.8125rem] text-muted-foreground">
+                    {{ detected.label }}
+                    <span v-if="detected.source === 'text'" class="italic">— found in the message</span>
+                </p>
+            </div>
+            <Button v-if="!added" variant="outline" size="sm" type="button" :disabled="adding" @click="onAddToCalendar">
+                {{ adding ? "Adding…" : "Add to calendar" }}
+            </Button>
+            <Button v-else variant="outline" size="sm" type="button" @click="ctx.ui.open(added!)"
+                >Open the event</Button
+            >
+        </div>
+
+        <!--
+            Draggable, like every card in this product (ADR 0012). An attachment is a container, and a
+            container you cannot pick up is the one place in the platform where that stops being true —
+            filing an invoice by dragging it into a directory is the whole reason a mail's files are
+            containers rather than bytes on a message.
+        -->
+        <ul
+            v-if="attachments.filter((file) => !invitations.has(file.id) && !sources.has(file.id)).length > 0"
+            class="mt-3 flex list-none flex-wrap gap-[0.4rem] border-t border-border pt-3"
+        >
+            <li
+                v-for="attachment in attachments.filter((file) => !invitations.has(file.id) && !sources.has(file.id))"
+                :key="attachment.id"
+            >
+                <button
+                    class="cursor-pointer rounded-full border border-border bg-background px-[0.6rem] py-1 text-[0.8125rem] hover:bg-accent hover:text-accent-foreground"
+                    type="button"
+                    draggable="true"
+                    @click="ctx.ui.open(attachment.id)"
+                    @dragstart="startMailDrag($event, attachment.id, attachment.title)"
+                >
+                    {{ attachment.title }}
+                </button>
+            </li>
+        </ul>
+    </div>
+</template>

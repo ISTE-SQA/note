@@ -1,5 +1,5 @@
 import { serveTextProjection, type Logger } from "@note/plugin-sdk-server";
-import { eventToText, formatWhen, readEvent } from "../src/model.js";
+import { eventToText, formatWhen, readEvent } from "../src/lib/model.js";
 
 /**
  * The calendar plugin's backend service (ADR 0036).

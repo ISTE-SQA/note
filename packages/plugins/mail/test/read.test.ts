@@ -1,4 +1,4 @@
-import { markRead } from "../src/read";
+import { markRead } from "../src/lib/read";
 import type { ContainerContext } from "@note/plugin-api";
 import { describe, expect, it } from "vitest";
 

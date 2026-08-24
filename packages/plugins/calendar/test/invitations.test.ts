@@ -1,6 +1,6 @@
-import { parseIcs, writeIcs } from "../src/ics";
-import { emptyFields, inviteeKey, readEvent, type EventFields } from "../src/model";
-import { typedContact } from "../src/invitations";
+import { parseIcs, writeIcs } from "../src/lib/ics";
+import { emptyFields, inviteeKey, readEvent, type EventFields } from "../src/lib/model";
+import { typedContact } from "../src/lib/invitations";
 import { describe, expect, it } from "vitest";
 
 /**

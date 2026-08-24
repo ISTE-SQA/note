@@ -1,8 +1,8 @@
 import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 import { manifest } from "../manifest";
-import DirectoryView from "./DirectoryView.vue";
-import { createChildDirectory, loadChildren } from "./children";
+import DirectoryView from "./views/DirectoryView.vue";
+import { createChildDirectory, loadChildren } from "./lib/children";
 import "./style.css";
 
 /**

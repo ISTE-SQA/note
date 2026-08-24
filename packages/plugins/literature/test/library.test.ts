@@ -1,6 +1,6 @@
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
-import { describeRow, matches, sortRows, typeFacets } from "../src/library";
+import { describeRow, matches, sortRows, typeFacets } from "../src/lib/library";
 
 /**
  * The bibliography's own rules: what a row says, what the search box matches, and what order a shelf

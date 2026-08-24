@@ -1,4 +1,4 @@
-import { embedQuotes, embeddedIds, quoteLink, quotedIds, unembedQuotes } from "../src/quote.js";
+import { embedQuotes, embeddedIds, quoteLink, quotedIds, unembedQuotes } from "../src/lib/quote.js";
 import { describe, expect, it } from "vitest";
 
 /**

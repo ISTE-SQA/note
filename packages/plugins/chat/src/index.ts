@@ -1,7 +1,7 @@
-import ChatContainerView from "./ChatContainerView.vue";
-import DraftChat from "./DraftChat.vue";
-import { bindChat } from "./context.js";
-import { agentBlank, agentButtonLabel, ensureAgentModelsLoaded, listenForTurns, openAgent } from "./state.js";
+import ChatContainerView from "./views/ChatContainerView.vue";
+import DraftChat from "./views/DraftChat.vue";
+import { bindChat } from "./lib/context.js";
+import { agentBlank, agentButtonLabel, ensureAgentModelsLoaded, listenForTurns, openAgent } from "./lib/state.js";
 import "./style.css";
 import { manifest } from "../manifest.js";
 import type { ContainerTypeImpl, NotePlugin, PluginContext } from "@note/plugin-api";

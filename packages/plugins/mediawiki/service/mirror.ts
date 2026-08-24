@@ -8,7 +8,7 @@ import {
     type WikiSource
 } from "./source.js";
 import { embeddedFiles, parseWikitext, type WikiPageAst } from "./wikitext.js";
-import { articleUrl } from "../src/config.js";
+import { articleUrl } from "../src/lib/config.js";
 import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 

@@ -1,4 +1,4 @@
-import { previewOf } from "../src/preview";
+import { previewOf } from "../src/lib/preview";
 import { describe, expect, it } from "vitest";
 
 describe("previewOf", () => {

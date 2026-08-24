@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { convert, fromRocketChat } from "../src/outbound.js";
+import { convert, fromRocketChat } from "../src/lib/outbound.js";
 
 /**
  * The dialect, both ways (§7.7).

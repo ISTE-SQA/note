@@ -1,4 +1,4 @@
-import WorkflowView from "./WorkflowView.vue";
+import WorkflowView from "./views/WorkflowView.vue";
 import { manifest } from "../manifest.js";
 import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";

@@ -1,9 +1,9 @@
-import FileExport from "./FileExport.vue";
-import FileView from "./FileView.vue";
+import FileExport from "./views/FileExport.vue";
+import FileView from "./views/FileView.vue";
 import "./style.css";
 import { manifest } from "../manifest";
-import { readFileConfig } from "./config";
-import { createFileContainer, fileFromArgs, parentFromArgs } from "./upload";
+import { readFileConfig } from "./lib/config";
+import { createFileContainer, fileFromArgs, parentFromArgs } from "./lib/upload";
 import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 

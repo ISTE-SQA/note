@@ -1,0 +1,379 @@
+<script setup lang="ts">
+import { inlineReferences, renderableDocument, sanitiseMailHtml, withImages, withInlineParts } from "../lib/html";
+import { text } from "../lib/config";
+import type { ContainerContext } from "@note/plugin-api";
+import type { Container } from "@note/protocol";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+
+/**
+ * A mail drawn as the sender wrote it, inside a frame that cannot do anything else.
+ *
+ * ## The isolation, in order of what stops what
+ *
+ * 1. **`sandbox`, without `allow-scripts`.** No script in the document runs — not an inline one, not
+ *    one the sanitiser missed, not an event handler. That is a guarantee from the browser rather than
+ *    from this file, and it is the load-bearing one. `allow-popups` is granted so that clicking a link
+ *    in a mail does what clicking a link should, with `allow-popups-to-escape-sandbox` beside it so the
+ *    page that opens is an ordinary page rather than an inert one.
+ * 2. **A CSP inside the document** (`renderableDocument`), `default-src 'none'`, so nothing loads even
+ *    if something in the markup names a URL — and `script-src 'none'` in it too, so the *content* is
+ *    refused execution independently of the frame's attributes.
+ * 3. **The sanitiser** (`html.ts`), which removes what should never have been there and holds back
+ *    remote images until they are asked for.
+ *
+ * Three layers for one document is not belt and braces for its own sake: each of them fails in a
+ * different way. A sandbox attribute can be edited out by a careless change here; a CSP cannot stop
+ * markup that was never fetched from being ugly; a sanitiser cannot be trusted against a parser
+ * differential. Together the mail has to defeat all three.
+ *
+ * ## Why `allow-same-origin` is in that list and is not a hole in it
+ *
+ * An iframe cannot tell its host how tall its content is; the host has to measure it, and measuring
+ * needs access to the document. The alternative is a box of some guessed height with the mail scrolling
+ * inside it — which is what was here, and which is two scrollbars for one page of text and half a
+ * screen of white under a three-line message. A mail is part of the page it is read on.
+ *
+ * The pairing that is dangerous is `allow-scripts` **with** `allow-same-origin`: a document that can
+ * both run code and reach its host's origin can take its own sandbox off. Without `allow-scripts` there
+ * is nothing in the frame to use the origin — no script, no fetch, no storage access, because all three
+ * are code. What the origin buys is one thing, in one direction: this component can read
+ * `scrollHeight`.
+ */
+const props = defineProps<{
+    ctx: ContainerContext;
+    source: string;
+    containerId: string;
+    /**
+     * The message's file children. Two jobs: resolving the `cid:` parts the body refers to, and
+     * finding the remote images that were fetched and stored on a previous visit — the record of a
+     * decision somebody already made about this mail (`main.ts`, `loadImages`).
+     */
+    attachments: Container[];
+}>();
+
+const frame = ref<HTMLIFrameElement>();
+const blocked = ref<string[]>([]);
+const loadingImages = ref(false);
+const imageFailure = ref("");
+/** The cleaned body, before images are put back. Kept so loading them is a substitution, not a reparse. */
+const cleaned = ref("");
+/** The body actually in the frame — with images when they have been fetched. */
+const shown = ref("");
+/** The measured height of the document in the frame, in pixels. Zero until it has been measured once. */
+const contentHeight = ref(0);
+
+const dark = computed(() => props.ctx.platform.theme.value === "dark");
+
+/**
+ * The frame is exactly as tall as the mail, and never has a scrollbar of its own.
+ *
+ * It was capped, with a "Show more" under it, which is what a mail client does when it cannot measure
+ * a message — and this one can. What the cap actually bought was a *second* scrollbar inside the one
+ * the reader was already using: the mail scrolled in its box, the box scrolled in the pane, and the
+ * wheel moved whichever the pointer happened to be over. A message is part of the page it is read on.
+ *
+ * Long mail is dealt with where it should be: a conversation collapses the messages you are not
+ * reading (`MailEntry.vue`), so the page is as long as what you asked to see.
+ */
+const frameHeight = computed(() => (contentHeight.value > 0 ? `${contentHeight.value}px` : "4rem"));
+
+/** What a frame gets when its document cannot be reached at all, so the mail is at least readable. */
+const UNMEASURABLE_HEIGHT = 384;
+
+/**
+ * The reader's own colours, read off the shadow root so the frame's floor matches the page around it.
+ * A mail that sets its own colours overrides these; one that sets none stops being a white rectangle
+ * in a dark window.
+ */
+function themeColours(): { foreground: string; background: string; border: string; dark: boolean } {
+    const host = props.ctx.root.host;
+    const styles = getComputedStyle(host);
+    const value = (token: string, fallback: string): string => styles.getPropertyValue(token).trim() || fallback;
+    return {
+        foreground: value("--foreground", dark.value ? "#e7e7e7" : "#111111"),
+        background: value("--background", dark.value ? "#101010" : "#ffffff"),
+        border: value("--border", dark.value ? "#454545" : "#d4d4d4"),
+        dark: dark.value
+    };
+}
+
+function draw(): void {
+    const element = frame.value;
+    if (!element) {
+        return;
+    }
+    // `srcdoc` rather than a blob URL: a blob URL would need a fetch, and `default-src 'none'` in the
+    // document means there is nothing in this frame that is allowed to make one.
+    element.srcdoc = renderableDocument(shown.value, themeColours());
+}
+
+/**
+ * Measuring the document in the frame, and keeping the measurement current.
+ *
+ * **The body, never the root element.** `documentElement.scrollHeight` is at least the height of the
+ * viewport it is displayed in — which here is the frame, whose height is what this is measuring — so
+ * reading it means asking a box how tall it is and being told how tall it already is. A short mail in
+ * a 28rem frame measured 28rem and stayed there, with the empty half of the box below the text, which
+ * is precisely the complaint this was written to answer. The body's height is its content's.
+ *
+ * The observer matters as much as the first read: a mail's height changes when an image the reader has
+ * just approved is inlined, and when the pane it sits in is narrowed and its tables reflow. A height
+ * measured once is wrong within a second of being right.
+ */
+let observer: ResizeObserver | undefined;
+
+function measure(): void {
+    const body = frame.value?.contentDocument?.body;
+    if (!body) {
+        return;
+    }
+    const height = Math.ceil(Math.max(body.scrollHeight, body.getBoundingClientRect().height));
+    if (height > 0) {
+        contentHeight.value = height;
+    }
+}
+
+function onFrameLoad(): void {
+    observer?.disconnect();
+    const document = frame.value?.contentDocument;
+    if (!document) {
+        // No measurement is possible — a browser that refuses `contentDocument` on a sandboxed frame.
+        // Falls back to what every version of this did before it was measured: a box of a plausible
+        // size, with the mail scrolling inside it.
+        contentHeight.value = UNMEASURABLE_HEIGHT;
+        return;
+    }
+    measure();
+    if (document.body) {
+        observer = new ResizeObserver(() => measure());
+        observer.observe(document.body);
+    }
+    watchForPictures(document);
+}
+
+/**
+ * A picture in a mail opens at the size of the window, like a picture anywhere else.
+ *
+ * The listener goes on the *frame's* document, which is reachable only because of `allow-same-origin`
+ * — the same property the height measurement above depends on, and for the same one-directional
+ * reason: this component reads the frame, nothing in the frame runs. The images are `data:` URIs by
+ * then (`withInlineParts`, `withImages`), so the viewer needs nothing further to show them, and every
+ * picture in the mail is the gallery the arrow keys walk.
+ *
+ * Re-attached on every load because a new `srcdoc` is a new document. The listener dies with it.
+ */
+function watchForPictures(frameDocument: Document): void {
+    frameDocument.addEventListener("click", (event) => {
+        const image = (event.target as Element | null)?.closest?.("img");
+        if (!(image instanceof frameDocument.defaultView!.HTMLImageElement) || !image.src) {
+            return;
+        }
+        // A picture that is also a link is a link: the sender wrote it that way, and the frame's own
+        // `allow-popups` is what handles it.
+        // A blocked remote image is not a picture yet — it is the marker standing where one would be
+        // if the reader asked for it.
+        if (image.closest("a") || image.hasAttribute("data-note-blocked-src")) {
+            return;
+        }
+        const pictures = [...frameDocument.querySelectorAll("img")]
+            .filter(
+                (candidate) =>
+                    candidate.src && !candidate.closest("a") && !candidate.hasAttribute("data-note-blocked-src")
+            )
+            .map((candidate) => ({ src: candidate.src, alt: candidate.alt || undefined }));
+        const index = pictures.findIndex((candidate) => candidate.src === image.src);
+        props.ctx.ui.previewImage(pictures, { index: Math.max(index, 0) });
+    });
+}
+
+function parse(): void {
+    const result = sanitiseMailHtml(props.source);
+    cleaned.value = result.html;
+    shown.value = result.html;
+    blocked.value = result.blocked;
+    // A fresh body is a fresh measurement: keeping the old one leaves a long mail's height around a
+    // short one until the observer catches up, which reads as a box that shrinks after it is drawn.
+    contentHeight.value = 0;
+    draw();
+    void resolveStored();
+}
+
+/**
+ * Everything this message already has bytes for, put into the body without asking anybody.
+ *
+ * Two kinds, and the same reasoning covers both. The `cid:` parts arrived *with* the mail, so drawing
+ * them tells nobody anything. The remote images are here because somebody looked at this mail and said
+ * to load them — that decision was made once, it was recorded by storing the bytes as containers of
+ * this message (`loadImages`), and asking again on every visit would be a client that does not
+ * remember what it was told.
+ *
+ * Run again whenever the attachments change, because they are listed asynchronously by the parent and
+ * are routinely still empty when this first draws.
+ */
+async function resolveStored(): Promise<void> {
+    const wantedParts = inlineReferences(cleaned.value);
+    const parts = new Map<string, string>();
+    const images = new Map<string, string>();
+
+    for (const attachment of props.attachments) {
+        const cid = text(attachment, "cid");
+        const remote = text(attachment, "remoteUrl");
+        const wanted = (cid && wantedParts.includes(cid)) || (remote && blocked.value.includes(remote));
+        if (!wanted) {
+            continue;
+        }
+        const blobId = text(attachment, "blobId");
+        if (!blobId) {
+            continue;
+        }
+        try {
+            const bytes = await props.ctx.blobs.bytes(blobId, attachment.id);
+            const inline = await asDataUri(bytes, text(attachment, "contentType"));
+            if (cid) {
+                parts.set(cid, inline);
+            } else {
+                images.set(remote, inline);
+            }
+        } catch {
+            // A part that will not load leaves its reference in place and draws as a broken image,
+            // which is the honest picture of a mail whose stored bytes have gone missing.
+        }
+    }
+
+    if (parts.size > 0) {
+        cleaned.value = withInlineParts(cleaned.value, parts);
+        shown.value = withInlineParts(shown.value, parts);
+    }
+    if (images.size > 0) {
+        shown.value = withImages(shown.value, images);
+        blocked.value = blocked.value.filter((url) => !images.has(url));
+    }
+    if (parts.size > 0 || images.size > 0) {
+        draw();
+    }
+}
+
+/**
+ * Fetching the images a person has just asked for.
+ *
+ * Through the **service**, never from here. Plugin code is held to `img-src 'self'` and
+ * `connect-src 'self'` (D4), so the browser is not able to make this request — and should not be: the
+ * whole point of blocking them is that a fetch from *this* machine is what tells the sender the mail
+ * was opened. The service fetches them and stores each one as a file container of this message, so
+ * what comes back is bytes that are now part of the mail like any attachment — and the reason this
+ * question is asked once per message rather than once per reading.
+ */
+async function loadImages(): Promise<void> {
+    loadingImages.value = true;
+    imageFailure.value = "";
+    try {
+        const result = (await props.ctx.rpc({
+            containerId: props.containerId,
+            action: "loadImages",
+            payload: { urls: blocked.value }
+        })) as { images?: { url: string; blobId: string; containerId: string }[] };
+
+        const inline = new Map<string, string>();
+        for (const image of result.images ?? []) {
+            const bytes = await props.ctx.blobs.bytes(image.blobId, image.containerId);
+            inline.set(image.url, await asDataUri(bytes));
+        }
+        shown.value = withImages(cleaned.value, inline);
+        blocked.value = blocked.value.filter((url) => !inline.has(url));
+        draw();
+    } catch (error) {
+        imageFailure.value = error instanceof Error ? error.message : "The images could not be loaded.";
+    } finally {
+        loadingImages.value = false;
+    }
+}
+
+/** Bytes to a `data:` URI, which is the only image source this document's CSP allows. */
+async function asDataUri(bytes: ArrayBuffer, contentType?: string): Promise<string> {
+    const blob = new Blob([bytes], contentType ? { type: contentType } : undefined);
+    return await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error ?? new Error("unreadable"));
+        reader.readAsDataURL(blob);
+    });
+}
+
+/**
+ * The frame steps out of the way of a drag (`pointer-events`), for as long as one is in flight.
+ *
+ * A mail's own HTML is a frame, and a frame is a document of its own: a drag over one is the *inner*
+ * document's to answer, and it answers nothing — so a container dragged onto the body of an open mail
+ * got the "no" cursor over the largest thing on screen, and the thread underneath, which does take
+ * one into the reply, never heard about it. Nothing inside the frame is dragged onto, so it loses
+ * nothing by being transparent while the pointer is carrying something.
+ *
+ * On the document rather than on this element, because by the time the pointer is over the frame it
+ * is too late to ask: the events are already going somewhere else. `dragstart` is composed and
+ * bubbles out of every shadow root in the page, so the sidebar's row reaches this.
+ */
+const dragInFlight = ref(false);
+const startedDrag = (): void => {
+    dragInFlight.value = true;
+};
+const endedDrag = (): void => {
+    dragInFlight.value = false;
+};
+
+onMounted(() => {
+    parse();
+    document.addEventListener("dragstart", startedDrag, true);
+    document.addEventListener("dragend", endedDrag, true);
+    document.addEventListener("drop", endedDrag, true);
+});
+onBeforeUnmount(() => {
+    observer?.disconnect();
+    document.removeEventListener("dragstart", startedDrag, true);
+    document.removeEventListener("dragend", endedDrag, true);
+    document.removeEventListener("drop", endedDrag, true);
+});
+watch(() => props.source, parse);
+watch(
+    () => props.attachments,
+    () => void resolveStored()
+);
+// The frame is a document of its own and does not inherit the theme; it is redrawn when the shell's
+// changes, rather than left as a light rectangle in a dark window.
+watch(dark, draw);
+</script>
+
+<template>
+    <div class="flex flex-col gap-2">
+        <div
+            v-if="blocked.length > 0"
+            class="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted px-[0.6rem] py-[0.45rem]"
+        >
+            <span class="min-w-48 flex-1 text-[0.8125rem] text-muted-foreground">
+                {{ blocked.length }} remote {{ blocked.length === 1 ? "image" : "images" }} not loaded
+            </span>
+            <button
+                class="mail-button"
+                type="button"
+                :disabled="loadingImages"
+                data-tip="Loading them tells the sender you opened this."
+                @click="loadImages"
+            >
+                {{ loadingImages ? "Loading…" : "Load images" }}
+            </button>
+        </div>
+        <p v-if="imageFailure" class="px-[0.1rem] py-2 text-destructive">{{ imageFailure }}</p>
+
+        <!-- `title` on a frame is its name, not a tooltip: no browser draws one over a frame, and a
+             screen reader has nothing else to announce this by. -->
+        <iframe
+            ref="frame"
+            class="block h-[28rem] w-full border-0 bg-transparent"
+            :class="dragInFlight ? 'pointer-events-none' : ''"
+            title="Message, as it was sent"
+            sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"
+            referrerpolicy="no-referrer"
+            :style="{ height: frameHeight }"
+            @load="onFrameLoad"
+        ></iframe>
+    </div>
+</template>

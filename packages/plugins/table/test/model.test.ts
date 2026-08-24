@@ -10,7 +10,7 @@ import {
     removeRow,
     setCellText,
     setColumnWidths
-} from "../src/model.js";
+} from "../src/lib/model.js";
 import { LoroDoc } from "loro-crdt";
 import { describe, expect, it } from "vitest";
 

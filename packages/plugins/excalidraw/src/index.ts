@@ -1,6 +1,6 @@
-import DrawingPreview from "./DrawingPreview.vue";
-import DrawingView from "./DrawingView.vue";
-import { readElements, sceneToText } from "./scene.js";
+import DrawingPreview from "./views/DrawingPreview.vue";
+import DrawingView from "./views/DrawingView.vue";
+import { readElements, sceneToText } from "./lib/scene.js";
 import "./style.css";
 import { manifest } from "../manifest.js";
 import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";

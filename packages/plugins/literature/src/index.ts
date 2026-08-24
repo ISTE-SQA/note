@@ -1,9 +1,9 @@
-import CitationEmbed from "./CitationEmbed.vue";
-import LibraryView from "./LibraryView.vue";
-import LiteratureExport from "./LiteratureExport.vue";
-import LiteratureView from "./LiteratureView.vue";
-import { describeRow, sortRows } from "./library.js";
-import { formatCitation, parseSources, readSource, sourceConfig, sourceToText, toBibtex } from "./model.js";
+import CitationEmbed from "./views/CitationEmbed.vue";
+import LibraryView from "./views/LibraryView.vue";
+import LiteratureExport from "./views/LiteratureExport.vue";
+import LiteratureView from "./views/LiteratureView.vue";
+import { describeRow, sortRows } from "./lib/library.js";
+import { formatCitation, parseSources, readSource, sourceConfig, sourceToText, toBibtex } from "./lib/model.js";
 import "./style.css";
 import { bibtexArgs, manifest } from "../manifest.js";
 import { proseText, type ContainerContext, type ContainerTypeImpl, type NotePlugin } from "@note/plugin-api";
@@ -178,4 +178,4 @@ const plugin: NotePlugin = {
 };
 
 export default plugin;
-export { formatCitation, readSource, sourceToText, type SourceFields } from "./model.js";
+export { formatCitation, readSource, sourceToText, type SourceFields } from "./lib/model.js";

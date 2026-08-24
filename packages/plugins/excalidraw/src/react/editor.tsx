@@ -1,7 +1,7 @@
 // First, and it has to be first: it settles where Excalidraw's fonts come from before the
 // library computes their sources. See `fonts.ts`.
 import "./fonts.js";
-import { containerOf } from "../embeds.js";
+import { containerOf } from "../lib/embeds.js";
 import { CanvasBackground } from "./CanvasBackground.js";
 import { EmbeddedContainer } from "./EmbeddedContainer.js";
 import { Excalidraw, MainMenu, WelcomeScreen } from "@excalidraw/excalidraw";

@@ -1,6 +1,6 @@
-import TableExport from "./TableExport.vue";
-import TableView from "./TableView.vue";
-import { addColumn, addRow, fillFromCells, gridToText, readGrid } from "./model.js";
+import TableExport from "./views/TableExport.vue";
+import TableView from "./views/TableView.vue";
+import { addColumn, addRow, fillFromCells, gridToText, readGrid } from "./lib/model.js";
 import "./style.css";
 import { manifest } from "../manifest.js";
 import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
@@ -132,4 +132,4 @@ const plugin: NotePlugin = {
 };
 
 export default plugin;
-export { fillFromCells, initialise, isEmpty, readGrid, type Grid } from "./model.js";
+export { fillFromCells, initialise, isEmpty, readGrid, type Grid } from "./lib/model.js";

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Container } from "@note/protocol";
-import { chooseCalendar, forgetCalendar } from "../src/invitation";
+import { chooseCalendar, forgetCalendar } from "../src/lib/invitation";
 
 /**
  * Which calendar an invitation is filed in. The account's own setting is the point of this: before it

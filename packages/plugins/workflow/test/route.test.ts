@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkflowWaypoint } from "@note/protocol";
-import { defaultRoute, freeAxis, orthogonal, pointsOf, runsOf, simplify, slideSegment } from "../src/route.js";
+import { defaultRoute, freeAxis, orthogonal, pointsOf, runsOf, simplify, slideSegment } from "../src/lib/route.js";
 
 /**
  * Bending a wire (ADR 0054).

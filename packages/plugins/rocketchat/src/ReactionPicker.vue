@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { canDrawEmoji, searchEmoji } from "./emoji";
+import { ScrollArea } from "@note/ui/scroll-area";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 
 /**
@@ -125,37 +126,44 @@ function takeFirst(): void {
             />
         </div>
 
-        <!-- The one scroller in here, and it is a plain one: this is a shadow root of its own and the
-             shell's ScrollArea is a Vue component in the shell's bundle, not something a plugin can
-             reach. It is dressed by the restatement at the top of `style.css`, which reaches every
-             scroller under the conversation — and it carries no scrollbar rule of its own, because one
-             here would turn that restatement off (see the note beside `.chat-emoji`). -->
-        <div class="min-h-0 flex-1 overflow-y-auto p-[0.4rem]" data-slot="reaction-scroll">
-            <p v-if="found === 0" class="px-1 py-3 text-[0.8125rem] text-muted-foreground">
-                Nothing matches “{{ query }}”.
-            </p>
-            <template v-for="section in sections" :key="section.title">
-                <p
-                    class="px-1 pt-1 pb-[0.15rem] text-[0.6875rem] font-semibold tracking-wide text-muted-foreground uppercase"
-                >
-                    {{ section.title }}
+        <!--
+            The one scroller in here, and it is the component like every other one.
+
+            This comment used to say the opposite — that a plugin cannot reach the shell's
+            `ScrollArea`, being a shadow root of its own — and that was simply wrong, in a way that
+            cost this plugin forty lines of restated scrollbar CSS and left a bar on screen that never
+            faded. `@note/ui/styles.css` is compiled with `@source "./components/ui"`, so the
+            component's utilities are already in the sheet the shell adopts into *every* plugin root,
+            and three other plugins were importing it while this one explained why it could not.
+        -->
+        <ScrollArea class="min-h-0 flex-1" data-slot="reaction-scroll">
+            <div class="p-[0.4rem]">
+                <p v-if="found === 0" class="px-1 py-3 text-[0.8125rem] text-muted-foreground">
+                    Nothing matches “{{ query }}”.
                 </p>
-                <div class="flex flex-wrap gap-[0.1rem]">
-                    <button
-                        v-for="emoji in section.emoji"
-                        :key="emoji.shortcode"
-                        :class="named(emoji.char) ? 'chat-emoji chat-emoji-named' : 'chat-emoji'"
-                        type="button"
-                        :data-mine="mine.includes(emoji.shortcode) || undefined"
-                        :data-emoji="emoji.shortcode"
-                        :data-tip="emoji.shortcode.replace(/^:|:$/g, '').replace(/_/g, ' ')"
-                        :aria-label="emoji.shortcode.replace(/^:|:$/g, '').replace(/_/g, ' ')"
-                        @click="emit('pick', emoji.shortcode)"
+                <template v-for="section in sections" :key="section.title">
+                    <p
+                        class="px-1 pt-1 pb-[0.15rem] text-[0.6875rem] font-semibold tracking-wide text-muted-foreground uppercase"
                     >
-                        {{ label(emoji.char, emoji.shortcode) }}
-                    </button>
-                </div>
-            </template>
-        </div>
+                        {{ section.title }}
+                    </p>
+                    <div class="flex flex-wrap gap-[0.1rem]">
+                        <button
+                            v-for="emoji in section.emoji"
+                            :key="emoji.shortcode"
+                            :class="named(emoji.char) ? 'chat-emoji chat-emoji-named' : 'chat-emoji'"
+                            type="button"
+                            :data-mine="mine.includes(emoji.shortcode) || undefined"
+                            :data-emoji="emoji.shortcode"
+                            :data-tip="emoji.shortcode.replace(/^:|:$/g, '').replace(/_/g, ' ')"
+                            :aria-label="emoji.shortcode.replace(/^:|:$/g, '').replace(/_/g, ' ')"
+                            @click="emit('pick', emoji.shortcode)"
+                        >
+                            {{ label(emoji.char, emoji.shortcode) }}
+                        </button>
+                    </div>
+                </template>
+            </div>
+        </ScrollArea>
     </div>
 </template>

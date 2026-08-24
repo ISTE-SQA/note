@@ -141,71 +141,6 @@
     max-height: 1.4em;
 }
 
-/* --- scrollbars -------------------------------------------------------------------------------
- *
- * The shell scrolls with reka-ui's `ScrollArea` everywhere (CLAUDE.md §3): a 10px overlay bar, no
- * track, a rounded `--border` thumb. CodeMirror cannot use it — the scroller is the element it
- * virtualises the viewport against, and wrapping it in someone else's transform would mean measuring
- * one box and scrolling another — so the native bar is dressed as that one instead. Anything else
- * that scrolls inside a document (a wide code block, an embedded container) gets it by descent.
- *
- * The two mechanisms are mutually exclusive, and the `@supports` is what keeps them apart. Chromium
- * turns `::-webkit-scrollbar` styling *off* for any element that sets a standard scrollbar property,
- * so declaring both unconditionally means the pseudo-elements below are dead everywhere and the bar
- * is whatever `thin` happens to look like. Firefox has only the standard properties; WebKit and
- * Blink have the pseudo-elements and the geometry we actually want. Each gets the one it does best.
- *
- * `scrollbar-color` is inherited but `scrollbar-width` is not, hence the descendant selector: without
- * it the rule lands on the host and the bar it is aimed at — CodeMirror's `.cm-scroller`, a child —
- * keeps the platform default.
- */
-@supports not selector(::-webkit-scrollbar) {
-    .cm-note-host,
-    .cm-note-host *,
-    .note-markdown,
-    .note-markdown * {
-        scrollbar-width: thin;
-        scrollbar-color: var(--border, currentColor) transparent;
-    }
-}
-
-.cm-note-host::-webkit-scrollbar,
-.cm-note-host ::-webkit-scrollbar,
-.note-markdown::-webkit-scrollbar,
-.note-markdown ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-}
-
-.cm-note-host::-webkit-scrollbar-track,
-.cm-note-host ::-webkit-scrollbar-track,
-.cm-note-host::-webkit-scrollbar-corner,
-.cm-note-host ::-webkit-scrollbar-corner,
-.note-markdown::-webkit-scrollbar-track,
-.note-markdown ::-webkit-scrollbar-track,
-.note-markdown::-webkit-scrollbar-corner,
-.note-markdown ::-webkit-scrollbar-corner {
-    background: transparent;
-}
-
-/* A transparent border with `background-clip: content-box` is the inset — a thumb cannot have padding. */
-.cm-note-host::-webkit-scrollbar-thumb,
-.cm-note-host ::-webkit-scrollbar-thumb,
-.note-markdown::-webkit-scrollbar-thumb,
-.note-markdown ::-webkit-scrollbar-thumb {
-    background-color: var(--border, currentColor);
-    background-clip: content-box;
-    border: 1px solid transparent;
-    border-radius: 9999px;
-}
-
-.cm-note-host::-webkit-scrollbar-thumb:hover,
-.cm-note-host ::-webkit-scrollbar-thumb:hover,
-.note-markdown::-webkit-scrollbar-thumb:hover,
-.note-markdown ::-webkit-scrollbar-thumb:hover {
-    background-color: var(--muted-foreground, currentColor);
-}
-
 /*
  * The slash menu is *not* styled here, and it is the one editor surface that is not.
  *
@@ -985,7 +920,8 @@
  * The handle on the trailing edge of a card or a picture, which is how a width is chosen
  * (`embed-resize.ts`).
  *
- * **The shell's `.note-resizer`, restated**, exactly as `.note-composer-grip` below is: a stylesheet
+ * **The shell's `.note-resizer`, restated.** Unlike the dividers, which now share one rule in
+ * `@note/ui/base.css`, this one cannot: a stylesheet
  * is adopted per shadow root, so the rule that dresses the edge between two panes does not reach in
  * here, and a third look for the same gesture on the same screen is what a reader notices. Same
  * hairline, same four-pixel hit strip either side of it, same brand highlight under the pointer,
@@ -1538,65 +1474,12 @@
 }
 
 /*
- * The divider above a composer, which is also the handle that resizes it.
- *
- * **The shell's `.note-resizer`, restated.** A stylesheet is adopted per shadow root, so the rule that
- * dresses the edge between two panes (`client/src/index.css`) does not reach in here — the chat and
- * mail plugins already restate it for their own splitters, and a third look for the same gesture on
- * the same screen is exactly what a reader notices. Same hairline, same hit strip either side of it,
- * same brand highlight under the pointer, solid while it is being dragged. If that rule changes, this
- * one changes with it.
- *
- * It *is* the border it sits on, rather than a strip laid over one: the composer above it gives up
- * its own `border-top`, or the line would be drawn twice and thicken by a pixel under the pointer.
+ * **There is no `.note-composer-grip` any more.** The divider above a composer is `.note-resizer` from
+ * `@note/ui/base.css` — `note-resizer--horizontal --overlay` on the element, and nothing here — which
+ * is where every draggable divider in the product is now described exactly once. This file used to
+ * carry a copy of that rule, as the chat, mail and literature plugins each did, and keeping four
+ * copies in step turned out to be a promise rather than a mechanism.
  */
-.note-composer-grip {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline: 0;
-    block-size: 1px;
-    background: var(--border);
-    cursor: row-resize;
-}
-
-/* The hit area. Above what is either side of it, so a drag that strays a few pixels is still a drag. */
-.note-composer-grip::before {
-    content: "";
-    position: absolute;
-    inset-block: -4px;
-    inset-inline: 0;
-    z-index: 20;
-}
-
-.note-composer-grip::after {
-    content: "";
-    position: absolute;
-    inset-block: -1px;
-    inset-inline: 0;
-    background: var(--brand, currentColor);
-    opacity: 0;
-    transition: opacity 150ms;
-    pointer-events: none;
-}
-
-.note-composer-grip:hover::after {
-    opacity: 0.7;
-}
-
-.note-composer-grip:focus-visible::after,
-.note-composer-grip[data-dragging]::after {
-    opacity: 1;
-}
-
-.note-composer-grip:focus-visible {
-    outline: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .note-composer-grip::after {
-        transition: none;
-    }
-}
 
 .cm-note-host.note-composer .cm-scroller {
     /*

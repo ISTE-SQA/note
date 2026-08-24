@@ -1,42 +1,228 @@
-/*
- * The project's own base layer, on top of Tailwind's preflight — imported by the shell's `index.css`
- * and by the stylesheet adopted into every plugin shadow root, so the two trees agree.
+/**
+ * **Every divider you can pull looks the same**, and this is where that is decided.
  *
- * ## A pointer on the things you click
+ * There are three of them and they had three appearances: the sidebar's and the agent panel's edge
+ * (`PanelResizer`), the border between two panes (reka's `SplitterResizeHandle`, dressed by shadcn),
+ * and the one inside the mail plugin. A hairline in one, a hairline with a grip in another, a
+ * different highlight in the third — three answers to "can I drag this?", which is a question the
+ * chrome should answer once.
  *
- * Tailwind 4's preflight sets `cursor: default` on `<button>`, and shadcn deliberately ships no
- * `cursor-pointer` — so every control in the library renders with an arrow. That was invisible while
- * the plugins drew their own buttons, because every one of those hand-written skins said
- * `cursor: pointer`; the migration to `@note/ui` is what took it away, and a button that does not
- * answer the pointer reads as decoration rather than as a control.
+ * The look: a **one-pixel line** in `--border` that does not move the layout, a **hit strip** wider
+ * than the line either side of it, because a one-pixel target is a target nobody hits, and a
+ * **highlight** in the brand colour that fades in under the pointer and goes solid while it is being
+ * dragged or focused. Everything is drawn in pseudo-elements so the column stays one pixel wide
+ * whatever the divider is doing.
  *
- * It lives here rather than in `components/ui/**` because that directory is shadcn-vue CLI output and
- * is never hand-edited (CLAUDE.md §3) — a correction made there would be undone by the next
- * `add --overwrite`. Selected by `data-slot`, which is the CLI's own stable hook, so it keeps working
- * across regenerations and needs no class on any call site.
+ * **It lives here so there is one of it.** A stylesheet is adopted per shadow root, so the shell's
+ * `index.css` never reached a plugin, and this rule used to be written out four times — once there and
+ * once each in the chat, mail and literature plugins, every copy carrying a comment promising to keep
+ * itself in step with the others. Literature's had already drifted. `base.css` is imported both by the
+ * shell's `index.css` and by `@note/ui/styles.css`, which is the sheet the shell adopts into every
+ * plugin shadow root, so a rule written once here applies in both trees.
  *
- * Unlayered on purpose. Tailwind's output is layered and an unlayered rule beats a layered one at any
- * specificity, so this survives the utilities without `!important` — and a plugin that genuinely wants
- * a different cursor on its own element still wins, because it is unlayered too and more specific.
+ * Which means a plugin's divider needs no CSS of its own at all: `class="note-resizer"` on the element
+ * is the whole of it, and the modifiers below cover the two arrangements that are not a vertical line
+ * between two flex children.
  */
-[data-slot="button"]:not(:disabled),
-[data-slot="checkbox"]:not(:disabled),
-[data-slot="switch"]:not(:disabled),
-[data-slot="select-trigger"]:not(:disabled),
-[data-slot="select-item"],
-[data-slot="dropdown-menu-item"],
-[data-slot="dropdown-menu-checkbox-item"],
-[data-slot="dropdown-menu-radio-item"],
-[data-slot="dropdown-menu-sub-trigger"],
-[data-slot="context-menu-item"],
-[data-slot="context-menu-checkbox-item"],
-[data-slot="context-menu-radio-item"],
-[data-slot="context-menu-sub-trigger"],
-[data-slot="command-item"],
-[data-slot="dialog-close"],
-[data-slot="alert-dialog-trigger"],
-[data-slot="dialog-trigger"],
-[data-slot="popover-trigger"],
-[data-slot="dropdown-menu-trigger"] {
-    cursor: pointer;
+.note-resizer {
+    position: relative;
+    flex: none;
+    align-self: stretch;
+    inline-size: 1px;
+    background: var(--border);
+    cursor: col-resize;
+    /*
+     * A drag, not a scroll. Every plugin's restatement of this rule already carries it as Tailwind's
+     * `touch-none`, and the one place it was missing is the original: on a touch screen the shell's
+     * own two dividers panned the pane under the finger instead of moving.
+     */
+    touch-action: none;
+}
+
+/* The hit area. Above the panes either side, so a drag that strays a few pixels is still a drag. */
+.note-resizer::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -4px;
+    z-index: 20;
+}
+
+.note-resizer::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline: -1px;
+    background: var(--brand);
+    opacity: 0;
+    transition: opacity 150ms;
+    pointer-events: none;
+}
+
+.note-resizer:hover::after {
+    opacity: 0.7;
+}
+
+/* Dragging or focused: solid. `data-state` is reka's; `data-dragging` is our two resizers'. */
+.note-resizer:focus-visible::after,
+.note-resizer[data-dragging]::after,
+.note-resizer[data-state="drag"]::after {
+    opacity: 1;
+}
+
+/*
+ * The same divider on its side, between two panes stacked top to bottom.
+ *
+ * Every rule above is written for the vertical case, which is the only one the side panels have. This
+ * used to be selected by `[data-orientation="vertical"]` — reka's attribute, naming the *group's*
+ * axis, which is the opposite of what the word means on the line itself and read as a contradiction
+ * on every element that carried it. The class says which way the line runs, and agrees with the
+ * `aria-orientation` beside it.
+ */
+.note-resizer--horizontal {
+    inline-size: auto;
+    block-size: 1px;
+    cursor: row-resize;
+}
+
+.note-resizer--horizontal::before {
+    inset-block: -4px;
+    inset-inline: 0;
+}
+
+.note-resizer--horizontal::after {
+    inset-block: -1px;
+    inset-inline: 0;
+}
+
+.note-resizer:focus-visible {
+    outline: none;
+}
+
+/*
+ * The highlight still appears — it is the answer to "can I drag this?" — it simply does not fade in.
+ * `editor-document`'s and the table plugin's copies of this rule already did this; the shell's and the
+ * three plugin splitters' did not, which is the same divider honouring the setting in some panes and
+ * ignoring it in others.
+ */
+@media (prefers-reduced-motion: reduce) {
+    .note-resizer::after {
+        transition: none;
+    }
+}
+
+/*
+ * A divider that lies **on** an edge rather than between two boxes: the line above a message composer,
+ * which is the composer's own top border made grabbable.
+ *
+ * It is absolutely positioned over that edge and gives up a border of its own, or the line is drawn
+ * twice and thickens by a pixel under the pointer. `position` has to be stated here rather than as an
+ * `absolute` utility on the call site, because this file is unlayered and would otherwise beat it.
+ */
+.note-resizer--overlay {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 0;
+}
+
+/*
+ * A scroll region is not a control, and does not wear a focus ring.
+ *
+ * `components/ui/scroll-area` is the shadcn CLI's output and is never hand-edited, so this is the
+ * wrapper rule instead — unlayered, which is how it beats the utilities the component carries. Here
+ * rather than in the shell's `index.css`, where it was written: a plugin's `ScrollArea` is in a shadow
+ * root that sheet never reaches, so it drew the very ring this rule exists to stop.
+ *
+ * The viewport is focusable so a scrolled region can be worked with the arrow keys, and reka gives it
+ * `tabindex`; the ring shadcn draws on it then appears at the worst possible moment. Clicking anywhere
+ * in the blank part of a page focuses the viewport, and Chromium promotes a focused element to
+ * `:focus-visible` on the *next keystroke of any kind* — so a single tap of Shift drew a three-pixel
+ * ring around the entire start page. Shift is not an incidental key here: double-tapping it is how the
+ * agent is summoned (§8.1), which means the first half of a shortcut people use all day was lighting
+ * up the window.
+ *
+ * What is lost is a focus indicator for somebody who reached the region with Tab. It is the right
+ * trade: the stops inside the region are what a keyboard user is aiming at and each of them still
+ * shows its own ring, and a page-sized rectangle is not a legible way to say "the arrow keys scroll
+ * here" in any case.
+ */
+[data-slot="scroll-area-viewport"]:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
+/**
+ * A `ScrollArea` whose content fills it even when there is less content than room.
+ *
+ * reka wraps whatever it is given in a div of its own, and that div shrink-wraps. So a child asking
+ * for `min-height: 100%` measures itself against the content above it rather than against the
+ * viewport, and every "the empty space below is still part of this" surface — the sidebar's top
+ * level, most of all — silently ends where its last row does. Stretching the wrapper is the fix, and
+ * it has to be written outside the component because `components/ui` is generated by the shadcn CLI
+ * and not ours to edit. Content goes in a `flex-1` child.
+ *
+ * Here rather than in the shell's `index.css` so that a plugin can ask for it too: a rail or a message
+ * list whose empty space below the last row is still a drop target needs exactly this, and inside a
+ * shadow root there was previously no way to say so.
+ */
+.scroll-area-fill > [data-slot="scroll-area-viewport"] > div {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+}
+
+/**
+ * The fallback scrollbar, for the scrollers reka's `ScrollArea` does not own.
+ *
+ * `ScrollArea` is the rule (CLAUDE.md §3) and it draws its own bar, but it cannot be the rule
+ * everywhere: the page itself scrolls, a `<textarea>` scrolls, and a component that owns its own
+ * scrolling — CodeMirror most of all, and pdf.js after it — has to keep owning it. Those all fall
+ * back to the platform bar, which is a different width and a different colour and reads as a seam
+ * between our chrome and everyone else's. This dresses them as the component instead: 10px, no
+ * track, a rounded `--border` thumb.
+ *
+ * **It lives here so there is one of it.** This used to be in the shell's `index.css`, where it
+ * stopped at the shadow boundary — so the file, literature, mail, rocketchat and table plugins each
+ * restated it for their own root, and `editor-document` did too, and every copy carried a comment
+ * explaining that this was how it had to be. It was not: `base.css` is imported both by the shell's
+ * `index.css` and by `@note/ui/styles.css`, which is the sheet the shell adopts into every plugin
+ * root, so one declaration reaches both trees. The five copies had already drifted in which
+ * selectors they hung it on, which is the usual way a rule written six times goes wrong.
+ *
+ * It does **not** fight the component. reka's `ScrollAreaViewport` injects a `<style>` of its own
+ * that hides the native bar on `[data-reka-scroll-area-viewport]` — higher specificity than `*`, and
+ * a shadow root's own `<style>` elements are ordered after its adopted sheets, so the component wins
+ * twice over. The shell has carried both for as long as it has had a `ScrollArea`.
+ *
+ * The `@supports` keeps the two mechanisms apart: Chromium disables `::-webkit-scrollbar` styling on
+ * any element that sets a standard scrollbar property, so declaring both would leave every browser
+ * with the generic `thin` bar instead of this one.
+ */
+@supports not selector(::-webkit-scrollbar) {
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--border) transparent;
+    }
+}
+
+::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+/* A transparent border with `background-clip: content-box` is the inset — a thumb cannot have padding. */
+::-webkit-scrollbar-thumb {
+    background-color: var(--border);
+    background-clip: content-box;
+    border: 1px solid transparent;
+    border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted-foreground);
 }

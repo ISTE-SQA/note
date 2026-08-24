@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { entriesOn, type CalendarEntry } from "./events";
+import { ScrollArea } from "@note/ui/scroll-area";
 import { anchorOf, untitled, type Draft, type MenuRequest, type Pending } from "./interaction";
 import { usesTwelveHourClock } from "./locale";
 import {
@@ -270,7 +271,8 @@ function openBandMenu(day: Date, event: MouseEvent): void {
 const body = ref<HTMLElement>();
 
 onMounted(() => {
-    const element = body.value;
+    // reka's viewport is what has the offset; `body` is the grid inside it.
+    const element = body.value?.closest<HTMLElement>("[data-slot=scroll-area-viewport]");
     if (!element) {
         return;
     }
@@ -327,45 +329,48 @@ onMounted(() => {
             </div>
         </div>
 
-        <div ref="body" class="grid-body">
-            <div class="grid-gutter">
-                <div v-for="(label, hour) in hourLabels" :key="hour" class="grid-hourlabel">
-                    <span>{{ label }}</span>
+        <!-- The hours scroll; the day headings and the all-day band above them do not. -->
+        <ScrollArea class="scroll-area-fill flex min-h-0 flex-1 flex-col">
+            <div ref="body" class="grid-body">
+                <div class="grid-gutter">
+                    <div v-for="(label, hour) in hourLabels" :key="hour" class="grid-hourlabel">
+                        <span>{{ label }}</span>
+                    </div>
                 </div>
-            </div>
-            <div
-                v-for="(day, index) in days"
-                :key="day.toISOString()"
-                class="grid-column"
-                :class="{ 'is-editable': canEdit, 'is-today': sameDay(day, today) }"
-                @pointerdown="beginDrag(day, $event)"
-                @contextmenu.prevent.stop="openColumnMenu(day, $event)"
-            >
-                <div v-for="hour in hours" :key="hour" class="grid-hour"></div>
-
-                <button
-                    v-for="entry in timedOn(day)"
-                    :key="entry.container.id"
-                    class="grid-block"
-                    type="button"
-                    :style="blockStyle(entry, day)"
-                    :title="blockLabel(entry)"
-                    @pointerdown.stop
-                    @click.stop="emit('open', entry.container.id)"
-                    @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
+                <div
+                    v-for="(day, index) in days"
+                    :key="day.toISOString()"
+                    class="grid-column"
+                    :class="{ 'is-editable': canEdit, 'is-today': sameDay(day, today) }"
+                    @pointerdown="beginDrag(day, $event)"
+                    @contextmenu.prevent.stop="openColumnMenu(day, $event)"
                 >
-                    <span class="grid-block-time">{{ startLabel(entry) }}</span>
-                    <span class="grid-block-title">{{ entry.title }}</span>
-                </button>
+                    <div v-for="hour in hours" :key="hour" class="grid-hour"></div>
 
-                <!-- The same block it will be once it is saved, drawn from the first pointer move. -->
-                <div v-if="previewBlocks[index]" class="grid-block is-pending" :style="previewBlocks[index]!.style">
-                    <span class="grid-block-time">{{ previewBlocks[index]!.label }}</span>
-                    <span class="grid-block-title">{{ previewBlocks[index]!.title }}</span>
+                    <button
+                        v-for="entry in timedOn(day)"
+                        :key="entry.container.id"
+                        class="grid-block"
+                        type="button"
+                        :style="blockStyle(entry, day)"
+                        :title="blockLabel(entry)"
+                        @pointerdown.stop
+                        @click.stop="emit('open', entry.container.id)"
+                        @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
+                    >
+                        <span class="grid-block-time">{{ startLabel(entry) }}</span>
+                        <span class="grid-block-title">{{ entry.title }}</span>
+                    </button>
+
+                    <!-- The same block it will be once it is saved, drawn from the first pointer move. -->
+                    <div v-if="previewBlocks[index]" class="grid-block is-pending" :style="previewBlocks[index]!.style">
+                        <span class="grid-block-time">{{ previewBlocks[index]!.label }}</span>
+                        <span class="grid-block-title">{{ previewBlocks[index]!.title }}</span>
+                    </div>
+
+                    <div v-if="showsNow(day)" class="grid-now" :style="{ top: `${nowOffset}%` }"></div>
                 </div>
-
-                <div v-if="showsNow(day)" class="grid-now" :style="{ top: `${nowOffset}%` }"></div>
             </div>
-        </div>
+        </ScrollArea>
     </div>
 </template>

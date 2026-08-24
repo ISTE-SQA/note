@@ -421,6 +421,12 @@ const action =
                 </div>
             </div>
 
+            <!--
+                Not a `ScrollArea`, and this is the one place in the plugin where that is a decision
+                rather than an oversight: what goes in here is `PdfViewer`, which is a scroller of its
+                own, or an image, which is sized to fit. `overflow` is the backstop for a viewer that
+                overruns — nesting a component here would put a second bar beside the PDF's.
+            -->
             <div v-else class="flex min-h-0 flex-1 flex-col overflow-auto" data-testid="file-viewer">
                 <!-- Shown, and said. A picture opened by hand is not hidden behind a click (see
                      `previewable`), but "nobody has vouched for this" is still true and still worth a

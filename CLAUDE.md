@@ -57,7 +57,11 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
 - TypeScript: `strict`, `NodeNext` modules, project references. Every package builds with `tsc -b`.
 - Server files use `.js` extensions in relative imports (NodeNext ESM). The client uses the `@/` alias.
 - Vue: `<script setup lang="ts">`, composition API only. Components in `PascalCase.vue`.
-- **Always the reka-ui `ScrollArea`** (`@/components/ui/scroll-area`), never a native scrolling div.
+- **Always the reka-ui `ScrollArea`**, never a native scrolling div. `@/components/ui/scroll-area` in
+  the shell, `@note/ui/scroll-area` in a plugin — the shadow root is not an exception, and five plugins
+  once restated the scrollbar in CSS on the belief that it was. The utilities the component needs are
+  compiled into the sheet the shell adopts into every root. What genuinely cannot be the component is a
+  `<textarea>`, CodeMirror and pdf.js; those fall back to the bar in `@note/ui/base.css`.
 - **Never hand-write, generate or copy shadcn-vue components.** Install them with the official CLI:
   `npx shadcn-vue@latest add <name>` (run from `packages/client`). Re-add with `--overwrite` to update.
   `src/components/ui/**` is CLI-owned output — excluded from prettier and eslint, never hand-edited.

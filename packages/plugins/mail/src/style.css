@@ -13,9 +13,10 @@
  * one element carrying forty classes and a second copy of every one of them under a variant — longer
  * than the rule it replaced and no longer sayable in one place.
  *
- * The rest of what stays is the same list every plugin here has: the scrollbar a shadow root must
- * restate, pseudo-elements, `@keyframes`, and the custom properties that are this plugin's contract
- * with the pane it mounts into.
+ * The rest of what stays is the same list every plugin here has: pseudo-elements, `@keyframes`, and
+ * the custom properties that are this plugin's contract with the pane it mounts into. The scrollbar
+ * used to be on that list and is not any more — every scroller here is reka's `ScrollArea`, and the
+ * fallback for the ones that cannot be is one rule in `@note/ui/base.css`.
  *
  * Every colour is a platform design token inherited through the boundary, so mail follows the theme
  * without knowing what the theme is.
@@ -42,15 +43,23 @@
 /*
  * Embedded, the host owns the scrolling — **unless the host says otherwise**.
  *
- * A view that keeps `height: 100%; overflow-y: auto` inside a box that is itself a scroller gives the
- * reader two bars side by side and a wheel that moves whichever one the pointer happens to be over.
- * A mail in a document is as tall as it is, and that is what these defaults say.
+ * A view that keeps `height: 100%` inside a box that is itself a scroller gives the reader two bars
+ * side by side and a wheel that moves whichever one the pointer happens to be over. A mail in a
+ * document is as tall as it is, and that is what these defaults say.
  *
  * The folder's own reading pane is the exception, and it is a *pane*: the conversation scrolls and the
  * box you answer it in stands on the floor with a line above it, exactly as in a tab. It says so by
- * setting these four properties on the element it mounts into (`.mail-reader-body`), because a custom
+ * setting these properties on the element it mounts into (`.mail-reader-body`), because a custom
  * property is the one thing that crosses a shadow boundary — and the shell puts two of them between
  * the reader and what it mounted, so no selector of ours could reach across.
+ *
+ * **`--mail-embed-scroll` is gone, and nothing replaced it.** It used to switch `overflow-y` on the
+ * reading column between `visible` and `auto`, which is a thing you can say to a `<div>` and cannot
+ * say to a `ScrollArea` — the component always makes a viewport. It turns out not to need saying: a
+ * viewport scrolls exactly when it has a bounded height, and the height is already decided one line
+ * up. Flat in a document, the column is as tall as its content and the bar never appears; in the
+ * reader, the pane is `100%` and `hidden` and the column fills it and scrolls. One property was
+ * describing what the other had already settled.
  */
 
 .mail-thread[data-mode="embed"],
@@ -61,15 +70,18 @@
     overflow: var(--mail-embed-overflow, visible);
 }
 
-:is(.mail-thread, .mail-single):is([data-mode="embed"], [data-mode="sidebar"]) .mail-scroll {
-    overflow-y: var(--mail-embed-scroll, visible);
+/*
+ * The inset is on the content and not on the scroller — the bar is positioned against the component's
+ * root, so padding there would leave it hanging inside the gutter rather than at the pane's edge.
+ */
+:is(.mail-thread, .mail-single):is([data-mode="embed"], [data-mode="sidebar"]) .mail-scroll-body {
     padding: var(--mail-embed-padding, 0.75rem 1rem 1.25rem);
 }
 
 /*
  * The reader is a pane, and says so to what it mounts.
  *
- * These five properties are read by the embedded conversation across the shadow boundary (see the
+ * These four properties are read by the embedded conversation across the shadow boundary (see the
  * `[data-mode="embed"]` block above): it fills this box, scrolls itself, and puts the composer on the
  * floor with a line above it. Without them the composer sat wherever the conversation happened to end
  * — halfway up an empty column after a short thread — because an embed is flat by default, and that
@@ -82,55 +94,9 @@
 .mail-reader-body {
     --mail-embed-height: 100%;
     --mail-embed-overflow: hidden;
-    --mail-embed-scroll: auto;
     --mail-embed-padding: 1rem 1.25rem 1.5rem;
     --mail-compose-border: 1px solid var(--border);
     --mail-compose-padding: 0.6rem 1.25rem 0.75rem;
-}
-
-/*
- * The platform's scrollbar, restated inside the shadow root.
- *
- * A stylesheet is adopted per root and the shell's does not cross the boundary, so without this every
- * scroller in this plugin — the folder list, the reading pane — drew the operating system's bar in the
- * middle of an application that has its own everywhere else. Same rules as `client/src/index.css`,
- * including the `@supports` that keeps the two mechanisms apart: Chromium disables
- * `::-webkit-scrollbar` styling on any element that sets a standard scrollbar property.
- */
-
-@supports not selector(::-webkit-scrollbar) {
-    :is(.mail-pane, .mail-thread, .mail-single),
-    :is(.mail-pane, .mail-thread, .mail-single) * {
-        scrollbar-width: thin;
-        scrollbar-color: var(--border, currentColor) transparent;
-    }
-}
-
-:is(.mail-pane, .mail-thread, .mail-single)::-webkit-scrollbar,
-:is(.mail-pane, .mail-thread, .mail-single) ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-}
-
-:is(.mail-pane, .mail-thread, .mail-single)::-webkit-scrollbar-track,
-:is(.mail-pane, .mail-thread, .mail-single) ::-webkit-scrollbar-track,
-:is(.mail-pane, .mail-thread, .mail-single) ::-webkit-scrollbar-corner {
-    background: transparent;
-}
-
-/* A transparent border with `background-clip: content-box` is the inset — a thumb cannot have padding. */
-
-:is(.mail-pane, .mail-thread, .mail-single)::-webkit-scrollbar-thumb,
-:is(.mail-pane, .mail-thread, .mail-single) ::-webkit-scrollbar-thumb {
-    background-color: var(--border, currentColor);
-    background-clip: content-box;
-    border: 1px solid transparent;
-    border-radius: 9999px;
-}
-
-:is(.mail-pane, .mail-thread, .mail-single)::-webkit-scrollbar-thumb:hover,
-:is(.mail-pane, .mail-thread, .mail-single) ::-webkit-scrollbar-thumb:hover {
-    background-color: var(--muted-foreground, currentColor);
 }
 
 .mail-account > .mail-account-list {
@@ -193,54 +159,14 @@
     color: var(--brand-foreground, var(--primary-foreground));
 }
 
-.mail-pane > .mail-list {
-    flex: 1;
-    min-width: 0;
-}
-
 /*
- * With a conversation open the list stops being elastic: a reader that grows as the window does, above
- * a list that reflows under it, makes the row you were reading move. Its width is set by the component
- * — 24rem to begin with, and whatever the separator has been dragged to after that.
+ * The list's own two rules — `flex: 1; min-width: 0`, and the gap it keeps before the separator with a
+ * conversation open — are utilities on the component in `MailList.vue` now. They had to move: the
+ * scroller is a `ScrollArea`, so the element this selector matched is no longer the element the
+ * padding belongs on. Why the list stops being elastic when it is split is still worth knowing — a
+ * reader that grows as the window does, above a list that reflows under it, makes the row you were
+ * reading move — and that reasoning is with the width, in the component.
  */
-
-.mail-pane[data-split] > .mail-list {
-    padding-right: 0.75rem;
-}
-
-/* The hit area: wider than the line, and above the columns either side of it. */
-
-.mail-splitter::before {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    inset-inline: -4px;
-    z-index: 20;
-}
-
-.mail-splitter::after {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    inset-inline: -1px;
-    background: var(--brand, currentColor);
-    opacity: 0;
-    transition: opacity 150ms;
-    pointer-events: none;
-}
-
-.mail-splitter:hover::after {
-    opacity: 0.7;
-}
-
-.mail-splitter:focus-visible::after,
-.mail-splitter[data-dragging]::after {
-    opacity: 1;
-}
-
-.mail-splitter:focus-visible {
-    outline: none;
-}
 
 /*
  * The skin is `@note/ui`'s ghost icon button. What belongs here is what is this button's own: it must

@@ -3,69 +3,15 @@
  *
  * The chrome of all four views — the source form, the import box, the bibliography, the reader beside
  * it — is Tailwind utilities in this plugin's components, and this file compiles them
- * (`@note/ui/plugin.css` documents the contract). What is left is what a class list cannot carry: the
- * scrollbar this shadow root has to restate for itself, and the splitter, whose highlight lives in two
- * pseudo-elements.
+ * (`@note/ui/plugin.css` documents the contract). What is left is two rules about how a box behaves
+ * inside the list that holds it, which is the list's decision and not the box's.
+ *
+ * The splitter is `.note-resizer` and the scrollbar is `@note/ui/base.css`'s, and both used to be
+ * written out here. Everything that scrolls is a `ScrollArea` now, so there is nothing to dress.
  */
 @import "@note/ui/plugin.css";
 
 @source "./";
-
-/*
- * The scrollbars — the source form scrolls, the abstract's textarea scrolls, and the bibliography
- * scrolls, and all three looked it.
- *
- * Every other scroller in the product is reka-ui's `ScrollArea` — a 10px overlay, no track, a rounded
- * `--border` thumb — and this is that bar restated, because a stylesheet is adopted per shadow root
- * and cannot be inherited from the page. The matching blocks are in `editor-document/src/style.css`
- * and `table/src/style.css`, and the `@supports` split is explained in the first of them: Chromium
- * turns the pseudo-elements off for any element that sets a standard scrollbar property, so declaring
- * both unconditionally leaves nothing but `thin`.
- */
-@supports not selector(::-webkit-scrollbar) {
-    .literature,
-    .literature *,
-    .library-list,
-    .library-list * {
-        scrollbar-width: thin;
-        scrollbar-color: var(--border, currentColor) transparent;
-    }
-}
-
-.literature::-webkit-scrollbar,
-.literature ::-webkit-scrollbar,
-.library-list::-webkit-scrollbar,
-.library-list ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-}
-
-.literature::-webkit-scrollbar-track,
-.literature ::-webkit-scrollbar-track,
-.literature::-webkit-scrollbar-corner,
-.literature ::-webkit-scrollbar-corner,
-.library-list::-webkit-scrollbar-track,
-.library-list ::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-/* A transparent border with `background-clip: content-box` is the inset — a thumb cannot have padding. */
-.literature::-webkit-scrollbar-thumb,
-.literature ::-webkit-scrollbar-thumb,
-.library-list::-webkit-scrollbar-thumb,
-.library-list ::-webkit-scrollbar-thumb {
-    background-color: var(--border, currentColor);
-    background-clip: content-box;
-    border: 1px solid transparent;
-    border-radius: 9999px;
-}
-
-.literature::-webkit-scrollbar-thumb:hover,
-.literature ::-webkit-scrollbar-thumb:hover,
-.library-list::-webkit-scrollbar-thumb:hover,
-.library-list ::-webkit-scrollbar-thumb:hover {
-    background-color: var(--muted-foreground, currentColor);
-}
 
 /* The box is a control, not a column. Left elastic it grew to the full width of a wide pane — a
    thousand pixels of textarea for a DOI, above rows that actually use the room. A rule rather than a
@@ -79,39 +25,4 @@
 .library-add[data-selected] {
     background: var(--brand, var(--primary));
     filter: brightness(0.94);
-}
-
-/*
- * The separator, and the handle that moves it. **The shell's `.note-resizer`, restated** — a
- * stylesheet is adopted per shadow root, so the rule that dresses the sidebar's edge does not reach in
- * here, and a third appearance for the same gesture on the same screen is what a reader notices. Same
- * hairline, same hit strip either side, same highlight under the pointer. See the mail plugin, which
- * carries the same copy of it.
- *
- * The two pseudo-elements are why this is not a class list: the hit strip and the highlight are both
- * `::before`/`::after`, and a utility goes on an element.
- */
-.library-splitter::before {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    inset-inline: -3px;
-}
-
-.library-splitter::after {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    inset-inline: -1px;
-    background: transparent;
-    transition: background-color 120ms ease;
-}
-
-.library-splitter:hover::after {
-    background: color-mix(in oklab, var(--ring) 45%, transparent);
-}
-
-.library-splitter:focus-visible::after,
-.library-splitter[data-dragging]::after {
-    background: var(--ring);
 }

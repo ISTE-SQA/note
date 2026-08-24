@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import MailActions from "./MailActions.vue";
+import { ScrollArea } from "@note/ui/scroll-area";
 import { inReadingPane } from "./host";
 import MailDraft from "./MailDraft.vue";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
@@ -223,34 +224,35 @@ async function onDrop(event: DragEvent): Promise<void> {
             underneath repeating it is the same words twice.
         -->
         <!-- The conversation scrolls; the box you answer it in does not. -->
-        <div class="mail-scroll flex min-h-0 flex-auto flex-col gap-3 overflow-y-auto px-5 pt-4 pb-6">
-            <h1 v-if="ctx.mode === 'full'" class="text-[1.125rem]/[1.4] font-semibold">
-                {{ ctx.container.value.title }}
-            </h1>
+        <ScrollArea class="mail-scroll min-h-0 flex-auto">
+            <div class="mail-scroll-body flex flex-col gap-3">
+                <h1 v-if="ctx.mode === 'full'" class="text-[1.125rem]/[1.4] font-semibold">
+                    {{ ctx.container.value.title }}
+                </h1>
 
-            <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
-            <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
-            <p v-else-if="entries.length === 0" class="px-[0.1rem] py-2 text-muted-foreground">
-                This thread has no messages yet.
-            </p>
+                <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
+                <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground">Loading…</p>
+                <p v-else-if="entries.length === 0" class="px-[0.1rem] py-2 text-muted-foreground">
+                    This thread has no messages yet.
+                </p>
 
-            <!--
+                <!--
                 The same mail as `MailMessage.vue` draws, several times over: a conversation is a stack
                 of messages, not a stack of boxes. Unopened ones are a line each.
             -->
-            <MailEntry
-                v-for="entry in entries"
-                :key="entry.container.id"
-                :ctx="ctx"
-                :container="entry.container"
-                :info="entry.info"
-                :open="entry.open"
-                collapsible
-                detailed
-                @toggle="toggle(entry)"
-            />
+                <MailEntry
+                    v-for="entry in entries"
+                    :key="entry.container.id"
+                    :ctx="ctx"
+                    :container="entry.container"
+                    :info="entry.info"
+                    :open="entry.open"
+                    collapsible
+                    detailed
+                    @toggle="toggle(entry)"
+                />
 
-            <!--
+                <!--
                 Answering the *last* message, because that is the state of the conversation: a reply to
                 the first mail of a thread that has moved on answers something everybody stopped talking
                 about, and threads it under the wrong parent at the far end.
@@ -260,15 +262,16 @@ async function onDrop(event: DragEvent): Promise<void> {
                 them belong to the window rather than to the mail, and read as chrome. And not at all
                 once a reply is open below — the answer to "reply to this" is already on screen.
             -->
-            <MailActions
-                v-if="last && drafts.length === 0"
-                :ctx="ctx"
-                :container="last.container"
-                :info="last.info"
-                :subject="ctx.container.value.title"
-                @started="load({ quiet: true })"
-            />
-        </div>
+                <MailActions
+                    v-if="last && drafts.length === 0"
+                    :ctx="ctx"
+                    :container="last.container"
+                    :info="last.info"
+                    :subject="ctx.container.value.title"
+                    @started="load({ quiet: true })"
+                />
+            </div>
+        </ScrollArea>
 
         <!--
             Every unsent reply, inside the conversation it belongs to. It is a container, so it is still
@@ -278,7 +281,7 @@ async function onDrop(event: DragEvent): Promise<void> {
             and a short conversation left it floating halfway up an empty pane with the reader's eye
             nowhere near it. This is where every mail client and every chat window puts the box.
         -->
-        <div v-if="drafts.length > 0" class="max-h-[70%] flex-none overflow-y-auto">
+        <ScrollArea v-if="drafts.length > 0" class="max-h-[70%] flex-none">
             <MailDraft
                 v-for="draft in drafts"
                 ref="replies"
@@ -289,6 +292,6 @@ async function onDrop(event: DragEvent): Promise<void> {
                 @sent="load({ quiet: true })"
                 @discarded="discarded"
             />
-        </div>
+        </ScrollArea>
     </div>
 </template>

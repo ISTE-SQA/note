@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Composer from "./Composer.vue";
+import { ScrollArea } from "@note/ui/scroll-area";
 import MessageRow from "./MessageRow.vue";
 import PersonCard from "./PersonCard.vue";
 import RoomMark from "./RoomMark.vue";
@@ -114,7 +115,6 @@ const viewWidth = ref(0);
 const MIN_THREAD = 320;
 const MIN_TRANSCRIPT = 380;
 const THREAD_STEP = 24;
-const log = ref<HTMLElement>();
 
 /** The room this is showing — the one handed down, or the container this view belongs to. */
 const roomId = computed(() => props.roomId ?? props.ctx.containerId);
@@ -901,6 +901,22 @@ onMounted(() => {
  */
 const view = useTemplateRef<HTMLElement>("view");
 
+/**
+ * The transcript's scrolling box.
+ *
+ * Not an element this component writes: the transcript is a `ScrollArea` (CLAUDE.md §3) and reka puts
+ * the box that actually scrolls one level inside it. Everything below — sticking to the bottom,
+ * telling a shrink from a drag, restoring the offset after a page of history is prepended — reads and
+ * writes `scrollTop` on this, exactly as it did when it was a `<div>` with `overflow-y: auto`.
+ *
+ * A `computed` rather than a `ref`, because the viewport is reka's element and there is nothing for a
+ * template `ref` to attach to. It is scoped to `[data-slot=chat-log]` so it cannot find the thread
+ * panel's viewport instead, which is a second `ScrollArea` inside the same root.
+ */
+const log = computed(
+    () => view.value?.querySelector<HTMLElement>("[data-slot=chat-log] > [data-slot=scroll-area-viewport]") ?? undefined
+);
+
 function openMessageMenu(entry: Entry, at: { x: number; y: number }, where: "room" | "thread"): void {
     const root = view.value;
     if (!root) {
@@ -1068,11 +1084,11 @@ defineExpose({
 
         <div class="flex min-h-0 flex-1">
             <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
-                <div ref="log" class="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-4" @scroll.passive="onScroll">
+                <ScrollArea class="min-h-0 flex-1" data-slot="chat-log" @scroll.capture="onScroll">
                     <!-- One element around everything in the scroller, so that its height can be
                          watched: a `ResizeObserver` on the scroller itself would report the pane,
                          which does not change when an embed inside it finishes mounting. -->
-                    <div ref="reel">
+                    <div ref="reel" class="px-4 pt-3 pb-4">
                         <p v-if="failure" class="mt-[0.4rem] px-4 text-destructive">{{ failure }}</p>
                         <p v-else-if="loading" class="mt-[0.4rem] px-4 text-muted-foreground">Loading…</p>
                         <p v-else-if="transcript.length === 0" class="mt-[0.4rem] px-4 text-muted-foreground">
@@ -1126,7 +1142,7 @@ defineExpose({
                             />
                         </template>
                     </div>
-                </div>
+                </ScrollArea>
 
                 <Composer
                     ref="composer"
@@ -1146,7 +1162,7 @@ defineExpose({
                  notices. -->
             <div
                 v-if="threadParent"
-                class="chat-splitter relative w-px flex-none touch-none cursor-col-resize self-stretch bg-border focus-visible:outline-none"
+                class="note-resizer"
                 :data-dragging="threadDragging || undefined"
                 role="separator"
                 aria-orientation="vertical"
@@ -1192,54 +1208,56 @@ defineExpose({
                         </svg>
                     </Button>
                 </header>
-                <div class="min-h-0 flex-1 overflow-y-auto px-[0.6rem] py-2">
-                    <MessageRow
-                        :ctx="ctx"
-                        :container="threadParent.container"
-                        :info="threadParent.info"
-                        :body="bodyOf(threadParent.container)"
-                        :run="false"
-                        :avatars="avatars"
-                        :people="people"
-                        :server-id="server?.id ?? ''"
-                        :self="self"
-                        :correcting="threadParent.container.id === correctingId"
-                        :flash="threadParent.container.id === landedOn"
-                        :can-edit="canEdit({ ...threadParent, run: false, day: '' })"
-                        @person="card = $event"
-                        @menu="openMessageMenu({ ...threadParent, run: false, day: '' }, $event, 'thread')"
-                        @quote="quote($event, 'thread')"
-                        @jump="jumpTo"
-                        @edit="threadComposer?.startCorrection($event.id)"
-                    />
-                    <template v-for="reply in threadReplies" :key="reply.container.id">
-                        <p
-                            v-if="reply.day"
-                            class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
-                        >
-                            <span>{{ reply.day }}</span>
-                        </p>
+                <ScrollArea class="min-h-0 flex-1">
+                    <div class="px-[0.6rem] py-2">
                         <MessageRow
                             :ctx="ctx"
-                            :container="reply.container"
-                            :info="reply.info"
-                            :body="bodyOf(reply.container)"
-                            :run="reply.run && !reply.day"
+                            :container="threadParent.container"
+                            :info="threadParent.info"
+                            :body="bodyOf(threadParent.container)"
+                            :run="false"
                             :avatars="avatars"
                             :people="people"
                             :server-id="server?.id ?? ''"
                             :self="self"
-                            :correcting="reply.container.id === correctingId"
-                            :flash="reply.container.id === landedOn"
-                            :can-edit="canEdit(reply)"
+                            :correcting="threadParent.container.id === correctingId"
+                            :flash="threadParent.container.id === landedOn"
+                            :can-edit="canEdit({ ...threadParent, run: false, day: '' })"
                             @person="card = $event"
-                            @menu="openMessageMenu(reply, $event, 'thread')"
+                            @menu="openMessageMenu({ ...threadParent, run: false, day: '' }, $event, 'thread')"
                             @quote="quote($event, 'thread')"
                             @jump="jumpTo"
                             @edit="threadComposer?.startCorrection($event.id)"
                         />
-                    </template>
-                </div>
+                        <template v-for="reply in threadReplies" :key="reply.container.id">
+                            <p
+                                v-if="reply.day"
+                                class="chat-day mt-4 mb-2 flex items-center gap-3 text-[0.75rem] text-muted-foreground"
+                            >
+                                <span>{{ reply.day }}</span>
+                            </p>
+                            <MessageRow
+                                :ctx="ctx"
+                                :container="reply.container"
+                                :info="reply.info"
+                                :body="bodyOf(reply.container)"
+                                :run="reply.run && !reply.day"
+                                :avatars="avatars"
+                                :people="people"
+                                :server-id="server?.id ?? ''"
+                                :self="self"
+                                :correcting="reply.container.id === correctingId"
+                                :flash="reply.container.id === landedOn"
+                                :can-edit="canEdit(reply)"
+                                @person="card = $event"
+                                @menu="openMessageMenu(reply, $event, 'thread')"
+                                @quote="quote($event, 'thread')"
+                                @jump="jumpTo"
+                                @edit="threadComposer?.startCorrection($event.id)"
+                            />
+                        </template>
+                    </div>
+                </ScrollArea>
                 <Composer
                     ref="threadComposer"
                     :ctx="ctx"

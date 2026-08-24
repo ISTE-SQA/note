@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { type CalendarEntry } from "./events";
+import { ScrollArea } from "@note/ui/scroll-area";
 import { anchorOf, untitled, type Draft, type MenuRequest, type Pending } from "./interaction";
 import {
     allDayRange,
@@ -286,7 +287,12 @@ let travelled = 0;
 let steppedAt = 0;
 
 function onWheel(event: WheelEvent): void {
-    const element = event.currentTarget as HTMLElement;
+    // The grid is inside a `ScrollArea` now, so the box with the offset on it is reka's viewport and
+    // not the element this handler is bound to. `closest` rather than a second ref: the handler wants
+    // whichever ancestor actually scrolls, and being wrong about that turns a wheel into a page turn
+    // in the middle of a scroll.
+    const grid = event.currentTarget as HTMLElement;
+    const element = grid.closest<HTMLElement>("[data-slot=scroll-area-viewport]") ?? grid;
     const scrollable = element.scrollHeight - element.clientHeight > 1;
     if (scrollable) {
         const atTop = element.scrollTop <= 0;
@@ -323,95 +329,100 @@ function openDayMenu(day: Date, event: MouseEvent): void {
         <div class="month-weekdays">
             <div v-for="name in weekdayNames" :key="name" class="month-weekday">{{ name }}</div>
         </div>
-        <div ref="grid" class="month-grid" :class="{ 'is-dragging': !!drag }" @wheel="onWheel">
-            <div v-for="(week, weekIndex) in weeks" :key="weekIndex" class="month-week">
-                <div class="month-week-cells" @pointermove="trackDrag">
-                    <div
-                        v-for="day in week"
-                        :key="day.toISOString()"
-                        class="month-cell"
-                        :class="{
-                            'is-other-month': isOtherMonth(day),
-                            'is-today': sameDay(day, today),
-                            'is-editable': canEdit
-                        }"
-                        :data-day="day.getTime()"
-                        @pointerdown="beginDrag(day, $event)"
-                        @pointerenter="extendDrag(day)"
-                        @contextmenu.prevent.stop="openDayMenu(day, $event)"
-                    >
-                        <div class="month-cell-head">
-                            <button
-                                class="month-daynumber"
-                                type="button"
-                                @pointerdown.stop
-                                @click.stop="emit('day', day)"
-                            >
-                                {{ dayNumber.format(day.getDate()) }}
-                            </button>
-                            <button
-                                v-if="canEdit"
-                                class="month-add"
-                                type="button"
-                                :aria-label="`New event on ${day.toDateString()}`"
-                                data-tip="New event"
-                                @pointerdown.stop
-                                @click.stop="addOn(day, $event)"
-                            >
-                                +
-                            </button>
+        <!-- Six rows share the pane's height and scroll only when it is too short for them; the
+             `ScrollArea` is what scrolls and `scroll-area-fill` is what lets the grid keep filling it
+             when it is not. -->
+        <ScrollArea class="scroll-area-fill flex min-h-0 flex-1 flex-col">
+            <div ref="grid" class="month-grid" :class="{ 'is-dragging': !!drag }" @wheel="onWheel">
+                <div v-for="(week, weekIndex) in weeks" :key="weekIndex" class="month-week">
+                    <div class="month-week-cells" @pointermove="trackDrag">
+                        <div
+                            v-for="day in week"
+                            :key="day.toISOString()"
+                            class="month-cell"
+                            :class="{
+                                'is-other-month': isOtherMonth(day),
+                                'is-today': sameDay(day, today),
+                                'is-editable': canEdit
+                            }"
+                            :data-day="day.getTime()"
+                            @pointerdown="beginDrag(day, $event)"
+                            @pointerenter="extendDrag(day)"
+                            @contextmenu.prevent.stop="openDayMenu(day, $event)"
+                        >
+                            <div class="month-cell-head">
+                                <button
+                                    class="month-daynumber"
+                                    type="button"
+                                    @pointerdown.stop
+                                    @click.stop="emit('day', day)"
+                                >
+                                    {{ dayNumber.format(day.getDate()) }}
+                                </button>
+                                <button
+                                    v-if="canEdit"
+                                    class="month-add"
+                                    type="button"
+                                    :aria-label="`New event on ${day.toDateString()}`"
+                                    data-tip="New event"
+                                    @pointerdown.stop
+                                    @click.stop="addOn(day, $event)"
+                                >
+                                    +
+                                </button>
+                            </div>
                         </div>
                     </div>
-                </div>
 
-                <!--
+                    <!--
                     The bars, in their own layer above the cells: a run belongs to the week rather
                     than to any one of the days under it, and only a layer that spans the row can be
                     given a column span at all.
                 -->
-                <div class="month-week-lanes">
-                    <button
-                        v-for="segment in visible(layouts[weekIndex])"
-                        :key="segment.entry.id"
-                        class="chip"
-                        :class="{
-                            'is-allday': segment.entry.fields.allDay,
-                            'is-span': segment.endIndex > segment.startIndex,
-                            'is-continued-before': segment.continuesBefore,
-                            'is-continued-after': segment.continuesAfter,
-                            'is-pending': !segment.entry.source
-                        }"
-                        type="button"
-                        :disabled="!segment.entry.source"
-                        :style="{
-                            gridColumn: `${segment.startIndex + 1} / span ${segment.endIndex - segment.startIndex + 1}`,
-                            gridRow: laneOf(layouts[weekIndex], segment) + 1
-                        }"
-                        :title="segmentLabel(segment.entry)"
-                        @pointerdown.stop
-                        @click.stop="openBar(segment.entry)"
-                        @contextmenu.prevent.stop="openBarMenu(segment.entry, $event)"
-                    >
-                        <span v-if="segmentTime(segment.entry)" class="chip-time">
-                            {{ segmentTime(segment.entry) }}
-                        </span>
-                        <span class="chip-title">{{ segment.entry.title }}</span>
-                    </button>
+                    <div class="month-week-lanes">
+                        <button
+                            v-for="segment in visible(layouts[weekIndex])"
+                            :key="segment.entry.id"
+                            class="chip"
+                            :class="{
+                                'is-allday': segment.entry.fields.allDay,
+                                'is-span': segment.endIndex > segment.startIndex,
+                                'is-continued-before': segment.continuesBefore,
+                                'is-continued-after': segment.continuesAfter,
+                                'is-pending': !segment.entry.source
+                            }"
+                            type="button"
+                            :disabled="!segment.entry.source"
+                            :style="{
+                                gridColumn: `${segment.startIndex + 1} / span ${segment.endIndex - segment.startIndex + 1}`,
+                                gridRow: laneOf(layouts[weekIndex], segment) + 1
+                            }"
+                            :title="segmentLabel(segment.entry)"
+                            @pointerdown.stop
+                            @click.stop="openBar(segment.entry)"
+                            @contextmenu.prevent.stop="openBarMenu(segment.entry, $event)"
+                        >
+                            <span v-if="segmentTime(segment.entry)" class="chip-time">
+                                {{ segmentTime(segment.entry) }}
+                            </span>
+                            <span class="chip-title">{{ segment.entry.title }}</span>
+                        </button>
 
-                    <button
-                        v-for="(day, dayIndex) in week"
-                        v-show="hiddenOn(layouts[weekIndex], dayIndex) > 0"
-                        :key="`more-${day.toISOString()}`"
-                        class="month-more"
-                        type="button"
-                        :style="{ gridColumn: dayIndex + 1, gridRow: laneLimit(layouts[weekIndex]) + 1 }"
-                        @pointerdown.stop
-                        @click.stop="emit('day', day)"
-                    >
-                        {{ hiddenOn(layouts[weekIndex], dayIndex) }} more
-                    </button>
+                        <button
+                            v-for="(day, dayIndex) in week"
+                            v-show="hiddenOn(layouts[weekIndex], dayIndex) > 0"
+                            :key="`more-${day.toISOString()}`"
+                            class="month-more"
+                            type="button"
+                            :style="{ gridColumn: dayIndex + 1, gridRow: laneLimit(layouts[weekIndex]) + 1 }"
+                            @pointerdown.stop
+                            @click.stop="emit('day', day)"
+                        >
+                            {{ hiddenOn(layouts[weekIndex], dayIndex) }} more
+                        </button>
+                    </div>
                 </div>
             </div>
-        </div>
+        </ScrollArea>
     </div>
 </template>

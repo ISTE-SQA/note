@@ -45,6 +45,9 @@
 /*
  * Six equal rows that share whatever height the pane has, down to a floor of 4.5rem — below which
  * the weeks scroll instead of squeezing three chips into a centimetre.
+ *
+ * The scrolling is the `ScrollArea` around this (CLAUDE.md §3), which is also why `flex: 1` still
+ * earns its place: `scroll-area-fill` stretches reka's wrapper to the viewport, and this fills it.
  */
 
 .month-grid {
@@ -52,7 +55,6 @@
     flex: 1;
     grid-template-rows: repeat(6, minmax(4.5rem, 1fr));
     min-height: 0;
-    overflow-y: auto;
 }
 
 /*
@@ -408,12 +410,12 @@
     user-select: none;
 }
 
+/* Twenty-four hours tall, scrolled by the `ScrollArea` around it. */
 .grid-body {
     display: grid;
     flex: 1;
     grid-template-columns: 3.5rem repeat(var(--columns, 7), minmax(0, 1fr));
     min-height: 0;
-    overflow-y: auto;
 }
 
 .grid.is-single .grid-body {
@@ -926,10 +928,10 @@
 
 .event {
     display: flex;
+    flex: 1;
     flex-direction: column;
     gap: 0.75rem;
     padding: 1rem;
-    overflow-y: auto;
     color: var(--foreground);
     background: var(--background);
 }

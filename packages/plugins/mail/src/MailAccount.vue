@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import MailList from "./MailList.vue";
+import { ScrollArea } from "@note/ui/scroll-area";
 import { draftConfig } from "./draft";
 import { railEntries, type RailEntry } from "./folders";
 import { startMailDrag } from "./drag";
@@ -166,89 +167,90 @@ onMounted(() => {
             what the shell does for a workspace with no icon and for the same reason: a rail of
             identical folder glyphs distinguishes nothing.
         -->
-        <nav
-            class="flex flex-none flex-col items-center gap-1 overflow-x-hidden overflow-y-auto border-r border-border py-1.5 [inline-size:3.5rem]"
-            aria-label="Folders"
-        >
-            <!--
+        <!-- The rail is narrow and a permanent bar took a third of a tile's width off it and never
+             went away, which is the clearest case in this plugin for an overlay that fades. -->
+        <ScrollArea class="flex-none border-r border-border [inline-size:3.5rem]">
+            <nav class="flex flex-col items-center gap-1 py-1.5" aria-label="Folders">
+                <!--
                 The one control here that is not navigation, and first because writing a mail is what
                 you came to do that the tree cannot do for you. It wears the brand outright rather than
                 as a tint: the tiles below say "you are here", and this one says "press me".
             -->
-            <button
-                v-if="canEdit"
-                class="mail-rail-tile mail-write"
-                type="button"
-                :disabled="composing || !draftsFolder"
-                aria-label="Write a new mail"
-                data-tip="Write a new mail"
-                data-tip-side="right"
-                @click="compose"
-            >
-                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                    <path
-                        d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                    />
-                </svg>
-            </button>
-            <div
-                v-if="canEdit"
-                class="my-1 flex-none bg-border [block-size:1px] [inline-size:1.75rem]"
-                aria-hidden="true"
-            ></div>
+                <button
+                    v-if="canEdit"
+                    class="mail-rail-tile mail-write"
+                    type="button"
+                    :disabled="composing || !draftsFolder"
+                    aria-label="Write a new mail"
+                    data-tip="Write a new mail"
+                    data-tip-side="right"
+                    @click="compose"
+                >
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                        <path
+                            d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        />
+                    </svg>
+                </button>
+                <div
+                    v-if="canEdit"
+                    class="my-1 flex-none bg-border [block-size:1px] [inline-size:1.75rem]"
+                    aria-hidden="true"
+                ></div>
 
-            <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
-            <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground" aria-label="Loading">…</p>
-            <p
-                v-else-if="entries.length === 0"
-                class="px-[0.1rem] py-2 text-muted-foreground"
-                data-tip="No folders yet. The server is checked every minute; a folder appears as soon as one is mirrored."
-                data-tip-side="right"
-            >
-                —
-            </p>
+                <p v-if="failure" class="px-[0.1rem] py-2 text-destructive">{{ failure }}</p>
+                <p v-else-if="loading" class="px-[0.1rem] py-2 text-muted-foreground" aria-label="Loading">…</p>
+                <p
+                    v-else-if="entries.length === 0"
+                    class="px-[0.1rem] py-2 text-muted-foreground"
+                    data-tip="No folders yet. The server is checked every minute; a folder appears as soon as one is mirrored."
+                    data-tip-side="right"
+                >
+                    —
+                </p>
 
-            <ul v-else class="m-0 flex w-full list-none flex-col items-center gap-1 p-0">
-                <li v-for="entry in entries" :key="entry.container.id">
-                    <!--
+                <ul v-else class="m-0 flex w-full list-none flex-col items-center gap-1 p-0">
+                    <li v-for="entry in entries" :key="entry.container.id">
+                        <!--
                         A folder is a container: it is dragged into a document like anything else, and
                         it opens as a tab of its own from the tree. Here it selects, which is what a
                         rail is for.
                     -->
-                    <button
-                        class="mail-rail-tile"
-                        type="button"
-                        draggable="true"
-                        :data-selected="entry.container.id === showing || undefined"
-                        :aria-current="entry.container.id === showing ? 'true' : undefined"
-                        :aria-label="entry.label"
-                        :data-tip="entry.label"
-                        data-tip-side="right"
-                        @click="select(entry)"
-                        @dragstart="startMailDrag($event, entry.container.id, entry.label)"
-                    >
-                        <svg v-if="entry.icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                            <path
-                                v-for="(d, index) in entry.icon"
-                                :key="index"
-                                :d="d"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            />
-                        </svg>
-                        <span v-else class="leading-none" aria-hidden="true">{{ entry.initial }}</span>
-                    </button>
-                </li>
-            </ul>
-        </nav>
+                        <button
+                            class="mail-rail-tile"
+                            type="button"
+                            draggable="true"
+                            :data-selected="entry.container.id === showing || undefined"
+                            :aria-current="entry.container.id === showing ? 'true' : undefined"
+                            :aria-label="entry.label"
+                            :data-tip="entry.label"
+                            data-tip-side="right"
+                            @click="select(entry)"
+                            @dragstart="startMailDrag($event, entry.container.id, entry.label)"
+                        >
+                            <svg v-if="entry.icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                                <path
+                                    v-for="(d, index) in entry.icon"
+                                    :key="index"
+                                    :d="d"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    stroke-width="2"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                />
+                            </svg>
+                            <span v-else class="leading-none" aria-hidden="true">{{ entry.initial }}</span>
+                        </button>
+                    </li>
+                </ul>
+            </nav>
+        </ScrollArea>
 
         <!--
             Keyed by the folder, so switching folders is a fresh list rather than one that has to be

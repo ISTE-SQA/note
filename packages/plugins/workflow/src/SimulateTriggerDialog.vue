@@ -3,6 +3,7 @@ import { defaultLabel, shapeOf, type NodeContext } from "@note/container-model";
 import { Button } from "@note/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@note/ui/dialog";
 import { Label } from "@note/ui/label";
+import { ScrollArea } from "@note/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import type { ContainerPicking } from "@note/ui/schema-form";
 import type { WorkflowEdge, WorkflowNode, WorkflowNodeTemplate, WorkflowPort } from "@note/protocol";
@@ -140,52 +141,64 @@ function go(): void {
                 </DialogDescription>
             </DialogHeader>
 
-            <form class="flex flex-col gap-4 overflow-y-auto" @submit.prevent="go">
-                <div v-if="triggers.length > 1" class="flex flex-col gap-1.5">
-                    <Label for="workflow-simulate-trigger">Start at</Label>
-                    <Select :model-value="chosen?.id ?? ''" @update:model-value="chosenId = String($event ?? '')">
-                        <SelectTrigger id="workflow-simulate-trigger" class="w-full">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem v-for="node in triggers" :key="node.id" :value="node.id">
-                                {{ nameOf(node) }}
-                            </SelectItem>
-                        </SelectContent>
-                    </Select>
-                </div>
+            <!--
+                The form is the flex child that gives up its height; the `ScrollArea` inside it is
+                what actually scrolls. A `<form>` cannot be the component — it has to stay a form for
+                the submit — and the fields want the gap between them, so the gap moves in with them.
+            -->
+            <form class="flex min-h-0 flex-col" @submit.prevent="go">
+                <ScrollArea class="min-h-0 flex-1">
+                    <div class="flex flex-col gap-4">
+                        <div v-if="triggers.length > 1" class="flex flex-col gap-1.5">
+                            <Label for="workflow-simulate-trigger">Start at</Label>
+                            <Select
+                                :model-value="chosen?.id ?? ''"
+                                @update:model-value="chosenId = String($event ?? '')"
+                            >
+                                <SelectTrigger id="workflow-simulate-trigger" class="w-full">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem v-for="node in triggers" :key="node.id" :value="node.id">
+                                        {{ nameOf(node) }}
+                                    </SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
 
-                <p v-if="fields.length === 0" class="text-muted-foreground text-sm">
-                    This trigger delivers nothing to fill in, so there is nothing to pretend.
-                </p>
-                <p v-else-if="used.length === 0" class="text-muted-foreground text-sm">
-                    Nothing is wired out of this trigger yet, so nothing here will be read.
-                </p>
+                        <p v-if="fields.length === 0" class="text-muted-foreground text-sm">
+                            This trigger delivers nothing to fill in, so there is nothing to pretend.
+                        </p>
+                        <p v-else-if="used.length === 0" class="text-muted-foreground text-sm">
+                            Nothing is wired out of this trigger yet, so nothing here will be read.
+                        </p>
 
-                <PayloadField
-                    v-for="port in used"
-                    :key="port.id"
-                    :port="port"
-                    :value="values[port.id]"
-                    :picking="picking"
-                    @update="set(port.id, $event)"
-                />
-
-                <details v-if="unused.length > 0" class="flex flex-col gap-4">
-                    <summary class="text-muted-foreground cursor-pointer text-xs select-none">
-                        Everything else this trigger delivers ({{ unused.length }})
-                    </summary>
-                    <div class="mt-4 flex flex-col gap-4">
                         <PayloadField
-                            v-for="port in unused"
+                            v-for="port in used"
                             :key="port.id"
                             :port="port"
                             :value="values[port.id]"
                             :picking="picking"
                             @update="set(port.id, $event)"
                         />
+
+                        <details v-if="unused.length > 0" class="flex flex-col gap-4">
+                            <summary class="text-muted-foreground cursor-pointer text-xs select-none">
+                                Everything else this trigger delivers ({{ unused.length }})
+                            </summary>
+                            <div class="mt-4 flex flex-col gap-4">
+                                <PayloadField
+                                    v-for="port in unused"
+                                    :key="port.id"
+                                    :port="port"
+                                    :value="values[port.id]"
+                                    :picking="picking"
+                                    @update="set(port.id, $event)"
+                                />
+                            </div>
+                        </details>
                     </div>
-                </details>
+                </ScrollArea>
             </form>
 
             <DialogFooter>

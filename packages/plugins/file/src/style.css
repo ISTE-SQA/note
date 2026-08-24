@@ -4,16 +4,25 @@
  * The chrome — the header, the drop zone, the safety gate, the cards and the PDF toolbar — is
  * Tailwind utilities in this plugin's five components, and this file compiles them
  * (`@note/ui/plugin.css` documents the contract). What is left is what no class list can carry:
- * pdf.js's own text-layer rules and the scrollbar this shadow root has to restate for itself. The
- * PDF toolbar used to be here too, as a skin over native buttons; it is `@note/ui`'s `Button` and
- * `Input` now, like every other control in the product.
+ * pdf.js's own text-layer rules. The PDF toolbar used to be here too, as a skin over native
+ * buttons; it is `@note/ui`'s `Button` and `Input` now, like every other control in the product.
+ *
+ * The scrollbar was here as well, restated for this shadow root. It is one rule in
+ * `@note/ui/base.css` now, which reaches every root — which matters here more than anywhere,
+ * because pdf.js's page scroller is one of the few that genuinely cannot be a `ScrollArea`.
  */
 @import "@note/ui/plugin.css";
 
 @source "./";
 
-/* A preview has no toolbar and is exactly as wide as the host gave the renderer. */
-.note-file-pdf[data-preview="true"] .note-file-pdf-frame {
+/*
+ * A preview has no toolbar and is exactly as wide as the host gave the renderer.
+ *
+ * The viewport and not the frame: the frame is a `ScrollArea` now, and `overflow: hidden` on its root
+ * hides nothing — the box that scrolls is one level in, and turning a preview's scrolling off means
+ * turning that one off.
+ */
+.note-file-pdf[data-preview="true"] .note-file-pdf-frame > [data-slot="scroll-area-viewport"] {
     overflow: hidden;
 }
 
@@ -95,48 +104,4 @@
 .textLayer ::selection {
     background: color-mix(in srgb, AccentColor, transparent 50%);
     color: transparent;
-}
-
-/* --- the platform's scrollbar, restated inside the shadow root ----------------------------------- */
-
-/*
- * A stylesheet is adopted per root and the shell's does not cross the boundary, so without this the
- * one scroller this plugin has — a PDF, which is the longest thing in the product — drew the
- * operating system's bar in the middle of an application that has its own everywhere else. Same rules
- * as `client/src/index.css` and `plugins/mail/src/style.css`, including the `@supports` that keeps the
- * two mechanisms apart: Chromium disables `::-webkit-scrollbar` styling on any element that sets a
- * standard scrollbar property, so declaring both would leave every browser with the plainer one.
- */
-@supports not selector(::-webkit-scrollbar) {
-    .note-file,
-    .note-file * {
-        scrollbar-width: thin;
-        scrollbar-color: var(--border, currentColor) transparent;
-    }
-}
-
-.note-file::-webkit-scrollbar,
-.note-file ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-}
-
-.note-file::-webkit-scrollbar-track,
-.note-file ::-webkit-scrollbar-track,
-.note-file ::-webkit-scrollbar-corner {
-    background: transparent;
-}
-
-/* A transparent border with `background-clip: content-box` is the inset — a thumb cannot have padding. */
-.note-file::-webkit-scrollbar-thumb,
-.note-file ::-webkit-scrollbar-thumb {
-    background-color: var(--border, currentColor);
-    background-clip: content-box;
-    border: 1px solid transparent;
-    border-radius: 9999px;
-}
-
-.note-file::-webkit-scrollbar-thumb:hover,
-.note-file ::-webkit-scrollbar-thumb:hover {
-    background-color: var(--muted-foreground, currentColor);
 }

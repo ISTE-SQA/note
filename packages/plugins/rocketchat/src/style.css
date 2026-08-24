@@ -6,58 +6,14 @@
  * write in pinned to the bottom. All of that is now Tailwind utilities in this plugin's components,
  * and this file compiles them — `@note/ui/plugin.css` documents the contract.
  *
- * What is left is the four things a class list cannot hold: the two shared measurements, the
- * scrollbar this shadow root has to restate for itself, the pseudo-elements (a splitter's hit strip
- * and highlight, a day divider's two rules), and the one rule that reaches into rendered markdown.
+ * What is left is the three things a class list cannot hold: the two shared measurements, a day
+ * divider's two rules, and the one rule that reaches into rendered markdown. The splitters are
+ * `.note-resizer` from `@note/ui/base.css` and need nothing here, and neither does the scrollbar:
+ * everything that scrolls in this plugin is reka's `ScrollArea`, which draws its own.
  */
 @import "@note/ui/plugin.css";
 
 @source "./";
-
-/*
- * The platform's scrollbar, restated inside the shadow root.
- *
- * A stylesheet is adopted per root and the shell's does not cross the boundary, so without this every
- * scroller in this plugin — the rail, the transcript, the thread beside it — drew the operating
- * system's bar in the middle of an application that has its own everywhere else. Same rules as
- * `client/src/index.css` and the same restatement the mail plugin carries, including the `@supports`
- * that keeps the two mechanisms apart: Chromium disables `::-webkit-scrollbar` styling on any element
- * that sets a standard scrollbar property, so declaring both leaves every browser with the generic
- * `thin` bar instead of this one.
- */
-@supports not selector(::-webkit-scrollbar) {
-    :is(.chat-pane, .chat-conversation, .chat-single),
-    :is(.chat-pane, .chat-conversation, .chat-single) * {
-        scrollbar-width: thin;
-        scrollbar-color: var(--border, currentColor) transparent;
-    }
-}
-
-:is(.chat-pane, .chat-conversation, .chat-single)::-webkit-scrollbar,
-:is(.chat-pane, .chat-conversation, .chat-single) ::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
-}
-
-:is(.chat-pane, .chat-conversation, .chat-single)::-webkit-scrollbar-track,
-:is(.chat-pane, .chat-conversation, .chat-single) ::-webkit-scrollbar-track,
-:is(.chat-pane, .chat-conversation, .chat-single) ::-webkit-scrollbar-corner {
-    background: transparent;
-}
-
-/* A transparent border with `background-clip: content-box` is the inset — a thumb cannot have padding. */
-:is(.chat-pane, .chat-conversation, .chat-single)::-webkit-scrollbar-thumb,
-:is(.chat-pane, .chat-conversation, .chat-single) ::-webkit-scrollbar-thumb {
-    background-color: var(--border, currentColor);
-    background-clip: content-box;
-    border: 1px solid transparent;
-    border-radius: 9999px;
-}
-
-:is(.chat-pane, .chat-conversation, .chat-single)::-webkit-scrollbar-thumb:hover,
-:is(.chat-pane, .chat-conversation, .chat-single) ::-webkit-scrollbar-thumb:hover {
-    background-color: var(--muted-foreground, currentColor);
-}
 
 /*
  * Every column's top bar is the same height, stated once.
@@ -84,50 +40,16 @@
     --chat-line: calc(0.95rem * 1.65 + 0.9rem + 2px);
 }
 
-/* With a conversation open the rail is a column of its own width; alone, it fills the pane. */
-.chat-pane[data-split] .chat-rail {
-    border-right: 1px solid var(--border);
-}
-
 /*
- * The separator between the rail and the conversation, which is also the handle that moves it.
- *
- * **The shell's `.note-resizer`, restated** — the same thing the mail plugin does, and for the same
- * reason: a stylesheet is adopted per shadow root, so the rule that dresses the sidebar's edge and the
- * border between two panes (`client/src/index.css`) does not reach in here, and a third look for the
- * same gesture on the same screen is exactly what a reader notices. Same hairline, same hit strip
- * either side of it, same brand highlight under the pointer and solid while it is dragged. If that
- * rule changes, this one changes with it.
+ * **The rail draws no edge of its own.** It used to: with a conversation open it wore a
+ * `border-right`, and the splitter stands in exactly that position and is itself a hairline in the
+ * same `--border`. The two conditions are the same one — `canSplit` gates the splitter's `v-if` and
+ * the `data-split` attribute both — so the border was never visible *except* underneath the divider,
+ * where it made the chat's divider two pixels against every other divider's one. That is what "the
+ * divider in the chat is styled differently" turned out to be: not the rule, which matched, but a
+ * second line drawn behind it. The same bargain `.note-table-colgrip` and `.cm-note-size-grip` make —
+ * the handle *is* the line, and nothing else draws one there.
  */
-
-/* The hit area: wider than the line, and above the columns either side of it. */
-.chat-splitter::before {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    inset-inline: -4px;
-    z-index: 20;
-}
-
-.chat-splitter::after {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    inset-inline: -1px;
-    background: var(--brand, currentColor);
-    opacity: 0;
-    transition: opacity 150ms;
-    pointer-events: none;
-}
-
-.chat-splitter:hover::after {
-    opacity: 0.7;
-}
-
-.chat-splitter:focus-visible::after,
-.chat-splitter[data-dragging]::after {
-    opacity: 1;
-}
 
 /* The rules either side of a date. */
 .chat-day::before,
@@ -215,14 +137,13 @@
 }
 
 /*
- * The picker's own scroller needs no rule of its own, and having one was the bug.
+ * The picker's own scroller has no rule here, and the reason has changed twice.
  *
- * It sits inside the conversation, so the restatement at the top of this file already dresses it —
- * except that it used to also declare `scrollbar-width`/`scrollbar-color` here "to be sure", which is
- * the one thing that switches the dressing *off*: Chromium ignores `::-webkit-scrollbar` on any element
- * that sets a standard scrollbar property, so the belt-and-braces rule undid the belt and left the
- * generic thin bar in a panel where everything else is ours. The `@supports` block above is where those
- * properties belong, and only where the pseudo-elements are missing.
+ * It once had one and that was the bug: declaring `scrollbar-width` beside the pseudo-elements is the
+ * one thing that switches them off, so a belt-and-braces rule left the generic thin bar in a panel
+ * where everything else was ours. Then the fix was "the restatement at the top of this file already
+ * dresses it". Now there is no restatement and nothing to dress — the picker is a `ScrollArea`, which
+ * brings its own bar, and this is a note left behind so the rule does not come back a third time.
  */
 
 /*

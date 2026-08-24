@@ -10,6 +10,7 @@ const readers = new Set<() => HTMLElement | undefined>();
 
 <script setup lang="ts">
 import PdfPage from "./PdfPage.vue";
+import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
 import { openPdf, type PDFDocumentProxy } from "./pdf";
 import { findMatches, joinTextItems } from "./pdf-search";
 import { Button } from "@note/ui/button";
@@ -53,7 +54,20 @@ const props = withDefaults(defineProps<{ bytes: ArrayBuffer; preview?: boolean }
 const emit = defineEmits<{ ready: []; failed: [message: string] }>();
 
 const frame = useTemplateRef<HTMLElement>("frame");
-const scroller = useTemplateRef<HTMLElement>("scroller");
+/**
+ * The box the pages scroll in — reka's viewport, not an element written here.
+ *
+ * This is the scroller in every sense the rest of this file means: the `IntersectionObserver` root
+ * that decides which pages are near enough to draw, the box a search hit is scrolled into, and the
+ * width a page is fitted to. It has to be the element that actually scrolls or virtualisation stops
+ * working — an observer rooted on a box that does not scroll never fires.
+ *
+ * pdf.js is also the reason `base.css` still carries a native scrollbar rule. Not for this scroller,
+ * which is the component now, but for the text layer and everything else pdf.js draws for itself.
+ */
+const scroller = computed(
+    () => frame.value?.querySelector<HTMLElement>(".note-file-pdf-frame > [data-slot=scroll-area-viewport]") ?? null
+);
 /**
  * The find box is `@note/ui`'s `Input`, so the ref is the component and the element is its `$el` —
  * the same shape the shell's own inline rename uses for the same reason.
@@ -626,7 +640,9 @@ const zoomPercent = computed(() => Math.round(scale.value * 100));
 
         <p v-if="failure" class="text-[0.875rem] text-muted-foreground" data-testid="file-pdf-error">{{ failure }}</p>
 
-        <div v-else ref="scroller" class="note-file-pdf-frame min-h-0 flex-1 overflow-auto" @scroll="onScroll">
+        <!-- Both axes: a page zoomed past the pane's width is why the horizontal bar is here, and
+             `w-max min-w-full` on the column below is what makes it appear only then. -->
+        <ScrollArea v-else class="note-file-pdf-frame min-h-0 flex-1" @scroll.capture="onScroll">
             <p v-if="loading" class="text-[0.875rem] text-muted-foreground">Loading…</p>
             <div v-else-if="doc" class="note-file-pdf-pages flex w-max min-w-full flex-col items-center gap-3 pb-3">
                 <PdfPage
@@ -644,6 +660,7 @@ const zoomPercent = computed(() => Math.round(scale.value * 100));
                     @painted="onPainted(n)"
                 />
             </div>
-        </div>
+            <ScrollBar orientation="horizontal" />
+        </ScrollArea>
     </div>
 </template>

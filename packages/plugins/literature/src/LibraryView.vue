@@ -4,6 +4,7 @@ import { describeRow, matches, sortRows, typeFacets, type LibraryRow, type SortK
 import { toBibtex } from "./model";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
+import { ScrollArea } from "@note/ui/scroll-area";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
@@ -263,174 +264,181 @@ const chip =
         :data-split="reading ? '' : undefined"
         data-slot="literature-library"
     >
-        <div
-            class="library-list flex min-w-0 flex-1 flex-col gap-2.5 overflow-y-auto px-5 pt-4 pb-8"
-            :style="reading ? { flex: `0 0 ${listWidth}px` } : undefined"
-        >
-            <header class="flex flex-none items-center gap-2">
-                <Input
-                    v-model="query"
-                    class="h-8 min-w-0 flex-1"
-                    type="search"
-                    placeholder="Search this library"
-                    aria-label="Search this library"
+        <!--
+            The width is the component's and the padding is the content's.
+
+            `library-list` stays on the inner column because the one rule this plugin still has keys
+            off it as a *parent* (`.library-list > .import-box`), and because padding on a `ScrollArea`
+            would inset the bar as well as the rows — a scrollbar that stops 1.25rem short of the
+            bottom of the pane reads as a rendering fault.
+        -->
+        <ScrollArea class="min-w-0 flex-1" :style="reading ? { flex: `0 0 ${listWidth}px` } : undefined">
+            <div class="library-list flex flex-col gap-2.5 px-5 pt-4 pb-8">
+                <header class="flex flex-none items-center gap-2">
+                    <Input
+                        v-model="query"
+                        class="h-8 min-w-0 flex-1"
+                        type="search"
+                        placeholder="Search this library"
+                        aria-label="Search this library"
+                    />
+                    <span class="flex-none whitespace-nowrap text-muted-foreground tabular-nums">
+                        {{ shown.length }}<template v-if="shown.length !== rows.length"> of {{ rows.length }}</template>
+                    </span>
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        type="button"
+                        :disabled="copying || shown.length === 0"
+                        data-tip="Copy every entry shown as one .bib file"
+                        @click="copyBibtex"
+                    >
+                        BibTeX
+                    </Button>
+                    <Button
+                        v-if="canEdit"
+                        size="sm"
+                        type="button"
+                        class="library-add"
+                        :data-selected="adding || undefined"
+                        :aria-expanded="adding"
+                        data-tip="Paste a DOI, an arXiv id, an ISBN, a link or BibTeX"
+                        @click="toggleAdding()"
+                    >
+                        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                            <path
+                                d="M12 5v14M5 12h14"
+                                fill="none"
+                                stroke="currentColor"
+                                stroke-width="2"
+                                stroke-linecap="round"
+                            />
+                        </svg>
+                        Add
+                    </Button>
+                </header>
+
+                <!-- The way in. Pointed at this library, so what it looks up becomes a source here. -->
+                <ImportBox
+                    v-if="canEdit && adding"
+                    ref="importBox"
+                    :ctx="ctx"
+                    dense
+                    :create-in="ctx.containerId"
+                    @created="created"
+                    @keydown.esc="toggleAdding(false)"
                 />
-                <span class="flex-none whitespace-nowrap text-muted-foreground tabular-nums">
-                    {{ shown.length }}<template v-if="shown.length !== rows.length"> of {{ rows.length }}</template>
-                </span>
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    type="button"
-                    :disabled="copying || shown.length === 0"
-                    data-tip="Copy every entry shown as one .bib file"
-                    @click="copyBibtex"
-                >
-                    BibTeX
-                </Button>
-                <Button
-                    v-if="canEdit"
-                    size="sm"
-                    type="button"
-                    class="library-add"
-                    :data-selected="adding || undefined"
-                    :aria-expanded="adding"
-                    data-tip="Paste a DOI, an arXiv id, an ISBN, a link or BibTeX"
-                    @click="toggleAdding()"
-                >
-                    <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-                        <path
-                            d="M12 5v14M5 12h14"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                        />
-                    </svg>
-                    Add
-                </Button>
-            </header>
 
-            <!-- The way in. Pointed at this library, so what it looks up becomes a source here. -->
-            <ImportBox
-                v-if="canEdit && adding"
-                ref="importBox"
-                :ctx="ctx"
-                dense
-                :create-in="ctx.containerId"
-                @created="created"
-                @keydown.esc="toggleAdding(false)"
-            />
-
-            <!--
+                <!--
                 Two rows of controls and no more. Sorting is four words rather than a select, because a
                 select hides three of the four answers behind a click and there is room for all of them;
                 the type facets are the one useful cut of a bibliography and carry their own counts, so
                 the shelf says what is on it before anything is filtered.
             -->
-            <div class="flex flex-none flex-col gap-1.5">
-                <div class="flex flex-wrap items-center gap-1" role="group" aria-label="Sort by">
-                    <span class="mr-0.5 text-muted-foreground">Sort</span>
-                    <button
-                        v-for="option in sorts"
-                        :key="option.key"
-                        :class="chip"
-                        type="button"
-                        :data-selected="sort === option.key || undefined"
-                        :aria-pressed="sort === option.key"
-                        @click="sort = option.key"
-                    >
-                        {{ option.label }}
-                    </button>
-                </div>
-                <div
-                    v-if="facets.length > 1"
-                    class="flex flex-wrap items-center gap-1"
-                    role="group"
-                    aria-label="Filter by entry type"
-                >
-                    <button
-                        :class="chip"
-                        type="button"
-                        :data-selected="!onlyType || undefined"
-                        :aria-pressed="!onlyType"
-                        @click="onlyType = undefined"
-                    >
-                        All
-                    </button>
-                    <button
-                        v-for="facet in facets"
-                        :key="facet.type"
-                        :class="chip"
-                        type="button"
-                        :data-selected="onlyType === facet.type || undefined"
-                        :aria-pressed="onlyType === facet.type"
-                        @click="onlyType = onlyType === facet.type ? undefined : facet.type"
-                    >
-                        {{ facet.type }}
-                        <span class="font-normal text-muted-foreground tabular-nums">{{ facet.count }}</span>
-                    </button>
-                </div>
-            </div>
-
-            <p v-if="failure" class="mx-[0.6rem] my-2 text-destructive">{{ failure }}</p>
-            <p v-else-if="loading" class="mx-[0.6rem] my-2 text-muted-foreground">Loading…</p>
-            <p v-else-if="rows.length === 0" class="mx-[0.6rem] my-2 text-muted-foreground">
-                Nothing on this shelf yet.
-                <template v-if="canEdit">
-                    <button
-                        class="cursor-pointer border-0 bg-none p-0 text-brand underline underline-offset-2"
-                        type="button"
-                        @click="toggleAdding(true)"
-                    >
-                        Add a source
-                    </button>
-                    and a DOI, an arXiv id, an ISBN, a link or a BibTeX entry becomes one here.
-                </template>
-            </p>
-            <p v-else-if="shown.length === 0" class="mx-[0.6rem] my-2 text-muted-foreground">
-                Nothing here matches that.
-            </p>
-
-            <ul v-else class="flex flex-col [&>li+li]:border-t [&>li+li]:border-border">
-                <li v-for="row in shown" :key="row.container.id">
-                    <button
-                        class="flex w-full cursor-pointer flex-col gap-[0.1rem] rounded-md border-0 px-[0.6rem] py-2 text-start hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[selected]:bg-accent"
-                        type="button"
-                        :data-selected="row.container.id === reading || undefined"
-                        :aria-current="row.container.id === reading ? 'true' : undefined"
-                        @click="open(row)"
-                    >
-                        <span class="flex items-baseline gap-2">
-                            <span class="min-w-0 flex-1 truncate font-semibold">{{
-                                row.authors || "Unattributed"
-                            }}</span>
-                            <span v-if="row.year" class="flex-none text-muted-foreground tabular-nums">{{
-                                row.year
-                            }}</span>
-                        </span>
-                        <span class="line-clamp-2">{{ row.title || "Untitled source" }}</span>
-                        <span
-                            class="flex min-w-0 items-baseline gap-[0.4rem] text-[0.8125rem] text-muted-foreground [&>:first-child]:before:m-0 [&>:first-child]:before:content-none"
+                <div class="flex flex-none flex-col gap-1.5">
+                    <div class="flex flex-wrap items-center gap-1" role="group" aria-label="Sort by">
+                        <span class="mr-0.5 text-muted-foreground">Sort</span>
+                        <button
+                            v-for="option in sorts"
+                            :key="option.key"
+                            :class="chip"
+                            type="button"
+                            :data-selected="sort === option.key || undefined"
+                            :aria-pressed="sort === option.key"
+                            @click="sort = option.key"
                         >
-                            <span v-if="row.venue" class="truncate">{{ row.venue }}</span>
-                            <span class="before:mr-[0.4rem] before:content-['·']">{{
-                                row.source.entryType || "misc"
-                            }}</span>
+                            {{ option.label }}
+                        </button>
+                    </div>
+                    <div
+                        v-if="facets.length > 1"
+                        class="flex flex-wrap items-center gap-1"
+                        role="group"
+                        aria-label="Filter by entry type"
+                    >
+                        <button
+                            :class="chip"
+                            type="button"
+                            :data-selected="!onlyType || undefined"
+                            :aria-pressed="!onlyType"
+                            @click="onlyType = undefined"
+                        >
+                            All
+                        </button>
+                        <button
+                            v-for="facet in facets"
+                            :key="facet.type"
+                            :class="chip"
+                            type="button"
+                            :data-selected="onlyType === facet.type || undefined"
+                            :aria-pressed="onlyType === facet.type"
+                            @click="onlyType = onlyType === facet.type ? undefined : facet.type"
+                        >
+                            {{ facet.type }}
+                            <span class="font-normal text-muted-foreground tabular-nums">{{ facet.count }}</span>
+                        </button>
+                    </div>
+                </div>
+
+                <p v-if="failure" class="mx-[0.6rem] my-2 text-destructive">{{ failure }}</p>
+                <p v-else-if="loading" class="mx-[0.6rem] my-2 text-muted-foreground">Loading…</p>
+                <p v-else-if="rows.length === 0" class="mx-[0.6rem] my-2 text-muted-foreground">
+                    Nothing on this shelf yet.
+                    <template v-if="canEdit">
+                        <button
+                            class="cursor-pointer border-0 bg-none p-0 text-brand underline underline-offset-2"
+                            type="button"
+                            @click="toggleAdding(true)"
+                        >
+                            Add a source
+                        </button>
+                        and a DOI, an arXiv id, an ISBN, a link or a BibTeX entry becomes one here.
+                    </template>
+                </p>
+                <p v-else-if="shown.length === 0" class="mx-[0.6rem] my-2 text-muted-foreground">
+                    Nothing here matches that.
+                </p>
+
+                <ul v-else class="flex flex-col [&>li+li]:border-t [&>li+li]:border-border">
+                    <li v-for="row in shown" :key="row.container.id">
+                        <button
+                            class="flex w-full cursor-pointer flex-col gap-[0.1rem] rounded-md border-0 px-[0.6rem] py-2 text-start hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[selected]:bg-accent"
+                            type="button"
+                            :data-selected="row.container.id === reading || undefined"
+                            :aria-current="row.container.id === reading ? 'true' : undefined"
+                            @click="open(row)"
+                        >
+                            <span class="flex items-baseline gap-2">
+                                <span class="min-w-0 flex-1 truncate font-semibold">{{
+                                    row.authors || "Unattributed"
+                                }}</span>
+                                <span v-if="row.year" class="flex-none text-muted-foreground tabular-nums">{{
+                                    row.year
+                                }}</span>
+                            </span>
+                            <span class="line-clamp-2">{{ row.title || "Untitled source" }}</span>
                             <span
-                                v-if="row.source.citationKey"
-                                class="font-mono whitespace-nowrap before:mr-[0.4rem] before:content-['·']"
-                                >{{ row.source.citationKey }}</span
+                                class="flex min-w-0 items-baseline gap-[0.4rem] text-[0.8125rem] text-muted-foreground [&>:first-child]:before:m-0 [&>:first-child]:before:content-none"
                             >
-                        </span>
-                    </button>
-                </li>
-            </ul>
-        </div>
+                                <span v-if="row.venue" class="truncate">{{ row.venue }}</span>
+                                <span class="before:mr-[0.4rem] before:content-['·']">{{
+                                    row.source.entryType || "misc"
+                                }}</span>
+                                <span
+                                    v-if="row.source.citationKey"
+                                    class="font-mono whitespace-nowrap before:mr-[0.4rem] before:content-['·']"
+                                    >{{ row.source.citationKey }}</span
+                                >
+                            </span>
+                        </button>
+                    </li>
+                </ul>
+            </div>
+        </ScrollArea>
 
         <div
             v-if="reading"
-            class="library-splitter relative w-px flex-none touch-none cursor-col-resize self-stretch bg-border focus-visible:outline-none"
+            class="note-resizer"
             :data-dragging="dragging || undefined"
             role="separator"
             aria-orientation="vertical"

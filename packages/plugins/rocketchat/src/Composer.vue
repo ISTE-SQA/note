@@ -598,10 +598,11 @@ async function sendCorrection(body: string): Promise<void> {
         @keydown.escape.capture="cancelCorrection"
     >
         <!-- The divider itself, made grabbable: it *is* the border between the transcript and this
-             box (`note-composer-grip`, the shell's resizer restated), so what is dragged is the line
-             the eye already reads as the edge between the two. -->
+             box, so what is dragged is the line the eye already reads as the edge between the two.
+             `.note-resizer` is the one description of a divider (`@note/ui/base.css`); `--overlay`
+             is the arrangement that lies on an existing edge instead of standing between two boxes. -->
         <div
-            class="note-composer-grip"
+            class="note-resizer note-resizer--horizontal note-resizer--overlay"
             :data-dragging="resize.dragging.value || undefined"
             role="separator"
             aria-orientation="horizontal"

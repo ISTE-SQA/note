@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ImportBox from "./ImportBox.vue";
+import { ScrollArea } from "@note/ui/scroll-area";
 import { carriesFiles, uploadInto } from "./files";
 import {
     entryTypes,
@@ -268,171 +269,202 @@ async function applyBibtex(): Promise<void> {
 </script>
 
 <template>
+    <!--
+        The drop target is the pane, and what scrolls is inside it.
+
+        Those are two different elements now and were one before: a form long enough to scroll is a
+        form whose bottom half you cannot drop a PDF onto if the target scrolls away with it, and the
+        outline that says "let go here" has to be drawn around the pane rather than around the part
+        of the form that happens to be in view. `scroll-area-fill` is what makes the empty space under
+        the last field still part of the form.
+    -->
     <div
-        class="literature flex flex-col gap-3 overflow-y-auto bg-background p-4 text-foreground"
+        class="literature flex h-full min-h-0 flex-col bg-background text-foreground"
         :class="dropping && 'outline-2 outline-dashed -outline-offset-4 outline-primary'"
         @dragover="onDragOver"
         @dragleave="dropping = false"
         @drop="onDrop"
     >
-        <input
-            v-model="title"
-            class="border-0 border-b border-b-transparent bg-transparent py-0.5 text-[1.25rem] font-semibold text-foreground focus:border-b-border focus:outline-none"
-            type="text"
-            :readonly="!canEdit"
-            aria-label="Title"
-            placeholder="Untitled source"
-            @input="schedule"
-        />
+        <ScrollArea class="scroll-area-fill min-h-0 flex-1">
+            <div class="flex flex-1 flex-col gap-3 p-4">
+                <input
+                    v-model="title"
+                    class="border-0 border-b border-b-transparent bg-transparent py-0.5 text-[1.25rem] font-semibold text-foreground focus:border-b-border focus:outline-none"
+                    type="text"
+                    :readonly="!canEdit"
+                    aria-label="Title"
+                    placeholder="Untitled source"
+                    @input="schedule"
+                />
 
-        <!-- Empty: the way in. Filled: one line, out of the way of the thing you came to read. -->
-        <ImportBox v-if="canEdit && (isEmpty || showImport)" :ctx="ctx" :dense="!isEmpty" @applied="onImported" />
-        <button
-            v-else-if="canEdit"
-            class="cursor-pointer self-start border-0 bg-transparent p-0 text-[0.75rem] text-muted-foreground underline underline-offset-2 hover:text-foreground"
-            type="button"
-            @click="showImport = true"
-        >
-            Fill in from a DOI, arXiv id, ISBN or link…
-        </button>
+                <!-- Empty: the way in. Filled: one line, out of the way of the thing you came to read. -->
+                <ImportBox
+                    v-if="canEdit && (isEmpty || showImport)"
+                    :ctx="ctx"
+                    :dense="!isEmpty"
+                    @applied="onImported"
+                />
+                <button
+                    v-else-if="canEdit"
+                    class="cursor-pointer self-start border-0 bg-transparent p-0 text-[0.75rem] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                    type="button"
+                    @click="showImport = true"
+                >
+                    Fill in from a DOI, arXiv id, ISBN or link…
+                </button>
 
-        <p v-if="!isEmpty" class="text-[0.9375rem]/[1.5]">{{ citation }}</p>
-        <a
-            v-if="url"
-            class="text-[0.8125rem] text-primary [overflow-wrap:anywhere]"
-            :href="url"
-            target="_blank"
-            rel="noreferrer noopener"
-            >{{ url }}</a
-        >
+                <p v-if="!isEmpty" class="text-[0.9375rem]/[1.5]">{{ citation }}</p>
+                <a
+                    v-if="url"
+                    class="text-[0.8125rem] text-primary [overflow-wrap:anywhere]"
+                    :href="url"
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    >{{ url }}</a
+                >
 
-        <section class="[&_ul]:m-0 [&_ul]:flex [&_ul]:list-none [&_ul]:flex-wrap [&_ul]:gap-1.5 [&_ul]:p-0">
-            <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">Files</h2>
-            <ul v-if="files.length > 0">
-                <li v-for="file in files" :key="file.id">
-                    <button
-                        class="cursor-pointer rounded-full border border-border bg-background px-[0.6rem] py-1 text-[0.8125rem] hover:bg-accent hover:text-accent-foreground"
-                        type="button"
-                        @click="ctx.ui.open(file.id)"
-                    >
-                        {{ file.title }}
-                    </button>
-                </li>
-            </ul>
-            <p v-if="canEdit" class="mt-1.5 flex items-center gap-2">
-                <Button as="label" variant="outline" size="sm" class="cursor-pointer">
-                    {{ uploading ? "Uploading…" : "Add files" }}
-                    <input type="file" multiple hidden @change="attach(($event.target as HTMLInputElement).files)" />
-                </Button>
-                <span class="text-[0.75rem] text-muted-foreground">or drop them anywhere on this page</span>
-            </p>
-            <p v-else-if="files.length === 0" class="text-[0.75rem] text-muted-foreground">No files.</p>
-        </section>
+                <section class="[&_ul]:m-0 [&_ul]:flex [&_ul]:list-none [&_ul]:flex-wrap [&_ul]:gap-1.5 [&_ul]:p-0">
+                    <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">Files</h2>
+                    <ul v-if="files.length > 0">
+                        <li v-for="file in files" :key="file.id">
+                            <button
+                                class="cursor-pointer rounded-full border border-border bg-background px-[0.6rem] py-1 text-[0.8125rem] hover:bg-accent hover:text-accent-foreground"
+                                type="button"
+                                @click="ctx.ui.open(file.id)"
+                            >
+                                {{ file.title }}
+                            </button>
+                        </li>
+                    </ul>
+                    <p v-if="canEdit" class="mt-1.5 flex items-center gap-2">
+                        <Button as="label" variant="outline" size="sm" class="cursor-pointer">
+                            {{ uploading ? "Uploading…" : "Add files" }}
+                            <input
+                                type="file"
+                                multiple
+                                hidden
+                                @change="attach(($event.target as HTMLInputElement).files)"
+                            />
+                        </Button>
+                        <span class="text-[0.75rem] text-muted-foreground">or drop them anywhere on this page</span>
+                    </p>
+                    <p v-else-if="files.length === 0" class="text-[0.75rem] text-muted-foreground">No files.</p>
+                </section>
 
-        <details
-            class="max-w-[52rem] [&>summary]:mb-2 [&>summary]:cursor-pointer [&>summary::marker]:text-muted-foreground"
-            :open="!isEmpty"
-        >
-            <summary class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">Fields</summary>
-            <div class="grid max-w-[52rem] grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-2.5">
-                <!--
+                <details
+                    class="max-w-[52rem] [&>summary]:mb-2 [&>summary]:cursor-pointer [&>summary::marker]:text-muted-foreground"
+                    :open="!isEmpty"
+                >
+                    <summary class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">Fields</summary>
+                    <div class="grid max-w-[52rem] grid-cols-[repeat(auto-fit,minmax(14rem,1fr))] gap-2.5">
+                        <!--
                     Not a `<label>`: the control below is a button and a portalled listbox, not a
                     native `<select>`, so wrapping it would put a label around a trigger that already
                     labels itself. `SelectTrigger` carries the association instead.
                 -->
-                <Field>
-                    <FieldLabel id="literature-type-label">Type</FieldLabel>
-                    <Select v-model="source.entryType" :disabled="!canEdit" @update:model-value="schedule">
-                        <SelectTrigger class="w-full" aria-labelledby="literature-type-label">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem v-for="type in entryTypes" :key="type" :value="type">
-                                {{ type }}
-                            </SelectItem>
-                        </SelectContent>
-                    </Select>
-                </Field>
-                <Field>
-                    <FieldLabel html-for="literature-citation-key">Citation key</FieldLabel>
-                    <Input
-                        id="literature-citation-key"
-                        v-model="source.citationKey"
-                        type="text"
-                        :readonly="!canEdit"
-                        @input="schedule"
-                    />
-                </Field>
+                        <Field>
+                            <FieldLabel id="literature-type-label">Type</FieldLabel>
+                            <Select v-model="source.entryType" :disabled="!canEdit" @update:model-value="schedule">
+                                <SelectTrigger class="w-full" aria-labelledby="literature-type-label">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem v-for="type in entryTypes" :key="type" :value="type">
+                                        {{ type }}
+                                    </SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </Field>
+                        <Field>
+                            <FieldLabel html-for="literature-citation-key">Citation key</FieldLabel>
+                            <Input
+                                id="literature-citation-key"
+                                v-model="source.citationKey"
+                                type="text"
+                                :readonly="!canEdit"
+                                @input="schedule"
+                            />
+                        </Field>
 
-                <!-- An abstract is a paragraph, not a field: it gets the width of the whole form. -->
-                <Field v-for="name in knownFields" :key="name" :class="name === 'abstract' && 'col-span-full'">
-                    <FieldLabel :html-for="`literature-${name}`">{{ name }}</FieldLabel>
-                    <Textarea
-                        v-if="name === 'abstract'"
-                        :id="`literature-${name}`"
-                        class="resize-y"
-                        :model-value="source.fields[name] ?? ''"
-                        rows="4"
-                        :readonly="!canEdit"
-                        @input="setField(name, ($event.target as HTMLTextAreaElement).value)"
-                    />
-                    <Input
-                        v-else
-                        :id="`literature-${name}`"
-                        :model-value="source.fields[name] ?? ''"
-                        type="text"
-                        :readonly="!canEdit"
-                        @input="setField(name, ($event.target as HTMLInputElement).value)"
-                    />
-                </Field>
+                        <!-- An abstract is a paragraph, not a field: it gets the width of the whole form. -->
+                        <Field v-for="name in knownFields" :key="name" :class="name === 'abstract' && 'col-span-full'">
+                            <FieldLabel :html-for="`literature-${name}`">{{ name }}</FieldLabel>
+                            <Textarea
+                                v-if="name === 'abstract'"
+                                :id="`literature-${name}`"
+                                class="resize-y"
+                                :model-value="source.fields[name] ?? ''"
+                                rows="4"
+                                :readonly="!canEdit"
+                                @input="setField(name, ($event.target as HTMLTextAreaElement).value)"
+                            />
+                            <Input
+                                v-else
+                                :id="`literature-${name}`"
+                                :model-value="source.fields[name] ?? ''"
+                                type="text"
+                                :readonly="!canEdit"
+                                @input="setField(name, ($event.target as HTMLInputElement).value)"
+                            />
+                        </Field>
 
-                <Field v-for="name in otherFields" :key="name">
-                    <FieldLabel :html-for="`literature-${name}`">{{ name }}</FieldLabel>
-                    <Input
-                        :id="`literature-${name}`"
-                        :model-value="source.fields[name] ?? ''"
-                        type="text"
-                        :readonly="!canEdit"
-                        @input="setField(name, ($event.target as HTMLInputElement).value)"
-                    />
-                </Field>
-            </div>
-        </details>
+                        <Field v-for="name in otherFields" :key="name">
+                            <FieldLabel :html-for="`literature-${name}`">{{ name }}</FieldLabel>
+                            <Input
+                                :id="`literature-${name}`"
+                                :model-value="source.fields[name] ?? ''"
+                                type="text"
+                                :readonly="!canEdit"
+                                @input="setField(name, ($event.target as HTMLInputElement).value)"
+                            />
+                        </Field>
+                    </div>
+                </details>
 
-        <!-- What you actually came here to write: the reading notes, the argument with the paper,
+                <!-- What you actually came here to write: the reading notes, the argument with the paper,
              the figure worth stealing. A page of its own (ADR 0024), so it can hold an embed. -->
-        <section class="flex max-w-[52rem] flex-col">
-            <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">Comment</h2>
-            <ProseField
-                :ctx="ctx"
-                title="Comment"
-                :known-id="source.commentId ?? undefined"
-                :editable="canEdit"
-                add-label="Write a comment"
-                @created="rememberComment"
-                @removed="rememberComment(null)"
-            />
-        </section>
+                <section class="flex max-w-[52rem] flex-col">
+                    <h2 class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">Comment</h2>
+                    <ProseField
+                        :ctx="ctx"
+                        title="Comment"
+                        :known-id="source.commentId ?? undefined"
+                        :editable="canEdit"
+                        add-label="Write a comment"
+                        @created="rememberComment"
+                        @removed="rememberComment(null)"
+                    />
+                </section>
 
-        <details
-            class="max-w-[52rem] [&>summary]:cursor-pointer [&>summary::marker]:text-muted-foreground [&_textarea]:w-full [&_textarea]:max-w-[52rem] [&_textarea]:font-mono [&_textarea]:text-xs"
-        >
-            <summary class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">BibTeX</summary>
-            <!-- A rendering of the fields above, not a second place to keep them: copied far more
+                <details
+                    class="max-w-[52rem] [&>summary]:cursor-pointer [&>summary::marker]:text-muted-foreground [&_textarea]:w-full [&_textarea]:max-w-[52rem] [&_textarea]:font-mono [&_textarea]:text-xs"
+                >
+                    <summary class="mb-1.5 text-[0.8125rem] font-semibold text-muted-foreground">BibTeX</summary>
+                    <!-- A rendering of the fields above, not a second place to keep them: copied far more
                  often than it is edited, so it is a code block first and a text box on request. -->
-            <template v-if="!editingBibtex">
-                <MarkdownView class="max-w-[52rem] text-[0.8125rem] [&_pre]:w-full" :source="bibtexBlock" />
-                <div v-if="canEdit" class="mt-1.5 flex gap-1.5">
-                    <Button variant="outline" size="sm" type="button" @click="editBibtex">Edit</Button>
-                </div>
-            </template>
-            <template v-else>
-                <Textarea v-model="draft" class="resize-y font-mono" rows="10" spellcheck="false" aria-label="BibTeX" />
-                <div class="mt-1.5 flex gap-1.5">
-                    <Button size="sm" type="button" @click="applyBibtex">Apply</Button>
-                    <Button variant="outline" size="sm" type="button" @click="editingBibtex = false">Cancel</Button>
-                </div>
-            </template>
-        </details>
+                    <template v-if="!editingBibtex">
+                        <MarkdownView class="max-w-[52rem] text-[0.8125rem] [&_pre]:w-full" :source="bibtexBlock" />
+                        <div v-if="canEdit" class="mt-1.5 flex gap-1.5">
+                            <Button variant="outline" size="sm" type="button" @click="editBibtex">Edit</Button>
+                        </div>
+                    </template>
+                    <template v-else>
+                        <Textarea
+                            v-model="draft"
+                            class="resize-y font-mono"
+                            rows="10"
+                            spellcheck="false"
+                            aria-label="BibTeX"
+                        />
+                        <div class="mt-1.5 flex gap-1.5">
+                            <Button size="sm" type="button" @click="applyBibtex">Apply</Button>
+                            <Button variant="outline" size="sm" type="button" @click="editingBibtex = false"
+                                >Cancel</Button
+                            >
+                        </div>
+                    </template>
+                </details>
+            </div>
+        </ScrollArea>
     </div>
 </template>

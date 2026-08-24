@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Checkbox } from "@note/ui/checkbox";
+import { ScrollArea } from "@note/ui/scroll-area";
 import { Field, FieldLabel } from "@note/ui/field";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
@@ -310,124 +311,126 @@ const summary = computed(() => formatWhen(fields.value, locale));
 </script>
 
 <template>
-    <div class="event">
-        <input
-            v-model="title"
-            class="event-title"
-            type="text"
-            :readonly="!canEdit"
-            aria-label="Title"
-            placeholder="Untitled event"
-            @input="schedule"
-        />
+    <ScrollArea class="scroll-area-fill h-full">
+        <div class="event">
+            <input
+                v-model="title"
+                class="event-title"
+                type="text"
+                :readonly="!canEdit"
+                aria-label="Title"
+                placeholder="Untitled event"
+                @input="schedule"
+            />
 
-        <p class="event-summary">{{ summary }}</p>
+            <p class="event-summary">{{ summary }}</p>
 
-        <div class="event-fields">
-            <Label class="event-check font-normal">
-                <Checkbox
-                    :model-value="fields.allDay"
-                    :disabled="!canEdit"
-                    @update:model-value="toggleAllDay(!fields.allDay)"
-                />
-                All day
-            </Label>
+            <div class="event-fields">
+                <Label class="event-check font-normal">
+                    <Checkbox
+                        :model-value="fields.allDay"
+                        :disabled="!canEdit"
+                        @update:model-value="toggleAllDay(!fields.allDay)"
+                    />
+                    All day
+                </Label>
 
-            <div class="event-row">
-                <Field class="event-label">
-                    <FieldLabel>Starts</FieldLabel>
-                    <DateField
-                        v-model="startDay"
-                        :today="today"
-                        :week-starts-on="weekStartsOn"
+                <div class="event-row">
+                    <Field class="event-label">
+                        <FieldLabel>Starts</FieldLabel>
+                        <DateField
+                            v-model="startDay"
+                            :today="today"
+                            :week-starts-on="weekStartsOn"
+                            :locale="locale"
+                            :disabled="!canEdit"
+                            label="Start day"
+                            @update:model-value="gather"
+                        />
+                    </Field>
+                    <TimeField
+                        v-if="!fields.allDay"
+                        v-model="startTime"
                         :locale="locale"
                         :disabled="!canEdit"
-                        label="Start day"
+                        label="Start time"
                         @update:model-value="gather"
                     />
-                </Field>
-                <TimeField
-                    v-if="!fields.allDay"
-                    v-model="startTime"
-                    :locale="locale"
-                    :disabled="!canEdit"
-                    label="Start time"
-                    @update:model-value="gather"
-                />
-            </div>
+                </div>
 
-            <div class="event-row">
-                <Field class="event-label">
-                    <FieldLabel>Ends</FieldLabel>
-                    <DateField
-                        v-model="endDay"
-                        :today="today"
-                        :week-starts-on="weekStartsOn"
+                <div class="event-row">
+                    <Field class="event-label">
+                        <FieldLabel>Ends</FieldLabel>
+                        <DateField
+                            v-model="endDay"
+                            :today="today"
+                            :week-starts-on="weekStartsOn"
+                            :locale="locale"
+                            :disabled="!canEdit"
+                            label="End day"
+                            @update:model-value="gather"
+                        />
+                    </Field>
+                    <TimeField
+                        v-if="!fields.allDay"
+                        v-model="endTime"
                         :locale="locale"
                         :disabled="!canEdit"
-                        label="End day"
+                        label="End time"
                         @update:model-value="gather"
                     />
+                </div>
+
+                <Field class="event-label">
+                    <FieldLabel html-for="event-where">Where</FieldLabel>
+                    <Input
+                        id="event-where"
+                        v-model="fields.location"
+                        type="text"
+                        :readonly="!canEdit"
+                        placeholder="A room, a link, nothing"
+                        @input="schedule"
+                    />
                 </Field>
-                <TimeField
-                    v-if="!fields.allDay"
-                    v-model="endTime"
-                    :locale="locale"
-                    :disabled="!canEdit"
-                    label="End time"
-                    @update:model-value="gather"
-                />
-            </div>
 
-            <Field class="event-label">
-                <FieldLabel html-for="event-where">Where</FieldLabel>
-                <Input
-                    id="event-where"
-                    v-model="fields.location"
-                    type="text"
-                    :readonly="!canEdit"
-                    placeholder="A room, a link, nothing"
-                    @input="schedule"
-                />
-            </Field>
-
-            <!-- Who is coming, and how each of them will be told (§7.9). Below the where and above
+                <!-- Who is coming, and how each of them will be told (§7.9). Below the where and above
                  the notes, which is the order the questions are asked in: what, when, where, who. -->
-            <Field class="event-label">
-                <FieldLabel>People</FieldLabel>
-                <Invitees
-                    :ctx="ctx"
-                    :invitees="fields.invitees"
-                    :editable="canEdit"
-                    :sending="sending"
-                    @add="addInvitee"
-                    @remove="removeInvitee"
-                    @send="sendInvitations"
-                />
-            </Field>
+                <Field class="event-label">
+                    <FieldLabel>People</FieldLabel>
+                    <Invitees
+                        :ctx="ctx"
+                        :invitees="fields.invitees"
+                        :editable="canEdit"
+                        :sending="sending"
+                        @add="addInvitee"
+                        @remove="removeInvitee"
+                        @send="sendInvitations"
+                    />
+                </Field>
 
-            <!-- The one field of an appointment that is prose, and therefore a page of its own
+                <!-- The one field of an appointment that is prose, and therefore a page of its own
                  (ADR 0024): an agenda, a list of what to bring, the paper being discussed embedded
                  where it is being discussed. It appears in the tree once there is something on it. -->
-            <Field class="event-label">
-                <FieldLabel>Notes</FieldLabel>
-                <ProseField
-                    :ctx="ctx"
-                    title="Notes"
-                    :known-id="fields.notesId ?? undefined"
-                    :editable="canEdit"
-                    add-label="Add notes"
-                    @created="rememberNotes"
-                    @removed="rememberNotes(null)"
-                />
-            </Field>
-        </div>
+                <Field class="event-label">
+                    <FieldLabel>Notes</FieldLabel>
+                    <ProseField
+                        :ctx="ctx"
+                        title="Notes"
+                        :known-id="fields.notesId ?? undefined"
+                        :editable="canEdit"
+                        add-label="Add notes"
+                        @created="rememberNotes"
+                        @removed="rememberNotes(null)"
+                    />
+                </Field>
+            </div>
 
-        <p v-if="fields.source" class="event-source">
-            From
-            <Button variant="outline" size="sm" type="button" @click="ctx.ui.open(fields.source!)">
-                the message it came from
-            </Button>
-        </p>
-    </div>
+            <p v-if="fields.source" class="event-source">
+                From
+                <Button variant="outline" size="sm" type="button" @click="ctx.ui.open(fields.source!)">
+                    the message it came from
+                </Button>
+            </p>
+        </div>
+    </ScrollArea>
 </template>

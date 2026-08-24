@@ -364,7 +364,7 @@ async function discard(): Promise<void> {
              this composer is the whole pane and there is nothing above it to take room from. -->
         <div
             v-if="!fill"
-            class="note-composer-grip"
+            class="note-resizer note-resizer--horizontal note-resizer--overlay"
             :data-dragging="resize.dragging.value || undefined"
             role="separator"
             aria-orientation="horizontal"

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
+import { ScrollArea } from "@note/ui/scroll-area";
 import WikiBody from "./WikiBody.vue";
 import { editedLabel, isMirrored, normaliseTitle, readPage, readRedirects, wikiUrl } from "./config";
 import { documentText } from "@note/editor-document";
@@ -209,19 +210,21 @@ const note = "px-6 py-5 text-muted-foreground";
              the wiki, and reading a page is what fetches it. -->
         <p v-else-if="fetching" :class="note">Fetching this page from the wiki…</p>
         <p v-else-if="!source.trim()" :class="note">This page is empty on the wiki.</p>
-        <div v-else class="min-h-0 flex-1 overflow-y-auto pb-12">
-            <WikiBody :source="source" :base="base" :index="index" :open="open" :embed="embed" />
-            <p
-                v-if="info.categories.length > 0"
-                class="mx-auto mt-8 flex w-full max-w-[46rem] flex-wrap gap-[0.35rem] border-t border-border px-6 pt-3"
-            >
-                <span
-                    v-for="category in info.categories"
-                    :key="category"
-                    class="rounded-full border border-border px-[0.55rem] py-[0.15rem] text-xs/[1.65] text-muted-foreground"
-                    >{{ category }}</span
+        <ScrollArea v-else class="min-h-0 flex-1">
+            <div class="pb-12">
+                <WikiBody :source="source" :base="base" :index="index" :open="open" :embed="embed" />
+                <p
+                    v-if="info.categories.length > 0"
+                    class="mx-auto mt-8 flex w-full max-w-[46rem] flex-wrap gap-[0.35rem] border-t border-border px-6 pt-3"
                 >
-            </p>
-        </div>
+                    <span
+                        v-for="category in info.categories"
+                        :key="category"
+                        class="rounded-full border border-border px-[0.55rem] py-[0.15rem] text-xs/[1.65] text-muted-foreground"
+                        >{{ category }}</span
+                    >
+                </p>
+            </div>
+        </ScrollArea>
     </div>
 </template>

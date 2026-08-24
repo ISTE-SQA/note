@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
+import { ScrollArea } from "@note/ui/scroll-area";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { ref } from "vue";
@@ -106,74 +107,85 @@ const row = "flex h-9 w-full items-center gap-2 rounded-md px-2 text-left";
         As a whole pane the section is given a height and has to use it — and scroll on its own,
         because a folder with two hundred things in it is a listing, not a page that grows. An embed
         sizes to its content inside somebody else's document and does neither.
+
+        One `ScrollArea` covers both, with no branch: given a height it fills it and draws a bar,
+        and given none it is as tall as the listing and never shows one. The padding is on the
+        content and not on the component, so the bar runs the full height of the pane rather than
+        stopping short of it, and the last row still has room underneath.
     -->
     <section
-        class="flex flex-col gap-3 bg-background p-4 text-foreground data-[mode=full]:h-full data-[mode=full]:overflow-y-auto data-[mode=full]:px-6 data-[mode=full]:py-5"
+        class="flex flex-col bg-background text-foreground data-[mode=full]:h-full data-[mode=full]:min-h-0"
         :data-mode="ctx.mode"
         data-testid="directory-view"
     >
-        <ul
-            v-if="status === 'loading'"
-            :class="list"
-            :data-mode="ctx.mode"
-            aria-busy="true"
-            aria-label="Loading contents"
-        >
-            <li v-for="placeholder in 3" :key="placeholder" :class="row">
-                <!--
+        <ScrollArea class="min-h-0 flex-1">
+            <div class="flex flex-col gap-3 p-4" :class="ctx.mode === 'full' && 'px-6 py-5'">
+                <ul
+                    v-if="status === 'loading'"
+                    :class="list"
+                    :data-mode="ctx.mode"
+                    aria-busy="true"
+                    aria-label="Loading contents"
+                >
+                    <li v-for="placeholder in 3" :key="placeholder" :class="row">
+                        <!--
                     Deliberately not animated: three pulsing bars for a list that usually loads in one
                     frame is more distracting than the wait it covers.
                 -->
-                <span class="size-4 rounded-sm bg-muted" />
-                <span class="h-3 w-2/5 rounded-sm bg-muted" />
-            </li>
-        </ul>
+                        <span class="size-4 rounded-sm bg-muted" />
+                        <span class="h-3 w-2/5 rounded-sm bg-muted" />
+                    </li>
+                </ul>
 
-        <div
-            v-else-if="status === 'failed'"
-            class="flex flex-col items-start gap-2 rounded-lg border border-dashed border-border px-4 py-6"
-            data-testid="directory-error"
-        >
-            <p class="text-sm text-muted-foreground">This directory's contents could not be loaded.</p>
-            <Button variant="outline" size="sm" type="button" @click="load">Try again</Button>
-        </div>
-
-        <div
-            v-else-if="children.length === 0"
-            class="flex flex-col items-start gap-2 rounded-lg border border-dashed border-border px-4 py-6"
-            data-testid="directory-empty"
-        >
-            <p class="font-semibold">Nothing in here yet</p>
-            <p class="text-sm text-muted-foreground">Directories hold other containers. Add one from the sidebar.</p>
-        </div>
-
-        <ul v-else :class="list" :data-mode="ctx.mode" data-testid="directory-children">
-            <li v-for="child in children" :key="child.id">
-                <button
-                    type="button"
-                    :class="[
-                        row,
-                        'cursor-pointer hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
-                    ]"
-                    :data-container-id="child.id"
-                    :data-container-type="child.type"
-                    @click="open(child)"
+                <div
+                    v-else-if="status === 'failed'"
+                    class="flex flex-col items-start gap-2 rounded-lg border border-dashed border-border px-4 py-6"
+                    data-testid="directory-error"
                 >
-                    <!--
+                    <p class="text-sm text-muted-foreground">This directory's contents could not be loaded.</p>
+                    <Button variant="outline" size="sm" type="button" @click="load">Try again</Button>
+                </div>
+
+                <div
+                    v-else-if="children.length === 0"
+                    class="flex flex-col items-start gap-2 rounded-lg border border-dashed border-border px-4 py-6"
+                    data-testid="directory-empty"
+                >
+                    <p class="font-semibold">Nothing in here yet</p>
+                    <p class="text-sm text-muted-foreground">
+                        Directories hold other containers. Add one from the sidebar.
+                    </p>
+                </div>
+
+                <ul v-else :class="list" :data-mode="ctx.mode" data-testid="directory-children">
+                    <li v-for="child in children" :key="child.id">
+                        <button
+                            type="button"
+                            :class="[
+                                row,
+                                'cursor-pointer hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring'
+                            ]"
+                            :data-container-id="child.id"
+                            :data-container-type="child.type"
+                            @click="open(child)"
+                        >
+                            <!--
                         The shell's glyph for the child, not a shape of this plugin's own: a listing
                         that drew a folder and a page would rename every calendar, mail account and
                         drawing in it to "file". `ui.containerIcon` is the sidebar's chain, so a row
                         here and the same row in the tree are the same picture.
                     -->
-                    <component
-                        :is="ctx.ui.containerIcon(child)"
-                        class="size-4 shrink-0 text-muted-foreground"
-                        aria-hidden="true"
-                    />
-                    <span class="flex-1 truncate">{{ child.title.trim() || "Untitled" }}</span>
-                    <span class="shrink-0 text-xs text-muted-foreground">{{ child.type }}</span>
-                </button>
-            </li>
-        </ul>
+                            <component
+                                :is="ctx.ui.containerIcon(child)"
+                                class="size-4 shrink-0 text-muted-foreground"
+                                aria-hidden="true"
+                            />
+                            <span class="flex-1 truncate">{{ child.title.trim() || "Untitled" }}</span>
+                            <span class="shrink-0 text-xs text-muted-foreground">{{ child.type }}</span>
+                        </button>
+                    </li>
+                </ul>
+            </div>
+        </ScrollArea>
     </section>
 </template>

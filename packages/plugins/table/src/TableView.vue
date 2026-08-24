@@ -2,6 +2,7 @@
 import { Button } from "@note/ui/button";
 import { Checkbox } from "@note/ui/checkbox";
 import { Label } from "@note/ui/label";
+import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
 import TableCell, { type Step } from "./TableCell.vue";
 import {
     addColumn,
@@ -480,17 +481,32 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
     <div
         v-else
         ref="root"
-        class="note-table group flex flex-col gap-[0.4rem] text-[0.95rem] text-foreground"
+        class="note-table group flex flex-col text-[0.95rem] text-foreground"
         :data-open="menu ? '' : undefined"
-        :class="
-            // A table in a tab of its own is the whole page, and a page's content does not begin at
-            // the window's edge. Embedded it takes the host's margins instead — the document around it
-            // has already decided where the text starts, and a second inset would step it in twice.
-            ctx.mode === 'full' && 'h-full overflow-y-auto px-6 py-4'
-        "
+        :class="ctx.mode === 'full' && 'h-full min-h-0'"
     >
-        <div class="overflow-x-auto">
-            <!--
+        <!--
+            Both directions are the component now, and they nest: the outer one scrolls the page and
+            only in a tab, the inner one scrolls the grid sideways in either mode. Nesting is safe
+            because neither is constrained in the other's axis — the inner has no height of its own,
+            so its vertical bar never appears, and the outer never sees content wider than itself.
+
+            The inset is on the content rather than on the scroller, so the vertical bar runs the full
+            height of the pane instead of stopping an inch short of both ends.
+        -->
+        <ScrollArea class="min-h-0 flex-1">
+            <div
+                class="flex flex-col gap-[0.4rem]"
+                :class="
+                    // A table in a tab of its own is the whole page, and a page's content does not
+                    // begin at the window's edge. Embedded it takes the host's margins instead — the
+                    // document around it has already decided where the text starts, and a second
+                    // inset would step it in twice.
+                    ctx.mode === 'full' && 'px-6 py-4'
+                "
+            >
+                <ScrollArea class="w-full">
+                    <!--
                 The grid is as wide as its columns and no wider, so a table embedded in a document
                 leaves the right-hand side of the frame it was given empty. Marking it says how far
                 the table really reaches, and the host brings its ⋯ button in to that edge rather than
@@ -500,270 +516,281 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                 Where the *ring* goes is a different question with a different answer, two corner cells
                 below.
             -->
-            <table data-note-embed-extent>
-                <!-- The shares, when somebody has arranged them. A `<colgroup>` rather than a width on
+                    <table data-note-embed-extent>
+                        <!-- The shares, when somebody has arranged them. A `<colgroup>` rather than a width on
                      each `<td>`: a column is one thing and its width is said once, and the row grips'
                      column keeps sizing itself to the grips. Absent entirely until the first drag, so
                      an untouched table is still as wide as its content and no wider. -->
-                <colgroup v-if="sized">
-                    <col v-for="column in columns" :key="column.id" :style="{ width: columnWidth(column) }" />
-                    <col v-if="editable" style="width: var(--note-table-grip)" />
-                </colgroup>
+                        <colgroup v-if="sized">
+                            <col v-for="column in columns" :key="column.id" :style="{ width: columnWidth(column) }" />
+                            <col v-if="editable" style="width: var(--note-table-grip)" />
+                        </colgroup>
 
-                <thead v-if="editable">
-                    <tr>
-                        <th
-                            v-for="(column, index) in columns"
-                            :key="column.id"
-                            class="h-[var(--note-table-grip)] text-center"
-                            @mouseenter="hoverColumn = column.id"
-                            @mouseleave="hoverColumn = null"
-                        >
-                            <button
-                                v-tip="`Column ${index + 1}`"
-                                type="button"
-                                :class="[
-                                    grip,
-                                    hoverColumn === column.id || hotColumn === column.id ? 'opacity-100' : ''
-                                ]"
-                                :aria-label="`Column ${index + 1}`"
-                                @mouseenter="gripColumn = column.id"
-                                @mouseleave="gripColumn = null"
-                                @click="openMenu('column', column.id, index, $event)"
+                        <thead v-if="editable">
+                            <tr>
+                                <th
+                                    v-for="(column, index) in columns"
+                                    :key="column.id"
+                                    class="h-[var(--note-table-grip)] text-center"
+                                    @mouseenter="hoverColumn = column.id"
+                                    @mouseleave="hoverColumn = null"
+                                >
+                                    <button
+                                        v-tip="`Column ${index + 1}`"
+                                        type="button"
+                                        :class="[
+                                            grip,
+                                            hoverColumn === column.id || hotColumn === column.id ? 'opacity-100' : ''
+                                        ]"
+                                        :aria-label="`Column ${index + 1}`"
+                                        @mouseenter="gripColumn = column.id"
+                                        @mouseleave="gripColumn = null"
+                                        @click="openMenu('column', column.id, index, $event)"
+                                    >
+                                        ⋯
+                                    </button>
+                                </th>
+                                <th>
+                                    <button
+                                        v-tip="'Add a column'"
+                                        type="button"
+                                        :class="[control, reveal]"
+                                        aria-label="Add a column"
+                                        @click="addColumn(doc())"
+                                    >
+                                        +
+                                    </button>
+                                </th>
+                            </tr>
+                        </thead>
+
+                        <tbody>
+                            <tr
+                                v-for="(row, rowIndex) in rows"
+                                :key="row.id"
+                                @mouseenter="hoverRow = row.id"
+                                @mouseleave="hoverRow = null"
                             >
-                                ⋯
-                            </button>
-                        </th>
-                        <th>
-                            <button
-                                v-tip="'Add a column'"
-                                type="button"
-                                :class="[control, reveal]"
-                                aria-label="Add a column"
-                                @click="addColumn(doc())"
-                            >
-                                +
-                            </button>
-                        </th>
-                    </tr>
-                </thead>
+                                <td
+                                    v-for="(column, columnIndex) in columns"
+                                    :key="column.id"
+                                    :data-cell="`${rowIndex}-${columnIndex}`"
+                                    :data-note-embed-entry="entryEdge(rowIndex, columnIndex)"
+                                    :data-note-embed-extent="gridCorner(rowIndex, columnIndex)"
+                                    :class="{
+                                        'note-table-head': headerRow && rowIndex === 0,
+                                        'note-table-hot': hotColumn === column.id || hotRow === row.id,
+                                        // The four corners of the grid, named so the stylesheet can round
+                                        // them. Named here rather than found with `:first-child` because the
+                                        // last cell in a row is not the last `<td>` — the row's grip is.
+                                        'note-table-corner-tl': rowIndex === 0 && columnIndex === 0,
+                                        'note-table-corner-tr': rowIndex === 0 && columnIndex === columns.length - 1,
+                                        'note-table-corner-bl': rowIndex === rows.length - 1 && columnIndex === 0,
+                                        'note-table-corner-br':
+                                            rowIndex === rows.length - 1 && columnIndex === columns.length - 1
+                                    }"
+                                >
+                                    <TableCell
+                                        :doc="doc()"
+                                        :row-id="row.id"
+                                        :column-id="column.id"
+                                        :blocks="blocks(row.id, column.id)"
+                                        :align="column.align"
+                                        :header="headerRow && rowIndex === 0"
+                                        :editable="editable"
+                                        @move="
+                                            (step, column0, event) => move(rowIndex, columnIndex, step, column0, event)
+                                        "
+                                    />
 
-                <tbody>
-                    <tr
-                        v-for="(row, rowIndex) in rows"
-                        :key="row.id"
-                        @mouseenter="hoverRow = row.id"
-                        @mouseleave="hoverRow = null"
-                    >
-                        <td
-                            v-for="(column, columnIndex) in columns"
-                            :key="column.id"
-                            :data-cell="`${rowIndex}-${columnIndex}`"
-                            :data-note-embed-entry="entryEdge(rowIndex, columnIndex)"
-                            :data-note-embed-extent="gridCorner(rowIndex, columnIndex)"
-                            :class="{
-                                'note-table-head': headerRow && rowIndex === 0,
-                                'note-table-hot': hotColumn === column.id || hotRow === row.id,
-                                // The four corners of the grid, named so the stylesheet can round
-                                // them. Named here rather than found with `:first-child` because the
-                                // last cell in a row is not the last `<td>` — the row's grip is.
-                                'note-table-corner-tl': rowIndex === 0 && columnIndex === 0,
-                                'note-table-corner-tr': rowIndex === 0 && columnIndex === columns.length - 1,
-                                'note-table-corner-bl': rowIndex === rows.length - 1 && columnIndex === 0,
-                                'note-table-corner-br':
-                                    rowIndex === rows.length - 1 && columnIndex === columns.length - 1
-                            }"
-                        >
-                            <TableCell
-                                :doc="doc()"
-                                :row-id="row.id"
-                                :column-id="column.id"
-                                :blocks="blocks(row.id, column.id)"
-                                :align="column.align"
-                                :header="headerRow && rowIndex === 0"
-                                :editable="editable"
-                                @move="(step, column0, event) => move(rowIndex, columnIndex, step, column0, event)"
-                            />
-
-                            <!-- The boundary with the next column, on the grid line that is already
+                                    <!-- The boundary with the next column, on the grid line that is already
                                  drawn there. One per cell rather than one per column, because a cell
                                  is the only element in a table that a full-height overlay can be
                                  positioned inside; they line up into a single edge, and share the
                                  hover so the whole edge lights up rather than the row you happen to
                                  be beside. The last column has none — its edge resizes the table. -->
-                            <span
-                                v-if="editable && columnIndex < columns.length - 1"
-                                class="note-table-colgrip"
-                                :class="boundary === column.id ? 'note-table-colgrip-on' : ''"
-                                @pointerenter="boundary = column.id"
-                                @pointerleave="boundary = null"
-                                @pointerdown="startColumnDrag(columnIndex, $event)"
-                                @dblclick.prevent="clearColumnWidths(doc())"
-                            ></span>
-                        </td>
+                                    <span
+                                        v-if="editable && columnIndex < columns.length - 1"
+                                        class="note-table-colgrip"
+                                        :class="boundary === column.id ? 'note-table-colgrip-on' : ''"
+                                        @pointerenter="boundary = column.id"
+                                        @pointerleave="boundary = null"
+                                        @pointerdown="startColumnDrag(columnIndex, $event)"
+                                        @dblclick.prevent="clearColumnWidths(doc())"
+                                    ></span>
+                                </td>
 
-                        <td v-if="editable" class="note-table-rowgrip">
-                            <button
-                                v-tip="`Row ${rowIndex + 1}`"
-                                type="button"
-                                :class="[grip, hoverRow === row.id || hotRow === row.id ? 'opacity-100' : '']"
-                                :aria-label="`Row ${rowIndex + 1}`"
-                                @mouseenter="gripRow = row.id"
-                                @mouseleave="gripRow = null"
-                                @click="openMenu('row', row.id, rowIndex, $event)"
-                            >
-                                ⋮
-                            </button>
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
-        </div>
+                                <td v-if="editable" class="note-table-rowgrip">
+                                    <button
+                                        v-tip="`Row ${rowIndex + 1}`"
+                                        type="button"
+                                        :class="[grip, hoverRow === row.id || hotRow === row.id ? 'opacity-100' : '']"
+                                        :aria-label="`Row ${rowIndex + 1}`"
+                                        @mouseenter="gripRow = row.id"
+                                        @mouseleave="gripRow = null"
+                                        @click="openMenu('row', row.id, rowIndex, $event)"
+                                    >
+                                        ⋮
+                                    </button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <ScrollBar orientation="horizontal" />
+                </ScrollArea>
 
-        <div
-            v-if="editable"
-            class="flex items-center gap-2 text-[0.8rem] text-muted-foreground focus-within:opacity-100"
-            :class="reveal"
-        >
-            <button v-tip="'Add a row'" type="button" :class="control" aria-label="Add a row" @click="addRow(doc())">
-                +
-            </button>
-            <Label class="flex cursor-pointer items-center gap-[0.3rem] font-normal">
-                <Checkbox :model-value="headerRow" @update:model-value="setHeaderRow(doc(), !headerRow)" />
-                Header row
-            </Label>
-        </div>
-
-        <!-- One menu for both axes; the labels are the only difference. -->
-        <div
-            v-if="menu"
-            class="fixed z-40 flex min-w-36 flex-col rounded-lg border border-border bg-popover p-1 text-left text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/12%)]"
-            :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
-        >
-            <template v-if="menu.kind === 'row'">
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    class="justify-start"
-                    type="button"
-                    @click="run((open) => addRow(doc(), open.index))"
-                    >Insert above</Button
+                <div
+                    v-if="editable"
+                    class="flex items-center gap-2 text-[0.8rem] text-muted-foreground focus-within:opacity-100"
+                    :class="reveal"
                 >
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    class="justify-start"
-                    type="button"
-                    @click="run((open) => addRow(doc(), open.index + 1))"
-                    >Insert below</Button
-                >
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    class="justify-start"
-                    type="button"
-                    :disabled="menu.index === 0"
-                    @click="run((open) => moveRow(doc(), open.index, open.index - 1))"
-                >
-                    Move up
-                </Button>
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    class="justify-start"
-                    type="button"
-                    :disabled="menu.index === rows.length - 1"
-                    @click="run((open) => moveRow(doc(), open.index, open.index + 1))"
-                >
-                    Move down
-                </Button>
-                <div class="my-1 h-px bg-border"></div>
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    class="justify-start text-destructive"
-                    type="button"
-                    @click="run((open) => confirmRemove('row', open.id, open.index))"
-                >
-                    Delete row
-                </Button>
-            </template>
-
-            <template v-else>
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    class="justify-start"
-                    type="button"
-                    @click="run((open) => addColumn(doc(), open.index))"
-                    >Insert left</Button
-                >
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    class="justify-start"
-                    type="button"
-                    @click="run((open) => addColumn(doc(), open.index + 1))"
-                    >Insert right</Button
-                >
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    class="justify-start"
-                    type="button"
-                    :disabled="menu.index === 0"
-                    @click="run((open) => moveColumn(doc(), open.index, open.index - 1))"
-                >
-                    Move left
-                </Button>
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    class="justify-start"
-                    type="button"
-                    :disabled="menu.index === columns.length - 1"
-                    @click="run((open) => moveColumn(doc(), open.index, open.index + 1))"
-                >
-                    Move right
-                </Button>
-                <div class="my-1 h-px bg-border"></div>
-                <Button
-                    v-for="option in ALIGNMENTS"
-                    :key="option.value"
-                    variant="ghost"
-                    size="sm"
-                    type="button"
-                    class="justify-start"
-                    :class="{ 'note-table-menu-on': (menuColumn?.align ?? 'left') === option.value }"
-                    @click="run((open) => setAlign(doc(), open.id, option.value))"
-                >
-                    {{ option.label }}
-                </Button>
-                <!-- A width is set by dragging an edge, and no drag gets back to "however wide the
-                     text needs" — that is not a position the handle has. So the menu says it. -->
-                <template v-if="sized">
-                    <div class="my-1 h-px bg-border"></div>
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        class="justify-start"
+                    <button
+                        v-tip="'Add a row'"
                         type="button"
-                        @click="run(() => clearColumnWidths(doc()))"
+                        :class="control"
+                        aria-label="Add a row"
+                        @click="addRow(doc())"
                     >
-                        Fit columns to content
-                    </Button>
-                </template>
-                <div class="my-1 h-px bg-border"></div>
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    class="justify-start text-destructive"
-                    type="button"
-                    @click="run((open) => confirmRemove('column', open.id, open.index))"
+                        +
+                    </button>
+                    <Label class="flex cursor-pointer items-center gap-[0.3rem] font-normal">
+                        <Checkbox :model-value="headerRow" @update:model-value="setHeaderRow(doc(), !headerRow)" />
+                        Header row
+                    </Label>
+                </div>
+
+                <!-- One menu for both axes; the labels are the only difference. -->
+                <div
+                    v-if="menu"
+                    class="fixed z-40 flex min-w-36 flex-col rounded-lg border border-border bg-popover p-1 text-left text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/12%)]"
+                    :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
                 >
-                    Delete column
-                </Button>
-            </template>
-        </div>
+                    <template v-if="menu.kind === 'row'">
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            class="justify-start"
+                            type="button"
+                            @click="run((open) => addRow(doc(), open.index))"
+                            >Insert above</Button
+                        >
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            class="justify-start"
+                            type="button"
+                            @click="run((open) => addRow(doc(), open.index + 1))"
+                            >Insert below</Button
+                        >
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            class="justify-start"
+                            type="button"
+                            :disabled="menu.index === 0"
+                            @click="run((open) => moveRow(doc(), open.index, open.index - 1))"
+                        >
+                            Move up
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            class="justify-start"
+                            type="button"
+                            :disabled="menu.index === rows.length - 1"
+                            @click="run((open) => moveRow(doc(), open.index, open.index + 1))"
+                        >
+                            Move down
+                        </Button>
+                        <div class="my-1 h-px bg-border"></div>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            class="justify-start text-destructive"
+                            type="button"
+                            @click="run((open) => confirmRemove('row', open.id, open.index))"
+                        >
+                            Delete row
+                        </Button>
+                    </template>
+
+                    <template v-else>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            class="justify-start"
+                            type="button"
+                            @click="run((open) => addColumn(doc(), open.index))"
+                            >Insert left</Button
+                        >
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            class="justify-start"
+                            type="button"
+                            @click="run((open) => addColumn(doc(), open.index + 1))"
+                            >Insert right</Button
+                        >
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            class="justify-start"
+                            type="button"
+                            :disabled="menu.index === 0"
+                            @click="run((open) => moveColumn(doc(), open.index, open.index - 1))"
+                        >
+                            Move left
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            class="justify-start"
+                            type="button"
+                            :disabled="menu.index === columns.length - 1"
+                            @click="run((open) => moveColumn(doc(), open.index, open.index + 1))"
+                        >
+                            Move right
+                        </Button>
+                        <div class="my-1 h-px bg-border"></div>
+                        <Button
+                            v-for="option in ALIGNMENTS"
+                            :key="option.value"
+                            variant="ghost"
+                            size="sm"
+                            type="button"
+                            class="justify-start"
+                            :class="{ 'note-table-menu-on': (menuColumn?.align ?? 'left') === option.value }"
+                            @click="run((open) => setAlign(doc(), open.id, option.value))"
+                        >
+                            {{ option.label }}
+                        </Button>
+                        <!-- A width is set by dragging an edge, and no drag gets back to "however wide the
+                     text needs" — that is not a position the handle has. So the menu says it. -->
+                        <template v-if="sized">
+                            <div class="my-1 h-px bg-border"></div>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                class="justify-start"
+                                type="button"
+                                @click="run(() => clearColumnWidths(doc()))"
+                            >
+                                Fit columns to content
+                            </Button>
+                        </template>
+                        <div class="my-1 h-px bg-border"></div>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            class="justify-start text-destructive"
+                            type="button"
+                            @click="run((open) => confirmRemove('column', open.id, open.index))"
+                        >
+                            Delete column
+                        </Button>
+                    </template>
+                </div>
+            </div>
+        </ScrollArea>
     </div>
 </template>

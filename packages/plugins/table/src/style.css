@@ -9,6 +9,16 @@
  * looks like — expressed in `:has()`, `:first-child` and descendant selectors that no class on a
  * `<td>` can replace. Converting it would mean computing every cell's borders in JavaScript.
  *
+ * **It also stays in this file rather than in a `<style scoped>`**, which is the other question worth
+ * answering once. Everywhere else in this repo a rule that only one template can match has moved next
+ * to that template; the grid cannot, because three of them draw it — `TableView`, `TableCell` and
+ * `TableExport` — and a scope id from one never reaches the others. `.note-table td` is precisely a
+ * rule about elements two different components render.
+ *
+ * The column boundary used to be here too and is not: it was `.note-resizer` from `@note/ui/base.css`
+ * written out a fourth time, hit strip and brand highlight and reduced-motion block and all, under a
+ * name (`colgrip`) that hid it from the consolidation that found the other three.
+ *
  * Classes are `note-table-*`. There is no markdown table to collide with: the dialect has none, and
  * pipe syntax survives only as the import format `table-import.ts` reads on its way to this type.
  */
@@ -205,60 +215,15 @@
 }
 
 /*
- * The boundary between two columns, which is the handle that changes how they share the grid.
+ * The column boundary is `.note-resizer--edge` from `@note/ui/base.css`, on the element itself.
  *
- * **It is the grid line, not a strip beside it.** The cell already draws a border on exactly this
- * edge; a handle with a hairline of its own would be two lines where the reader sees one boundary. So
- * this element is a hit area and a highlight, and what lights up under the pointer is the line that
- * was there all along — the same bargain `editor-document`'s `.cm-note-size-grip` makes on the table's
- * outer edge, so the two halves of the gesture look like one thing.
- *
- * Positioned against the cell's padding box, which is inside the border by exactly the border's width;
- * `::after` reaches back over it. Every cell in a column carries one and they line up into a single
- * edge, which is why the lit state is driven by a shared `boundary` rather than by `:hover` — the row
- * beside the pointer lighting up on its own would be a table that flickers as you read it.
+ * It used to be thirty lines here — the hit strip, the brand highlight, the reduced-motion block —
+ * which is the same divider written a fourth time, and the consolidation that found the other three
+ * missed this one because it is spelled `colgrip`. What was genuinely different is in the modifier:
+ * it is absolutely positioned on a grid line that is already drawn, so it supplies no line of its own,
+ * and its hover comes from `data-on` rather than from `:hover` because the pointer is on the column
+ * header while a boundary is one overlay per cell.
  */
-.note-table-colgrip {
-    position: absolute;
-    inset-block: 0;
-    inset-inline-end: 0;
-    z-index: 2;
-    inline-size: 1px;
-    cursor: col-resize;
-}
-
-/* The hit area, four pixels either side of the line, as every other resizer in the product has. */
-.note-table-colgrip::before {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    inset-inline: -4px;
-}
-
-.note-table-colgrip::after {
-    content: "";
-    position: absolute;
-    inset-block: 0;
-    inset-inline: -1px;
-    background: var(--brand, currentColor);
-    opacity: 0;
-    transition: opacity 150ms;
-    pointer-events: none;
-}
-
-.note-table-colgrip-on::after {
-    opacity: 0.7;
-}
-
-.note-table-colgrip[data-dragging]::after {
-    opacity: 1;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .note-table-colgrip::after {
-        transition: none;
-    }
-}
 
 /* The tick on the chosen alignment. A pseudo-element, so it belongs to a rule rather than to a class
    list — and it is content, which is the other thing a utility cannot carry. */

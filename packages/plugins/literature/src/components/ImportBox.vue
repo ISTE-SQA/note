@@ -4,6 +4,7 @@ import { Textarea } from "@note/ui/textarea";
 import { parseBibtex } from "../lib/bibtex";
 import { fromBibtex, type SourceFields } from "../lib/model";
 import type { ContainerContext } from "@note/plugin-api";
+import { cn } from "@note/ui/lib/utils";
 import { computed, ref } from "vue";
 
 /**
@@ -31,6 +32,15 @@ import { computed, ref } from "vue";
 const props = defineProps<{
     ctx: ContainerContext;
     dense?: boolean;
+    /**
+     * Merged over the box's own classes, `cn`-style, so a host can narrow it.
+     *
+     * The library's column wants a shorter box than a source page does, and that used to be a rule in
+     * `style.css` reaching down from the parent — `.library-list > .import-box`. A parent reaching
+     * into a child to change its size is a prop written the long way round, and it only worked because
+     * unlayered CSS beats a Tailwind utility; `max-w-[44rem]` on the call site would have lost.
+     */
+    class?: string;
     /**
      * Where a looked-up entry becomes a container, for a host that is a **place** rather than a
      * record. Absent means this box fills the container it is drawn in, which is what a source does.
@@ -226,8 +236,13 @@ defineExpose({
 
 <template>
     <section
-        class="import-box flex max-w-[52rem] flex-col gap-1.5 rounded-md border border-border bg-[color-mix(in_oklch,var(--muted)_55%,transparent)]"
-        :class="dense ? 'px-2.5 py-2' : 'p-3'"
+        :class="
+            cn(
+                'flex max-w-[52rem] flex-col gap-1.5 rounded-md border border-border bg-[color-mix(in_oklch,var(--muted)_55%,transparent)]',
+                dense ? 'px-2.5 py-2' : 'p-3',
+                props.class
+            )
+        "
     >
         <label class="text-[0.75rem] font-medium text-muted-foreground" :for="`import-${ctx.containerId}`">
             Paste a DOI, an arXiv id, an ISBN, a link, or BibTeX

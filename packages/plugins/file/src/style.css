@@ -32,26 +32,6 @@
 }
 
 /*
- * The found phrases, drawn over the page by `PdfPage.vue` from pdf.js's own geometry.
- *
- * **Not** the theme's colours, unlike every other mark in the product. These boxes lie on the page
- * itself, and a page is white paper in both themes — so `--primary`, which is a pale blue in the dark
- * theme precisely so that it reads against a dark pane, washes out to nothing over it. Tried, and
- * measured on this file: the active hit went from a solid box to a grey smudge. A fixed blue that
- * contrasts with paper is the honest answer for something drawn on paper.
- */
-.note-file-pdf-hit {
-    position: absolute;
-    border-radius: 2px;
-    background: rgb(56 189 248 / 0.4);
-}
-
-.note-file-pdf-hit.is-active {
-    background: rgb(14 165 233 / 0.55);
-    outline: 1px solid rgb(2 132 199);
-}
-
-/*
  * The text layer, so a rendered page can be selected and found with the browser's own search.
  *
  * These rules are the subset of pdf.js's `web/pdf_viewer.css` that `TextLayer` requires (Apache-2.0,

@@ -6,9 +6,16 @@
  * write in pinned to the bottom. All of that is now Tailwind utilities in this plugin's components,
  * and this file compiles them — `@note/ui/plugin.css` documents the contract.
  *
- * What is left is the four things a class list cannot hold: the two shared measurements, a day
- * divider's two rules, the one rule that reaches into rendered markdown, and a quote card reached
- * through `:has()` because the element wearing the mark is the embed's shadow *host*.
+ * What is left is the three things a class list cannot hold **and** that more than one component
+ * needs: the two shared measurements, the rule that reaches into rendered markdown, and a quote card
+ * reached through `:has()` because the element wearing the mark is the embed's shadow host. The day
+ * divider's two pseudo-elements were here too and are now `<style scoped>` in `Conversation.vue`,
+ * which is the only template with a `.chat-day` in it — that is the line: a rule one component owns
+ * lives with that component, and a rule two of them share lives here.
+ *
+ * Note which way that cuts for the markdown rule. It looks like `Conversation`'s, and it cannot be
+ * scoped at all: `v-html` output gets no scope id, so a scoped selector would never match a single
+ * element of it. Reaching into a tree we did not render is exactly what this file is still for.
  *
  * The splitters are `.note-resizer` from `@note/ui/base.css` and need nothing here, and neither does
  * the scrollbar: everything that scrolls in this plugin is reka's `ScrollArea`, which draws its own.
@@ -55,15 +62,6 @@
  * second line drawn behind it. The same bargain `.note-table-colgrip` and `.cm-note-size-grip` make —
  * the handle *is* the line, and nothing else draws one there.
  */
-
-/* The rules either side of a date. */
-.chat-day::before,
-.chat-day::after {
-    content: "";
-    flex: 1;
-    height: 1px;
-    background: var(--border);
-}
 
 /*
  * A message starts at the left edge of the message, whatever the window is doing.

@@ -611,8 +611,8 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                                  be beside. The last column has none — its edge resizes the table. -->
                                     <span
                                         v-if="editable && columnIndex < columns.length - 1"
-                                        class="note-table-colgrip"
-                                        :class="boundary === column.id ? 'note-table-colgrip-on' : ''"
+                                        class="note-resizer note-resizer--edge"
+                                        :data-on="boundary === column.id || undefined"
                                         @pointerenter="boundary = column.id"
                                         @pointerleave="boundary = null"
                                         @pointerdown="startColumnDrag(columnIndex, $event)"

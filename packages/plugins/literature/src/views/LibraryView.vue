@@ -299,7 +299,7 @@ const chip =
                         v-if="canEdit"
                         size="sm"
                         type="button"
-                        class="library-add"
+                        class="data-[selected]:bg-brand data-[selected]:brightness-[0.94]"
                         :data-selected="adding || undefined"
                         :aria-expanded="adding"
                         data-tip="Paste a DOI, an arXiv id, an ISBN, a link or BibTeX"
@@ -324,6 +324,7 @@ const chip =
                     ref="importBox"
                     :ctx="ctx"
                     dense
+                    class="max-w-[44rem] flex-none"
                     :create-in="ctx.containerId"
                     @created="created"
                     @keydown.esc="toggleAdding(false)"

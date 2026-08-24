@@ -153,6 +153,15 @@ onMounted(() => {
 
 /** The four one-line states the page can be in instead of a page. */
 const note = "px-6 py-5 text-muted-foreground";
+/**
+ * The "checking now" spin, which is three utilities where it used to be a rule and a `@keyframes`.
+ *
+ * Tailwind ships `animate-spin`, and `motion-reduce` is the same media query the stylesheet spelled
+ * out by hand — so ``.wiki-icon-button`[data-busy] svg`, `@keyframes wiki-spin` and the reduced-motion block
+ * that went with them are gone. They were also written twice: mail and mediawiki had the same six
+ * lines under different names, which is what a rule copied between plugins does.
+ */
+const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-none";
 </script>
 
 <template>
@@ -180,7 +189,7 @@ const note = "px-6 py-5 text-muted-foreground";
                 page arrives. A labelled button beside the title read as the way to get the content.
             -->
             <Button
-                class="wiki-icon-button size-8 shrink-0 text-muted-foreground"
+                :class="[BUSY, 'size-8 shrink-0 text-muted-foreground']"
                 variant="ghost"
                 size="icon"
                 type="button"

@@ -170,8 +170,8 @@ onBeforeUnmount(() => {
         <div
             v-show="!empty && !failure"
             ref="frame"
-            class="flex w-full justify-center [&_svg]:h-auto [&_svg]:w-full"
-            :class="ready ? 'drawing-frame' : 'drawing-frame drawing-frame-waiting'"
+            class="flex w-full justify-center rounded-[calc(var(--radius)-4px)] [&_svg]:h-auto [&_svg]:w-full"
+            :class="!ready && 'bg-[color-mix(in_oklab,var(--muted)_45%,transparent)]'"
             :style="box"
         ></div>
     </div>

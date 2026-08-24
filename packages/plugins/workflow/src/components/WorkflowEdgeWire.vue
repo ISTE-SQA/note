@@ -331,3 +331,34 @@ function startDrag(event: PointerEvent, segment: number): void {
         </g>
     </g>
 </template>
+
+<style scoped>
+/*
+ * The two things this component draws itself, as opposed to the ones vue-flow draws for it.
+ *
+ * That distinction is the whole reason these are here and the `.vue-flow__*` rules are still in
+ * `style.css`: those reach into a tree this plugin did not write, where a scope id never lands. The
+ * hit path and the grips are a `<path>` and a `<rect>` in the template above, so they can be scoped —
+ * and they are the only part of the wire's appearance that is not on the element already.
+ *
+ * `pointer-events: stroke` is what keeps a transparent 18px path clickable along the line without
+ * making its bounding box swallow everything behind it, and Tailwind has no utility for it.
+ */
+.workflow-wire-hit {
+    pointer-events: stroke;
+    cursor: pointer;
+}
+
+.workflow-wire-grip {
+    pointer-events: all;
+    fill: var(--brand);
+    stroke: var(--background);
+    stroke-width: 1.5;
+    opacity: 0.75;
+    transition: opacity 100ms ease;
+}
+
+.workflow-wire-grip:hover {
+    opacity: 1;
+}
+</style>

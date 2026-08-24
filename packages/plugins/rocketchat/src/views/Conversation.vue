@@ -1280,3 +1280,21 @@ defineExpose({
         />
     </div>
 </template>
+
+<style scoped>
+/*
+ * The rules either side of a date, which are pseudo-elements and so cannot be a class list.
+ *
+ * Scoped, and in the file that draws the date: nothing outside this component has a `.chat-day`, and a
+ * two-line rule sitting in the plugin's stylesheet is two lines nobody reads next to the markup they
+ * describe. A scoped block reaches this because the element is in *this* template — the same would not
+ * work for the markdown rules in `style.css`, which are `v-html` output and get no scope id.
+ */
+.chat-day::before,
+.chat-day::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+}
+</style>

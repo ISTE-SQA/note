@@ -239,7 +239,7 @@ function paint(): void {
             range.setEnd(node, Math.min(part.to, length));
             for (const rect of range.getClientRects()) {
                 const box = document.createElement("div");
-                box.className = active ? "note-file-pdf-hit is-active" : "note-file-pdf-hit";
+                box.className = active ? `${HIT} ${HIT_ACTIVE}` : HIT;
                 box.style.left = `${(rect.left - base.left) / stretch}px`;
                 box.style.top = `${(rect.top - base.top) / stretch}px`;
                 box.style.width = `${rect.width / stretch}px`;
@@ -307,6 +307,21 @@ watch(
     () => props.text,
     (wanted) => wanted && painted.value && schedule(true)
 );
+
+/**
+ * A search hit drawn over the text layer: a translucent wash, and a stronger one on the hit you are on.
+ *
+ * Utilities in a string rather than two rules in `style.css`, which is where they used to be. Tailwind
+ * scans this file whole — `@source "./"` does not care that the class name is assigned in JavaScript
+ * rather than written in a template — so the only thing the stylesheet was buying was distance from
+ * the code that positions the same element four lines below.
+ *
+ * The colours stay literal sky blues rather than becoming `--primary`: a highlight over somebody
+ * else's rendered page has to be legible against whatever that page is, and the brand token is a
+ * near-black that vanishes into body text.
+ */
+const HIT = "absolute rounded-[2px] bg-sky-400/40";
+const HIT_ACTIVE = "bg-sky-500/55 outline-1 outline-sky-600";
 </script>
 
 <template>

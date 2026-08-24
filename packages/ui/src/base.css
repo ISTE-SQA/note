@@ -63,6 +63,15 @@
     opacity: 0.7;
 }
 
+/*
+ * Hovered, or told it is hovered. `data-on` is for a divider whose pointer target is somewhere else:
+ * the table's column boundary is one overlay per *cell*, and they light up together from the column's
+ * own hover so the whole edge answers rather than the one row you happen to be beside.
+ */
+.note-resizer[data-on]::after {
+    opacity: 0.7;
+}
+
 /* Dragging or focused: solid. `data-state` is reka's; `data-dragging` is our two resizers'. */
 .note-resizer:focus-visible::after,
 .note-resizer[data-dragging]::after,
@@ -123,6 +132,24 @@
     position: absolute;
     inset-block-start: 0;
     inset-inline: 0;
+}
+
+/*
+ * A divider laid **along an edge that is already drawn**, rather than standing between two boxes.
+ *
+ * The table's column boundary: a full-height overlay inside a cell, on the grid line the cell's own
+ * border draws. So it gives up the line — `background: none`, because there is one there already — and
+ * stops being a flex child. Everything else is the rule above, which is the point: this was a fourth
+ * copy of it, `::before` hit strip, `::after` brand highlight, reduced-motion block and all, thirty
+ * lines in the table plugin's stylesheet that the divider consolidation walked past.
+ */
+.note-resizer--edge {
+    position: absolute;
+    inset-block: 0;
+    inset-inline: auto 0;
+    z-index: 2;
+    align-self: auto;
+    background: none;
 }
 
 /*

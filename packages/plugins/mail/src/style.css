@@ -5,19 +5,25 @@
  * attachment chips, the calendar offer — is Tailwind utilities in this plugin's components, and this
  * file compiles them (`@note/ui/plugin.css` documents the contract).
  *
- * **What is left is the layout, and it stays CSS on purpose.** This is the plugin ADR 0026 named when
- * it said bespoke layout is not worth converting, and reading it confirms the judgement: a row is a
- * six-column grid whose shape is decided by a **container query** on the list's own width, its four
- * fields change weight and colour together from three states on the row above them, and a message
- * header is a second grid whose middle column is the only elastic one. Written as utilities that is
- * one element carrying forty classes and a second copy of every one of them under a variant — longer
- * than the rule it replaced and no longer sayable in one place.
+ * **The layout stays CSS on purpose, and most of it has moved out of this file.** This is the plugin
+ * ADR 0026 named when it said bespoke layout is not worth converting, and reading it confirms the
+ * judgement: a row is a six-column grid whose shape is decided by a **container query** on the list's
+ * own width, and its four fields change weight and colour together from three states on the row above
+ * them. Written as utilities that is one element carrying forty classes and a second copy of every one
+ * under a variant, with four `group-data-*` rules competing for one property and the winner decided by
+ * Tailwind's emission order — the trap `chip.ts` records.
  *
- * The rest of what stays is the same list every plugin here has: `@keyframes`, one rule about a *pair*
- * of messages, the reach-ins to CodeMirror's own DOM, and the custom properties that are this plugin's
- * contract with the pane it mounts into. The scrollbar used to be on that list and is not any more —
- * every scroller here is reka's `ScrollArea`, and the fallback for the ones that cannot be is one rule
- * in `@note/ui/base.css`.
+ * But staying CSS is not the same as staying *here*. Every one of those rules matches elements in one
+ * template, `MailList.vue`, so that is where they are now: a `<style scoped>` block beside the markup
+ * it describes. The avatar came out of it the other way — it was the same span in the list and in a
+ * thread entry, against one rule here plus a second rule undoing the first's `grid-area` for the other
+ * caller. It is `MailAvatar.vue`, and the override is gone with it.
+ *
+ * What is left is what more than one component needs, or what no scope id can reach: the `[data-mode]`
+ * contract with the pane, the `--mail-*` properties three components read, one rule about a *pair* of
+ * entries, and the reach-ins to CodeMirror's own DOM. The scrollbar used to be on that list and is not
+ * any more — every scroller here is reka's `ScrollArea` — and so did a spinner, which is `animate-spin`
+ * and `motion-reduce:` on the icon.
  *
  * The chrome that *was* still here went with it: the rail tiles and the write button are class strings
  * in `MailAccount.vue`, the message header and its hit area are utilities in `MailEntry.vue`. Five
@@ -116,237 +122,11 @@
  */
 
 /*
- * The skin is `@note/ui`'s ghost icon button and the `flex-none` is on the three call sites. What is
- * left is the one thing a class list cannot say: the arrow inside it turns while a check runs, and the
- * arrow is an `<svg>` this file does not write.
- */
-
-.mail-icon-button[data-busy] svg {
-    animation: mail-spin 0.9s linear infinite;
-}
-
-@keyframes mail-spin {
-    to {
-        transform: rotate(360deg);
-    }
-}
-
-/* Motion is decoration here; the disabled state already says the button is working. */
-
-@media (prefers-reduced-motion: reduce) {
-    .mail-icon-button[data-busy] svg {
-        animation: none;
-    }
-}
-
-/*
  * The rows are a **container query context**, not a media query one. What decides whether a row has
  * room for one line or needs three is the width of the list itself — which is a pane's width, or half
  * of one once a thread is open beside it — and never the width of the window. A media query here would
  * lay the list out for a 1600px screen while it sat in a 380px column.
  */
-
-.mail-rows {
-    container-type: inline-size;
-    display: flex;
-    flex-direction: column;
-    list-style: none;
-    margin: 0;
-    padding: 0;
-}
-
-/*
- * A separator *between* rows — `li + li`, so there is no line above the first or below the last. A
- * list fenced top and bottom reads as a box that ended; these are only there to keep two rows apart.
- *
- * Drawn on the list item rather than the button so it spans the full width including the avatar
- * gutter, and does not move when a row is hovered.
- */
-
-.mail-rows > li + li {
-    border-top: 1px solid var(--border);
-}
-
-.mail-row {
-    display: grid;
-    /*
-     * Avatar, sender, subject, preview, count, time.
-     *
-     * The last two columns are **fixed**, which is the point: the time sat immediately after a badge
-     * that is only there when a thread has more than one message, so it landed in a different place on
-     * every row. A column that is always the same width — with an empty cell in it when there is
-     * nothing to say — is what makes a column of times read as a column.
-     */
-    grid-template-columns: auto minmax(7rem, 11rem) minmax(5rem, 1fr) minmax(0, 1.4fr) 1.75rem 4.5rem;
-    grid-template-areas: "avatar from subject preview count when";
-    gap: 0.15rem 0.75rem;
-    align-items: center;
-    width: 100%;
-    padding: 0.5rem 0.6rem;
-    border: 0;
-    border-radius: calc(var(--radius) - 2px);
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-}
-
-/*
- * Read and unread, which is the one distinction a folder listing exists to make.
- *
- * Drawn the way Gmail draws it, because it is the shape everyone already reads: an **unread** row is
- * on the paper the list is printed on, in full-strength type at 600; a **read** one recedes into a
- * faint band with its sender and subject in the muted colour. Weight alone — which is what this had —
- * is not enough at this size in a dense list, and a folder where everything is the same near-black is
- * a folder with no unread state at all.
- *
- * The tint is deliberately about a third of `--muted`. That token is also `--accent`, so a read row
- * drawn at full strength would be a row that looks permanently hovered, and hovering one would say
- * nothing. At this strength the three states are ordered: plain, faint, accent.
- */
-
-.mail-row {
-    background: color-mix(in oklab, var(--muted) 35%, transparent);
-}
-
-.mail-row[data-unread] {
-    background: transparent;
-}
-
-.mail-row .mail-row-from,
-.mail-row .mail-row-subject {
-    color: var(--muted-foreground);
-}
-
-.mail-row[data-unread] .mail-row-from,
-.mail-row[data-unread] .mail-row-subject,
-.mail-row[data-unread] .mail-row-when {
-    color: var(--foreground);
-    font-weight: 600;
-}
-
-.mail-row:hover,
-.mail-row[data-selected] {
-    background: var(--accent);
-    color: var(--accent-foreground);
-}
-
-/*
- * Under the pointer, or open beside the list, the row is one colour again — the read/unread greys
- * would otherwise fight the accent background they are sitting on. The weight stays, so an unread row
- * is still an unread row while it is being hovered.
- */
-
-.mail-row:hover .mail-row-from,
-.mail-row:hover .mail-row-subject,
-.mail-row[data-selected] .mail-row-from,
-.mail-row[data-selected] .mail-row-subject {
-    color: inherit;
-}
-
-.mail-avatar {
-    grid-area: avatar;
-    display: grid;
-    place-items: center;
-    width: 1.75rem;
-    height: 1.75rem;
-    border-radius: 999px;
-    font-size: 0.6875rem;
-    font-weight: 600;
-    line-height: 1;
-    letter-spacing: 0.02em;
-    user-select: none;
-}
-
-.mail-avatar-empty {
-    background: var(--muted);
-}
-
-.mail-row-from {
-    grid-area: from;
-}
-
-.mail-row-subject {
-    grid-area: subject;
-}
-
-.mail-row-preview {
-    grid-area: preview;
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
-}
-
-.mail-row-from,
-.mail-row-subject,
-.mail-row-preview {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.mail-row-count {
-    grid-area: count;
-    justify-self: end;
-    min-width: 1.25rem;
-    padding: 0 0.35rem;
-    border-radius: 999px;
-    text-align: center;
-    font-size: 0.75rem;
-    line-height: 1.25rem;
-}
-
-/* Only a badge when there is a number in it: an empty pill is a smudge. */
-
-.mail-row-count:not(:empty) {
-    background: var(--muted);
-    color: var(--muted-foreground);
-}
-
-.mail-row-when {
-    grid-area: when;
-    justify-self: end;
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
-
-/*
- * Narrow: three rows instead of six columns.
- *
- * Sender and time on the first, subject and count on the second, the preview across the third — the
- * shape every mail client on a phone converges on, and the shape this list needs the moment a thread
- * is open beside it. The avatar spans all three.
- */
-
-@container (max-width: 44rem) {
-    .mail-row {
-        grid-template-columns: auto minmax(0, 1fr) auto;
-        grid-template-areas:
-            "avatar from    when"
-            "avatar subject count"
-            "avatar preview preview";
-        align-items: start;
-        padding: 0.55rem 0.6rem;
-    }
-
-    .mail-avatar {
-        align-self: start;
-        margin-top: 0.1rem;
-    }
-
-    .mail-row-preview {
-        /* Two lines of content on the third row: the extra one is free here and is what makes the
-           stacked layout worth having over the single line it replaces. */
-        white-space: normal;
-        display: -webkit-box;
-        -webkit-box-orient: vertical;
-        -webkit-line-clamp: 2;
-        line-clamp: 2;
-    }
-}
 
 /*
  * One message: a header and a body, and **no box**.
@@ -373,23 +153,6 @@
  */
 .mail-entry + .mail-entry {
     border-top: 1px solid var(--border);
-}
-
-/*
- * **The badge in a message header has to be told the list's grid does not apply here.**
- *
- * `.mail-avatar` sets `grid-area: avatar` for the row grid above; the header is a different grid, in
- * which that name means nothing, so the badge is auto-placed — into the last column, beside the time,
- * with the sender pushed left into the space it left.
- *
- * This has to be a rule. It was tried as `[grid-area:auto]` on the call site and the badge went to
- * the last column anyway: `.mail-avatar` is unlayered CSS and a Tailwind utility is inside
- * `@layer utilities`, and unlayered beats layered whatever the specificity says. The general form —
- * you cannot override an unlayered rule of ours from a class list — is worth remembering before
- * converting anything else that a rule in this file still touches.
- */
-.mail-entry .mail-avatar {
-    grid-area: auto;
 }
 
 :is([data-mode="embed"], [data-mode="sidebar"]) .mail-compose {

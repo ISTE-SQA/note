@@ -110,37 +110,10 @@
 }
 
 /*
- * A wire's bends (`WorkflowEdgeWire.vue`).
- *
- * The hit path is transparent and wide; these two are the visible handles on it. `pointer-events` is
- * set explicitly because the edge layer turns them off wholesale so that a wire does not eat clicks
- * meant for the pane.
+ * The wire's own hit path and grips are scoped styles in `WorkflowEdgeWire.vue`. They are elements
+ * that component writes, so a scope id reaches them; everything left in this file is a reach-in to
+ * vue-flow's DOM, where one never would.
  */
-.workflow-wire-hit {
-    pointer-events: stroke;
-    cursor: pointer;
-}
-
-/*
- * The grip on a segment: a bar lying along it, in the brand colour, outlined against whatever it
- * happens to be over. There is one kind — the corner handles are gone, because a corner has no
- * direction it can be dragged in without taking the right angles with it (`WorkflowEdgeWire.vue`).
- *
- * The cursor is set per element rather than here: it depends on which way the segment runs, which is
- * a fact about the route and not about the class.
- */
-.workflow-wire-grip {
-    pointer-events: all;
-    fill: var(--brand);
-    stroke: var(--background);
-    stroke-width: 1.5;
-    opacity: 0.75;
-    transition: opacity 100ms ease;
-}
-
-.workflow-wire-grip:hover {
-    opacity: 1;
-}
 
 /* The node wrapper must not draw anything: the card inside it is the whole appearance. */
 .vue-flow__node {

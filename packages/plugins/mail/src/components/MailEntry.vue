@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import MailBody from "./MailBody.vue";
-import { avatarColours, initialsOf } from "../lib/avatar";
+import MailAvatar from "./MailAvatar.vue";
 import { senderLabel, whenLabel, type MessageInfo } from "../lib/config";
 import { startMailDrag } from "../lib/drag";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed } from "vue";
 
 /**
  * **One mail on the page** — the whole of how a message looks, wherever it is read.
@@ -38,8 +37,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{ toggle: [] }>();
 
-const colours = computed(() => avatarColours(props.info));
-
 function onHeaderClick(): void {
     if (props.collapsible) {
         emit("toggle");
@@ -71,12 +68,7 @@ function onHeaderClick(): void {
             @keydown.space.prevent="onHeaderClick"
             @dragstart="startMailDrag($event, container.id, container.title)"
         >
-            <span
-                class="mail-avatar"
-                aria-hidden="true"
-                :style="{ background: colours.background, color: colours.foreground }"
-                >{{ initialsOf(info) }}</span
-            >
+            <MailAvatar :info="info" />
 
             <div class="min-w-0">
                 <p class="font-semibold">

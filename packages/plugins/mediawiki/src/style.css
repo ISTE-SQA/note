@@ -19,31 +19,6 @@
 @source "./";
 
 /*
- * The manual "check now" — the same control the mail toolbar has, drawn the same way, because it is
- * the same promise: the mirror runs on its own timer and this only brings the next pass forward.
- *
- * The skin is `@note/ui`'s ghost icon button; what is left here is the one thing that is this
- * button's own — the arrow turning while the check runs. It is a rule rather than `animate-spin`
- * because what turns is the `svg` *inside* the button, and the state lives on the button.
- */
-.wiki-icon-button[data-busy] svg {
-    animation: wiki-spin 0.9s linear infinite;
-}
-
-@keyframes wiki-spin {
-    to {
-        transform: rotate(360deg);
-    }
-}
-
-/* Motion is decoration here; the disabled state already says the button is working. */
-@media (prefers-reduced-motion: reduce) {
-    .wiki-icon-button[data-busy] svg {
-        animation: none;
-    }
-}
-
-/*
  * Everything a page is made of — headings, lists, code, quotes, rules — is styled by
  * `@note/editor-document`, which `WikiBody.vue` imports along with the renderer that draws them.
  * There is nothing here for any of it, on purpose: a second opinion about what a heading looks like

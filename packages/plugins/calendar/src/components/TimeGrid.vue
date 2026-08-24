@@ -439,3 +439,33 @@ onMounted(() => {
         </ScrollArea>
     </div>
 </template>
+
+<style scoped>
+/*
+ * The line across today's column, and the knob on the left end of it.
+ *
+ * A hairline alone is easy to mistake for one more hour rule, especially where it lands on top of
+ * one; the dot is what says this line is the clock. A pseudo-element, so it has to be a rule — but it
+ * belongs here rather than in the plugin's stylesheet, because `.grid-now` exists in exactly one
+ * template and this is it. `top` is inline, set from the time of day.
+ */
+.grid-now {
+    position: absolute;
+    right: 0;
+    left: 0;
+    height: 0;
+    border-top: 2px solid var(--destructive);
+    pointer-events: none;
+}
+
+.grid-now::before {
+    content: "";
+    position: absolute;
+    top: -4px;
+    left: -3px;
+    width: 7px;
+    height: 7px;
+    background: var(--destructive);
+    border-radius: 999px;
+}
+</style>

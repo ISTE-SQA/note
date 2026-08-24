@@ -1,28 +1,15 @@
 /*
- * The literature plugin's stylesheet.
+ * The literature plugin has no stylesheet of its own, and this file is the two lines that say so.
  *
- * The chrome of all four views — the source form, the import box, the bibliography, the reader beside
- * it — is Tailwind utilities in this plugin's components, and this file compiles them
- * (`@note/ui/plugin.css` documents the contract). What is left is two rules about how a box behaves
- * inside the list that holds it, which is the list's decision and not the box's.
+ * It held two rules. One was a selected state on a button, which is `data-[selected]:*` on the button.
+ * The other was `.library-list > .import-box` — a parent narrowing a child — and that is now a `class`
+ * prop on `ImportBox`, merged with `cn`. The rule worked only because this sheet is unlayered and beats
+ * a Tailwind utility whatever the specificity says, which is a bad reason for a component's size to be
+ * decided from outside it.
  *
- * The splitter is `.note-resizer` and the scrollbar is `@note/ui/base.css`'s, and both used to be
- * written out here. Everything that scrolls is a `ScrollArea` now, so there is nothing to dress.
+ * The rendered bibliography in `LiteratureExport` is a print view built by the render service and
+ * carries its own styles; that is not this file's business either.
  */
 @import "@note/ui/plugin.css";
 
 @source "./";
-
-/* The box is a control, not a column. Left elastic it grew to the full width of a wide pane — a
-   thousand pixels of textarea for a DOI, above rows that actually use the room. A rule rather than a
-   class, because it is the *list* that decides how the box it holds behaves. */
-.library-list > .import-box {
-    flex: none;
-    max-inline-size: 44rem;
-}
-
-/* Pressed while the box is open, so the button says which state the shelf is in. */
-.library-add[data-selected] {
-    background: var(--brand, var(--primary));
-    filter: brightness(0.94);
-}

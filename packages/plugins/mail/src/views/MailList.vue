@@ -2,7 +2,7 @@
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { ScrollArea } from "@note/ui/scroll-area";
-import { avatarColours, initialsOf } from "../lib/avatar";
+import MailAvatar from "../components/MailAvatar.vue";
 import { startMailDrag } from "../lib/drag";
 import { readDraft } from "../lib/draft";
 import { readMessage, senderLabel, text, whenLabel, type MessageInfo } from "../lib/config";
@@ -686,6 +686,15 @@ onMounted(() => {
     }
     onBeforeUnmount(() => observer.disconnect());
 });
+/**
+ * The "checking now" spin, which is three utilities where it used to be a rule and a `@keyframes`.
+ *
+ * Tailwind ships `animate-spin`, and `motion-reduce` is the same media query the stylesheet spelled
+ * out by hand — so ``.mail-icon-button`[data-busy] svg`, `@keyframes mail-spin` and the reduced-motion block
+ * that went with them are gone. They were also written twice: mail and mediawiki had the same six
+ * lines under different names, which is what a rule copied between plugins does.
+ */
+const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-none";
 </script>
 
 <template>
@@ -721,7 +730,7 @@ onMounted(() => {
                         >checked {{ checkedLabel }}</span
                     >
                     <Button
-                        class="mail-icon-button size-8 flex-none text-muted-foreground"
+                        :class="[BUSY, 'size-8 flex-none text-muted-foreground']"
                         variant="ghost"
                         size="icon"
                         type="button"
@@ -766,17 +775,7 @@ onMounted(() => {
                             @click="openThread(row)"
                             @dragstart="startMailDrag($event, row.container.id, row.subject)"
                         >
-                            <span
-                                v-if="row.info"
-                                class="mail-avatar"
-                                aria-hidden="true"
-                                :style="{
-                                    background: avatarColours(row.info).background,
-                                    color: avatarColours(row.info).foreground
-                                }"
-                                >{{ initialsOf(row.info) }}</span
-                            >
-                            <span v-else class="mail-avatar mail-avatar-empty" aria-hidden="true"></span>
+                            <MailAvatar :info="row.info" />
 
                             <span class="mail-row-from">
                                 <!-- Said on the row, because a folder is where you go looking for the
@@ -837,7 +836,7 @@ onMounted(() => {
                     {{ readingCount }} messages
                 </span>
                 <Button
-                    class="mail-icon-button size-8 flex-none text-muted-foreground"
+                    :class="[BUSY, 'size-8 flex-none text-muted-foreground']"
                     variant="ghost"
                     size="icon"
                     type="button"
@@ -857,7 +856,7 @@ onMounted(() => {
                     </svg>
                 </Button>
                 <Button
-                    class="mail-icon-button size-8 flex-none text-muted-foreground"
+                    :class="[BUSY, 'size-8 flex-none text-muted-foreground']"
                     variant="ghost"
                     size="icon"
                     type="button"
@@ -881,3 +880,209 @@ onMounted(() => {
         </section>
     </div>
 </template>
+
+<style scoped>
+/*
+ * The message list's rows: one grid, restated at a narrow width, and the states a row can be in.
+ *
+ * **Here rather than in `style.css` because this is the only template that has a `.mail-row`.** The
+ * rules are relationships between the parts of one row — which cell each part sits in, what the row's
+ * unread and selected states do to the text inside it — and a scoped block is the closest a stylesheet
+ * gets to living next to the markup it describes. What could not come along is the reach into
+ * CodeMirror and the `[data-mode]` contract, which are about other components; those stay.
+ *
+ * **The grid is still CSS, and ADR 0026 is why.** Rewriting a named-area grid and its container query
+ * as utilities makes it worse, not better: `grid-template-areas` has no utility, and the states are
+ * descendant rules whose Tailwind form would be four `group-data-*` variants competing for one
+ * property — resolved by Tailwind's emission order, which is the trap `chip.ts` records.
+ */
+.mail-rows {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+/*
+ * A separator *between* rows — `li + li`, so there is no line above the first or below the last. A
+ * list fenced top and bottom reads as a box that ended; these are only there to keep two rows apart.
+ *
+ * Drawn on the list item rather than the button so it spans the full width including the avatar
+ * gutter, and does not move when a row is hovered.
+ */
+
+.mail-rows > li + li {
+    border-top: 1px solid var(--border);
+}
+
+.mail-row {
+    display: grid;
+    /*
+     * Avatar, sender, subject, preview, count, time.
+     *
+     * The last two columns are **fixed**, which is the point: the time sat immediately after a badge
+     * that is only there when a thread has more than one message, so it landed in a different place on
+     * every row. A column that is always the same width — with an empty cell in it when there is
+     * nothing to say — is what makes a column of times read as a column.
+     */
+    grid-template-columns: auto minmax(7rem, 11rem) minmax(5rem, 1fr) minmax(0, 1.4fr) 1.75rem 4.5rem;
+    grid-template-areas: "avatar from subject preview count when";
+    gap: 0.15rem 0.75rem;
+    align-items: center;
+    width: 100%;
+    padding: 0.5rem 0.6rem;
+    border: 0;
+    border-radius: calc(var(--radius) - 2px);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+/*
+ * Read and unread, which is the one distinction a folder listing exists to make.
+ *
+ * Drawn the way Gmail draws it, because it is the shape everyone already reads: an **unread** row is
+ * on the paper the list is printed on, in full-strength type at 600; a **read** one recedes into a
+ * faint band with its sender and subject in the muted colour. Weight alone — which is what this had —
+ * is not enough at this size in a dense list, and a folder where everything is the same near-black is
+ * a folder with no unread state at all.
+ *
+ * The tint is deliberately about a third of `--muted`. That token is also `--accent`, so a read row
+ * drawn at full strength would be a row that looks permanently hovered, and hovering one would say
+ * nothing. At this strength the three states are ordered: plain, faint, accent.
+ */
+
+.mail-row {
+    background: color-mix(in oklab, var(--muted) 35%, transparent);
+}
+
+.mail-row[data-unread] {
+    background: transparent;
+}
+
+.mail-row .mail-row-from,
+.mail-row .mail-row-subject {
+    color: var(--muted-foreground);
+}
+
+.mail-row[data-unread] .mail-row-from,
+.mail-row[data-unread] .mail-row-subject,
+.mail-row[data-unread] .mail-row-when {
+    color: var(--foreground);
+    font-weight: 600;
+}
+
+.mail-row:hover,
+.mail-row[data-selected] {
+    background: var(--accent);
+    color: var(--accent-foreground);
+}
+
+/*
+ * Under the pointer, or open beside the list, the row is one colour again — the read/unread greys
+ * would otherwise fight the accent background they are sitting on. The weight stays, so an unread row
+ * is still an unread row while it is being hovered.
+ */
+
+.mail-row:hover .mail-row-from,
+.mail-row:hover .mail-row-subject,
+.mail-row[data-selected] .mail-row-from,
+.mail-row[data-selected] .mail-row-subject {
+    color: inherit;
+}
+
+/* The avatar is `MailAvatar.vue`; the grid only says where it goes. A scoped selector reaches a
+   child component's root element, which is what makes that split possible. */
+.mail-avatar {
+    grid-area: avatar;
+}
+
+.mail-row-from {
+    grid-area: from;
+}
+
+.mail-row-subject {
+    grid-area: subject;
+}
+
+.mail-row-preview {
+    grid-area: preview;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+}
+
+.mail-row-from,
+.mail-row-subject,
+.mail-row-preview {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mail-row-count {
+    grid-area: count;
+    justify-self: end;
+    min-width: 1.25rem;
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    text-align: center;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
+}
+
+/* Only a badge when there is a number in it: an empty pill is a smudge. */
+
+.mail-row-count:not(:empty) {
+    background: var(--muted);
+    color: var(--muted-foreground);
+}
+
+.mail-row-when {
+    grid-area: when;
+    justify-self: end;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/*
+ * Narrow: three rows instead of six columns.
+ *
+ * Sender and time on the first, subject and count on the second, the preview across the third — the
+ * shape every mail client on a phone converges on, and the shape this list needs the moment a thread
+ * is open beside it. The avatar spans all three.
+ */
+
+@container (max-width: 44rem) {
+    .mail-row {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas:
+            "avatar from    when"
+            "avatar subject count"
+            "avatar preview preview";
+        align-items: start;
+        padding: 0.55rem 0.6rem;
+    }
+
+    .mail-avatar {
+        align-self: start;
+        margin-top: 0.1rem;
+    }
+
+    .mail-row-preview {
+        /* Two lines of content on the third row: the extra one is free here and is what makes the
+           stacked layout worth having over the single line it replaces. */
+        white-space: normal;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+    }
+}
+</style>

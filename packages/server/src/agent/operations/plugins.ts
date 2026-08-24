@@ -137,6 +137,16 @@ export function pluginOperations(deps: OperationDeps): Operation[] {
                             `Available: ${available.join(", ") || "none"}.`
                     );
                 }
+                if (found.capability.browserOnly) {
+                    // It is not in the list above, so this is a name the model knew from somewhere
+                    // else. Saying where the code lives is the difference between "try again" and
+                    // "look for another way".
+                    const available = await capabilityNames(deps);
+                    throw new Error(
+                        `"${name}" is implemented in the browser and a turn has no page, so it cannot ` +
+                            `be called from here. Available: ${available.join(", ") || "none"}.`
+                    );
+                }
                 const result = await callService(deps, ctx, {
                     containerId,
                     pluginId: found.descriptor.pluginId,
@@ -223,7 +233,10 @@ export async function offeredCapabilities(deps: OperationDeps): Promise<string[]
     const lines: string[] = [];
     for (const descriptor of await deps.types.knownTypes()) {
         for (const capability of descriptor.capabilities) {
-            if (resolveRisk(capability) === "never") {
+            // `never` is a policy — nobody may call this from a turn. `browserOnly` is a fact about
+            // where the code is: `invoke_capability` goes to a service over `/rpc` and the server has
+            // no page, so offering one is offering a door that answers "refused" and nothing else.
+            if (resolveRisk(capability) === "never" || capability.browserOnly) {
                 continue;
             }
             lines.push(
@@ -255,7 +268,9 @@ async function capabilityNames(deps: OperationDeps): Promise<string[]> {
     const names = new Set<string>();
     for (const descriptor of await deps.types.knownTypes()) {
         for (const capability of descriptor.capabilities) {
-            if (resolveRisk(capability) !== "never") {
+            // The same two exclusions the offered list makes: a name that would be refused is not an
+            // answer to "what could I have called instead".
+            if (resolveRisk(capability) !== "never" && !capability.browserOnly) {
                 names.add(capability.name);
             }
         }

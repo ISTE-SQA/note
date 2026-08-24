@@ -263,18 +263,39 @@ export const manifest = {
             // A copy of an unsent mail is a second unsent mail, which is a way to send something twice.
             copyable: false,
             crdt: { schema: "document@1" },
+            /*
+             * **Recipients are part of drafting**, which is the half of §8 this type exists for.
+             *
+             * They were left out until 2026-08-24 and the omission looked like a limit rather than a
+             * gap: asked to write to bob@example.com, a real model spent eight tool calls looking for
+             * a door — reading another draft, searching mail-drafts for the string "To:" — and then
+             * wrote `To: bob@example.com` as the *first line of the body*. That draft opens in the
+             * composer with an empty To field and a message that begins by naming its own addressee.
+             *
+             * Nothing about the hard limit changes. `to` and `cc` are `container.config`, the same
+             * fields the composer writes when a person types in them; SMTP is reached by `send`,
+             * which is `never` in every mode, and the person who presses it sees the addresses first.
+             * There is no `bcc` because there is no `bcc` anywhere in this plugin — not in
+             * `DraftFields`, not in the composer, not in what `send` puts on the wire.
+             */
             agentSchema: {
                 create: {
                     type: "object",
                     required: ["title"],
                     properties: {
                         title: { type: "string", description: "The subject line." },
+                        to: {
+                            type: "array",
+                            items: { type: "string" },
+                            description: "Who it is addressed to, as e-mail addresses. Nothing is sent."
+                        },
+                        cc: { type: "array", items: { type: "string" }, description: "Copied, as e-mail addresses." },
                         content: {
                             type: "string",
                             description:
-                                "The body, as markdown. Reference another container with " +
-                                "!embed[<containerId>] on a line of its own; it is rendered and " +
-                                "attached when a person sends this."
+                                "The body, as markdown — the message itself, without To or Subject " +
+                                "lines. Reference another container with !embed[<containerId>] on a " +
+                                "line of its own; it is rendered and attached when a person sends this."
                         }
                     }
                 },
@@ -282,6 +303,8 @@ export const manifest = {
                     type: "object",
                     properties: {
                         title: { type: "string" },
+                        to: { type: "array", items: { type: "string" } },
+                        cc: { type: "array", items: { type: "string" } },
                         content: { type: "string", description: "Replacement body." },
                         append: { type: "string", description: "Markdown added to the end." }
                     }

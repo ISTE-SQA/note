@@ -194,7 +194,18 @@ export function buildMessages(
     return messages;
 }
 
-/** The sentence that turns the last round into an answer: no tools, finish from what you have. */
+/**
+ * The sentence that turns the last round into an answer: no tools, finish from what you have.
+ *
+ * Worded as the *turn's* limit rather than as an instruction, because of where it has to be put. It
+ * is pushed as a user message — a chat template that allows a system message only at index zero
+ * rejects the whole request otherwise — and a model reading "do not call any more tools" as something
+ * the person just said answers them about it: asked to draft a reply and cut off mid-search, one
+ * replied "you've asked me not to call any more tools, so I have not created the draft", which blames
+ * the reader for a budget they never set and never saw. Saying whose limit it is costs nothing and
+ * gets "I ran out of rounds" instead, which is both true and something to act on.
+ */
 export const finishingInstruction =
-    "Answer now with what you already have. Do not call any more tools. If the answer is incomplete, " +
-    "say what is missing.";
+    "This turn has reached the limit on how much one turn may do, so this is the last round and no " +
+    "tool can be called from it. Answer now from what you already have. If something you set out to " +
+    "do is not done, say so plainly — say what is left and offer to carry on in the next message.";

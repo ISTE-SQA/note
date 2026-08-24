@@ -23,6 +23,7 @@ import type { ExportService } from "./exports/service.js";
 import type { Jobs } from "./jobs/queue.js";
 import type { PluginRegistry } from "./plugins/registry.js";
 import type { SearchService } from "./search/service.js";
+import type { SyncHub } from "./ws/sync.js";
 import type { NotificationService } from "./shell/notifications.js";
 import type { ViewGroupService } from "./shell/view-groups.js";
 import type { WorkflowAuthoring } from "./workflows/authoring.js";
@@ -50,6 +51,8 @@ declare module "fastify" {
         /** The document the assistant keeps what it was told to remember in (ADR 0050). */
         agentMemory: MemoryStore;
         pluginRegistry: PluginRegistry;
+        /** The CRDT fan-out, so a server-side write reaches whoever has the container open. */
+        syncHub: SyncHub;
         jobs: Jobs;
         blobStorage: BlobStorage;
         blobService: BlobService;

@@ -49,6 +49,17 @@ export interface FilterResult {
     dropped: string[];
     /** Required names the caller did not supply. */
     missing: string[];
+    /**
+     * Names the schema *does* declare whose value was not of the declared kind and could not be
+     * bent into it — a string where an array was wanted, a word where a number was.
+     *
+     * Separate from {@link dropped} because it is a different sentence to the caller: that one says
+     * "this type has no such field", and this one says "it has that field and I could not use what
+     * you gave it". Until 2026-08-24 the two were one silence — {@link coerce} returned undefined and
+     * the loop simply moved on — so a draft addressed to `to: "bob@example.com"` against an array
+     * came back reporting success with no recipient and nothing said about why.
+     */
+    malformed: string[];
 }
 
 export function filterAgentFields(
@@ -63,14 +74,21 @@ export function filterAgentFields(
 
     const fields: AgentFields = { config: {} };
     const dropped: string[] = [];
+    const malformed: string[] = [];
 
     for (const [name, raw] of Object.entries(given)) {
         if (!declared.includes(name)) {
             dropped.push(name);
             continue;
         }
+        // Nothing said is not the same as something unusable: a caller that passes `location: null`
+        // has left it out, and saying so back would be noise.
+        if (raw === null || raw === undefined) {
+            continue;
+        }
         const value = coerce(raw, properties[name]?.type);
         if (value === undefined) {
+            malformed.push(name);
             continue;
         }
         if (name === "title") {
@@ -91,7 +109,7 @@ export function filterAgentFields(
         return !(name in fields.config);
     });
 
-    return { fields, dropped, missing };
+    return { fields, dropped, missing, malformed };
 }
 
 /**
@@ -121,14 +139,51 @@ export function describeFields(descriptor: ContainerTypeDescriptor): string {
     const properties = (schema?.properties ?? {}) as Record<string, { type?: unknown; description?: unknown }>;
     const required = new Set(Array.isArray(schema?.required) ? (schema.required as unknown[]).filter(isString) : []);
     const names = Object.keys(properties);
-    if (names.length === 0) {
-        return `${descriptor.type}: ${descriptor.label} (title only)`;
-    }
     const parts = names.map((name) => {
         const type = typeof properties[name]?.type === "string" ? (properties[name].type as string) : "string";
-        return `${name}${required.has(name) ? "*" : ""}: ${type}`;
+        const about = properties[name]?.description;
+        // The description is the whole reason a plugin author writes one, and until 2026-08-24 nothing
+        // read it: "Who it is addressed to, as e-mail addresses. Nothing is sent." and "Reference
+        // another container with !embed[<containerId>] on a line of its own" were both written into
+        // manifests, for the model, and never sent to it. Trimmed because this list is in the tool
+        // description and is therefore sent on every round of every turn.
+        const gloss = typeof about === "string" && about.trim() ? ` (${clip(about.trim())})` : "";
+        return `${name}${required.has(name) ? "*" : ""}: ${type}${gloss}`;
     });
-    return `${descriptor.type}: ${descriptor.label} — ${parts.join(", ")}`;
+    const fields = parts.length > 0 ? parts.join(", ") : "title only";
+    return `${descriptor.type}: ${descriptor.label} — in ${placesFor(descriptor)} — ${fields}`;
+}
+
+/** A description down to one clause, at a word boundary. */
+function clip(text: string): string {
+    const flat = text.replace(/\s+/g, " ");
+    if (flat.length <= glossLimit) {
+        return flat;
+    }
+    const cut = flat.slice(0, glossLimit);
+    return `${cut.slice(0, cut.lastIndexOf(" ")) || cut}…`;
+}
+
+/** Long enough for a sentence that says something, short enough to pay for on every round. */
+const glossLimit = 110;
+
+/**
+ * Where one of these may be created, named the way `create_container` takes `parentId`.
+ *
+ * The list said what each type *holds* and never where it *goes*, and the constraints are tight:
+ * a `mail-draft` only inside a mail folder or thread, a `rocketchat-draft` only inside a channel,
+ * a `calendar-event` only inside a calendar. A model that cannot see that has to find out by being
+ * refused, and being refused costs a round out of the six a turn gets — which on 2026-08-24 was the
+ * whole of why "draft a reply to the last mail in my inbox" ended with a paragraph of prose and no
+ * draft: seventeen calls spent walking the tree, and the budget gone before it wrote anything.
+ *
+ * Type ids rather than labels, because ids are what the caller passes back.
+ */
+function placesFor(descriptor: ContainerTypeDescriptor): string {
+    if (descriptor.creatableIn.includes("*")) {
+        return "any container that takes one";
+    }
+    return descriptor.creatableIn.length > 0 ? descriptor.creatableIn.join(" or ") : "nothing you can reach";
 }
 
 function isString(value: unknown): value is string {
@@ -144,9 +199,6 @@ function isString(value: unknown): value is string {
  * reaches this.
  */
 function coerce(value: unknown, declared: unknown): unknown {
-    if (value === null || value === undefined) {
-        return undefined;
-    }
     switch (declared) {
         case "boolean":
             return typeof value === "boolean" ? value : String(value).toLowerCase() === "true";
@@ -156,7 +208,16 @@ function coerce(value: unknown, declared: unknown): unknown {
             return Number.isFinite(parsed) ? parsed : undefined;
         }
         case "array":
-            return Array.isArray(value) ? value : undefined;
+            // One of a thing is a list of one, and answering `to: "bob@example.com"` for a list of
+            // addresses is the same kind of near-miss as `"true"` for a boolean — the right thing in
+            // the wrong shape. An object is not: `{to: {...}}` is a different answer, not this one
+            // badly spelled, and it goes back as malformed.
+            if (Array.isArray(value)) {
+                return value;
+            }
+            return typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+                ? [value]
+                : undefined;
         case "object":
             return typeof value === "object" && !Array.isArray(value) ? value : undefined;
         case "string":

@@ -126,15 +126,29 @@ export const manifest = {
                     argsSchema: bibtexArgs
                 }
             ],
+            /*
+             * The fields of a record, flat — which is how a model answers and *not* how this plugin
+             * stores them. `readSource` reads both shapes for that reason; see the note there.
+             *
+             * `journal`, `booktitle`, `publisher` and `pages` were added on 2026-08-24 because the
+             * assistant, given a CVPR paper, wrote "The record type has no dedicated venue field, so
+             * CVPR is noted in the abstract" — a fair conclusion from a schema that offers a DOI and
+             * no place to say where a thing was published. They are `knownFields`; the form has drawn
+             * a box for each of them all along.
+             */
             agentSchema: {
                 create: {
                     type: "object",
                     required: ["title"],
                     properties: {
                         title: { type: "string" },
-                        entryType: { type: "string" },
-                        author: { type: "string" },
+                        entryType: { type: "string", description: "article, book, inproceedings, … Defaults to misc." },
+                        author: { type: "string", description: "Every author, in one string, separated by ' and '." },
                         year: { type: "string" },
+                        journal: { type: "string" },
+                        booktitle: { type: "string", description: "The proceedings or collection it appeared in." },
+                        publisher: { type: "string" },
+                        pages: { type: "string" },
                         doi: { type: "string" },
                         url: { type: "string" },
                         abstract: { type: "string" }
@@ -147,6 +161,10 @@ export const manifest = {
                         entryType: { type: "string" },
                         author: { type: "string" },
                         year: { type: "string" },
+                        journal: { type: "string" },
+                        booktitle: { type: "string" },
+                        publisher: { type: "string" },
+                        pages: { type: "string" },
                         doi: { type: "string" },
                         url: { type: "string" },
                         abstract: { type: "string" },

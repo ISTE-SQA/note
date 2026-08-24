@@ -114,9 +114,11 @@ export function readOperations(deps: OperationDeps): Operation[] {
             risk: "read",
             description:
                 "List what is directly inside a container. Use it to walk the tree; a directory's whole " +
-                "content is its children. Omit containerId to list the roots — the top level of the " +
-                "tree, which is where a container with no parent lives. Pass depth to walk further " +
-                "down in one call and get the subtree as an indented listing.",
+                "content is its children. Each row carries when it last changed, so the newest or " +
+                "oldest thing in a folder can be picked out without opening any of them. Omit " +
+                "containerId to list the roots — the top level of the tree, which is where a container " +
+                "with no parent lives. Pass depth to walk further down in one call and get the subtree " +
+                "as an indented listing.",
             args: {
                 type: "object",
                 properties: {
@@ -145,7 +147,8 @@ export function readOperations(deps: OperationDeps): Operation[] {
                                 id: { type: "string" },
                                 type: { type: "string" },
                                 title: { type: "string" },
-                                hasChildren: { type: "boolean" }
+                                hasChildren: { type: "boolean" },
+                                updatedAt: { type: "string" }
                             }
                         }
                     }
@@ -186,7 +189,8 @@ export function readOperations(deps: OperationDeps): Operation[] {
                                 id: root.id,
                                 type: root.type,
                                 title: root.title,
-                                hasChildren: root.hasChildren
+                                hasChildren: root.hasChildren,
+                                updatedAt: root.updatedAt
                             }))
                         }
                     };
@@ -207,7 +211,8 @@ export function readOperations(deps: OperationDeps): Operation[] {
                             id: child.id,
                             type: child.type,
                             title: child.title,
-                            hasChildren: child.hasChildren
+                            hasChildren: child.hasChildren,
+                            updatedAt: child.updatedAt
                         }))
                     }
                 };
@@ -261,15 +266,37 @@ export function readOperations(deps: OperationDeps): Operation[] {
                     };
                 }
 
-                if (projection.source === "title" || !projection.text.trim()) {
+                if (projection.source === "title") {
                     // Not a dead end and not an empty container: the type has no text projection, and
                     // saying which of the two it is stops a walk being abandoned over a `table`.
                     return {
                         summary: `${container.title || "(untitled)"} — no text`,
                         detail:
-                            `"${container.title}" is a ${container.type} and publishes no text projection. ` +
-                            "Its plugin may not provide one, or its service may be down.",
+                            `"${container.title}" is a ${container.type} and no text came back for it. ` +
+                            "Its plugin may publish no projection for this type, or it answered with " +
+                            "nothing because there is nothing in it, or its service may be down.",
                         value: { ...base, text: "", source: "title", truncated: false }
+                    };
+                }
+
+                if (!projection.text.trim()) {
+                    /*
+                     * **Empty is not the same as unreadable**, and until 2026-08-24 both came back as
+                     * the sentence above.
+                     *
+                     * A projection with a `source` other than `title` is one somebody answered: the
+                     * document was read, the plugin's service replied. If what came back is blank,
+                     * the container is blank — a draft nobody has written in, a table with no cells,
+                     * a page that was just created. Told instead that the *type* publishes no text
+                     * and that its service may be down, a model goes looking for the door it has
+                     * already opened: in a measured run it read an empty draft, was told this, and
+                     * spent three further calls hunting for another way in before giving up and
+                     * writing the recipient into the message body.
+                     */
+                    return {
+                        summary: `${container.title || "(untitled)"} — empty`,
+                        detail: `"${container.title}" is a ${container.type} and there is nothing in it yet.`,
+                        value: { ...base, text: "", source: projection.source, truncated: false }
                     };
                 }
 

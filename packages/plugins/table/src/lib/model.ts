@@ -395,6 +395,36 @@ export function setCellText(doc: LoroDoc, rowId: string, columnId: string, block
  * on the grid is the document. Cell strings arrive already unescaped, so a `\|` that a person typed
  * to mean a pipe becomes a pipe and never needs escaping again.
  */
+/**
+ * Empties a grid — every row, every column, every cell — leaving a document {@link fillFromCells} can
+ * fill as though it were new.
+ *
+ * The pair exists because "replace this table's contents" is one thing a caller wants and two things
+ * the document needs. Merging a rectangle into a grid of a different shape has no answer anybody
+ * would predict: three rows written over four leaves a fourth nobody asked about, and columns that
+ * used to hold something now hold half of it.
+ *
+ * Deleting rather than starting a fresh document, and that is the whole point of doing it this way:
+ * this is a CRDT with other peers in it. A new `LoroDoc` shares no history with the one on the
+ * server, so its "update" is a second document rather than a change to the first, and the two would
+ * merge into a grid with both sets of rows in it.
+ */
+export function clearGrid(doc: LoroDoc): void {
+    const columns = columnList(doc);
+    const rows = rowList(doc);
+    const cells = cellMap(doc);
+    for (const key of cells.keys()) {
+        cells.delete(key);
+    }
+    if (rows.length > 0) {
+        rows.delete(0, rows.length);
+    }
+    if (columns.length > 0) {
+        columns.delete(0, columns.length);
+    }
+    doc.commit();
+}
+
 export function fillFromCells(doc: LoroDoc, cells: string[][], options: { headerRow?: boolean } = {}): void {
     const width = cells.reduce((widest, row) => Math.max(widest, row.length), 0);
     const columnIds = Array.from({ length: width }, (_, index) => insertColumn(doc, index));

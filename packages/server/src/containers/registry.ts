@@ -351,8 +351,40 @@ export class ContainerTypeRegistry {
         const descriptor = await this.describeType(type);
         const parent = (await this.ready()).get(parentType);
         if (!this.allows(descriptor, parent, parentType)) {
-            throw badRequest(`A ${descriptor.label} cannot be put inside a ${parent?.label ?? parentType}`);
+            throw badRequest(
+                `A ${descriptor.label} cannot be put inside a ${parent?.label ?? parentType}. ` +
+                    this.whereItGoes(descriptor, parent, parentType)
+            );
         }
         return descriptor;
+    }
+
+    /**
+     * The half of the rule that refused, said as the thing to do instead.
+     *
+     * A refusal that only says no costs the caller a round to learn nothing — which matters most for
+     * the assistant, whose turn is six rounds long and who has no other way to find out where a
+     * `mail-draft` may live. This is `write_workflow`'s lesson from ADR 0057 applied to placement: a
+     * refusal that teaches can be answered on the next call, and one that does not is where a turn
+     * ends. It is the same sentence in the sidebar's error toast, where it is no less useful.
+     *
+     * Type ids rather than labels, because an id is what a caller passes back.
+     */
+    private whereItGoes(
+        child: ContainerTypeDescriptor,
+        parent: ContainerTypeDescriptor | undefined,
+        parentType: string
+    ): string {
+        const goes = child.creatableIn.includes("*") || child.creatableIn.includes(parentType);
+        if (!goes) {
+            return child.creatableIn.length > 0
+                ? `A ${child.type} goes inside: ${child.creatableIn.join(", ")}.`
+                : `A ${child.type} is made by its own plugin and cannot be placed from outside it.`;
+        }
+        // The child would go anywhere; it is the parent that does not take this one.
+        const takes = parent?.contains ?? [];
+        return takes.length > 0
+            ? `A ${parentType} holds: ${takes.join(", ")}.`
+            : `A ${parentType} holds nothing; it is not a place to put things.`;
     }
 }

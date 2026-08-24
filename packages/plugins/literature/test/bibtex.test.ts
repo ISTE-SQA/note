@@ -120,6 +120,29 @@ describe("the source model", () => {
         const stored = readSource({ fields: { title: "Old" } }, "Renamed in the tree");
         expect(stored.fields.title).toBe("Renamed in the tree");
     });
+
+    /**
+     * The shape the **assistant** writes, which is flat: `agentSchema` declares `author` and `year`
+     * as properties of their own, and `operations/fields.ts` puts every property that is not `title`,
+     * `content` or `append` straight into `container.config`. Read only from `config.fields`, all of
+     * it was discarded in silence — measured on 2026-08-24, a record created with author, year, DOI
+     * and abstract all supplied projected as its title and a full stop.
+     */
+    it("reads a field written flat, which is how the assistant writes one", () => {
+        const stored = readSource(
+            { entryType: "inproceedings", author: "He, Kaiming", year: "2016", doi: "10.1109/CVPR.2016.90" },
+            "Deep Residual Learning"
+        );
+        expect(stored.entryType).toBe("inproceedings");
+        expect(stored.fields.author).toBe("He, Kaiming");
+        expect(stored.fields.year).toBe("2016");
+        expect(sourceToText(stored, "Deep Residual Learning")).toContain("He, K. (2016)");
+    });
+
+    it("lets the nested shape win, because that is the one this plugin writes", () => {
+        const stored = readSource({ author: "Somebody Else", fields: { author: "Knuth, D. E." } }, "The TeXbook");
+        expect(stored.fields.author).toBe("Knuth, D. E.");
+    });
 });
 
 describe("citations", () => {

@@ -19,6 +19,9 @@ import { silentLogger, type Logger } from "./logger.js";
 
 export type RpcHandler = (envelope: PluginRpcEnvelope) => Promise<unknown> | unknown;
 
+/** A service's whole answer surface: capability and action names to the code behind them. */
+export type RpcHandlers = Record<string, RpcHandler>;
+
 export interface RpcServerOptions {
     /** The service token, the same value the platform was given at issue time. */
     token: string;
@@ -26,7 +29,7 @@ export interface RpcServerOptions {
     /** Defaults to every interface, because a service normally runs in its own container. */
     host?: string;
     /** Keyed by action name. An action with no handler is a 404, not a silent success. */
-    handlers: Record<string, RpcHandler>;
+    handlers: RpcHandlers;
     logger?: Logger;
 }
 

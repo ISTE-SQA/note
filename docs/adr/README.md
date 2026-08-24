@@ -96,3 +96,4 @@ Nothing outstanding.
 | [0055](0055-an-agent-step-declares-its-authority.md)                       | An agent step declares its authority                                                | accepted   |
 | [0056](0056-a-container-on-the-canvas.md)                                  | A container on the canvas                                                           | accepted   |
 | [0057](0057-the-assistant-writes-a-workflow.md)                            | The assistant writes a workflow, and never turns one on                             | accepted   |
+| [0058](0058-a-plugin-writes-its-own-layout.md)                             | A plugin's service writes its own layout, and the assistant fills a table           | accepted   |

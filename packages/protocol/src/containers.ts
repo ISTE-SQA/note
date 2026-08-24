@@ -448,6 +448,38 @@ export const containerCrdtQuerySchema = z.object({
     kind: z.enum(["content", "tree"]).default("content")
 });
 
+/**
+ * The other direction: a Loro **update** a plugin's service produced, for the platform to apply.
+ *
+ * The read above has existed since ADR 0036 and the write did not, which meant a layout the platform
+ * does not own could be read by anything and written by **a browser only**. A `table@1` is the case
+ * that showed what that costs: `table.fromCells` is registered in a page (§2.5), so the assistant —
+ * which has no page — could create a table of the right size and never put a number in it. Measured
+ * on 2026-08-24: it made the grid, called the capability, was refused, tried `edit_container`, was
+ * refused, and printed the table it could not write into its answer.
+ *
+ * An **update**, not a snapshot. A snapshot is the whole document as one peer believes it to be, and
+ * applying one as though it were a change is how a concurrent edit gets overwritten by a service that
+ * read the document a second earlier. An update carries only what the writer did, so it merges with
+ * whatever else happened — which is the entire reason the content is a CRDT (ADR 0001, D2).
+ *
+ * Base64, for the reason the read gives: the one thing a service has to get right is `btoa`.
+ */
+export const writeContainerCrdtRequestSchema = z.object({
+    kind: z.enum(["content", "tree"]).default("content"),
+    /** A Loro update, base64. `export({ mode: "update", from })` on the service's own document. */
+    update: z.string().min(1).max(8_000_000)
+});
+
+export type WriteContainerCrdtRequest = z.infer<typeof writeContainerCrdtRequestSchema>;
+
+export const writeContainerCrdtResponseSchema = z.object({
+    /** Bytes applied. Zero means the update said nothing this document did not already know. */
+    applied: z.number().int().nonnegative()
+});
+
+export type WriteContainerCrdtResponse = z.infer<typeof writeContainerCrdtResponseSchema>;
+
 /** How many bodies one request may ask for. A page of a transcript is forty; this is room to spare. */
 export const CONTENTS_LIMIT = 100;
 

@@ -1,6 +1,6 @@
 import { PluginServiceClient } from "./client.js";
 import { silentLogger, type Logger } from "./logger.js";
-import { serveRpc, type RpcServer } from "./rpc.js";
+import { serveRpc, type RpcHandlers, type RpcServer } from "./rpc.js";
 
 /**
  * A service whose whole job is answering "what does this container say?" (ADR 0036).
@@ -42,6 +42,17 @@ export interface TextProjectionOptions {
     logger?: Logger;
     /** One container's text. Throwing is allowed and reported; returning "" means "nothing to say". */
     project(input: ProjectionInput): Promise<string> | string;
+    /**
+     * Anything else this service answers, by capability or action name.
+     *
+     * A projection service is usually only that — one question, one answer — but "only that" turned
+     * out to be why a `table@1` could be read by the assistant and not written by it: the capability
+     * that fills a table was registered in a page, and this service, which is the only piece of the
+     * table plugin that runs on a server, had no room for a second handler. It does now, and
+     * `container.toText` is merged over whatever is here so a projection service cannot accidentally
+     * stop being one.
+     */
+    handlers?: RpcHandlers;
 }
 
 export interface TextProjectionService {
@@ -78,6 +89,7 @@ export function serveTextProjection(options: TextProjectionOptions): TextProject
         token,
         logger,
         handlers: {
+            ...options.handlers,
             async [toTextAction](envelope) {
                 const payload = (envelope.payload ?? {}) as { ticket?: unknown };
                 const text = await options.project({

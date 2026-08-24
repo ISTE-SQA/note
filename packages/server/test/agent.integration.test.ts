@@ -588,10 +588,22 @@ describe("the tools", () => {
         expect(deep.detail).toContain(child.id);
 
         // A directory has no text and never will; its content is its children, and reading one used
-        // to answer "no text projection" — true, useless, and the end of the walk.
+        // to answer "no text came back for it" — true, useless, and the end of the walk.
         const inside = await read.run(asUser(owner.id), { containerId: folder.id });
         expect(inside.detail).toContain(child.id);
-        expect(inside.detail).not.toContain("no text projection");
+        expect(inside.detail).not.toContain("no text came back");
+
+        /*
+         * **Every row says when it last changed**, which is the difference between "the most recent
+         * message in my inbox" costing one call and costing fifteen. Without it a listing gives no
+         * order, so the only way to find the newest of seven things was to open all seven and then
+         * ask `container_info` about all seven — measured on 2026-08-24, and the turn ran out before
+         * it wrote anything. To the minute: it sorts lexically and seconds answer nothing.
+         */
+        const stamp = child.updatedAt.slice(0, 16);
+        expect(shallow.detail).toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z/);
+        expect(deep.detail).toContain(`${stamp}Z`);
+        expect((deep.value as { items: { updatedAt?: string }[] }).items[0]?.updatedAt).toBeDefined();
     });
 
     /**
@@ -631,7 +643,35 @@ describe("the tools", () => {
         const outcome = await read.run(asUser(owner.id), { containerId: messageId });
 
         expect(outcome.detail).toContain("the figures are attached");
-        expect(outcome.detail).not.toContain("no text projection");
+        expect(outcome.detail).not.toContain("no text came back");
+    });
+
+    /**
+     * **Empty is not unreadable**, and both used to come back as the same sentence.
+     *
+     * A projection whose `source` is anything but `title` is one somebody answered — the document was
+     * read, the plugin's service replied — so a blank answer means the container is blank. Told
+     * instead that its type publishes no text and that its service may be down, a model goes looking
+     * for the door it has already opened: measured on 2026-08-24, one read an empty draft, was told
+     * exactly that, and spent three more calls hunting for another way in before giving up and
+     * writing the recipient into the message body.
+     */
+    it("tells an empty container apart from one it cannot read", async () => {
+        const root = await containers.ensureUserRoot(owner.id);
+        const blank = await containers.create(owner.id, {
+            type: "document",
+            parentId: root.id,
+            title: "Nothing written yet",
+            icon: null,
+            config: null
+        });
+
+        const registry = await buildRegistry(toolDeps());
+        const outcome = await registry.get("read_container")!.run(asUser(owner.id), { containerId: blank.id });
+
+        expect(outcome.detail).toContain("there is nothing in it yet");
+        expect(outcome.detail).not.toContain("no text came back");
+        expect(outcome.detail).not.toContain("service may be down");
     });
 });
 
@@ -808,7 +848,40 @@ describe("changing the tree", () => {
         const created = await containers.get(owner.id, (outcome.value as { containerId: string }).containerId);
         expect(created.title).toBe("Reports");
         expect(created.config ?? {}).toEqual({});
-        expect(outcome.detail).toContain("ignored: colour");
+        expect(outcome.detail).toContain("A directory has no field called colour");
+    });
+
+    /**
+     * The other half of "and only those": a field the type *does* declare, given something that is
+     * not of its kind. `coerce` returned undefined and the loop moved on, so this was reported by
+     * nothing at all — which is how a draft the assistant addressed to somebody came back addressed
+     * to nobody, with `create_container` saying it had worked (measured 2026-08-24).
+     */
+    it("says which declared field it could not use, and what kind it wanted", async ({ skip }) => {
+        const descriptor = (await app.server.containerTypes.ready()).get("mail-draft");
+        if (!descriptor?.agentSchema?.create) {
+            skip("the mail plugin is not installed in this database");
+        }
+
+        const registry = await buildRegistry(toolDeps());
+        const root = await containers.ensureUserRoot(owner.id);
+        const folder = await containers.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Not a mail folder",
+            icon: null,
+            config: null
+        });
+
+        // A draft does not go in a directory, and being told so must name the places it does go.
+        await expect(
+            registry.get("create_container")!.run(asUser(owner.id), {
+                parentId: folder.id,
+                type: "mail-draft",
+                title: "Quarterly numbers",
+                fields: { to: ["bob@example.test"] }
+            })
+        ).rejects.toThrow(/mail-thread, mail-folder/);
     });
 
     it("refuses a plugin verb the manifests classify as never, as an outcome rather than a throw", async () => {

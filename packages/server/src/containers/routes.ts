@@ -24,6 +24,8 @@ import {
     setAclRequestSchema,
     setSecretsRequestSchema,
     updateContainerRequestSchema,
+    writeContainerCrdtRequestSchema,
+    writeContainerCrdtResponseSchema,
     writeContentRequestSchema,
     writeContentResponseSchema
 } from "@note/protocol";
@@ -31,6 +33,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Actor } from "../auth/principal.js";
+import { badRequest, notFound } from "../http/errors.js";
 
 const paramsSchema = z.object({ id: idSchema });
 
@@ -160,6 +163,63 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
                 snapshot: Buffer.from(snapshot).toString("base64"),
                 schema: descriptor.crdtSchema ?? null
             };
+        }
+    );
+
+    /**
+     * The same document, written — the other half of the read above, and new since 2026-08-24.
+     *
+     * ADR 0010 gave a service a way to write **markdown** (`PUT /content`), and ADR 0036 gave it a way
+     * to *read* any layout. Between them was a gap the shape of every type that is not markdown: a
+     * `table@1` could be read by anything and written by a browser only, so `table.fromCells` lived in
+     * a page and the assistant — which has no page — could make an empty grid of the right size and
+     * nothing else. That is the same "a door with nothing behind it" ADR 0057 removed for workflows.
+     *
+     * **Its own types, strictly.** `requireService` would also allow a child two manifests agreed on
+     * (a `file` inside a `mail-message`), and that is right for reading a container the service
+     * maintains. It is not right for handing over raw CRDT bytes: what the layout of somebody else's
+     * type means is their business, and a service that may write those bytes may write anything into
+     * it. So this checks `containerTypes` itself and the wider rule stays where it was.
+     *
+     * The update is applied as a peer's changes and published to whoever has the container open, so a
+     * table the assistant filled appears in front of a person looking at it rather than on reload.
+     */
+    routes.put(
+        "/api/containers/:id/crdt",
+        {
+            preHandler: app.requirePluginService,
+            schema: {
+                tags: ["containers"],
+                params: paramsSchema,
+                body: writeContainerCrdtRequestSchema,
+                response: {
+                    200: writeContainerCrdtResponseSchema,
+                    400: apiErrorSchema,
+                    403: apiErrorSchema,
+                    404: apiErrorSchema
+                }
+            }
+        },
+        async (request) => {
+            const service = request.service!;
+            const row = await containers.row(request.params.id);
+            if (!service.containerTypes.includes(row.type)) {
+                // Not found rather than forbidden, exactly as `resolveService` answers: a service must
+                // not be able to learn which container ids exist outside its own types.
+                throw notFound("No such container");
+            }
+            const update = Buffer.from(request.body.update, "base64");
+            if (update.length === 0) {
+                throw badRequest("The update was empty or not base64");
+            }
+            const applied = await app.crdtService.applyUpdate(
+                request.params.id,
+                request.body.kind,
+                update,
+                `plugin:${service.pluginId}`
+            );
+            app.syncHub.publishServerUpdate(request.params.id, request.body.kind, applied.payload);
+            return { applied: applied.payload.length };
         }
     );
 

@@ -18,6 +18,8 @@ import type {
     TriggerFiredResponse,
     UpdateContainerRequest,
     UploadTicket,
+    WriteContainerCrdtRequest,
+    WriteContainerCrdtResponse,
     WriteContentRequest,
     WriteContentResponse
 } from "@note/protocol";
@@ -293,6 +295,48 @@ export class PluginServiceClient {
             snapshot: Uint8Array.from(Buffer.from(response.snapshot, "base64")),
             schema: response.schema
         };
+    }
+
+    /**
+     * A Loro **update** this service produced, applied to one of its own containers.
+     *
+     * The write that {@link getContainerCrdt} had no counterpart for. Until it existed, a layout the
+     * platform does not own could be read by a service and written by a browser only — which is why
+     * the assistant could create a table and not fill it, and why `table.fromCells` had to live in a
+     * page. The platform applies it as a peer's changes and publishes it, so somebody with the
+     * container open sees the write arrive.
+     *
+     * **An update, not a snapshot.** Export what *this* document did — `doc.export({ mode: "update",
+     * from })` against the version you imported, or `{ mode: "update" }` on a document you built from
+     * nothing — and never the whole state as a substitute. A snapshot applied as a change is one
+     * peer's whole opinion of the document, which merges cleanly and quietly undoes anybody who was
+     * editing at the same time.
+     *
+     * Only the service's **own** container types: the wider rule that lets one reach a child two
+     * manifests agreed on does not extend to raw bytes, because what those bytes mean belongs to
+     * whoever declared the layout.
+     */
+    async writeContainerCrdt(
+        id: string,
+        update: Uint8Array,
+        kind: "content" | "tree" = "content",
+        signal?: AbortSignal
+    ): Promise<number> {
+        const response = await this.request<WriteContainerCrdtResponse>(
+            `/api/containers/${encodeURIComponent(id)}/crdt`,
+            {
+                method: "PUT",
+                body: {
+                    kind,
+                    update: Buffer.from(update).toString("base64")
+                } satisfies WriteContainerCrdtRequest,
+                // A CRDT update is idempotent by construction: applying the same changes twice leaves
+                // the document saying exactly what it said after the first time.
+                idempotent: true,
+                signal
+            }
+        );
+        return response.applied;
     }
 
     /**

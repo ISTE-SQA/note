@@ -149,6 +149,7 @@ describe("the first-party manifests", () => {
             "rocketchat:rocketchat-channel.stopFetching": "write",
             "rocketchat:rocketchat.startDirectMessage": "never",
             "table:table.fromCells": "write",
+            "table:table.setCells": "write",
           }
         `);
     });

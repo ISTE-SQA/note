@@ -45,7 +45,41 @@ export const manifest = {
                     name: "table.fromCells",
                     /** Creates a table from strings the caller already had. Reaches nothing outside. */
                     risk: "write",
-                    description: "Creates a table container from a rectangle of plain strings."
+                    description: "Creates a table container from a rectangle of plain strings.",
+                    /*
+                     * Registered in a page and nowhere else (`src/index.ts`), because it is what a
+                     * *person's* gesture calls: the document plugin turning a pasted `| a | b |` into
+                     * a real table, through the platform so that neither plugin imports the other.
+                     *
+                     * Saying so is what keeps it out of the assistant's list of capabilities. It was
+                     * offered there for a year and answered "the dev.note.table service refused that
+                     * action" every time — a door with nothing behind it, which is the thing ADR 0057
+                     * is about. `table.setCells` below is the one a turn can reach.
+                     */
+                    browserOnly: true
+                },
+                {
+                    name: "table.setCells",
+                    /**
+                     * Writes this table's own document and reaches nothing outside it — the same class
+                     * as `fromCells`, which is the same work with the container already made.
+                     */
+                    risk: "write",
+                    description:
+                        "Replaces this table's contents. Call it on the table itself with " +
+                        "`cells`: an array of rows, each row an array of strings — the first row is " +
+                        "the header unless `headerRow` is false. Everything in the table is replaced. " +
+                        "A table is only *on* the page it belongs to once the page's markdown says " +
+                        "!embed[<the table's id>]{mode=embed} on a line of its own; until then it is " +
+                        "in the tree and invisible where it matters.",
+                    argsSchema: {
+                        type: "object",
+                        required: ["cells"],
+                        properties: {
+                            cells: { type: "array", items: { type: "array", items: { type: "string" } } },
+                            headerRow: { type: "boolean" }
+                        }
+                    }
                 }
             ],
             crdt: { schema: "table@1" },
@@ -54,7 +88,11 @@ export const manifest = {
                     type: "object",
                     properties: {
                         title: { type: "string" },
-                        rows: { type: "integer", minimum: 1 },
+                        rows: {
+                            type: "integer",
+                            minimum: 1,
+                            description: "Rows to start with. Fill them with the table.setCells capability."
+                        },
                         columns: { type: "integer", minimum: 1 }
                     }
                 }

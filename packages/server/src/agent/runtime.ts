@@ -45,8 +45,39 @@ import { ProviderError, type LlmMessage, type LlmProvider, type LlmToolCall, typ
  * is the half that owns the row and the job.
  */
 
-/** How many tool rounds one turn may take before the finishing round is forced. */
-const maxRounds = 6;
+/**
+ * How many tool rounds one turn may take before the finishing round is forced.
+ *
+ * **Twenty-four, and this is the chat's number only** — `workflows/runner.ts` has its own `agentRounds`
+ * and is unaffected, which is the difference that makes a high bound affordable: a chat turn has
+ * somebody watching it, every step streams as it happens, and both "stop" and "answer now" are one
+ * click away. A workflow step running at three in the morning has none of that and keeps its four.
+ *
+ * It was six, and six was too few to be a bound on *thinking* rather than on *looking*. Measured on
+ * 2026-08-24 against `qwen-38-27B`: "draft a reply to the most recent message in my inbox" spent its
+ * six rounds reading each of the seven things in the folder and then asking each of them when it had
+ * last changed, and produced a well-judged reply as **prose in the answer**, having never reached the
+ * call that would have saved it. The work was done and thrown away one round short of the door.
+ *
+ * The real ceiling is {@link roundsBudget} below, because rounds are not the thing that runs out.
+ */
+const maxRounds = 24;
+
+/**
+ * ...and how large the request may grow, in characters, whichever comes first.
+ *
+ * A round is cheap; a round's *results* are not. `read_container` alone answers with up to 20 000
+ * characters, so a bound stated only in rounds is a bound on nothing — twenty-four of those is half a
+ * million characters, and the failure mode is not a long turn but a provider refusing the request
+ * outright somewhere in the middle of one. Characters rather than tokens for the reason
+ * {@link compactionBudget} gives: LiteLLM fronts several deployments and no tokenizer is right for
+ * all of them.
+ *
+ * Roughly 20k tokens, which leaves room for the answer in the smallest context window behind the
+ * gateway. A turn that reaches it gets the same finishing round as one that runs out of rounds — an
+ * answer that says what is missing, rather than a failure.
+ */
+const roundsBudget = 80_000;
 
 /**
  * ADR 0035's pull budget: how many calls into a plugin's service one turn may make before the next
@@ -283,8 +314,11 @@ export class AgentRuntime {
             }
 
             // The last round, the one after "answer now", and the one a stopped-but-not-aborted turn
-            // reaches are all the same thing: no tools, and a nudge to finish.
-            const finishing = state.round === maxRounds || control.finalizing();
+            // reaches are all the same thing: no tools, and a nudge to finish. So is the one where the
+            // request has grown as far as it may — checked here rather than after the call that would
+            // overflow, because the point is to spend the last round answering and not to discover the
+            // limit by being refused.
+            const finishing = state.round === maxRounds || outgrown(state.messages) || control.finalizing();
             if (finishing) {
                 // As the user, not as the system: a chat template that only allows a system message at
                 // index zero rejects the whole request when one arrives at the end, and this nudge has
@@ -686,6 +720,28 @@ function pendingCalls(messages: LlmMessage[]): LlmToolCall[] {
         }
     }
     return [];
+}
+
+/**
+ * Whether the request has grown as large as {@link roundsBudget} allows.
+ *
+ * The tool *arguments* count as well as the content: a `write_workflow` call is a graph, and a round
+ * of those is not free just because the model was the one that wrote it.
+ *
+ * Exported for the test, which asserts that second half rather than re-deriving the arithmetic.
+ */
+export function outgrown(messages: LlmMessage[]): boolean {
+    let size = 0;
+    for (const message of messages) {
+        size += message.content.length;
+        for (const call of message.role === "assistant" ? (message.toolCalls ?? []) : []) {
+            size += call.arguments.length;
+        }
+        if (size > roundsBudget) {
+            return true;
+        }
+    }
+    return false;
 }
 
 function parseArguments(raw: string): Record<string, unknown> {

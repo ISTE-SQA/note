@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { filterAgentFields } from "../src/agent/operations/fields.js";
+import { describeFields, filterAgentFields } from "../src/agent/operations/fields.js";
 import { OperationRegistry, PullBudget, type Operation, type OperationContext } from "../src/agent/operations/index.js";
-import { pluginOperations } from "../src/agent/operations/plugins.js";
+import type { LlmMessage } from "../src/agent/provider.js";
+import { outgrown } from "../src/agent/runtime.js";
+import { offeredCapabilities, pluginOperations } from "../src/agent/operations/plugins.js";
 import type { OperationDeps } from "../src/agent/operations/registry.js";
 import type { ContainerTypeDescriptor } from "../src/containers/registry.js";
 
@@ -136,6 +138,58 @@ describe("the pull budget", () => {
         expect(await registry.riskOf(action, turn(0), { containerId: "c", action: "invented" })).toBe("confirm");
     });
 
+    /**
+     * A capability that only a page implements is not offered, and is refused by name if asked for.
+     *
+     * `never` and `browserOnly` produce the same silence for two different reasons, and the second one
+     * had no expression at all until 2026-08-24: `table.fromCells` was in the list every turn saw, and
+     * answered "the dev.note.table service refused that action" every time it was called, because
+     * `invoke_capability` goes to a service over `/rpc` and the server has no page. A door with
+     * nothing behind it costs a round and teaches nothing — the thing ADR 0057 was written about.
+     */
+    it("does not offer a capability that only a browser implements", async () => {
+        const withBrowserOnly = {
+            containers: { row: async () => ({ id: "c", type: "table", title: "Figures" }) },
+            types: {
+                ready: async () =>
+                    new Map([
+                        [
+                            "table",
+                            {
+                                type: "table",
+                                pluginId: "dev.note.table",
+                                capabilities: [
+                                    { name: "table.fromCells", description: "…", risk: "write", browserOnly: true },
+                                    { name: "table.setCells", description: "…", risk: "write" }
+                                ],
+                                actions: []
+                            }
+                        ]
+                    ]),
+                knownTypes: async () => [
+                    {
+                        type: "table",
+                        pluginId: "dev.note.table",
+                        capabilities: [
+                            { name: "table.fromCells", description: "…", risk: "write", browserOnly: true },
+                            { name: "table.setCells", description: "…", risk: "write" }
+                        ],
+                        actions: []
+                    }
+                ]
+            }
+        } as unknown as OperationDeps;
+
+        const offered = await offeredCapabilities(withBrowserOnly);
+        expect(offered.some((line) => line.startsWith("table.setCells"))).toBe(true);
+        expect(offered.some((line) => line.startsWith("table.fromCells"))).toBe(false);
+
+        const invoke = pluginOperations(withBrowserOnly).find((entry) => entry.name === "invoke_capability")!;
+        await expect(
+            invoke.run(turn(0), { containerId: "0198fbb0-0000-7000-8000-000000000000", capability: "table.fromCells" })
+        ).rejects.toThrow(/implemented in the browser/);
+    });
+
     it("does not spend the allowance on a call that reads what is already here", async () => {
         // `contacts.search` reads the mirror. It contacts nobody, so it is neither counted nor
         // escalated — charging it would spend the budget on exactly the calls meant to be free.
@@ -219,5 +273,102 @@ describe("agentSchema", () => {
         const { fields, dropped } = filterAgentFields(undescribed, "create", { title: "x", anything: 1 });
         expect(fields.title).toBeUndefined();
         expect(dropped).toEqual(["title", "anything"]);
+    });
+
+    const draftType: ContainerTypeDescriptor = {
+        ...eventType,
+        type: "mail-draft",
+        agentSchema: {
+            create: {
+                type: "object",
+                required: ["title"],
+                properties: { title: { type: "string" }, to: { type: "array", items: { type: "string" } } }
+            }
+        }
+    };
+
+    it("reads one of a thing as a list of one", () => {
+        // `to: "bob@example.test"` is the same near-miss as `"true"` for a boolean: the right answer
+        // in the wrong shape, and worth a coercion rather than a round trip.
+        const { fields, malformed } = filterAgentFields(draftType, "create", { title: "x", to: "bob@example.test" });
+        expect(fields.config.to).toEqual(["bob@example.test"]);
+        expect(malformed).toEqual([]);
+    });
+
+    it("says which declared field it could not use, instead of dropping it in silence", () => {
+        // The failure this exists for: until 2026-08-24 a value of the wrong kind was discarded by
+        // `coerce` and reported by nothing, so a draft addressed to somebody came back addressed to
+        // nobody with `create_container` reporting success.
+        const { fields, malformed, dropped } = filterAgentFields(draftType, "create", {
+            title: "x",
+            to: { address: "bob@example.test" }
+        });
+        expect(malformed).toEqual(["to"]);
+        expect(dropped).toEqual([]);
+        expect(fields.config.to).toBeUndefined();
+    });
+
+    it("treats an explicit null as nothing said rather than as something unusable", () => {
+        const { malformed } = filterAgentFields(eventType, "create", { title: "x", start: "y", location: null });
+        expect(malformed).toEqual([]);
+    });
+
+    it("says where a type goes, not only what it takes", () => {
+        // The list in `create_container`'s description. Placement was missing from it entirely, which
+        // left being refused as the only way to learn that a draft does not go in a directory.
+        expect(describeFields(draftType)).toBe("mail-draft: Event — in calendar — title*: string, to: array");
+        // And a property's own description, which is what a plugin author writes it for. Until
+        // 2026-08-24 nothing read one: "Who it is addressed to, as e-mail addresses. Nothing is
+        // sent." was in a manifest, addressed to the model, and never sent to it.
+        const described = {
+            ...draftType,
+            agentSchema: {
+                create: {
+                    type: "object",
+                    required: ["title"],
+                    properties: {
+                        title: { type: "string", description: "The subject line." },
+                        to: { type: "array", description: "Who it is addressed to. Nothing is sent." }
+                    }
+                }
+            }
+        } as unknown as ContainerTypeDescriptor;
+        expect(describeFields(described)).toContain("title*: string (The subject line.)");
+        expect(describeFields(described)).toContain("to: array (Who it is addressed to. Nothing is sent.)");
+        expect(describeFields({ ...draftType, creatableIn: ["*"], agentSchema: {} })).toBe(
+            "mail-draft: Event — in any container that takes one — title only"
+        );
+    });
+});
+
+/**
+ * The bound that replaced counting rounds (`agent/runtime.ts`).
+ *
+ * A chat turn may take twenty-four rounds now, because six was a bound on looking rather than on
+ * thinking and turns were ending one call short of the door. Twenty-four rounds is only affordable
+ * if something else is the real ceiling: `read_container` answers with up to 20 000 characters, so a
+ * limit stated in rounds alone is half a million characters and a provider refusing the request in
+ * the middle of a turn.
+ */
+describe("how large one turn may grow", () => {
+    const message = (content: string): LlmMessage => ({ role: "tool", content, toolCallId: "t" });
+
+    it("lets an ordinary turn run", () => {
+        expect(outgrown([message("x".repeat(20_000)), message("y".repeat(20_000))])).toBe(false);
+    });
+
+    it("stops one whose results have grown past the budget", () => {
+        expect(outgrown(Array.from({ length: 5 }, () => message("x".repeat(20_000))))).toBe(true);
+    });
+
+    it("counts what the model wrote as well as what it was told", () => {
+        // A `write_workflow` call is a whole graph. Counting only `content` would let a turn spend
+        // its budget on arguments and discover the ceiling by being refused.
+        const graph: LlmMessage = {
+            role: "assistant",
+            content: "",
+            toolCalls: [{ id: "c", name: "write_workflow", arguments: "x".repeat(90_000) }]
+        };
+        expect(outgrown([graph])).toBe(true);
     });
 });

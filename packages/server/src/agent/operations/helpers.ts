@@ -10,6 +10,25 @@ export const maxTextChars = 20_000;
 export const maxTreeNodes = 300;
 
 /**
+ * When a row last changed, on the row itself.
+ *
+ * **"The most recent one" was unanswerable from a listing**, and that is what the omission cost. A
+ * listing gave a title, a type and an id, so a model asked for the newest mail in a folder had no
+ * way to order seven of them except to open each one — and `read_container` does not say when either,
+ * so it then asked `container_info` about each as well. Measured on 2026-08-24: fourteen calls to
+ * decide which of seven rows was newest, and the turn ended before it wrote anything.
+ *
+ * `search_containers` has carried `updatedAt` per hit all along, which is why the same question is
+ * cheap when it happens to be phrased as a search. This is the same fact, on the other door.
+ *
+ * To the minute, and with no punctuation to spare: it sorts lexically, it is unambiguous, and at 17
+ * characters × 300 rows it is worth what it costs. Seconds would answer a question nobody asks.
+ */
+function stamp(updatedAt: string): string {
+    return `${updatedAt.slice(0, 16)}Z`;
+}
+
+/**
  * A container's subtree as an indented listing.
  *
  * Depth-first and bounded twice — `limit` per level, `budget` across the whole walk — because a tree
@@ -39,7 +58,9 @@ export async function walk(
             break;
         }
         budget.left -= 1;
-        lines.push(`${"  ".repeat(indent)}- ${child.title || "(untitled)"} [${child.type}] id=${child.id}`);
+        lines.push(
+            `${"  ".repeat(indent)}- ${child.title || "(untitled)"} [${child.type}] id=${child.id} ${stamp(child.updatedAt)}`
+        );
         if (depth > 1 && child.hasChildren) {
             try {
                 lines.push(...(await walk(deps, ctx, child.id, depth - 1, limit, budget, indent + 1)));

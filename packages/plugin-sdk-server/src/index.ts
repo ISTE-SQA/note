@@ -54,5 +54,5 @@ export {
     type TextProjectionOptions,
     type TextProjectionService
 } from "./projection.js";
-export { serveRpc, type RpcHandler, type RpcServer, type RpcServerOptions } from "./rpc.js";
+export { serveRpc, type RpcHandler, type RpcHandlers, type RpcServer, type RpcServerOptions } from "./rpc.js";
 export { definePluginService, type PluginService, type PluginServiceOptions } from "./service.js";

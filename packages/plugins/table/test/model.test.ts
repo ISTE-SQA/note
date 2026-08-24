@@ -3,6 +3,7 @@ import {
     addRow,
     cellKey,
     clearColumnWidths,
+    clearGrid,
     fillFromCells,
     initialise,
     readGrid,
@@ -206,5 +207,73 @@ describe("the table model", () => {
         expect(readGrid(doc).columns[0]!.width).toBeDefined();
         clearColumnWidths(doc);
         expect(readGrid(doc).columns.every((column) => column.width === undefined)).toBe(true);
+    });
+});
+
+/**
+ * Replacing a table's contents — what `table.setCells` does, and the half of it that is not
+ * `fillFromCells` (ADR 0058).
+ *
+ * The property that matters is that it is done **to the existing document** rather than to a fresh
+ * one. A new `LoroDoc` shares no history with the copy on the server, so the "update" it exports is a
+ * second table rather than a change to the first, and the two merge into a grid with both sets of
+ * rows in it — which reads as the fill having appended.
+ */
+describe("replacing a grid's contents", () => {
+    it("leaves nothing of what was there", () => {
+        const doc = docWith([
+            ["Country", "Capital", "Population"],
+            ["France", "Paris", "68m"],
+            ["Germany", "Berlin", "84m"]
+        ]);
+        clearGrid(doc);
+
+        const empty = readGrid(doc);
+        expect(empty.rows).toEqual([]);
+        expect(empty.columns).toEqual([]);
+        // The cells go with the rows and columns. One left behind is invisible until a reused id
+        // brings it back, which is the failure `removeRow` already guards against.
+        expect(Object.keys(empty.cells)).toEqual([]);
+    });
+
+    it("fills the same document again, and the grid is only the new one", () => {
+        const doc = docWith([
+            ["a", "b"],
+            ["c", "d"]
+        ]);
+        clearGrid(doc);
+        fillFromCells(doc, [
+            ["Country", "Capital"],
+            ["Spain", "Madrid"]
+        ]);
+
+        const grid = readGrid(doc);
+        expect(grid.rows).toHaveLength(2);
+        expect(grid.columns).toHaveLength(2);
+        expect(value(doc, 0, 0)).toBe("Country");
+        expect(value(doc, 1, 1)).toBe("Madrid");
+    });
+
+    it("sends only what changed, so a concurrent edit survives", () => {
+        // The service's half, in miniature: import the platform's copy, note the version, replace,
+        // export `from` that version. A peer that wrote somewhere else keeps its write.
+        const server = docWith([["old"]]);
+        const service = new LoroDoc();
+        service.import(server.export({ mode: "snapshot" }));
+
+        const from = service.version();
+        clearGrid(service);
+        fillFromCells(service, [["Country"], ["Spain"]]);
+        const update = service.export({ mode: "update", from });
+
+        // Somebody else added a column on the server in the meantime.
+        addColumn(server);
+        server.import(update);
+
+        const grid = readGrid(server);
+        expect(grid.rows).toHaveLength(2);
+        // The replacement's one column, plus the one the other peer added while it was working.
+        expect(grid.columns).toHaveLength(2);
+        expect(value(server, 0, 0)).toBe("Country");
     });
 });

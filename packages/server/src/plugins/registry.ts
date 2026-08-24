@@ -408,7 +408,22 @@ export class PluginRegistry {
         const text = await response.text();
         if (!response.ok) {
             this.log.warn({ pluginId, status: response.status }, "a plugin service refused an action");
-            throw new AppError("internal", `The ${pluginId} service refused that action`);
+            /*
+             * A 404 from `serveRpc` is `unknown_action` and means something specific: this service has
+             * no handler by that name. For a capability that is a fact about *where* it is
+             * implemented — §2.5 lets one live in a browser, and the server has no page — so the
+             * caller should stop rather than try again. "Refused that action" reads as a fault and
+             * invites a retry; the agent's own documentation has claimed since ADR 0035 that this
+             * sentence exists, and until 2026-08-24 it did not: a run asked `table.fromCells` for a
+             * table it had just made, was told the service refused it, and reached for
+             * `edit_container` next.
+             */
+            throw new AppError(
+                "internal",
+                response.status === 404
+                    ? `The ${pluginId} service does not implement ${envelope.action}. It may exist only in the browser, where this cannot reach it.`
+                    : `The ${pluginId} service refused that action`
+            );
         }
         if (!text) {
             return undefined;

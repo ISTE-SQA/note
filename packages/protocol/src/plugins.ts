@@ -52,6 +52,20 @@ export const capabilityDeclarationSchema = z.object({
      */
     humanOnly: z.boolean().optional(),
     /**
+     * This one is implemented **in the browser** (§2.5) and there is no service handler for it.
+     *
+     * A statement about where the code is, not about who may call it — which is why it is not
+     * {@link humanOnly}, whose answer happens to be the same and whose reason is not. What it buys is
+     * that the assistant is not offered it: `invoke_capability` goes to the plugin's service over
+     * `/rpc`, and the server has no page, so a capability that only a component implements answered
+     * "the service refused that action" for every turn that reached for one. A door with nothing
+     * behind it costs a round and teaches the model nothing, which is the thing ADR 0057 is about.
+     *
+     * `table.fromCells` is the case: it is what a person's paste calls, and `table.setCells` is the
+     * same work through a door a turn can open.
+     */
+    browserOnly: z.boolean().optional(),
+    /**
      * How much this capability is trusted to do without being asked about (ADR 0035). Omitted means
      * `confirm` — it runs, and it stops to ask first — unless {@link humanOnly} or a send-shaped verb
      * closes it. See `resolveRisk`, which is the only thing that should read this field directly.

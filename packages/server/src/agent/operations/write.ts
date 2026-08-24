@@ -1,4 +1,5 @@
 import type { Risk } from "@note/protocol";
+import type { ContainerTypeDescriptor } from "../../containers/registry.js";
 import { describeFields, describesCreation, filterAgentFields } from "./fields.js";
 import { asNumber, asRecord, named, requireId, subtreeSize } from "./helpers.js";
 import type { Operation, OperationContext, OperationDeps } from "./registry.js";
@@ -95,7 +96,7 @@ export function writeOperations(deps: OperationDeps): Operation[] {
                     );
                 }
                 const given = { ...asRecord(args.fields), title: args.title };
-                const { fields, missing, dropped } = filterAgentFields(descriptor, "create", given);
+                const { fields, missing, dropped, malformed } = filterAgentFields(descriptor, "create", given);
                 if (missing.length > 0) {
                     throw new Error(`A ${type} needs ${missing.join(", ")}. Pass them in \`fields\`.`);
                 }
@@ -127,10 +128,11 @@ export function writeOperations(deps: OperationDeps): Operation[] {
                  * 2026-08-21 one answered it by creating the container a second time.
                  */
                 const ignored = dropped.filter((name) => name !== "title" || typeof args.title !== "string");
-                const note = ignored.length > 0 ? ` (ignored: ${ignored.join(", ")})` : "";
                 return {
                     summary: `created ${named(created.title)}`,
-                    detail: `Created ${created.type} "${created.title}" with id ${created.id}.${note}`,
+                    detail:
+                        `Created ${created.type} "${created.title}" with id ${created.id}.` +
+                        unwritten(type, descriptor, ignored, malformed),
                     value: { containerId: created.id, type: created.type, title: created.title }
                 };
             }
@@ -167,7 +169,11 @@ export function writeOperations(deps: OperationDeps): Operation[] {
                 await deps.acl.require(ctx.userId, containerId, "edit");
                 const container = await deps.containers.get(ctx.userId, containerId);
                 const descriptor = (await deps.types.ready()).get(container.type);
-                const { fields, missing, dropped } = filterAgentFields(descriptor, "edit", asRecord(args.fields));
+                const { fields, missing, dropped, malformed } = filterAgentFields(
+                    descriptor,
+                    "edit",
+                    asRecord(args.fields)
+                );
                 if (missing.length > 0) {
                     throw new Error(`That edit needs ${missing.join(", ")}.`);
                 }
@@ -198,16 +204,23 @@ export function writeOperations(deps: OperationDeps): Operation[] {
                     const known = Object.keys(
                         (descriptor?.agentSchema?.edit?.properties ?? {}) as Record<string, unknown>
                     );
-                    throw new Error(
+                    const asked =
                         dropped.length > 0
-                            ? `A ${container.type} has no editable field called ${dropped.join(", ")}. It accepts: ${known.join(", ") || "nothing"}.`
-                            : `Nothing was changed. A ${container.type} accepts: ${known.join(", ") || "nothing"}.`
+                            ? `A ${container.type} has no editable field called ${dropped.join(", ")}.`
+                            : malformed.length > 0
+                              ? `Nothing was changed: ${malformed.join(", ")} was not of the shape that field takes.`
+                              : "Nothing was changed.";
+                    throw new Error(
+                        known.length > 0
+                            ? `${asked} It accepts: ${known.join(", ")}.`
+                            : `${asked} ${noEditableFields(container.type, descriptor)}`
                     );
                 }
-                const note = dropped.length > 0 ? ` (ignored: ${dropped.join(", ")})` : "";
                 return {
                     summary: `changed ${named(container.title)}`,
-                    detail: `Changed ${changed.join(", ")} on "${container.title}".${note}`,
+                    detail:
+                        `Changed ${changed.join(", ")} on "${container.title}".` +
+                        unwritten(container.type, descriptor, dropped, malformed),
                     value: { containerId, changed }
                 };
             }
@@ -499,6 +512,61 @@ export async function creatableTypes(deps: OperationDeps): Promise<string[]> {
             (descriptor) => descriptor.offered && !descriptor.requiresConfiguration && describesCreation(descriptor)
         )
         .map(describeFields);
+}
+
+/**
+ * What was supplied and did not land, on a call that otherwise worked.
+ *
+ * Two different failures, said differently, because they need different answers: a name the type does
+ * not have is a name to stop using, and a value of the wrong shape is a value to send again properly.
+ * They used to be one list called "ignored" and a malformed value was in neither — it was simply
+ * gone, which is how a draft addressed to somebody came back addressed to nobody, reporting success.
+ */
+function unwritten(
+    type: string,
+    descriptor: ContainerTypeDescriptor | undefined,
+    ignored: string[],
+    malformed: string[]
+): string {
+    const parts: string[] = [];
+    if (ignored.length > 0) {
+        parts.push(`A ${type} has no field called ${ignored.join(", ")}, so nothing was written for it.`);
+    }
+    if (malformed.length > 0) {
+        const shapes = malformed.map((name) => `${name} (${declaredKind(descriptor, name)})`).join(", ");
+        parts.push(`Not written, because what was given was not of the declared kind: ${shapes}.`);
+    }
+    return parts.length > 0 ? ` ${parts.join(" ")}` : "";
+}
+
+/** The kind a schema declares for one property, so the sentence above can say what was wanted. */
+function declaredKind(descriptor: ContainerTypeDescriptor | undefined, name: string): string {
+    for (const mode of ["create", "edit"] as const) {
+        const property = (descriptor?.agentSchema?.[mode]?.properties as Record<string, { type?: unknown }>)?.[name];
+        if (typeof property?.type === "string") {
+            return property.type;
+        }
+    }
+    return "a different kind";
+}
+
+/**
+ * A type with an `edit` schema that offers nothing, said so that it is the end of a road and not a
+ * dead end.
+ *
+ * "It accepts: nothing." is the sentence ADR 0057 was written about — it is true, it is final, and it
+ * contains no next step, so a model that reads it tries the same door twice and then apologises. The
+ * graph got two operations of its own; a `table` did not, and on 2026-08-24 a real run reached
+ * exactly the same wall trying to put three rows of cells into one. Naming the layout is what makes
+ * the refusal informative: it says *why* there is no field rather than merely that there is none, and
+ * it points at the door that is open.
+ */
+function noEditableFields(type: string, descriptor: ContainerTypeDescriptor | undefined): string {
+    const layout = descriptor?.crdtSchema;
+    return layout
+        ? `It has no editable fields at all: its content is ${layout}, a layout only its own editor writes. ` +
+              "Put the same information in a document's `content` if it needs to be somewhere writable."
+        : `A ${type} has no editable fields at all.`;
 }
 
 /** Titles for the approval sentence. A container the reader cannot see is named by nothing. */

@@ -250,6 +250,9 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     });
     containerService.attachTree(treeService);
     server.decorate("treeService", treeService);
+    // The fan-out, for the one route that writes a document the platform does not own: a plugin
+    // service putting its own layout into its own container (`PUT /api/containers/:id/crdt`).
+    server.decorate("syncHub", sync);
     acl.onInheritChanged((containerId) => {
         // Breaking or healing inheritance moves a subtree between two tree documents. It is an
         // `admin` act on a rare path, so it is done eagerly rather than deferred to a settle.

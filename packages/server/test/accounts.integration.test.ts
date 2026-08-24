@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { LoroDoc } from "loro-crdt";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { uuidv7 } from "uuidv7";
@@ -34,6 +35,19 @@ let backendUrl: string;
 
 /** What the fake plugin service saw: the envelope, and the credential it was presented with. */
 let lastCall: { body: unknown; authorization: string | undefined } | undefined;
+
+/**
+ * That no RPC for `action` reached the plugin's service.
+ *
+ * Not `lastCall === undefined`, which is what these assertions used to say. This plugin subscribes
+ * to `container.changed`, so **every** container any test in this file creates eventually knocks on
+ * the same fake server, and one of those landing between the call and the assertion failed the suite
+ * about permissions for a reason that had nothing to do with permissions. Naming the action is both
+ * more robust and more exact: "the platform did not forward this" is the claim.
+ */
+function neverForwarded(action: string): void {
+    expect((lastCall?.body as { action?: string } | undefined)?.action).not.toBe(action);
+}
 /** Flipped by a test to make the service refuse, so the platform's error path is exercised. */
 let backendFails = false;
 
@@ -125,7 +139,7 @@ beforeAll(async () => {
                             name: "Account",
                             icon: "mail",
                             creatableIn: ["directory"],
-                            contains: ["acct-message"],
+                            contains: ["acct-message", "acct-grid"],
                             structural: true,
                             requiresConfiguration: true,
                             configSchema: {
@@ -150,6 +164,17 @@ beforeAll(async () => {
                             offered: false,
                             contains: [],
                             crdt: { schema: "document@1" }
+                        },
+                        {
+                            // A layout the platform does **not** own, which is the whole point of the
+                            // CRDT write route: markdown has `PUT /content` and this has nothing else.
+                            type: "acct-grid",
+                            name: "Grid",
+                            icon: "table",
+                            creatableIn: ["acct-account"],
+                            offered: false,
+                            contains: [],
+                            crdt: { schema: "acct-grid@1" }
                         }
                     ]
                 })
@@ -434,6 +459,134 @@ describe("content written by a service", () => {
     });
 });
 
+/**
+ * The layout the platform does **not** own, written by the plugin that does (2026-08-24).
+ *
+ * `PUT /content` is markdown and nothing else, and `GET /crdt` reads any layout — so between them was
+ * a gap the shape of every type with a schema of its own, and a browser was the only thing that could
+ * write one. That is why the assistant could create a `table` of the right size and never put a
+ * number in it, and it is why this route exists.
+ */
+describe("a layout of a plugin's own, written by a service", () => {
+    /** A document with one thing in it, as the update a peer would send. */
+    function update(text: string, from?: LoroDoc): { bytes: Uint8Array; doc: LoroDoc } {
+        const doc = from ?? new LoroDoc();
+        const version = doc.version();
+        doc.getText("cell").insert(doc.getText("cell").length, text);
+        doc.commit();
+        return { bytes: doc.export({ mode: "update", from: version }), doc };
+    }
+
+    async function makeGrid(token: string): Promise<string> {
+        const { accountId } = await makeAccount();
+        const created = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(token),
+            payload: { type: "acct-grid", parentId: accountId, title: "Figures" }
+        });
+        expect(created.statusCode).toBe(201);
+        return created.json().id as string;
+    }
+
+    it("applies the update, and reads back what it wrote", async () => {
+        const token = await serviceToken();
+        const gridId = await makeGrid(token);
+        const { bytes } = update("Paris");
+
+        const written = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${gridId}/crdt`,
+            headers: auth(token),
+            payload: { kind: "content", update: Buffer.from(bytes).toString("base64") }
+        });
+        expect(written.statusCode).toBe(200);
+        expect(written.json().applied).toBeGreaterThan(0);
+
+        const read = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${gridId}/crdt`,
+            headers: auth(token)
+        });
+        expect(read.statusCode).toBe(200);
+        expect(read.json().schema).toBe("acct-grid@1");
+        const back = new LoroDoc();
+        back.import(Uint8Array.from(Buffer.from(read.json().snapshot as string, "base64")));
+        expect(back.getText("cell").toString()).toBe("Paris");
+    });
+
+    /**
+     * The property that makes it an *update* rather than a snapshot: a second writer's change is
+     * merged, not overwritten. A service that read the document a second ago and pushed its whole
+     * state back would silently undo whoever was typing.
+     */
+    it("merges with a change made after it read", async () => {
+        const token = await serviceToken();
+        const gridId = await makeGrid(token);
+
+        const first = update("Paris");
+        await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${gridId}/crdt`,
+            headers: auth(token),
+            payload: { kind: "content", update: Buffer.from(first.bytes).toString("base64") }
+        });
+        // A different peer, which is what a browser is: it has its own history of the same document.
+        const other = new LoroDoc();
+        other.import(first.doc.export({ mode: "snapshot" }));
+        const second = update(" and Berlin", other);
+        await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${gridId}/crdt`,
+            headers: auth(token),
+            payload: { kind: "content", update: Buffer.from(second.bytes).toString("base64") }
+        });
+
+        const read = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/${gridId}/crdt`,
+            headers: auth(token)
+        });
+        const back = new LoroDoc();
+        back.import(Uint8Array.from(Buffer.from(read.json().snapshot as string, "base64")));
+        expect(back.getText("cell").toString()).toBe("Paris and Berlin");
+    });
+
+    it("refuses a container whose type this service does not declare", async () => {
+        const token = await serviceToken();
+        // A `directory` is the platform's, not this plugin's. Not-found rather than forbidden, so a
+        // service cannot use this route to learn which container ids exist.
+        const { rootId } = await makeAccount();
+        const folder = await app.server.inject({
+            method: "POST",
+            url: "/api/containers",
+            headers: auth(owner.token),
+            payload: { type: "directory", parentId: rootId, title: `${prefix}-elsewhere` }
+        });
+        expect(folder.statusCode).toBe(201);
+
+        const refused = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${folder.json().id}/crdt`,
+            headers: auth(token),
+            payload: { kind: "content", update: Buffer.from(update("nope").bytes).toString("base64") }
+        });
+        expect(refused.statusCode).toBe(404);
+    });
+
+    it("takes a service token and not a user's", async () => {
+        const token = await serviceToken();
+        const gridId = await makeGrid(token);
+        const asUser = await app.server.inject({
+            method: "PUT",
+            url: `/api/containers/${gridId}/crdt`,
+            headers: auth(owner.token),
+            payload: { kind: "content", update: Buffer.from(update("nope").bytes).toString("base64") }
+        });
+        expect(asUser.statusCode).toBe(401);
+    });
+});
+
 describe("calling a plugin service", () => {
     it("checks the caller's permission, then forwards with the service's own token", async () => {
         const { accountId } = await makeAccount();
@@ -485,8 +638,8 @@ describe("calling a plugin service", () => {
         const second = await send();
         expect(second.statusCode).toBe(200);
         expect(second.json()).toEqual(first.json());
-        // Nothing reached the service the second time, which is the whole claim.
-        expect(lastCall).toBeUndefined();
+        // No **send** reached the service the second time, which is the whole claim.
+        neverForwarded("send");
     });
 
     it("calls the service again when the key is different, because that is a different send", async () => {
@@ -522,7 +675,7 @@ describe("calling a plugin service", () => {
             payload: { containerId: accountId, action: "send" }
         });
         expect(refused.statusCode).toBe(404);
-        expect(lastCall).toBeUndefined();
+        neverForwarded("send");
     });
 
     it("costs what the manifest says it costs, not what the caller asks for", async () => {
@@ -545,7 +698,7 @@ describe("calling a plugin service", () => {
             payload: { containerId: accountId, action: "send", permission: "view" }
         });
         expect(downgraded.statusCode).toBe(403);
-        expect(lastCall).toBeUndefined();
+        neverForwarded("send");
 
         // An action the manifest declares as `view` is what a reader may actually do.
         const allowed = await app.server.inject({
@@ -566,7 +719,7 @@ describe("calling a plugin service", () => {
             payload: { containerId: accountId, action: "somethingElse", permission: "view" }
         });
         expect(undeclared.statusCode).toBe(403);
-        expect(lastCall).toBeUndefined();
+        neverForwarded("somethingElse");
 
         // And a caller may still ask for a *stricter* check than the manifest declares.
         const stricter = await app.server.inject({

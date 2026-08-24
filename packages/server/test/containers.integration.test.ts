@@ -580,6 +580,57 @@ describe("containment", () => {
         ).rejects.toThrow(/cannot be put inside/i);
     });
 
+    /**
+     * A refusal that can be answered on the next try, which is what ADR 0057 asked of `write_workflow`
+     * and this had never done: "A Directory cannot be put inside a Chat" is a fact with no next step
+     * in it, and the assistant's turn is six rounds long. Both halves of the rule say their own half,
+     * in type ids, because an id is what the caller passes back.
+     */
+    it("says where the thing does go, and not only that it does not go here", async () => {
+        const root = await service.ensureUserRoot(owner.id);
+        const folder = await service.create(owner.id, {
+            type: "directory",
+            parentId: root.id,
+            title: "Somewhere",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+        const chat = await service.create(owner.id, {
+            type: "chat",
+            parentId: folder.id,
+            title: "A chat",
+            icon: null,
+            config: null,
+            linkTo: null
+        });
+
+        // The child's half refused: name the parents that would have taken it.
+        await expect(
+            service.create(owner.id, {
+                type: "document.section",
+                parentId: folder.id,
+                title: "Not by hand",
+                icon: null,
+                config: null,
+                linkTo: null
+            })
+        ).rejects.toThrow(/is made by its own plugin/i);
+
+        // The parent's half refused: a `link` says `creatableIn: ["*"]`, so its own half is satisfied
+        // and it is what this parent holds that has to be said.
+        await expect(
+            service.create(owner.id, {
+                type: "link",
+                parentId: chat.id,
+                title: "Inside a transcript",
+                icon: null,
+                config: null,
+                linkTo: folder.id
+            })
+        ).rejects.toThrow(/a chat holds: document/i);
+    });
+
     it("applies the same rule to a move as to a create", async () => {
         const root = await service.ensureUserRoot(owner.id);
         const folder = await service.create(owner.id, {

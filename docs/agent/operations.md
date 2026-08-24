@@ -45,6 +45,20 @@ Three things are true of all four:
 - **A bound you can ask for repeatedly is not a bound.** A turn has a budget of **8 bounded pulls**;
   the ninth becomes 🟡 and says why.
 
+### How much one turn may do
+
+Two bounds, and neither is about what the assistant is allowed to touch — they are about a turn
+ending. A chat turn takes at most **24 tool rounds**, and at most **80 000 characters** of request,
+whichever comes first; the size is the one that usually decides, because a single `read_container`
+answers with up to 20 000. A turn that reaches either gets one last round with no tools and an
+instruction to answer from what it has, so the failure is an answer that says what is missing rather
+than a hang. Both are a click away at any point: **stop** keeps the partial answer, **answer now**
+skips to the last round.
+
+A **workflow's** agent step keeps its own, much smaller bound of four rounds (`workflows/runner.ts`).
+The difference is a watcher: a chat turn streams every step to somebody who can stop it, and a graph
+running at three in the morning has nobody.
+
 ---
 
 ## 2. Operations every container has
@@ -84,11 +98,14 @@ the type's `agentSchema.create`: three names are the platform's — `content` is
 whose body is markdown, `append` adds to it, `title` is the container's title — and **everything else
 goes to the type's configuration**. A property the schema does not declare is **dropped, not
 refused**, which is what makes `agentSchema` a way for a plugin to close a door rather than a
-validator to argue with. A type can be created only if it is offered in the product, needs no
-configuration of its own to exist, and declares a create schema — the platform's own types
-(`directory`, `chat`, `document`) need no schema, because the platform is the one that would have
-written it. The operation's description lists every type this instance can make, with its fields, and
-marks the required ones.
+validator to argue with. A property the schema **does** declare whose value is not of the declared
+kind is reported back by name — a lone string where a list was wanted is read as a list of one, and
+anything less near-miss than that says so rather than vanishing. A type can be created only if it is
+offered in the product, needs no configuration of its own to exist, and declares a create schema —
+the platform's own types (`directory`, `chat`, `document`) need no schema, because the platform is
+the one that would have written it. The operation's description lists every type this instance can
+make, **where one may be put**, and its fields with the required ones marked; a placement the tree
+does not allow is refused with the list of types that do take one.
 
 > Escalates to 🟡 when the parent belongs to a **mirror** — a mail folder, a wiki site, a chat room.
 > Those trees are somebody else's, kept in step by a plugin, and putting something into one is not the
@@ -102,9 +119,12 @@ alone rather than blanking them. It **never escalates**: an edit is bounded by w
 
 Two refusals are worth knowing about, because they come back to the model as sentences it can act on
 rather than as failures. A field the schema does not declare is dropped, and if that leaves nothing to
-change the call is refused with the list of fields the type does accept. A field the schema marks
-required and the call omits is refused by name. When something _was_ changed and something else was
-dropped, the step says which — `(ignored: …)`. **`title` is never in that list**: it is the
+change the call is refused with the list of fields the type does accept — or, for a type whose whole
+content is a layout only its own editor writes, with the name of that layout and the suggestion to put
+the information in a document instead, because "it accepts: nothing" is the sentence ADR 0057 was
+written about. A field the schema marks required and the call omits is refused by name. When something
+_was_ changed and something else was not, the step says which and why: a name the type does not have,
+or a value that was not of the kind the field takes. **`title` is never in that list**: it is the
 container's title whether or not the type's schema declares one, and reporting it as ignored told the
 model its call had not worked when it had.
 
@@ -321,11 +341,17 @@ Content is `table@1`; a cell is a text container of its own.
   escaped so it cannot end the column early. A grid whose first row is not a header still gets an
   empty header rather than invented column names. Without `TABLE_SERVICE_TOKEN` set the answer is the
   title, which is what "summarise the figures in this table" used to be answered from.
-- **Assistant may create:** yes, through the capability rather than empty.
+- **Assistant may create:** yes, and fill — `create_container` for the grid, `table.setCells` for what
+  is in it (ADR 0058). Until 2026-08-24 only the first half worked, which is the failure that ADR is
+  about: a real run made the document, made a 4 × 2 table, tried `table.fromCells`, tried
+  `edit_container`, and printed the table it could not write into its answer. The cells are `table@1`
+  and a layout the platform does not own was, until then, writable by a browser and nothing else.
 
-| Operation                      | Class | What it does                                                                                                                                                            |
-| ------------------------------ | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `table.fromCells` (capability) | 🔵    | Creates a table from a rectangle of strings, inside a document, a mail draft or a chat draft. This is how the assistant turns an answer into a table you can then edit. |
+| Operation                      | Class | What it does                                                                                                                                                                                  |
+| ------------------------------ | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_container`             | 🔵    | Title, `rows`, `columns`. The grid exists and is empty; the view reads the size the first time it opens one.                                                                                  |
+| `table.setCells` (capability)  | 🔵    | Replaces the table's contents with a rectangle of strings, first row the header unless `headerRow` is false. Called **on the table**, so make it first. Writes nothing outside it.            |
+| `table.fromCells` (capability) | —     | **Browser-only** (`browserOnly` in the manifest), because it is what a person's paste calls and it _creates_ a container. Not in the assistant's list at all; asking for it by name says why. |
 
 ---
 
@@ -380,13 +406,13 @@ leave the building — including a read receipt.
 - **Text:** the draft body as markdown.
 - **Assistant may create:** **yes.** This is the drafting half of §8's promise.
 
-| Operation                                    | Class | What it does                                                                                                                                                                                                               |
-| -------------------------------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_container`                           | 🔵    | Makes a draft with a subject, a body and, through `agentSchema`, **recipients** — `to`, `cc`, `bcc`. A draft with no addressee is one a person has to re-address by hand, at which point they may as well have written it. |
-| `edit_container`                             | 🔵    | Rewrites or appends the body; patches subject and recipients.                                                                                                                                                              |
-| `send` (action)                              | 🔴    | Puts the message on the SMTP server. The single hardest limit in the product. There is no dialog, no mode and no argument that reaches it — a person presses send.                                                         |
-| `sendInvitation` / `contacts.sendInvitation` | 🔴    | Mails an iMIP invitation. Same rule; the fact that a calendar asked for it changes nothing.                                                                                                                                |
-| `contacts.search` (capability)               | 🟢    | Who this account has corresponded with, from what is mirrored. A local read of your own mail — it contacts nobody.                                                                                                         |
+| Operation                                    | Class | What it does                                                                                                                                                                                                                                                                   |
+| -------------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `create_container`                           | 🔵    | Makes a draft with a subject, a body and, through `agentSchema`, **recipients** — `to` and `cc`. A draft with no addressee is one a person has to re-address by hand, at which point they may as well have written it. There is no `bcc`, here or anywhere else in the plugin. |
+| `edit_container`                             | 🔵    | Rewrites or appends the body; patches subject and recipients.                                                                                                                                                                                                                  |
+| `send` (action)                              | 🔴    | Puts the message on the SMTP server. The single hardest limit in the product. There is no dialog, no mode and no argument that reaches it — a person presses send.                                                                                                             |
+| `sendInvitation` / `contacts.sendInvitation` | 🔴    | Mails an iMIP invitation. Same rule; the fact that a calendar asked for it changes nothing.                                                                                                                                                                                    |
+| `contacts.search` (capability)               | 🟢    | Who this account has corresponded with, from what is mirrored. A local read of your own mail — it contacts nobody.                                                                                                                                                             |
 
 ---
 

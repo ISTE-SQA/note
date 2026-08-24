@@ -65,6 +65,26 @@ export const entryTypes = [
 export function readSource(config: unknown, title = ""): SourceFields {
     const raw = (config ?? {}) as Record<string, unknown>;
     const fields: Record<string, string> = {};
+    /*
+     * A bibliographic field written **flat**, which is how the agent writes them.
+     *
+     * `agentSchema` declares `author`, `year`, `doi`, `url` and `abstract` as properties of its own,
+     * because a model asked for a paper answers with a paper and not with a nested object — and
+     * `operations/fields.ts` puts every property that is not `title`, `content` or `append` straight
+     * into `container.config`. So what arrives is `config.author`, and this function used to read
+     * `config.fields.author` and nothing else: measured on 2026-08-24, a source the assistant created
+     * with author, year, DOI and abstract all correctly supplied projected as
+     * "Deep Residual Learning for Image Recognition." — the title and a full stop.
+     *
+     * Read first so that `fields` wins where both are present: the nested object is what this
+     * plugin's own form and its BibTeX importer write, and it is the shape of record.
+     */
+    for (const name of knownFields) {
+        const value = raw[name];
+        if (typeof value === "string" && value.trim()) {
+            fields[name] = value;
+        }
+    }
     if (raw.fields && typeof raw.fields === "object") {
         for (const [name, value] of Object.entries(raw.fields as Record<string, unknown>)) {
             if (typeof value === "string" && value.trim()) {

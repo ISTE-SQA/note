@@ -264,6 +264,37 @@ async function sentCopy(accountId: string, messageId: string): Promise<string | 
 const maxThreadMessages = 50;
 
 /**
+ * Who sent one message of a thread, and when — the line a reader needs and a **drafter** needs more.
+ *
+ * A `mail-message` is `document@1`, so the platform reads its body directly and never asks this
+ * service about it; the headers live in `container.config` and were therefore in nothing anybody
+ * could read. That is fine for "what does this thread say" and wrong for the one job §8 gives the
+ * assistant here: asked to reply to a mail on 2026-08-24 it wrote a good draft and left the To field
+ * empty, because there was no address anywhere in what it had been shown.
+ *
+ * A thread is the only place this can be added — it is the one part of mail whose text this service
+ * composes — and it is also the place a reply is written, so it is the right one.
+ */
+function header(container: Container): string {
+    const raw = (container.config ?? {}) as Record<string, unknown>;
+    const line = (key: string): string => (typeof raw[key] === "string" ? (raw[key] as string) : "");
+    const to = Array.isArray(raw.to) ? raw.to.filter((entry): entry is string => typeof entry === "string") : [];
+    const name = line("fromName");
+    const from = line("from");
+    const parts: string[] = [];
+    if (from || name) {
+        parts.push(`From: ${name && from ? `${name} <${from}>` : name || from}`);
+    }
+    if (to.length > 0) {
+        parts.push(`To: ${to.join(", ")}`);
+    }
+    if (line("date")) {
+        parts.push(`Date: ${line("date")}`);
+    }
+    return parts.join("\n");
+}
+
+/**
  * The inbound half (ADR 0010): what the platform forwards when somebody presses Send.
  *
  * Sending is a **platform action**, not something the agent can reach: there is no send tool and no
@@ -299,7 +330,9 @@ const rpc = serveRpc({
                     .getContainerText(child.id, payload.ticket)
                     .then((answer) => answer.text)
                     .catch(() => "");
-                parts.push(body.trim() ? `## ${child.title || "(no subject)"}\n\n${body.trim()}` : `## ${child.title}`);
+                parts.push(
+                    [`## ${child.title || "(no subject)"}`, header(child), body.trim()].filter(Boolean).join("\n\n")
+                );
             }
             return { text: parts.join("\n\n") };
         },

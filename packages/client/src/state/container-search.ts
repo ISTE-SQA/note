@@ -1,6 +1,12 @@
-import { createSearchController, type SearchController } from "@/state/search";
+import { ApiRequestError } from "@/lib/api";
+import { logger } from "@/lib/logger";
+import { api } from "@/state/auth";
+import { containerInstance } from "@/state/container-instances";
+import { toSearchQuery } from "@/state/search";
+import type { ContainerSearchHit } from "@note/plugin-api";
+import type { SearchHit } from "@note/protocol";
 import { useLocalStorage, type RemovableRef } from "@vueuse/core";
-import { ref, shallowReactive, type Ref } from "vue";
+import { ref, shallowReactive, shallowRef, watch, type Ref } from "vue";
 
 /**
  * The state behind the container search panel — `Ctrl+F` inside whatever is open (ADR 0059).
@@ -11,13 +17,24 @@ import { ref, shallowReactive, type Ref } from "vue";
  * rewrite the other's results.
  *
  * It is a registry of its own rather than entries in a {@link import("./view-state").ViewScope}
- * because a controller has a **disposer** — a watcher and an in-flight request — and a view scope
- * hands back plain refs it never has to clean up. Dropping one of these on the floor leaks a watcher
- * per tab that was ever searched in.
+ * because a panel has a **disposer** — a watcher and a request or an iterator in flight — and a view
+ * scope hands back plain refs it never has to clean up.
  *
- * Nothing here imports the layout. The layout calls {@link retainContainerSearches} when it prunes
- * view scopes, and the keybinding resolves which view is in front; keeping the dependency one-way is
- * what stops this and `state/layout.ts` from importing each other.
+ * ## Two sources, one list
+ *
+ * A panel asks whichever of these can answer, decided per run rather than once, because a container's
+ * instance may not have finished mounting when the first keystroke arrives:
+ *
+ * - **the plugin**, when the mounted instance's type has `search` (ADR 0059) — an async iterable,
+ *   pulled a page at a time and left open between pages;
+ * - **the platform**, otherwise — `GET /api/search?container=…`, which walks the subtree server-side
+ *   and is a better answer than most plugins could write.
+ *
+ * Both produce {@link ContainerSearchHit}, so nothing above this has to know which answered.
+ *
+ * Nothing here imports the layout or the navigator. The layout calls {@link retainContainerSearches}
+ * when it prunes view scopes; opening a hit is `components/search/navigate.ts`'s. Keeping the
+ * dependency one-way is what stops this and `state/layout.ts` from importing each other.
  */
 
 /**
@@ -39,12 +56,33 @@ export const searchPanelMaxWidth = 720;
 /** Dragged narrower than this, the edge closes the panel instead of resizing it. */
 export const searchPanelCollapseAt = 200;
 
+/** Hits per page, for both sources. The API caps its own at 50. */
+const pageSize = 20;
+
+/**
+ * Long enough that a fast typist causes one search rather than eight, short enough that the list
+ * feels like it is following the keyboard. `state/search.ts` picked it for the palette; the abort on
+ * every change is what makes the shorter end of the range affordable, and that is true here too.
+ */
+const debounceMs = 180;
+
+export type ContainerSearchStatus = "idle" | "loading" | "ready" | "error";
+
+/** Which of the two answered. The panel says so when it is the plugin, because the rules differ. */
+export type ContainerSearchSource = "platform" | "plugin";
+
 export interface ContainerSearchPanel {
     readonly viewKey: string;
-    /** The container this panel searches beneath, which is whatever its view is showing. */
+    /** The container this panel searches inside, which is whatever its view is showing. */
     readonly containerId: string;
     readonly open: Ref<boolean>;
-    readonly controller: SearchController;
+    readonly term: Ref<string>;
+    readonly hits: Ref<ContainerSearchHit[]>;
+    readonly status: Ref<ContainerSearchStatus>;
+    readonly error: Ref<string | undefined>;
+    readonly hasMore: Ref<boolean>;
+    readonly loadingMore: Ref<boolean>;
+    readonly source: Ref<ContainerSearchSource>;
     /** Which hit the keyboard is on; `-1` for none. Reset whenever the results are replaced. */
     readonly cursor: Ref<number>;
     /**
@@ -55,6 +93,234 @@ export interface ContainerSearchPanel {
      * flag that is already true says nothing.
      */
     readonly focusRequest: Ref<number>;
+    /** Runs now, skipping the debounce. Resolves when the results have settled. */
+    runNow(): Promise<void>;
+    /** Appends the next page. Resolves immediately when one is already on its way. */
+    loadMore(): Promise<void>;
+    /** Stops the watcher and abandons whatever is in flight. */
+    dispose(): void;
+}
+
+/** The platform's own hit, in the shape the panel holds. A whole container, so it is its own id. */
+function fromIndex(hit: SearchHit): ContainerSearchHit {
+    return {
+        id: hit.containerId,
+        containerId: hit.containerId,
+        type: hit.type,
+        title: hit.title,
+        icon: hit.icon,
+        path: hit.path,
+        snippet: hit.snippet
+    };
+}
+
+function create(viewKey: string, containerId: string): ContainerSearchPanel {
+    const term = ref("");
+    const hits = shallowRef<ContainerSearchHit[]>([]);
+    const status = ref<ContainerSearchStatus>("idle");
+    const error = ref<string | undefined>(undefined);
+    const hasMore = ref(false);
+    const loadingMore = ref(false);
+    const source = ref<ContainerSearchSource>("platform");
+    const cursor = ref(-1);
+    const focusRequest = ref(0);
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let inFlight: AbortController | undefined;
+    /**
+     * The plugin's iterator, held open between pages.
+     *
+     * A provider is an `AsyncIterable` so that the first hit need not wait for the last; asking for
+     * page two by iterating from the beginning again would throw that away and make a mirror re-ask
+     * its upstream for everything it had already sent.
+     */
+    let pulling: AsyncIterator<ContainerSearchHit> | undefined;
+    /**
+     * Every run takes a ticket. `AbortController` stops the request, but a rejected fetch and an
+     * abandoned iterator both still resolve through a microtask or two, so the ticket is what
+     * guarantees a superseded answer can never be written into `hits`.
+     */
+    let ticket = 0;
+
+    function abandon(): void {
+        inFlight?.abort();
+        inFlight = undefined;
+        // `return()` is how an `async *` is told to run its `finally` — a provider holding a socket
+        // or a cursor gets to close it rather than being dropped mid-yield.
+        void pulling?.return?.(undefined).catch(() => undefined);
+        pulling = undefined;
+    }
+
+    function cancelPending(): void {
+        if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+        }
+    }
+
+    async function fromPlugin(mine: number, request: { query: string; signal: AbortSignal }): Promise<boolean> {
+        const instance = containerInstance(viewKey);
+        if (!instance?.impl.search) {
+            return false;
+        }
+        source.value = "plugin";
+        pulling ??= instance.impl
+            .search(instance.ctx, { query: request.query, signal: request.signal, limit: pageSize })
+            [Symbol.asyncIterator]();
+
+        let pulled = 0;
+        while (pulled < pageSize) {
+            const next = await pulling.next();
+            if (mine !== ticket) {
+                return true;
+            }
+            if (next.done) {
+                pulling = undefined;
+                break;
+            }
+            pulled += 1;
+            // Written through on every hit, not at the end of the page: streaming is the whole reason
+            // this is an iterable, and a list that only appears once it is complete has thrown the
+            // benefit away. The count is kept separately because `hits` is what the panel is drawing.
+            hits.value = [...hits.value, next.value];
+        }
+        hasMore.value = pulling !== undefined;
+        return true;
+    }
+
+    async function fromPlatform(mine: number, request: { query: string; signal: AbortSignal }): Promise<void> {
+        source.value = "platform";
+        const query = toSearchQuery(
+            request.query.trim(),
+            // The one filter, never cleared: the API answers it with a recursive walk of the subtree
+            // (`SearchService.subtreeFilter`), which is the whole of what makes this panel scoped.
+            { types: [], containerId },
+            { limit: pageSize, offset: hits.value.length }
+        );
+        const response = await api.search(query, request.signal);
+        if (mine !== ticket) {
+            return;
+        }
+        hits.value = [...hits.value, ...response.hits.map(fromIndex)];
+        hasMore.value = response.hasMore;
+    }
+
+    async function run(more: boolean): Promise<void> {
+        cancelPending();
+        if (!more) {
+            abandon();
+            hits.value = [];
+        }
+
+        const trimmed = term.value.trim();
+        if (trimmed === "") {
+            // Not a question. The API answers an empty one with nothing, and asking would cost a round
+            // trip to be told so; the panel shows what it shows for `idle` instead.
+            ticket += 1;
+            abandon();
+            hits.value = [];
+            hasMore.value = false;
+            loadingMore.value = false;
+            status.value = "idle";
+            error.value = undefined;
+            return;
+        }
+
+        const controller = new AbortController();
+        inFlight = controller;
+        const mine = (ticket += 1);
+        if (more) {
+            loadingMore.value = true;
+        } else {
+            status.value = "loading";
+        }
+
+        try {
+            const request = { query: term.value, signal: controller.signal };
+            if (!(await fromPlugin(mine, request))) {
+                await fromPlatform(mine, request);
+            }
+            if (mine !== ticket) {
+                return;
+            }
+            status.value = "ready";
+            error.value = undefined;
+        } catch (thrown) {
+            // An abort arrives here as an ordinary rejection — `ApiClient` turns every fetch failure
+            // into an `ApiRequestError`, including `AbortError` — so the signal, not the error, is
+            // what tells a cancellation apart from something that actually went wrong.
+            if (mine !== ticket || controller.signal.aborted) {
+                return;
+            }
+            logger.warn("a container search failed", viewKey, thrown);
+            status.value = "error";
+            error.value = thrown instanceof ApiRequestError ? thrown.message : "That search could not be run";
+        } finally {
+            if (inFlight === controller) {
+                inFlight = undefined;
+            }
+            if (mine === ticket) {
+                loadingMore.value = false;
+            }
+        }
+    }
+
+    const stop = watch(term, () => {
+        cancelPending();
+        /**
+         * Scheduling is *all* this does. It used to abandon the run in flight as well, on the
+         * reasoning that the answer on its way is about a question that no longer exists — which is
+         * true, and made the watcher able to kill a run that had not started when it was queued.
+         *
+         * Vue flushes a watcher on the microtask queue, so `term.value = x` followed by an immediate
+         * run put the abandon *inside* that run's first `await`: the iterator was dropped after one
+         * hit and the request was aborted, and what came back was the first result and nothing else.
+         *
+         * `run` abandons at its own start instead, where it can see which ticket it is superseding.
+         * The cost is that a stale request lives for the length of the debounce, which is 180ms.
+         */
+        timer = setTimeout(() => {
+            timer = undefined;
+            void run(false);
+        }, debounceMs);
+    });
+
+    // The results are replaced whenever the term is: a cursor left on row nine of a list that is now
+    // two rows long would activate whatever happened to land there.
+    const stopCursor = watch(hits, () => {
+        cursor.value = -1;
+    });
+
+    return {
+        viewKey,
+        containerId,
+        open: ref(false),
+        term,
+        hits,
+        status,
+        error,
+        hasMore,
+        loadingMore,
+        source,
+        cursor,
+        focusRequest,
+        runNow(): Promise<void> {
+            return run(false);
+        },
+        loadMore(): Promise<void> {
+            if (!hasMore.value || loadingMore.value || status.value === "loading") {
+                return Promise.resolve();
+            }
+            return run(true);
+        },
+        dispose(): void {
+            stop();
+            stopCursor();
+            cancelPending();
+            abandon();
+            ticket += 1;
+        }
+    };
 }
 
 /**
@@ -63,21 +329,6 @@ export interface ContainerSearchPanel {
  * after which a disposer could no longer tell whether what it holds is what it registered.
  */
 const panels = shallowReactive(new Map<string, ContainerSearchPanel>());
-
-function create(viewKey: string, containerId: string): ContainerSearchPanel {
-    const controller = createSearchController();
-    // The whole of what makes this panel different from the palette: one filter, never cleared, that
-    // the API answers with a recursive walk of the subtree (`SearchService.subtreeFilter`).
-    controller.filters.containerId = containerId;
-    return {
-        viewKey,
-        containerId,
-        open: ref(false),
-        controller,
-        cursor: ref(-1),
-        focusRequest: ref(0)
-    };
-}
 
 /**
  * This view's panel, created on first ask.
@@ -91,7 +342,7 @@ export function containerSearchPanel(viewKey: string, containerId: string): Cont
     if (existing && existing.containerId === containerId) {
         return existing;
     }
-    existing?.controller.dispose();
+    existing?.dispose();
     const panel = create(viewKey, containerId);
     panels.set(viewKey, panel);
     return panel;
@@ -149,7 +400,7 @@ export function resizeContainerSearch(viewKey: string, width: number): void {
 }
 
 /**
- * Drops the panels of views that are no longer open, disposing each controller.
+ * Drops the panels of views that are no longer open, disposing each.
  *
  * Called by the layout store beside `retainViews`, with the same set and the same keys — a panel is
  * keyed by the view key, so "still open" is the identical question. Kept as a separate call rather
@@ -159,7 +410,7 @@ export function retainContainerSearches(live: ReadonlySet<string>): void {
     for (const [key, panel] of [...panels]) {
         const root = key.split("/")[0] ?? "";
         if ((root.startsWith("tab:") || root.startsWith("pane:")) && !live.has(root)) {
-            panel.controller.dispose();
+            panel.dispose();
             panels.delete(key);
         }
     }
@@ -173,7 +424,7 @@ export function containerSearchPanelCount(): number {
 /** For tests: forget every panel, disposing what it held. */
 export function resetContainerSearches(): void {
     for (const panel of panels.values()) {
-        panel.controller.dispose();
+        panel.dispose();
     }
     panels.clear();
 }

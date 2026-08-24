@@ -1,6 +1,7 @@
 import type { CapabilityDeclaration, PermissionLevel, RenderMode } from "@note/protocol";
 import type { Component } from "vue";
 import type { ContainerContext, PluginContext } from "./context.js";
+import type { ContainerSearchProvider } from "./search.js";
 
 /**
  * What a frontend plugin exports (Note.md §2.3). The platform imports the plugin's ESM entry through
@@ -100,7 +101,7 @@ export interface ContainerRef {
     hasChildren?: boolean;
 }
 
-export interface ContainerTypeImpl {
+export interface ContainerTypeImpl extends ContainerSearchProvider {
     type: string;
     /**
      * The component mounted into the shadow root the platform creates for each instance. It receives

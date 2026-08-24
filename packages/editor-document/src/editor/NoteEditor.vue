@@ -130,7 +130,35 @@ onBeforeUnmount(() => {
 defineExpose({
     focus: () => view.value?.focus(),
     /** The markdown source, for callers that need it without reading the CRDT. */
-    source: () => view.value?.state.doc.toString() ?? ""
+    source: () => view.value?.state.doc.toString() ?? "",
+    /**
+     * Puts the selection on a range of the source and scrolls it into the middle of the viewport.
+     *
+     * For showing somebody a place they asked to be taken to — a search hit (ADR 0059). The caret
+     * goes there too, because arriving somewhere you cannot immediately type is a worse arrival, and
+     * `scrollIntoView` is CodeMirror's rather than the DOM's: the editor virtualises its viewport, so
+     * a line four thousand characters down has no element to scroll to until it decides to draw one.
+     *
+     * Clamped, because the range comes from text that was read a moment ago and may have been edited
+     * since — by this user in another pane, or by anyone else over the CRDT. A stale offset past the
+     * end is a landing at the bottom of the document rather than a thrown error.
+     */
+    select: (from: number, to: number) => {
+        const editor = view.value;
+        if (!editor) {
+            return false;
+        }
+        const end = editor.state.doc.length;
+        const anchor = Math.max(0, Math.min(from, end));
+        const head = Math.max(anchor, Math.min(to, end));
+        editor.dispatch({
+            selection: { anchor, head },
+            scrollIntoView: true,
+            effects: EditorView.scrollIntoView(anchor, { y: "center" })
+        });
+        editor.focus();
+        return true;
+    }
 });
 </script>
 

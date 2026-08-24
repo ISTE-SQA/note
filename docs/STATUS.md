@@ -2,6 +2,55 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-24, later still: a container type can answer its own `Ctrl+F`** — phase 2 of
+`docs/proposals/search-in-every-container.md`, **less the PDF reader**, which still binds the chord
+itself and is still on the exemption list in `lib/shell-bindings.ts`. Everything else of ADR 0059 is in.
+
+- **`ContainerTypeImpl` gained three members**, all optional, each with a platform default:
+  `search()`, `renderHit` and `reveal()` (`packages/plugin-api/src/search.ts`). The old
+  `ContainerSearchHit` in `context.ts` — the return of `ctx.containers.search` — is **renamed
+  `FoundContainer`**, because the new name belongs to the panel's row and the two are different
+  things: one is always a whole container, the other may be a place inside one.
+- **`state/container-instances.ts` is new, and is the first thing in the shell that holds a reference
+  to a mounted plugin instance.** `reveal` has to be called on the instance that is _on screen_ —
+  a document asked to show its eleventh match must scroll the editor somebody is looking at.
+  `ContainerHost` registers after `prepare` and releases first thing in `teardown`; a leaked entry
+  pins a whole Vue application and a CRDT subscription.
+- **The panel's controller was rewritten** rather than reusing `createSearchController`. It holds
+  `ContainerSearchHit` from either source, and the plugin path keeps its **iterator open between
+  pages** — restarting it would make a mirror re-fetch everything it had already sent.
+- **A plugin's row gets a shadow root per row** (`PluginHitRow.vue`). The cheaper design — one root
+  for the list, adopting every contributing plugin's sheets — is what ADR 0059 rejects, and the
+  probe plugin now proves why: it declares `renderHit`, its stylesheet is `* { color: red !important }`,
+  and the e2e asserts the red reaches its own row and _nothing beside it_.
+- **Documents answer find-in-view** (`plugins/document/src/lib/find.ts`). Literal, case-insensitive,
+  over the **markdown source** — because CodeMirror is bound to the source, so an offset is something
+  the editor can be told to scroll to; an offset into a projection has no map back. `NoteEditor` gained
+  `select(from, to)`, and `lib/editors.ts` bridges impl to component with a `WeakMap` keyed on the
+  `ContainerContext` itself, which the shell creates exactly one of per mounted instance.
+
+### The bug the tests found, which would have shipped
+
+The term watcher called `abandon()` as well as scheduling. Vue flushes a watcher on the microtask
+queue, so `term.value = x` followed by a run put that abandon **inside the run's first `await`**: the
+iterator was dropped after one hit and the request aborted. The panel showed the first result and
+nothing else. `run` abandons at its own start now, where it can see which ticket it is superseding;
+the cost is that a stale request lives for the length of the debounce, 180ms.
+
+### Two things to know before touching this
+
+- **The index does not match prefixes.** `websearch_to_tsquery` over the `simple` configuration, so
+  "Zibble" finds neither "Zibbleprobe" nor "Zibbledoc". An e2e that wants two containers in one result
+  set has to give them a shared **whole word**.
+- **Do not chain `vitest` and `playwright` in one command.** Doing so was OOM-killed (exit 137) and
+  took the dev stack with it — vitest's workers had not been reaped when eight Chromiums started.
+  Separate commands, and `--workers=4` for the e2e run.
+
+Full e2e 68 passed / 9 skipped. Unit groups 1077 across client, plugins, protocol, container-model,
+editor-model and ui. `packages/server` was not run: nothing server-side changed.
+
+---
+
 **2026-08-24, later still: `Ctrl+F` works in every container** — phase 1 of
 `docs/proposals/search-in-every-container.md`, which is the plan for the whole feature and the place to
 read before touching any of it. Three ADRs were written first: 0059 (the seam), 0060 (capture),

@@ -1,3 +1,5 @@
+import { api } from "@/state/auth";
+import { registerContainerInstance } from "@/state/container-instances";
 import {
     closeContainerSearch,
     containerSearchPanel,
@@ -6,28 +8,60 @@ import {
     peekContainerSearchPanel,
     resetContainerSearches,
     resizeContainerSearch,
+    retainContainerSearches,
     searchPanelCollapseAt,
     searchPanelMaxWidth,
     searchPanelMinWidth,
     searchPanelWidth,
-    retainContainerSearches,
     toggleContainerSearch
 } from "@/state/container-search";
-import { afterEach, describe, expect, it } from "vitest";
+import type { ContainerContext, ContainerSearchHit, ContainerTypeImpl } from "@note/plugin-api";
+import type { SearchHit, SearchQuery } from "@note/protocol";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 /**
- * The bookkeeping behind `Ctrl+F` (ADR 0059). The query itself is `state/search.ts`'s and is tested
- * there; what is worth asserting here is what the panel adds to it — that it belongs to one view, that
- * it stays pointed at the container its view is showing, and that closing a tab closes what it held.
+ * The state behind `Ctrl+F` (ADR 0059): which of the two sources answers, what belongs to one view,
+ * and what closing a tab closes. The ranking and the ACL are the server suite's; what is worth
+ * asserting here is the bookkeeping that the panel adds on top of both sources.
  */
 
 const alpha = "01912f00-0000-7000-8000-0000000000a1";
 const beta = "01912f00-0000-7000-8000-0000000000b2";
 
+const releases: (() => void)[] = [];
+
 afterEach(() => {
+    releases.splice(0).forEach((release) => release());
     resetContainerSearches();
     searchPanelWidth.value = 340;
+    vi.restoreAllMocks();
 });
+
+function indexHit(id: string, title: string): SearchHit {
+    return {
+        containerId: id,
+        type: "document",
+        title,
+        icon: null,
+        path: [{ id: "01912f00-0000-7000-8000-0000000000ff", title: "Home" }],
+        snippet: "a <mark>match</mark>",
+        rank: 0.5,
+        updatedAt: "2026-01-02T03:04:05.000Z"
+    };
+}
+
+/** Stands a plugin instance up in a view, so the panel finds a provider there. */
+function mountInstance(viewKey: string, containerId: string, impl: Partial<ContainerTypeImpl>): void {
+    releases.push(
+        registerContainerInstance({
+            viewKey,
+            containerId,
+            type: "probe",
+            ctx: { containerId } as unknown as ContainerContext,
+            impl: { type: "probe", ...impl }
+        })
+    );
+}
 
 describe("a panel belongs to a view", () => {
     it("hands the same view the same panel", () => {
@@ -43,30 +77,124 @@ describe("a panel belongs to a view", () => {
         const right = containerSearchPanel("tab:2", alpha);
         expect(right).not.toBe(left);
 
-        left.controller.term.value = "invoices";
-        expect(right.controller.term.value).toBe("");
-    });
-
-    it("scopes every search to the container the view is showing", () => {
-        expect(containerSearchPanel("tab:1", alpha).controller.filters.containerId).toBe(alpha);
+        left.term.value = "invoices";
+        expect(right.term.value).toBe("");
     });
 
     it("starts again when the tab's subject moves", () => {
         // `setTabContainer` re-points a tab — the agent's draft becoming a conversation (ADR 0052).
-        // A panel that kept the old filter would answer a question about a container nobody is on.
+        // A panel that kept the old scope would answer a question about a container nobody is on.
         const before = containerSearchPanel("tab:1", alpha);
-        before.controller.term.value = "invoices";
+        before.term.value = "invoices";
 
         const after = containerSearchPanel("tab:1", beta);
         expect(after).not.toBe(before);
-        expect(after.controller.filters.containerId).toBe(beta);
-        expect(after.controller.term.value).toBe("");
+        expect(after.containerId).toBe(beta);
+        expect(after.term.value).toBe("");
         expect(containerSearchPanelCount()).toBe(1);
     });
 
     it("does not create one just by asking whether there is one", () => {
         expect(peekContainerSearchPanel("tab:1")).toBeUndefined();
         expect(containerSearchPanelCount()).toBe(0);
+    });
+});
+
+describe("which source answers", () => {
+    it("scopes the platform's search to the container, and asks for nothing else", async () => {
+        const search = vi.spyOn(api, "search").mockResolvedValue({ hits: [indexHit(beta, "Beta")], hasMore: false });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "invoices";
+        await panel.runNow();
+
+        const query = search.mock.calls[0]![0] as SearchQuery;
+        // The whole of what makes this panel scoped: the API answers `container` with a recursive
+        // walk of the subtree (`SearchService.subtreeFilter`).
+        expect(query.container).toBe(alpha);
+        expect(query.q).toBe("invoices");
+        expect(panel.source.value).toBe("platform");
+        expect(panel.hits.value.map((hit) => hit.title)).toEqual(["Beta"]);
+    });
+
+    it("prefers the mounted instance's own provider, and never asks the index", async () => {
+        const search = vi.spyOn(api, "search");
+        mountInstance("tab:1", alpha, {
+            async *search(): AsyncGenerator<ContainerSearchHit> {
+                yield { id: "a#1", containerId: alpha, type: "probe", title: "first" };
+                yield { id: "a#2", containerId: alpha, type: "probe", title: "second" };
+            }
+        });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "zibble";
+        await panel.runNow();
+
+        expect(panel.source.value).toBe("plugin");
+        expect(panel.hits.value.map((hit) => hit.id)).toEqual(["a#1", "a#2"]);
+        expect(panel.hasMore.value).toBe(false);
+        expect(search).not.toHaveBeenCalled();
+    });
+
+    it("stops pulling at a page, and keeps the iterator open for the next one", async () => {
+        let produced = 0;
+        let closed = false;
+        mountInstance("tab:1", alpha, {
+            search(): AsyncIterable<ContainerSearchHit> {
+                return {
+                    [Symbol.asyncIterator]: () => ({
+                        async next() {
+                            produced += 1;
+                            return {
+                                done: false,
+                                value: {
+                                    id: `a#${produced}`,
+                                    containerId: alpha,
+                                    type: "probe",
+                                    title: `hit ${produced}`
+                                }
+                            };
+                        },
+
+                        async return() {
+                            closed = true;
+                            return { done: true as const, value: undefined };
+                        }
+                    })
+                };
+            }
+        });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "zibble";
+        await panel.runNow();
+
+        // One page, not everything an endless provider would happily hand over.
+        expect(panel.hits.value).toHaveLength(20);
+        expect(panel.hasMore.value).toBe(true);
+
+        await panel.loadMore();
+        // Continued rather than restarted: asking again from the beginning would make a mirror
+        // re-fetch everything it had already sent.
+        expect(panel.hits.value).toHaveLength(40);
+        expect(panel.hits.value[20]!.id).toBe("a#21");
+
+        // And a new question closes the old iterator, so a provider holding a cursor can release it.
+        panel.term.value = "something else";
+        await panel.runNow();
+        expect(closed).toBe(true);
+    });
+
+    it("asks nothing at all for an empty box", async () => {
+        const search = vi.spyOn(api, "search");
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "   ";
+        await panel.runNow();
+
+        expect(search).not.toHaveBeenCalled();
+        expect(panel.status.value).toBe("idle");
+        expect(panel.hits.value).toEqual([]);
     });
 });
 
@@ -84,11 +212,11 @@ describe("opening and closing", () => {
 
     it("keeps the term when it is closed", () => {
         const panel = openContainerSearch("tab:1", alpha);
-        panel.controller.term.value = "invoices";
+        panel.term.value = "invoices";
         closeContainerSearch("tab:1");
 
         expect(panel.open.value).toBe(false);
-        expect(containerSearchPanel("tab:1", alpha).controller.term.value).toBe("invoices");
+        expect(containerSearchPanel("tab:1", alpha).term.value).toBe("invoices");
     });
 });
 

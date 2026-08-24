@@ -1,4 +1,6 @@
 import { logger } from "@/lib/logger";
+import { containerInstance } from "@/state/container-instances";
+import type { ContainerSearchHit } from "@note/plugin-api";
 import { router } from "@/router";
 import { isStructural } from "@/state/container-types";
 import { ensureContainer, reveal, select } from "@/state/containers";
@@ -94,4 +96,34 @@ export async function openContainer(
         preview: options.preview === true,
         ...(options.replace ? { replace: options.replace } : {})
     });
+}
+
+/**
+ * Activating a hit in a container's search panel (ADR 0059).
+ *
+ * **Ask the instance first.** A hit may name a place *inside* the container the panel is attached to —
+ * the eleventh occurrence of a word in a document — and opening a tab for that is opening a second
+ * copy of what is already on screen. The instance mounted in this view is the only thing that can
+ * scroll to it, and `state/container-instances.ts` is how it is reached.
+ *
+ * Everything else falls through to {@link openContainer}, which is also what a type with no `reveal`
+ * gets: a hit under a folder is a different container, and opening it is exactly right. That fallback
+ * is why the panel was useful before any plugin implemented a thing.
+ *
+ * A `reveal` that returns `false` has said "I cannot show that" — a message that has been deleted
+ * underneath the list, a page the viewer has since closed — and is treated as if it were not there.
+ */
+export async function revealOrOpen(viewKey: string, hit: ContainerSearchHit): Promise<void> {
+    const instance = containerInstance(viewKey);
+    if (instance?.impl.reveal) {
+        try {
+            if ((await instance.impl.reveal(instance.ctx, hit)) !== false) {
+                return;
+            }
+        } catch (error) {
+            // A plugin that throws here has still been asked, and the container is still openable.
+            logger.warn("a container type failed to reveal a search hit", instance.type, error);
+        }
+    }
+    await openContainer(hit.containerId);
 }

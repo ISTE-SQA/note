@@ -36,8 +36,15 @@ export interface PlatformInfo {
     user: { id: string; displayName: string; email: string };
 }
 
-/** One search result: enough to list it, and the id to do something with. */
-export interface ContainerSearchHit {
+/**
+ * One container found by {@link ContainerApi.search}: enough to list it, and the id to do something
+ * with.
+ *
+ * Named for what it is rather than for the act of searching, because `ContainerSearchHit` is now the
+ * search **panel**'s row (`search.ts`) and the two are different things — this one is always a whole
+ * container, that one may be a place inside one.
+ */
+export interface FoundContainer {
     id: string;
     type: string;
     title: string;
@@ -86,7 +93,7 @@ export interface ContainerApi {
      * you type has to search from inside the editor, and the alternative is `ui.pickContainer`, which
      * is a modal and stops what you were doing.
      */
-    search(query: string, options?: { types?: string[]; limit?: number }): Promise<ContainerSearchHit[]>;
+    search(query: string, options?: { types?: string[]; limit?: number }): Promise<FoundContainer[]>;
     /**
      * Whether `containerId` may embed `targetId` without closing a loop — ask before writing an embed.
      *

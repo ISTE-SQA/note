@@ -3,8 +3,10 @@ import DocumentView from "./views/DocumentView.vue";
 import "./style.css";
 import { manifest } from "../manifest";
 import { documentText } from "@note/editor-document";
+import { editorFor } from "./lib/editors";
+import { isSourceRange, searchDocument } from "./lib/find";
 import { deriveTitle, toPlainText } from "@note/editor-model";
-import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
+import type { ContainerSearchHit, ContainerSearchRequest, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 
 /**
@@ -25,6 +27,35 @@ const document: ContainerTypeImpl = {
      */
     render(): Component {
         return DocumentView;
+    },
+
+    /**
+     * `Ctrl+F` inside a document: every occurrence, not the fact that there was one (ADR 0059).
+     *
+     * The platform's index holds one row per container, so left to itself the panel would answer a
+     * search inside a document with the document — once. `lib/find.ts` has the reasoning about why
+     * this matches the markdown **source** rather than the rendered text.
+     */
+    search(ctx, request: ContainerSearchRequest): AsyncIterable<ContainerSearchHit> {
+        return searchDocument(ctx, request, async () => {
+            const handle = await ctx.document(ctx.containerId);
+            await handle.ready;
+            return documentText(handle.doc).toString();
+        });
+    },
+
+    /**
+     * Selects the match and scrolls the editor to it.
+     *
+     * `false` — meaning "open it in a tab instead" — for the two cases that are not faults: a hit
+     * from some other panel whose locator this type did not write, and a document with no editor,
+     * which is every embedded or read-only rendering of one.
+     */
+    reveal(ctx, hit) {
+        if (!isSourceRange(hit.locator)) {
+            return false;
+        }
+        return editorFor(ctx)?.select(hit.locator.from, hit.locator.to) ?? false;
     },
 
     /**

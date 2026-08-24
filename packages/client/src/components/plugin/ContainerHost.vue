@@ -8,6 +8,7 @@ import { theme } from "@/lib/theme";
 import { coreViewFor } from "@/components/plugin/core-views";
 import { describeType, isStructural } from "@/state/container-types";
 import { containersById, ensureContainer } from "@/state/containers";
+import { registerContainerInstance } from "@/state/container-instances";
 import {
     containerTypeFor,
     createContainerContext,
@@ -65,6 +66,8 @@ let shadow: ShadowRoot | undefined;
 let mountPoint: HTMLElement | undefined;
 let app: App | undefined;
 let disposeContext: (() => void) | undefined;
+/** Takes this instance out of the registry the search panel reaches `reveal` through (ADR 0059). */
+let unregister: (() => void) | undefined;
 /** Guards the deferred teardown in `fail` against a retry that has already started a new instance. */
 let generation = 0;
 
@@ -235,6 +238,19 @@ function mountInstance(): void {
     }
     const { ctx, view } = prepared;
 
+    /**
+     * Announce the instance. After `prepare`, so nothing is published that failed to build; before
+     * `mount`, because a plugin's `setup` may itself ask what is open, and an instance that is
+     * half-mounted is still the instance in this view.
+     */
+    unregister = registerContainerInstance({
+        viewKey: props.viewKey ?? "",
+        containerId: containerId.value,
+        type: active.type,
+        ctx,
+        impl: active.impl
+    });
+
     const boundary = defineComponent({
         name: "PluginBoundary",
         setup() {
@@ -332,6 +348,10 @@ function fail(pluginId: string, mine: number, error: unknown, info?: string): vo
 }
 
 function teardown(): void {
+    // First: what is being torn down must stop being announced as live before anything can observe
+    // it half-gone. The release is a no-op if a remount has already published a newer instance.
+    unregister?.();
+    unregister = undefined;
     if (app) {
         try {
             app.unmount();

@@ -3,7 +3,6 @@ import { RelativeTime } from "@note/ui/time";
 import SearchSnippet from "@/components/search/SearchSnippet.vue";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { describeContainerType } from "@/state/search";
-import type { SearchHit } from "@note/protocol";
 import { computed, onMounted } from "vue";
 
 /**
@@ -12,7 +11,21 @@ import { computed, onMounted } from "vue";
  * palette that is a listbox option and in the full view it is a link-shaped button.
  */
 const props = defineProps<{
-    hit: SearchHit;
+    /**
+     * Structural rather than `SearchHit`, so that the container panel's rows and the palette's are the
+     * same row (ADR 0059). A `SearchHit` from the index satisfies it; so does a
+     * {@link import("@note/plugin-api").ContainerSearchHit}, whose `path` and `snippet` are optional
+     * because a hit *inside* the container being searched is not anywhere else and may have nothing
+     * to quote.
+     */
+    hit: {
+        type: string;
+        title: string;
+        icon?: string | null;
+        path?: { id: string; title: string }[];
+        snippet?: string;
+        updatedAt?: string;
+    };
     showSnippet?: boolean;
     showDate?: boolean;
     /**
@@ -41,7 +54,7 @@ const icon = computed(() => resolveIcon(props.hit.icon ?? describeContainerType(
 
 /** Root first, the container itself excluded: the path is context, not a repeat of the title. */
 const path = computed(() => {
-    const entries = props.hit.path;
+    const entries = props.hit.path ?? [];
     // `findIndex`, not a fixed depth: a hit reached through a link, or one whose ancestry the ACL
     // trimmed, does not have the scope where the caller would have counted it to be.
     const from = props.relativeTo ? entries.findIndex((entry) => entry.id === props.relativeTo) + 1 : 0;
@@ -60,8 +73,8 @@ const path = computed(() => {
                 <span class="truncate text-sm font-medium">{{ hit.title || "Untitled" }}</span>
                 <span v-if="path && !stacked" class="truncate text-xs text-muted-foreground">{{ path }}</span>
                 <RelativeTime
-                    v-if="showDate"
-                    :value="hit.updatedAt"
+                    v-if="showDate && hit.updatedAt"
+                    :value="hit.updatedAt!"
                     class="ml-auto shrink-0 text-xs text-muted-foreground"
                 />
             </div>

@@ -79,3 +79,16 @@ h1 {
     font-family: ui-monospace, monospace;
     font-size: 0.8125rem;
 }
+
+/* The search panel's row (ADR 0059). Mounted in a shadow root of its own, so the rules above must
+   reach it and must reach nothing else in the list it is drawn into. */
+.probe-hit {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 0.125rem;
+}
+
+.probe-hit-title {
+    font-weight: 600;
+}

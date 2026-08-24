@@ -718,4 +718,106 @@ test.describe("the shell", () => {
         await expect(restored).toBeVisible();
         await expect(restored.getByTestId("container-search-input")).toHaveValue("Zibblefrump");
     });
+    /**
+     * Find-in-view (ADR 0059, phase 2). The claim the platform's index cannot make: a document
+     * answers `Ctrl+F` with **every occurrence**, and clicking one moves the editor rather than
+     * opening a second copy of what is already on screen.
+     */
+    test("finds every occurrence in a document, and goes to one without opening a tab", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const title = `Find inside ${stamp}`;
+        await createContainer(admin, fixtureParent, "document", title);
+
+        await signIn(page);
+        await openFixtures(page, title);
+        await row(page, title).dblclick();
+
+        const live = page.locator("[data-testid=layout-instance][data-visible]");
+        const editor = live.locator("[data-slot=note-editor] .cm-content");
+        await expect(editor).toBeVisible({ timeout: 15_000 });
+
+        // Typed rather than seeded: a document's text lives in a CRDT, so the editor is the only
+        // writer there is. Three occurrences, which is what makes "every one of them" assertable.
+        await editor.locator(".cm-line").first().click();
+        await page.keyboard.type("zibblefrump one\nmiddle\nzibblefrump two\nmore\nzibblefrump three\n");
+
+        await page.keyboard.press("Control+f");
+        const panel = live.getByTestId("container-search");
+        await panel.getByTestId("container-search-input").fill("zibblefrump");
+
+        // The document's own provider answered, not the index — which would have said "this document
+        // matched", once, because it holds one row per container.
+        await expect(panel).toHaveAttribute("data-source", "plugin", { timeout: 15_000 });
+        const hits = panel.getByTestId("container-search-hit");
+        await expect(hits).toHaveCount(3);
+        await expect(panel.getByTestId("container-search-summary")).toHaveText("3 results");
+
+        const tabsBefore = await page.getByTestId("layout-tab").count();
+        await hits.nth(2).click();
+
+        // `reveal` moved the editor rather than opening a second copy of what is already on screen.
+        await expect(page.getByTestId("layout-tab")).toHaveCount(tabsBefore);
+        await expect(async () => {
+            // The selection lives inside the plugin's shadow root, which is where it has to be asked.
+            const selected = await page.evaluate(() => {
+                const host = document.querySelector("[data-testid=layout-instance][data-visible] [data-plugin]");
+                const root = host?.getRootNode() as ShadowRoot | Document | undefined;
+                const selection = (root as unknown as { getSelection?(): Selection | null })?.getSelection?.();
+                return (selection ?? window.getSelection())?.toString() ?? "";
+            });
+            expect(selected.toLowerCase()).toBe("zibblefrump");
+        }).toPass({ timeout: 5000 });
+    });
+
+    /**
+     * A plugin's own row, and the isolation it depends on (ADR 0059).
+     *
+     * The probe's stylesheet is hostile on purpose — `* { color: rgb(255, 0, 0) !important }` — so a
+     * row it draws proves the design in both directions at once: the sheet must reach **its own row**,
+     * and must reach **nothing else in the list**. The cheaper arrangement ADR 0059 rejects, one root
+     * for the whole panel adopting every contributing plugin's sheets, passes the first and fails the
+     * second, and would be discovered in production by somebody's mail turning red.
+     */
+    test("lets a plugin draw its own hit, in a shadow root that contains its stylesheet", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const folderTitle = `Mixed hits ${stamp}`;
+        // One word both titles share, and it has to be a whole word: the index is
+        // `websearch_to_tsquery` over the `simple` configuration, which does not match prefixes, so
+        // "Zibble" finds neither "Zibbleprobe" nor "Zibbledoc".
+        const shared = `Zibbleset${stamp}`;
+        const probeTitle = `${shared} probe`;
+        const docTitle = `${shared} doc`;
+
+        const folder = await createContainer(admin, fixtureParent, "directory", folderTitle);
+        const probeId = await createContainer(admin, folder, "probe", probeTitle);
+        const docId = await createContainer(admin, folder, "document", docTitle);
+        await waitUntilFindable(admin, shared, probeId);
+        await waitUntilFindable(admin, shared, docId);
+
+        await signIn(page);
+        await openFixtures(page, folderTitle);
+        await row(page, folderTitle).dblclick();
+
+        const live = page.locator("[data-testid=layout-instance][data-visible]");
+        await page.keyboard.press("Control+f");
+        const panel = live.getByTestId("container-search");
+        await panel.getByTestId("container-search-input").fill(shared);
+
+        // Two hits of two different types, in one ranked list, from the platform's index.
+        await expect(panel.getByTestId("container-search-hit")).toHaveCount(2, { timeout: 15_000 });
+        await expect(panel).toHaveAttribute("data-source", "platform");
+
+        // The probe's hit is drawn by the probe, and its own CSS reached it.
+        const probeTitleCell = panel.getByTestId("probe-hit-title");
+        await expect(probeTitleCell).toHaveText(probeTitle);
+        await expect(probeTitleCell).toHaveCSS("color", "rgb(255, 0, 0)");
+
+        // And went no further: the document's row beside it, and the panel's own summary, are the
+        // shell's and keep the shell's colour.
+        const shellRow = panel.getByTestId("container-search-hit").filter({ hasText: docTitle });
+        await expect(shellRow).not.toHaveCSS("color", "rgb(255, 0, 0)");
+        await expect(panel.getByTestId("container-search-summary")).not.toHaveCSS("color", "rgb(255, 0, 0)");
+    });
 });

@@ -1,58 +1,71 @@
 <script setup lang="ts">
-import { openContainer } from "@/components/search/navigate";
+import { revealOrOpen } from "@/components/search/navigate";
+import PluginHitRow from "@/components/search/PluginHitRow.vue";
 import SearchHitRow from "@/components/search/SearchHitRow.vue";
 import { answeringOffline } from "@/lib/api";
+import { containerInstance } from "@/state/container-instances";
 import { closeContainerSearch, containerSearchPanel, searchPanelWidth } from "@/state/container-search";
+import { containerTypeFor } from "@/state/plugins";
 import { openPalette } from "@/state/search";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
+import type { ContainerSearchHit } from "@note/plugin-api";
 import { useIntersectionObserver } from "@vueuse/core";
 import { Loader2, Search, X } from "@lucide/vue";
 import { computed, nextTick, useTemplateRef, watch, type ComponentPublicInstance } from "vue";
 
 /**
- * `Ctrl+F` inside a container: the panel beside it, and the results of searching everything beneath
- * it (ADR 0059).
+ * `Ctrl+F` inside a container: the panel beside it, and what is found inside (ADR 0059).
  *
  * The shell draws all of this — the box, the count, the paging, the keyboard — because none of it
- * differs by container type. What a container type will get to decide, from phase 2 of
- * `docs/proposals/search-in-every-container.md`, is which hits come back, how a row is drawn and what
- * clicking one does. Until then every type gets the platform's answer to all three, which is the whole
- * reason the feature works everywhere on the day it lands.
+ * differs by container type. The three things that do are the type's: which hits come back
+ * (`search`), how a row is drawn (`renderHit`) and what clicking one does (`reveal`). Each has a
+ * platform default, which is why the panel works in every container whether or not its plugin has
+ * ever heard of it.
  */
 const props = defineProps<{ viewKey: string; containerId: string }>();
 
 const panel = computed(() => containerSearchPanel(props.viewKey, props.containerId));
-const controller = computed(() => panel.value.controller);
 
 const term = computed({
-    get: () => controller.value.term.value,
+    get: () => panel.value.term.value,
     set: (value: string) => {
-        controller.value.term.value = value;
+        panel.value.term.value = value;
     }
 });
 
-const hits = computed(() => controller.value.hits.value);
-const status = computed(() => controller.value.status.value);
-const error = computed(() => controller.value.error.value);
-const hasMore = computed(() => controller.value.hasMore.value);
-const loadingMore = computed(() => controller.value.loadingMore.value);
+const hits = computed(() => panel.value.hits.value);
+const status = computed(() => panel.value.status.value);
+const error = computed(() => panel.value.error.value);
+const hasMore = computed(() => panel.value.hasMore.value);
+const loadingMore = computed(() => panel.value.loadingMore.value);
 
 const box = useTemplateRef<ComponentPublicInstance>("box");
 const resultsArea = useTemplateRef<ComponentPublicInstance>("resultsArea");
 const sentinel = useTemplateRef<HTMLElement>("sentinel");
 const root = useTemplateRef<HTMLElement>("root");
 
+/** The instance mounted in this view, which is what answers `search`, `reveal` and draws the rows. */
+const instance = computed(() => containerInstance(props.viewKey));
+
 /**
  * Offline, a subtree filter is not answered at all — ADR 0044 declined it deliberately, because a
  * filter silently ignored makes the results look like a smaller answer rather than a different
- * question. This panel *is* the subtree filter, so it refuses rather than showing the whole instance
- * under a heading that says otherwise, and points at the search that can honestly be run instead.
+ * question. So the panel refuses rather than showing the whole instance under a heading that says
+ * otherwise, and points at the search that can honestly be run instead.
+ *
+ * **Only when the platform is what would answer.** A type with its own `search` is reading something
+ * this machine holds — a document's text, a page of a PDF — and none of that involves the index.
  *
  * Removed when the local copy becomes a database that can walk a subtree (ADR 0061).
  */
-const cannotScope = computed(() => answeringOffline.value);
+const cannotScope = computed(() => answeringOffline.value && instance.value?.impl.search === undefined);
+
+/** Whether this hit's own type draws its own row, or the shell draws it. Asked per hit, not per panel. */
+function drawnByPlugin(hit: ContainerSearchHit): boolean {
+    return containerTypeFor(hit.type)?.impl.renderHit !== undefined && instance.value !== undefined;
+}
 
 const scroller = computed(() => {
     const element = resultsArea.value?.$el as HTMLElement | undefined;
@@ -63,35 +76,31 @@ useIntersectionObserver(
     sentinel,
     ([entry]) => {
         if (entry?.isIntersecting) {
-            controller.value.loadMore();
+            panel.value.loadMore();
         }
     },
     { root: scroller, rootMargin: "400px" }
 );
 
 /**
- * What the header says about the answer. `hasMore` is a page boundary rather than a total — the API
- * deliberately does not count, because counting means resolving the ACL for every row in the index —
- * so the number is suffixed rather than stated exactly.
+ * What the header says about the answer.
+ *
+ * `hasMore` is a page boundary rather than a total — the API deliberately does not count, because
+ * counting means resolving the ACL for every row in the index, and a provider streaming from a mirror
+ * has no more idea than that — so the number is suffixed rather than stated exactly.
  */
 const summary = computed(() => {
-    if (status.value === "loading") {
+    if (status.value === "loading" && hits.value.length === 0) {
         return "Searching…";
     }
-    if (status.value !== "ready") {
+    if (status.value === "idle") {
         return "";
     }
     const count = hits.value.length;
     if (count === 0) {
-        return "No results";
+        return status.value === "ready" ? "No results" : "";
     }
     return `${count}${hasMore.value ? "+" : ""} ${count === 1 ? "result" : "results"}`;
-});
-
-// The results are replaced whenever the term is: a cursor left on row nine of a list that is now two
-// rows long would activate whatever happened to land there.
-watch(hits, () => {
-    panel.value.cursor.value = -1;
 });
 
 /** Takes the caret and selects what is there — see `focusRequest` on why this is a counter. */
@@ -120,22 +129,23 @@ function move(delta: number): void {
     });
 }
 
-/** Enter with nothing selected opens the top hit, which is the one the ranking is most sure of. */
+/**
+ * Enter with nothing selected takes the top hit, which is the one the ranking is most sure of.
+ *
+ * `revealOrOpen`, not `openContainer`: a hit may name a place *inside* what is already on screen, and
+ * the instance mounted in this view is the only thing that can scroll to it.
+ */
 function activate(index = panel.value.cursor.value): void {
     const hit = hits.value[index] ?? hits.value[0];
     if (hit) {
-        void openContainer(hit.containerId);
+        void revealOrOpen(props.viewKey, hit);
     }
 }
 
 function close(): void {
     closeContainerSearch(props.viewKey);
-    /**
-     * Where the caret goes next is a question this panel cannot answer well yet. The container is in a
-     * shadow root and the shell holds no reference to the instance inside it, so the best available
-     * move is to hand focus to the pane's own body and let whatever is in it take over. Phase 2 adds
-     * the instance registry that `reveal` needs, and that is what will finally know where to put it.
-     */
+    // Hand the caret back to whatever the pane is showing. A container is in a shadow root, so the
+    // best available move is its host element; a type that wants better takes focus in `reveal`.
     const pane = root.value?.closest("[data-testid=layout-pane]");
     (pane?.querySelector("[data-testid=layout-instance][data-visible]") as HTMLElement | null)?.focus({
         preventScroll: true
@@ -170,6 +180,7 @@ function onKeydown(event: KeyboardEvent): void {
         :style="{ width: `${searchPanelWidth}px` }"
         data-testid="container-search"
         :data-container-id="containerId"
+        :data-source="panel.source.value"
         @keydown="onKeydown"
     >
         <div class="flex shrink-0 items-center gap-2 border-b border-border px-2 py-2">
@@ -230,7 +241,7 @@ function onKeydown(event: KeyboardEvent): void {
                 </p>
 
                 <ul v-else class="flex flex-col gap-1" data-testid="container-search-results">
-                    <li v-for="(hit, index) in hits" :key="hit.containerId">
+                    <li v-for="(hit, index) in hits" :key="hit.id">
                         <button
                             type="button"
                             class="flex w-full items-start gap-2 rounded-md border border-transparent px-2 py-1.5 text-left hover:border-border hover:bg-accent/50 data-[active=true]:border-border data-[active=true]:bg-accent"
@@ -238,7 +249,9 @@ function onKeydown(event: KeyboardEvent): void {
                             :data-active="index === panel.cursor.value"
                             @click="activate(index)"
                         >
-                            <SearchHitRow :hit="hit" show-snippet stacked :relative-to="containerId" />
+                            <!-- Drawn by whoever declared this hit's type, in a shadow root of its own. -->
+                            <PluginHitRow v-if="drawnByPlugin(hit)" :hit="hit" :ctx="instance!.ctx" />
+                            <SearchHitRow v-else :hit="hit" show-snippet stacked :relative-to="containerId" />
                         </button>
                     </li>
                 </ul>
@@ -258,7 +271,7 @@ function onKeydown(event: KeyboardEvent): void {
                     class="px-2 py-6 text-center text-sm text-muted-foreground"
                     data-testid="container-search-empty"
                 >
-                    Nothing beneath this container matches.
+                    Nothing here matches.
                 </p>
             </div>
         </ScrollArea>

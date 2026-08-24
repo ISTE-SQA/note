@@ -1,6 +1,7 @@
 import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 import { manifest } from "../manifest";
+import ProbeHit from "./views/ProbeHit.vue";
 import ProbePanel from "./views/ProbePanel.vue";
 import { probeExternalFetch, probeExternalWebSocket } from "./lib/probes";
 import "./style.css";
@@ -21,6 +22,17 @@ const probe: ContainerTypeImpl = {
     render(): Component {
         return ProbePanel;
     },
+
+    /**
+     * The search panel's row for a probe container (ADR 0059), and the reason it exists here is the
+     * same as the reason for everything else in this plugin: `ProbeHit.vue` says which claim it tests.
+     *
+     * Note that no `search` is declared. A probe container has no children worth listing, and the
+     * point being tested is the *other* rule — that a row is drawn by whoever declared the hit's type
+     * rather than by whoever owns the container being searched. Leaving `search` off means the hits
+     * come from the platform's index, under a folder, exactly as a mixed-type result list does.
+     */
+    renderHit: ProbeHit,
 
     /**
      * The text projection runs the same two probes the panel does, so a container of this type reads

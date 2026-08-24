@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { blockSource, containerDrop, embedCommands, tableImport } from "../lib/embeds";
+import { registerEditor } from "../lib/editors";
 import { MarkdownView, NoteEditor, documentText } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import type { RenderMode } from "@note/protocol";
-import { onBeforeUnmount, ref, shallowRef, watchEffect } from "vue";
+import { onBeforeUnmount, ref, shallowRef, useTemplateRef, watch, watchEffect } from "vue";
 
 /**
  * A document, in all three render modes.
@@ -79,7 +80,24 @@ watchEffect(async () => {
     }
 });
 
-onBeforeUnmount(() => release?.());
+/**
+ * The editor, published for `reveal` (ADR 0059) and for nothing else.
+ *
+ * Only in `full`: the other two modes render markdown and have no editor to scroll, so a search hit
+ * on an embedded document falls through to opening it, which is what a reader wants anyway.
+ */
+const editor = useTemplateRef<{ select(from: number, to: number): boolean }>("editor");
+let unregister: (() => void) | undefined;
+
+watch(editor, (instance) => {
+    unregister?.();
+    unregister = instance ? registerEditor(props.ctx, { select: (from, to) => instance.select(from, to) }) : undefined;
+});
+
+onBeforeUnmount(() => {
+    release?.();
+    unregister?.();
+});
 </script>
 
 <template>
@@ -88,6 +106,7 @@ onBeforeUnmount(() => release?.());
         <template v-else-if="handle">
             <NoteEditor
                 v-if="editable"
+                ref="editor"
                 :doc="handle.doc"
                 :presence="handle.presence"
                 :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"

@@ -55,7 +55,7 @@ describe("resolving a risk class", () => {
         // Up: a harmless-looking name the plugin knows is expensive.
         expect(resolveRisk({ name: "wiki.refresh", risk: "read" })).toBe("read");
         // `humanOnly` is the spelling of `never`, and an explicit class still wins over it — that is
-        // what makes the field a legacy alias rather than a second, competing rule.
+        // what makes the field an alias rather than a second, competing rule.
         expect(resolveRisk({ name: "x.y", humanOnly: true })).toBe("never");
         expect(resolveRisk({ name: "x.y", humanOnly: true, risk: "confirm" })).toBe("confirm");
     });

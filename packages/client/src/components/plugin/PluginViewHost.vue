@@ -39,7 +39,7 @@ import {
  * the plugin loading a moment later fills it in.
  */
 const props = defineProps<{
-    /** `"<pluginId>:<viewId>"`, from the tab. `chat` is the legacy spelling of the agent's. */
+    /** `"<pluginId>:<viewId>"`, from the tab — `dev.note.chat:chat` is the agent's. */
     kind: string;
     /** The tab this view is in — its identity, and what it hands back when it makes a container. */
     tabId: string;

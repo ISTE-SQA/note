@@ -83,8 +83,9 @@ export class SyncHub {
                         return;
                     }
                     // Another instance accepted this update. Fold it into our copy if we hold one,
-                    // then pass it to our own subscribers. An instance that predates the tree
-                    // documents says nothing about the kind, and meant the content one.
+                    // then pass it to our own subscribers. Anything but `tree` is the content
+                    // document: a header is somebody else's string, so it is read rather than
+                    // trusted, and content is the answer that cannot corrupt a tree by mistake.
                     const kind: DocKind = message.header.kind === "tree" ? "tree" : "content";
                     void this.crdt.absorb(containerId, kind, message.payload);
                     this.fanOutUpdate(

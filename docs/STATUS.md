@@ -2,6 +2,48 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-24, later: the word "legacy" now appears once in the source, and it is pdf.js's.** The same
+argument as the migrations above — nothing has ever run this code but the instance on this box, so a
+shim for data written by an older build is a shim for data that does not exist. Each one was checked
+against that database before it came out, not assumed dead.
+
+- **The ADR 0056 promotion is gone** — `legacy()`, `legacyTitles`, the "Put it on the canvas" button in
+  `NodeProperties`, `WorkflowView.promote`, `WorkflowGraphBinding.promote` and `withoutBinding`, about
+  160 lines. It showed a container that had been picked in the properties panel before containers were
+  boxes and offered to wire it in. **All 245 live graphs were read** — through `CrdtService` and
+  `readGraph`, not by grepping SQL, because a graph is a Loro document — and not one has a
+  UUID-valued binding. Container inputs come from a wire, full stop; `bindings` still carries the
+  fixed values for non-container ports, which is a live feature and untouched.
+- **The mail list's preview backfill is gone.** It opened a CRDT document per row whose
+  `config.preview` was empty, forty at a time, on every visit to a folder — for messages mirrored
+  before previews existed. All 22 mail messages have one. The mirror has written it since ADR 0033.
+- **Two comments that had gone false**: `PluginViewHost` still called `chat` the agent's spelling
+  after this morning's removal, and `ws/sync` explained a defensive read of `header.kind` as
+  compatibility with an instance that predates tree documents. The read stays — a header is somebody
+  else's string — but it is not about old instances.
+- **Three names that described live behaviour as legacy** were reworded rather than removed:
+  `humanOnly` is an _alias_ for `risk: "never"` and is used by four current manifests (mail,
+  rocketchat, calendar), not a leftover — collapsing it would touch a §4.5 guardrail for cosmetics, so
+  it stays; rocketchat's `legacy` test fixture is `unsectioned`, because moving a room into a section
+  is what happens when a channel becomes a discussion, not only what happened once; a test's fake
+  password hash lost the word.
+
+**What stays, and is not legacy despite reading like it**: calendar's "File loose entries" (an entry
+can still arrive unfiled from a caller that did not file — the agent, a drag), literature's
+`fetchPdf` from the source menu (a paper typed in by hand has no PDF either), the search backlog for
+containers that predate the index (it is the index's own catch-up path), and `pdfjs-dist/legacy/build`
+(the library's name for its non-DOM entry point).
+
+Verified in a browser, not only by tests: every node of a real workflow selected in turn — the
+Containers section draws "Wired in from the canvas" for the wired ports and no promotion button — and
+a fresh **Create container** step on a scratch workflow shows `Parent *` with "Drag a container from
+the sidebar onto the canvas and wire it in here". The mail list draws its rows with their content
+lines. No page errors in either. (A synthetic `MouseEvent` in a probe _does_ throw inside vue-flow —
+d3-drag reads `event.view.document` — which is the probe's fault and not the app's; real pointer
+clicks are clean.)
+
+---
+
 **2026-08-24: twenty-three migrations become one, and the backfills are gone.** Nothing has ever run
 this schema except the dev instance on this box, so the history the migrations preserved was history
 of a database nobody has.

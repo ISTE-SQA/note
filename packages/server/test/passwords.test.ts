@@ -22,6 +22,6 @@ describe("password hashing", () => {
         expect(needsRehash(await hashPassword("x".repeat(16)))).toBe(false);
         expect(needsRehash("$argon2id$v=19$m=4096,t=1,p=1$c2FsdA$aGFzaA")).toBe(true);
         expect(needsRehash("$argon2i$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA")).toBe(true);
-        expect(needsRehash("plaintext-from-some-legacy-import")).toBe(true);
+        expect(needsRehash("plaintext-from-an-import")).toBe(true);
     });
 });

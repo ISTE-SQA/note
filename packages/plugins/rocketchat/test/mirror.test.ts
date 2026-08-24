@@ -328,7 +328,7 @@ describe("mirroring a chat server", () => {
     it("moves a room mirrored before the sections existed, rather than making a second one", async () => {
         const platform = fakePlatform();
         const server = serverIn(platform);
-        const legacy = platform.make({
+        const unsectioned = platform.make({
             type: "rocketchat-channel",
             parentId: server.id,
             title: "general",
@@ -340,7 +340,7 @@ describe("mirroring a chat server", () => {
 
         expect(ofType(platform, "rocketchat-channel")).toHaveLength(1);
         const section = ofType(platform, "rocketchat-group")[0]!;
-        expect(platform.containers.get(legacy.id)!.parentId).toBe(section.id);
+        expect(platform.containers.get(unsectioned.id)!.parentId).toBe(section.id);
     });
 
     it("keeps a threaded reply as a reply, and counts them on the message it answers", async () => {

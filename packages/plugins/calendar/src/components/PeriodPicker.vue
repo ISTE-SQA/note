@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
-import { pickerCellClass, POPOVER_CARD } from "../lib/picker";
-import { dismissible, keepOnScreen, type Anchor } from "../lib/interaction";
+import { pickerCellClass } from "../lib/picker";
+import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
+import { anchorAt } from "@note/ui/lib/anchor";
+import { type Anchor } from "../lib/interaction";
 import MiniMonth from "./MiniMonth.vue";
 import { addMonths, sameMonth } from "../lib/model";
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 
 /**
  * The go-to popup the heading opens: a miniature month you can pick a day out of.
@@ -33,14 +35,18 @@ const emit = defineEmits<{ pick: [day: Date]; cancel: [] }>();
  * Escape while the year is being typed into means "put that back", not "close" — the edit is the
  * innermost thing open, and closing the whole card would throw away a gesture the user is halfway
  * through. A press outside is not ambiguous in the same way and always closes.
+ *
+ * reka splits the two for us: `escapeKeyDown` is cancellable, so declining it there leaves the card
+ * up, while a press outside goes through `update:open` and is never intercepted.
  */
-const card = dismissible((reason) => {
-    if (reason === "key" && editing.value) {
+function onEscape(event: KeyboardEvent): void {
+    if (editing.value) {
+        event.preventDefault();
         cancelEditing();
-        return;
     }
-    emit("cancel");
-});
+}
+
+const reference = anchorAt(() => ({ x: props.at.x, y: props.at.y }));
 
 /** Which half of the card is up, and which month it is showing. */
 const pane = ref<"days" | "months">("days");
@@ -143,117 +149,126 @@ function commit(): void {
     editing.value = false;
 }
 
-const position = ref<{ left: number; top: number }>({ left: props.at.x, top: props.at.y });
-
-onMounted(async () => {
+/**
+ * Onto the day the calendar is pointed at, rather than onto the card.
+ *
+ * The card comes from the event rather than from a template ref, and that is not a shortcut: reka's
+ * `PopoverContent` renders through a portal, so a `ref` on it yields a component whose `$el` is the
+ * portal's anchor and not an element — `$el?.querySelector is not a function`, which is the same trap
+ * `DateField` records for `Button`. `openAutoFocus` is dispatched on the content node itself.
+ */
+async function focusActive(event: Event): Promise<void> {
+    const card = event.target;
     await nextTick();
-    if (card.value) {
-        position.value = keepOnScreen(card.value, props.at);
-        card.value.querySelector<HTMLButtonElement>(".is-active")?.focus();
+    if (card instanceof HTMLElement) {
+        card.querySelector<HTMLButtonElement>(".is-active")?.focus();
     }
-});
+}
 </script>
 
 <template>
-    <div
-        ref="card"
-        :class="[POPOVER_CARD, 'flex w-[16.5rem] flex-col gap-2 p-2.5']"
-        :style="{ left: `${position.left}px`, top: `${position.top}px` }"
-        role="dialog"
-        aria-label="Go to a day"
-    >
-        <div class="flex items-center justify-between gap-1.5">
-            <Button
-                variant="outline"
-                size="sm"
-                type="button"
-                :aria-label="pane === 'days' ? 'Previous month' : 'Previous year'"
-                @click="pane === 'days' ? stepMonth(-1) : goToYear(shown.getFullYear() - 1)"
-            >
-                ‹
-            </Button>
+    <Popover :open="true" @update:open="(value: boolean) => !value && emit('cancel')">
+        <PopoverAnchor :reference="reference" />
+        <PopoverContent
+            class="flex w-[16.5rem] flex-col gap-2 rounded-[var(--radius)] p-2.5 shadow-[0_8px_24px_rgb(0_0_0/12%)]"
+            align="start"
+            aria-label="Go to a day"
+            @escape-key-down="onEscape"
+            @open-auto-focus.prevent="focusActive($event)"
+        >
+            <div class="flex items-center justify-between gap-1.5">
+                <Button
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    :aria-label="pane === 'days' ? 'Previous month' : 'Previous year'"
+                    @click="pane === 'days' ? stepMonth(-1) : goToYear(shown.getFullYear() - 1)"
+                >
+                    ‹
+                </Button>
 
-            <input
-                v-if="editing"
-                ref="field"
-                v-model="typed"
-                class="w-full min-w-0 flex-1 rounded-[calc(var(--radius)-2px)] border border-border bg-background px-2 py-[0.1875rem] text-center font-[inherit] text-[0.875rem] font-semibold tabular-nums text-foreground focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
-                type="text"
-                inputmode="numeric"
-                maxlength="4"
-                aria-label="Year"
-                @keydown.enter.prevent="commit"
-                @blur="commit"
-            />
-            <button
-                v-else-if="pane === 'days'"
-                class="flex-1 cursor-pointer rounded-[calc(var(--radius)-2px)] border border-transparent bg-transparent px-2 py-[0.1875rem] font-[inherit] text-[0.875rem] font-semibold tabular-nums text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                type="button"
-                data-tip="Pick a month"
-                @click="openMonths"
-            >
-                {{ monthLabel }}
-            </button>
-            <button
-                v-else
-                class="flex-1 cursor-pointer rounded-[calc(var(--radius)-2px)] border border-transparent bg-transparent px-2 py-[0.1875rem] font-[inherit] text-[0.875rem] font-semibold tabular-nums text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                type="button"
-                data-tip="Type a year"
-                aria-label="Year, press to type one"
-                @click="startEditing"
-            >
-                {{ shown.getFullYear() }}
-            </button>
+                <input
+                    v-if="editing"
+                    ref="field"
+                    v-model="typed"
+                    class="w-full min-w-0 flex-1 rounded-[calc(var(--radius)-2px)] border border-border bg-background px-2 py-[0.1875rem] text-center font-[inherit] text-[0.875rem] font-semibold tabular-nums text-foreground focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring"
+                    type="text"
+                    inputmode="numeric"
+                    maxlength="4"
+                    aria-label="Year"
+                    @keydown.enter.prevent="commit"
+                    @blur="commit"
+                />
+                <button
+                    v-else-if="pane === 'days'"
+                    class="flex-1 cursor-pointer rounded-[calc(var(--radius)-2px)] border border-transparent bg-transparent px-2 py-[0.1875rem] font-[inherit] text-[0.875rem] font-semibold tabular-nums text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                    type="button"
+                    data-tip="Pick a month"
+                    @click="openMonths"
+                >
+                    {{ monthLabel }}
+                </button>
+                <button
+                    v-else
+                    class="flex-1 cursor-pointer rounded-[calc(var(--radius)-2px)] border border-transparent bg-transparent px-2 py-[0.1875rem] font-[inherit] text-[0.875rem] font-semibold tabular-nums text-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                    type="button"
+                    data-tip="Type a year"
+                    aria-label="Year, press to type one"
+                    @click="startEditing"
+                >
+                    {{ shown.getFullYear() }}
+                </button>
 
-            <Button
-                variant="outline"
-                size="sm"
-                type="button"
-                :aria-label="pane === 'days' ? 'Next month' : 'Next year'"
-                @click="pane === 'days' ? stepMonth(1) : goToYear(shown.getFullYear() + 1)"
-            >
-                ›
-            </Button>
-        </div>
+                <Button
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    :aria-label="pane === 'days' ? 'Next month' : 'Next year'"
+                    @click="pane === 'days' ? stepMonth(1) : goToYear(shown.getFullYear() + 1)"
+                >
+                    ›
+                </Button>
+            </div>
 
-        <!-- As tall as the *day* grid, which is the taller of the two panes, so flipping to the
-             months does not make the card jump under the pointer that flipped it. -->
-        <div class="relative grid min-h-48 overflow-hidden">
-            <Transition :name="transition">
-                <div :key="stageKey" class="picker-pane">
-                    <MiniMonth
-                        v-if="pane === 'days'"
-                        :month="shown"
-                        :selected="anchor"
-                        :today="today"
-                        :week-starts-on="weekStartsOn"
-                        :locale="locale"
-                        @pick="emit('pick', $event)"
-                    />
+            <!-- As tall as the *day* grid, which is the taller of the two panes, so flipping to the
+                 months does not make the card jump under the pointer that flipped it. -->
+            <div class="relative grid min-h-48 overflow-hidden">
+                <Transition :name="transition">
+                    <div :key="stageKey" class="picker-pane">
+                        <MiniMonth
+                            v-if="pane === 'days'"
+                            :month="shown"
+                            :selected="anchor"
+                            :today="today"
+                            :week-starts-on="weekStartsOn"
+                            :locale="locale"
+                            @pick="emit('pick', $event)"
+                        />
 
-                    <!-- Three rows in a stage sized for six, centred in what is left rather than
-                         hugging the top of it. `flex-1` and not a percentage height: the pane is a
-                         flex column, and a percentage on one of its children has nothing to resolve
-                         against — the months sat at the top with a hole under them until this was a
-                         grow instead. -->
-                    <div v-else class="grid flex-1 grid-cols-4 content-center gap-1">
-                        <button
-                            v-for="month in months"
-                            :key="month.label"
-                            :class="
-                                pickerCellClass('month', {
-                                    active: sameMonth(month.date, anchor),
-                                    today: sameMonth(month.date, today)
-                                })
-                            "
-                            type="button"
-                            @click="showMonth(month.date)"
-                        >
-                            {{ month.label }}
-                        </button>
+                        <!-- Three rows in a stage sized for six, centred in what is left rather than
+                             hugging the top of it. `flex-1` and not a percentage height: the pane is a
+                             flex column, and a percentage on one of its children has nothing to resolve
+                             against — the months sat at the top with a hole under them until this was a
+                             grow instead. -->
+                        <div v-else class="grid flex-1 grid-cols-4 content-center gap-1">
+                            <button
+                                v-for="month in months"
+                                :key="month.label"
+                                :class="
+                                    pickerCellClass('month', {
+                                        active: sameMonth(month.date, anchor),
+                                        today: sameMonth(month.date, today)
+                                    })
+                                "
+                                type="button"
+                                @click="showMonth(month.date)"
+                            >
+                                {{ month.label }}
+                            </button>
+                        </div>
                     </div>
-                </div>
-            </Transition>
-        </div>
-    </div>
+                </Transition>
+            </div>
+        </PopoverContent>
+    </Popover>
 </template>

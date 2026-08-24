@@ -432,6 +432,7 @@ function openDayMenu(day: Date, event: MouseEvent): void {
                                 })
                             "
                             type="button"
+                            :data-pending="segment.entry.source ? undefined : ''"
                             :disabled="!segment.entry.source"
                             :style="{
                                 gridColumn: `${segment.startIndex + 1} / span ${segment.endIndex - segment.startIndex + 1}`,

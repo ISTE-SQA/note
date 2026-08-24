@@ -5,7 +5,9 @@ import { Button } from "@note/ui/button";
 import DateField from "./DateField.vue";
 import TimeField from "./TimeField.vue";
 import Invitees from "./Invitees.vue";
-import { beside, dismissible, drawnBox, keepOnScreen, untitled, type Anchor } from "../lib/interaction";
+import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
+import { anchorAt } from "@note/ui/lib/anchor";
+import { drawnBox, sideForBox, untitled, type Anchor } from "../lib/interaction";
 import {
     endsAt,
     formatDay,
@@ -53,8 +55,6 @@ const emit = defineEmits<{
     change: [draft: { title: string; fields: EventFields }];
     cancel: [];
 }>();
-
-const popup = dismissible(() => emit("cancel"));
 
 const title = ref("");
 const fields = ref<EventFields>({ ...props.fields });
@@ -149,15 +149,25 @@ watch([title, fields], () => emit("change", draft()), { deep: true });
 
 // --- placing it ----------------------------------------------------------------------------------
 
-const position = ref<{ left: number; top: number }>({ left: props.at.x, top: props.at.y });
+/** The popup is `w-76`. `sideForBox` needs the number, and this is the one place it is written down. */
+const WIDTH = 304;
 
 /**
- * Nothing is shown until it has been placed. It cannot be measured before it is in the document and it
- * cannot be placed before it is measured, so the first frame is always at the fallback position — and
- * now that the popup opens beside the event rather than under the pointer, that first frame is a jump
- * across the pane rather than a couple of pixels.
+ * Beside what the grid has drawn, and only at the pointer when there is nothing drawn to be beside.
+ *
+ * Measured once, on mount: the drawn block does not move while this is open, and floating-ui reads the
+ * rect back on every reposition anyway. There is no "place it after measuring it" step left — the old
+ * one had to hide the card for a frame, because it could not be measured before it was in the document
+ * and could not be placed before it was measured, and the first frame was a jump across the pane.
  */
-const placed = ref(false);
+const drawn = ref<ReturnType<typeof drawnBox>>(null);
+const reference = anchorAt(() => {
+    const box = drawn.value;
+    return box
+        ? { x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top }
+        : { x: props.at.x, y: props.at.y };
+});
+const side = computed(() => (drawn.value ? sideForBox(drawn.value, WIDTH) : "bottom"));
 
 /**
  * The shell floats the agent's button over the bottom right corner of the pane, and a popup is exactly
@@ -169,105 +179,116 @@ const placed = ref(false);
 let release: (() => void) | undefined;
 
 onMounted(async () => {
+    // After a tick: the grid marks `.is-pending` in the same render that mounts this, so measuring in
+    // `onMounted` finds nothing and the card falls back to the pointer — which is the whole behaviour
+    // this is here to avoid. The old code awaited a tick for the same reason.
     await nextTick();
-    const element = popup.value;
-    if (!element) {
+    drawn.value = drawnBox(props.surface);
+});
+
+/**
+ * The reservation and the caret, both once the card is really on screen.
+ *
+ * The shell measures only what it can see (`state/reserved.ts`), and reka mounts the content and
+ * positions it in the same tick, so this runs from the content's own open rather than from this
+ * component's `onMounted` — which fires while there is no card yet. The element comes off the event
+ * because `PopoverContent` renders through a portal: a `ref` on it is a component whose `$el` is the
+ * portal anchor, not the card, and `reserve` needs the card's real box.
+ */
+async function ready(event: Event): Promise<void> {
+    const element = event.target;
+    await nextTick();
+    if (!(element instanceof HTMLElement)) {
         return;
     }
-    // Beside what the grid has drawn, and only at the pointer when there is nothing drawn to be beside.
-    const drawn = drawnBox(props.surface);
-    position.value = drawn ? beside(element, drawn) : keepOnScreen(element, props.at);
-    placed.value = true;
-
-    // Both of these wait for the class to land. A `visibility: hidden` element cannot take focus, and
-    // the shell measures only what it can see (`state/reserved.ts`), so reserving a hidden box is a
-    // reservation the button ignores.
-    await nextTick();
     release = props.ctx.ui.reserve(element);
     element.querySelector<HTMLInputElement>(".quick-title")?.focus();
-});
+}
 
 onBeforeUnmount(() => release?.());
 </script>
 
 <template>
-    <div
-        ref="popup"
-        class="quick fixed z-40 flex w-76 flex-col gap-2 rounded-lg border border-border bg-popover p-3 text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/12%)]"
-        :class="placed ? 'visible' : 'invisible'"
-        :style="{ left: `${position.left}px`, top: `${position.top}px` }"
-        role="dialog"
-        aria-label="New event"
-        @keydown.enter.prevent="emit('save', draft())"
-    >
-        <input
-            v-model="title"
-            class="quick-title border-0 border-b border-border bg-transparent px-0 py-0.5 text-[1rem] font-semibold text-foreground focus-visible:border-b-ring focus-visible:outline-none"
-            type="text"
-            aria-label="Title"
-            placeholder="Add a title"
-        />
+    <Popover :open="true" @update:open="(value: boolean) => !value && emit('cancel')">
+        <PopoverAnchor :reference="reference" />
+        <PopoverContent
+            class="quick flex w-76 flex-col gap-2 rounded-lg p-3 shadow-[0_8px_24px_rgb(0_0_0/12%)]"
+            :side="side"
+            align="start"
+            :side-offset="10"
+            aria-label="New event"
+            @open-auto-focus.prevent="ready($event)"
+            @keydown.enter.prevent="emit('save', draft())"
+        >
+            <input
+                v-model="title"
+                class="quick-title border-0 border-b border-border bg-transparent px-0 py-0.5 text-[1rem] font-semibold text-foreground focus-visible:border-b-ring focus-visible:outline-none"
+                type="text"
+                aria-label="Title"
+                placeholder="Add a title"
+            />
 
-        <p class="text-[0.75rem] text-muted-foreground">{{ summary }}</p>
+            <p class="text-[0.75rem] text-muted-foreground">{{ summary }}</p>
 
-        <div class="flex flex-col gap-1.5">
-            <Label class="flex items-center gap-1.5 text-[0.8125rem] font-normal">
-                <Checkbox :model-value="fields.allDay" @update:model-value="toggleAllDay(!fields.allDay)" />
-                All day
-            </Label>
+            <div class="flex flex-col gap-1.5">
+                <Label class="flex items-center gap-1.5 text-[0.8125rem] font-normal">
+                    <Checkbox :model-value="fields.allDay" @update:model-value="toggleAllDay(!fields.allDay)" />
+                    All day
+                </Label>
 
-            <div class="flex gap-1.5">
-                <DateField
-                    v-model="startDay"
-                    :today="today"
-                    :week-starts-on="weekStartsOn"
-                    :locale="locale"
-                    label="Start day"
-                    @update:model-value="gather"
-                />
-                <TimeField
-                    v-if="!fields.allDay"
-                    v-model="startTime"
-                    :locale="locale"
-                    label="Start time"
-                    @update:model-value="gather"
-                />
+                <div class="flex gap-1.5">
+                    <DateField
+                        v-model="startDay"
+                        :today="today"
+                        :week-starts-on="weekStartsOn"
+                        :locale="locale"
+                        label="Start day"
+                        @update:model-value="gather"
+                    />
+                    <TimeField
+                        v-if="!fields.allDay"
+                        v-model="startTime"
+                        :locale="locale"
+                        label="Start time"
+                        @update:model-value="gather"
+                    />
+                </div>
+
+                <div class="flex gap-1.5">
+                    <DateField
+                        v-model="endDay"
+                        :today="today"
+                        :week-starts-on="weekStartsOn"
+                        :locale="locale"
+                        label="End day"
+                        @update:model-value="gather"
+                    />
+                    <TimeField
+                        v-if="!fields.allDay"
+                        v-model="endTime"
+                        :locale="locale"
+                        label="End time"
+                        @update:model-value="gather"
+                    />
+                </div>
             </div>
 
-            <div class="flex gap-1.5">
-                <DateField
-                    v-model="endDay"
-                    :today="today"
-                    :week-starts-on="weekStartsOn"
-                    :locale="locale"
-                    label="End day"
-                    @update:model-value="gather"
-                />
-                <TimeField
-                    v-if="!fields.allDay"
-                    v-model="endTime"
-                    :locale="locale"
-                    label="End time"
-                    @update:model-value="gather"
-                />
+            <!-- The guest list, here rather than only in the editor: who is coming is part of deciding to
+                 have the meeting at all. Nothing is sent from this popup — the invitations go out from the
+                 event, with one button that says what it is about to do. -->
+            <Invitees
+                :ctx="ctx"
+                :invitees="fields.invitees"
+                :editable="true"
+                :can-send="false"
+                @add="addInvitee"
+                @remove="removeInvitee"
+            />
+
+            <div class="flex items-center justify-end gap-1.5">
+                <Button variant="outline" size="sm" type="button" @click="emit('cancel')">Cancel</Button>
+                <Button size="sm" type="button" data-testid="quick-save" @click="emit('save', draft())">Save</Button>
             </div>
-        </div>
-
-        <!-- The guest list, here rather than only in the editor: who is coming is part of deciding to
-             have the meeting at all. Nothing is sent from this popup — the invitations go out from the
-             event, with one button that says what it is about to do. -->
-        <Invitees
-            :ctx="ctx"
-            :invitees="fields.invitees"
-            :editable="true"
-            :can-send="false"
-            @add="addInvitee"
-            @remove="removeInvitee"
-        />
-
-        <div class="flex items-center justify-end gap-1.5">
-            <Button variant="outline" size="sm" type="button" @click="emit('cancel')">Cancel</Button>
-            <Button size="sm" type="button" data-testid="quick-save" @click="emit('save', draft())">Save</Button>
-        </div>
-    </div>
+        </PopoverContent>
+    </Popover>
 </template>

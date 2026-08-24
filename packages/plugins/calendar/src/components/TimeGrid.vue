@@ -360,7 +360,7 @@ onMounted(() => {
                     <span :class="CHIP_TITLE">{{ entry.title }}</span>
                 </button>
 
-                <div v-if="previewChips[index]" :class="chipClass({ filled: true, pending: true })">
+                <div v-if="previewChips[index]" data-pending :class="chipClass({ filled: true, pending: true })">
                     <span :class="CHIP_TITLE">{{ previewChips[index] }}</span>
                 </div>
             </div>
@@ -420,6 +420,7 @@ onMounted(() => {
                          move, and ringed to say it is not saved yet. -->
                     <div
                         v-if="previewBlocks[index]"
+                        data-pending
                         :class="[
                             blockClass,
                             'pointer-events-none cursor-default bg-[color-mix(in_oklch,var(--primary)_78%,transparent)] outline-1 outline-dashed -outline-offset-1 outline-[color-mix(in_oklch,var(--primary-foreground)_70%,transparent)]'

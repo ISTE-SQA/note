@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { Input } from "@note/ui/input";
-import { PICKER_FIELD, POPOVER_CARD } from "../lib/picker";
+import { PICKER_FIELD } from "../lib/picker";
+import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { ScrollArea } from "@note/ui/scroll-area";
-import { dismissible, keepOnScreen, type Anchor } from "../lib/interaction";
 import { usesTwelveHourClock } from "../lib/locale";
 import { computed, nextTick, ref, watch } from "vue";
 
@@ -36,9 +36,6 @@ const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 const step = 15;
 
 const showing = ref(false);
-// `showing`, not this component's lifetime — see `DateField`.
-const popup = dismissible(() => close(), showing);
-const position = ref<{ left: number; top: number }>({ left: 0, top: 0 });
 const fieldRef = ref<unknown>();
 
 /**
@@ -151,22 +148,23 @@ async function open(): Promise<void> {
     if (props.disabled || showing.value) {
         return;
     }
-    const rect = field.value?.getBoundingClientRect();
-    const anchor: Anchor = { x: rect?.left ?? 0, y: (rect?.bottom ?? 0) + 4 };
-    position.value = { left: anchor.x, top: anchor.y };
     filtering.value = false;
     showing.value = true;
     // Selected, so typing replaces the time rather than appending to it.
     field.value?.select();
     await nextTick();
-    if (popup.value) {
-        position.value = keepOnScreen(popup.value, anchor);
-    }
     // Open on the value, not at midnight: a list that always starts at 00:00 makes the afternoon a
     // scroll away from every field that already says half past two.
     list.value?.querySelector<HTMLElement>(".is-active")?.scrollIntoView({ block: "center" });
 }
 
+/**
+ * Reka's own dismissals come through here — Escape and a press outside — and the reset is the point of
+ * it: what is in the box goes back to the value. Without that, closing a picker on a half-typed `1`
+ * leaves the `1` sitting in the field looking like an edit that was accepted.
+ *
+ * `choose()` sets `showing` directly and does its own reset, so it does not come through here.
+ */
 function close(): void {
     showing.value = false;
     filtering.value = false;
@@ -239,37 +237,40 @@ watch(
 <template>
     <!-- `min-w-28`, because this shares a row with a labelled date field that will take everything it
          is given: without a floor the clock ends up a 0px sliver at the end of the line. -->
-    <div class="relative flex min-w-28 flex-1">
-        <Input
-            ref="fieldRef"
-            v-model="typed"
-            :class="PICKER_FIELD"
-            :data-open="showing ? '' : undefined"
-            type="text"
-            inputmode="numeric"
-            autocomplete="off"
-            :disabled="disabled"
-            :aria-label="props.label"
-            aria-haspopup="listbox"
-            :aria-expanded="showing"
-            @focus="onFocus"
-            @click="open"
-            @input="onInput"
-            @keydown="onKey"
-        />
+    <Popover :open="showing" @update:open="(value: boolean) => value || close()">
+        <PopoverAnchor as-child>
+            <Input
+                ref="fieldRef"
+                v-model="typed"
+                :class="PICKER_FIELD"
+                :data-open="showing ? '' : undefined"
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                :disabled="disabled"
+                :aria-label="props.label"
+                aria-haspopup="listbox"
+                :aria-expanded="showing"
+                @focus="onFocus"
+                @click="open"
+                @input="onInput"
+                @keydown="onKey"
+            />
+        </PopoverAnchor>
 
-        <div
-            v-if="showing"
-            ref="popup"
-            :class="[POPOVER_CARD, 'w-34 p-1']"
-            :style="{ left: `${position.left}px`, top: `${position.top}px` }"
-            role="listbox"
-            :aria-label="props.label"
+        <!-- Focus stays in the box: this is a combobox, and the list is a suggestion beside what is
+             being typed rather than somewhere to tab into. Both auto-focus moves declined, as in
+             `DateField`. -->
+        <PopoverContent
+            class="w-34 rounded-[var(--radius)] p-1 shadow-[0_8px_24px_rgb(0_0_0/12%)]"
+            align="start"
+            @open-auto-focus.prevent
+            @close-auto-focus.prevent
         >
             <!-- The cap is on the viewport rather than on the root: see `ContainerQuickPick`. About
                  eight rows, then it scrolls — enough to see the shape of an afternoon. -->
             <ScrollArea class="[&>[data-slot=scroll-area-viewport]]:max-h-56">
-                <div ref="list" class="flex flex-col">
+                <div ref="list" class="flex flex-col" role="listbox" :aria-label="props.label">
                     <button
                         v-for="option in matching"
                         :key="option.value"
@@ -285,6 +286,6 @@ watch(
                     </button>
                 </div>
             </ScrollArea>
-        </div>
-    </div>
+        </PopoverContent>
+    </Popover>
 </template>

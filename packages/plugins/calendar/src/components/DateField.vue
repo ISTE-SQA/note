@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { Button } from "@note/ui/button";
-import { PICKER_FIELD, POPOVER_CARD } from "../lib/picker";
-import { dismissible, keepOnScreen, type Anchor } from "../lib/interaction";
+import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
+import { PICKER_FIELD } from "../lib/picker";
 import MiniMonth from "./MiniMonth.vue";
 import { addMonths, formatDay, sameMonth } from "../lib/model";
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 
 /**
  * A day, chosen from a calendar of ours rather than from the browser's.
@@ -20,6 +20,13 @@ import { computed, nextTick, ref, watch } from "vue";
  *
  * The value is `YYYY-MM-DD`, exactly what the input it replaces used, so callers keep the two halves
  * of a date-time they already had.
+ *
+ * **`PopoverAnchor`, not `PopoverTrigger`** — and that is the one thing worth knowing about the
+ * markup. A trigger toggles on click, which is the wrong rule here twice over: a click on a focused
+ * field would close the picker the focus had just opened, and the rule this control exists to have is
+ * that *being active* is what shows the popup. An anchor positions and nothing else, so the opening
+ * stays these three handlers and the closing becomes reka's — Escape, a press outside, and the layer
+ * stack that keeps one Escape from also closing the form behind this.
  */
 const props = defineProps<{
     /** `YYYY-MM-DD`. */
@@ -34,11 +41,6 @@ const props = defineProps<{
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 
 const showing = ref(false);
-// `showing`, not this component's lifetime: the field is mounted the whole time the form is, and
-// only the popup over it should be what Escape closes.
-const popup = dismissible(() => close(), showing);
-const anchor = ref<Anchor>({ x: 0, y: 0 });
-const position = ref<{ left: number; top: number }>({ left: 0, top: 0 });
 const fieldRef = ref<unknown>();
 
 /**
@@ -84,7 +86,7 @@ function stepMonth(by: number): void {
     shown.value = addMonths(shown.value, by);
 }
 
-async function open(): Promise<void> {
+function open(): void {
     if (props.disabled || showing.value) {
         return;
     }
@@ -93,14 +95,7 @@ async function open(): Promise<void> {
     if (!sameMonth(shown.value, value.value)) {
         shown.value = new Date(value.value.getFullYear(), value.value.getMonth(), 1);
     }
-    const rect = field.value?.getBoundingClientRect();
-    anchor.value = { x: rect?.left ?? 0, y: (rect?.bottom ?? 0) + 4 };
-    position.value = { left: anchor.value.x, top: anchor.value.y };
     showing.value = true;
-    await nextTick();
-    if (popup.value) {
-        position.value = keepOnScreen(popup.value, anchor.value);
-    }
 }
 
 function close(): void {
@@ -131,14 +126,14 @@ function pick(day: Date): void {
  */
 function onFocus(): void {
     if (!returning) {
-        void open();
+        open();
     }
 }
 
 function onKey(event: KeyboardEvent): void {
     if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {
         event.preventDefault();
-        void open();
+        open();
     }
 }
 
@@ -154,31 +149,36 @@ watch(
 </script>
 
 <template>
-    <div class="relative flex min-w-0 flex-1">
-        <Button
-            ref="fieldRef"
-            variant="outline"
-            :class="[PICKER_FIELD, 'justify-start font-normal']"
-            :data-open="showing ? '' : undefined"
-            type="button"
-            :disabled="disabled"
-            :aria-label="`${props.label}: ${display}`"
-            aria-haspopup="dialog"
-            :aria-expanded="showing"
-            @focus="onFocus"
-            @click="open"
-            @keydown="onKey"
-        >
-            {{ display }}
-        </Button>
+    <Popover v-model:open="showing">
+        <PopoverAnchor as-child>
+            <Button
+                ref="fieldRef"
+                variant="outline"
+                :class="[PICKER_FIELD, 'justify-start font-normal']"
+                :data-open="showing ? '' : undefined"
+                type="button"
+                :disabled="disabled"
+                :aria-label="`${props.label}: ${display}`"
+                aria-haspopup="dialog"
+                :aria-expanded="showing"
+                @focus="onFocus"
+                @click="open"
+                @keydown="onKey"
+            >
+                {{ display }}
+            </Button>
+        </PopoverAnchor>
 
-        <div
-            v-if="showing"
-            ref="popup"
-            :class="[POPOVER_CARD, 'flex w-[16.5rem] flex-col gap-2 p-2.5']"
-            :style="{ left: `${position.left}px`, top: `${position.top}px` }"
-            role="dialog"
+        <!-- Focus stays in the field while the picker is up — that is what `data-[open]` on it is
+             drawing — so both of reka's auto-focus moves are declined. The way back to the field
+             after a day is picked is `pick()`, which has to guard its own `focus()` against
+             reopening what it just closed. -->
+        <PopoverContent
+            class="flex w-[16.5rem] flex-col gap-2 rounded-[var(--radius)] p-2.5 shadow-[0_8px_24px_rgb(0_0_0/12%)]"
+            align="start"
             :aria-label="props.label"
+            @open-auto-focus.prevent
+            @close-auto-focus.prevent
         >
             <div class="flex items-center justify-between gap-1.5">
                 <Button variant="outline" size="sm" type="button" aria-label="Previous month" @click="stepMonth(-1)">
@@ -208,6 +208,6 @@ watch(
                     </div>
                 </Transition>
             </div>
-        </div>
-    </div>
+        </PopoverContent>
+    </Popover>
 </template>

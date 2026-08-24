@@ -3,7 +3,7 @@ import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { inviteeOf, searchContacts, sentLabel, typedContact } from "../lib/invitations";
-import { keepOnScreen } from "../lib/interaction";
+import { Popover, PopoverAnchor, PopoverContent } from "@note/ui/popover";
 import { inviteeKey, type Invitee } from "../lib/model";
 import type { Contact, ContainerContext } from "@note/plugin-api";
 import { computed, nextTick, ref, watch } from "vue";
@@ -63,30 +63,19 @@ const highlighted = ref(0);
 const box = ref<HTMLElement>();
 
 /**
- * The suggestions are `fixed` and placed from the field's own rectangle.
+ * The suggestions are a popover, so they are not inside the event form.
  *
- * They were `absolute`, which put them inside the event form — and the form scrolls, so the list was
+ * They were `absolute` once, which put them in the form — and the form scrolls, so the list was
  * clipped at the bottom of the pane after two rows. Everybody past the cut was in the DOM and
- * invisible, which is exactly how "I miss the chat people" looks from the outside. Same rule as the
- * date picker and the quick-create popup: a popup positioned against a scroller is a popup that will
- * be cut in half sooner or later.
+ * invisible, which is exactly how "I miss the chat people" looks from the outside. The fix after that
+ * was `fixed` with a rectangle measured off the field and a `keepOnScreen` clamp; this is the same
+ * thing said in one word, and it matches the field's width through reka's own trigger-width property
+ * instead of copying the measurement across.
+ *
+ * The list never takes focus. It is a combobox: the caret stays in the box, the arrow keys move a
+ * highlight, and `@mousedown.prevent` on a row is what stops a click there blurring the field.
  */
-const suggestionsBox = ref<HTMLElement>();
-const at = ref<{ left: number; top: number; width: number }>({ left: 0, top: 0, width: 0 });
-
-async function place(): Promise<void> {
-    const field = box.value?.querySelector("input");
-    if (!field) {
-        return;
-    }
-    const rect = field.getBoundingClientRect();
-    at.value = { left: rect.left, top: rect.bottom + 4, width: rect.width };
-    await nextTick();
-    if (suggestionsBox.value) {
-        const kept = keepOnScreen(suggestionsBox.value, { x: rect.left, y: rect.bottom + 4 });
-        at.value = { ...kept, width: rect.width };
-    }
-}
+const listOpen = computed(() => open.value && (rows.value.length > 0 || query.value.length > 0 || searching.value));
 
 const locale = props.ctx.platform.locale;
 
@@ -153,7 +142,6 @@ async function look(): Promise<void> {
                 }
                 found.value = merge(found.value, contacts);
                 highlighted.value = Math.min(highlighted.value, Math.max(rows.value.length - 1, 0));
-                void place();
             },
             onFailure: (providerId) => {
                 if (mine === sequence) {
@@ -169,7 +157,6 @@ async function look(): Promise<void> {
     } finally {
         if (mine === sequence) {
             searching.value = false;
-            void place();
         }
     }
 }
@@ -211,7 +198,6 @@ watch(query, () => {
 
 async function focused(): Promise<void> {
     open.value = true;
-    await place();
     if (found.value.length === 0) {
         await look();
     }
@@ -343,74 +329,78 @@ function status(invitee: Invitee): string {
             </li>
         </ul>
 
-        <div v-if="editable" class="relative">
-            <Input
-                v-model="query"
-                type="text"
-                autocomplete="off"
-                aria-label="Invite somebody"
-                placeholder="A name, an address, or @handle"
-                data-testid="invitee-input"
-                @focus="focused"
-                @blur="open = false"
-                @keydown="onKey"
-            />
+        <Popover v-if="editable" :open="listOpen" @update:open="(value: boolean) => !value && (open = false)">
+            <PopoverAnchor as-child>
+                <Input
+                    v-model="query"
+                    type="text"
+                    autocomplete="off"
+                    aria-label="Invite somebody"
+                    placeholder="A name, an address, or @handle"
+                    data-testid="invitee-input"
+                    @focus="focused"
+                    @blur="open = false"
+                    @keydown="onKey"
+                />
+            </PopoverAnchor>
 
-            <div
-                v-if="open && (rows.length > 0 || query.length > 0 || searching)"
-                ref="suggestionsBox"
-                class="fixed z-50 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-[0_8px_24px_rgb(0_0_0/12%)]"
-                :style="{ left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px` }"
-                role="listbox"
-                aria-label="People"
+            <PopoverContent
+                class="w-(--reka-popover-trigger-width) rounded-lg p-1 shadow-[0_8px_24px_rgb(0_0_0/12%)]"
+                align="start"
                 data-slot="invitee-suggestions"
+                @open-auto-focus.prevent
+                @close-auto-focus.prevent
             >
                 <ScrollArea class="[&>[data-slot=scroll-area-viewport]]:max-h-56">
-                    <button
-                        v-for="(contact, index) in rows"
-                        :key="`${contact.channel}:${contact.address}`"
-                        type="button"
-                        role="option"
-                        class="flex w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2 py-1 text-left text-[0.8125rem] hover:bg-accent hover:text-accent-foreground"
-                        :class="index === highlighted && 'bg-accent text-accent-foreground'"
-                        :aria-selected="index === highlighted"
-                        data-testid="invitee-option"
-                        @mousedown.prevent
-                        @click="add(contact)"
-                    >
-                        <span
-                            class="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-[0.6875rem] text-secondary-foreground"
-                            >{{ contact.channel === "chat" ? "Chat" : "Mail" }}</span
+                    <div role="listbox" aria-label="People">
+                        <button
+                            v-for="(contact, index) in rows"
+                            :key="`${contact.channel}:${contact.address}`"
+                            type="button"
+                            role="option"
+                            class="flex w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2 py-1 text-left text-[0.8125rem] hover:bg-accent hover:text-accent-foreground"
+                            :class="index === highlighted && 'bg-accent text-accent-foreground'"
+                            :aria-selected="index === highlighted"
+                            data-testid="invitee-option"
+                            @mousedown.prevent
+                            @click="add(contact)"
                         >
-                        <span class="flex min-w-0 flex-col leading-tight">
-                            <span class="truncate">{{ contact.name }}</span>
-                            <span class="truncate text-[0.6875rem] text-muted-foreground">{{
-                                contact.detail || contact.address
-                            }}</span>
-                        </span>
-                        <!-- Said out loud, because adding somebody nobody has met is the case people
+                            <span
+                                class="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-[0.6875rem] text-secondary-foreground"
+                                >{{ contact.channel === "chat" ? "Chat" : "Mail" }}</span
+                            >
+                            <span class="flex min-w-0 flex-col leading-tight">
+                                <span class="truncate">{{ contact.name }}</span>
+                                <span class="truncate text-[0.6875rem] text-muted-foreground">{{
+                                    contact.detail || contact.address
+                                }}</span>
+                            </span>
+                            <!-- Said out loud, because adding somebody nobody has met is the case people
                              expect to be impossible. -->
-                        <span v-if="typed && contact === typed" class="ml-auto shrink-0 text-[0.6875rem] text-primary"
-                            >Add this one</span
-                        >
-                    </button>
-                    <p v-if="rows.length === 0" class="px-2 py-1 text-[0.75rem] text-muted-foreground">
-                        {{
-                            searching
-                                ? "Looking…"
-                                : providers === 0
-                                  ? "Nothing here knows any people yet — add a mail account or a chat server."
-                                  : "Nobody by that name. A full mail address or @handle can be added as it is."
-                        }}
-                    </p>
-                    <!-- A plugin that could not be asked is said out loud. Silently returning fewer
+                            <span
+                                v-if="typed && contact === typed"
+                                class="ml-auto shrink-0 text-[0.6875rem] text-primary"
+                                >Add this one</span
+                            >
+                        </button>
+                        <p v-if="rows.length === 0" class="px-2 py-1 text-[0.75rem] text-muted-foreground">
+                            {{
+                                searching
+                                    ? "Looking…"
+                                    : providers === 0
+                                      ? "Nothing here knows any people yet — add a mail account or a chat server."
+                                      : "Nobody by that name. A full mail address or @handle can be added as it is."
+                            }}
+                        </p>
+                        <!-- A plugin that could not be asked is said out loud. Silently returning fewer
                          people reads as "you do not know anybody there", which is a different fact. -->
-                    <p v-if="failed.length > 0" class="px-2 py-1 text-[0.6875rem] text-destructive">
-                        {{ failed.length }} of {{ providers }} could not be asked just now.
-                    </p>
+                        <p v-if="failed.length > 0" class="px-2 py-1 text-[0.6875rem] text-destructive">
+                            {{ failed.length }} of {{ providers }} could not be asked just now.
+                        </p>
+                    </div>
                 </ScrollArea>
-            </div>
-        </div>
+            </PopoverContent>
+        </Popover>
 
         <div v-if="invitees.length > 0 && editable && canSend" class="flex items-center gap-2">
             <Button

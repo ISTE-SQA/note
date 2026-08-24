@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import MessageBody from "./MessageBody.vue";
 import ReactionPicker from "./ReactionPicker.vue";
+import { Button } from "@note/ui/button";
+import { Popover, PopoverTrigger } from "@note/ui/popover";
 import StatusDot from "./StatusDot.vue";
 import ReactionMark from "./ReactionMark.vue";
 import { avatarColours, initialsOf } from "../lib/avatar";
@@ -80,20 +82,13 @@ const emit = defineEmits<{
 }>();
 
 const busy = ref("");
-/** Where the reaction palette is anchored, while it is open. One message at a time, by construction. */
-const picking = ref<{ left: number; right: number; top: number; bottom: number }>();
+/** Whether the reaction palette is open. One message at a time, by construction. */
+const picking = ref(false);
 
 /** What this account has already reacted with, so the palette can show those as pressed. */
 const reacted = computed(() =>
     props.info.reactions.filter((reaction) => mine(reaction.usernames)).map((reaction) => reaction.emoji)
 );
-
-function openPicker(event: MouseEvent): void {
-    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    // The whole rect: the panel anchors its own edges to the button's (`ReactionPicker`), which is
-    // what keeps it beside the thing that opened it however tall it turns out to be.
-    picking.value = { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
-}
 
 /** The ⋯ opens the same menu the right-click does, under the button rather than at the pointer. */
 function menuAt(event: MouseEvent): { x: number; y: number } {
@@ -102,7 +97,7 @@ function menuAt(event: MouseEvent): { x: number; y: number } {
 }
 
 function pick(emoji: string): void {
-    picking.value = undefined;
+    picking.value = false;
     void react(emoji, !reacted.value.includes(emoji));
 }
 
@@ -182,9 +177,15 @@ async function react(emoji: string, on: boolean): Promise<void> {
  * expected a style from it were found with no cursor, no hover and no padding. A sixth appearance for
  * a button is the thing this plugin has been careful not to grow.
  */
-const ACTION =
-    "flex size-[1.55rem] cursor-pointer items-center justify-center rounded-[calc(var(--radius)-4px)] " +
-    "border-none bg-transparent p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground";
+/**
+ * A button on the bar that rides a message's top right corner.
+ *
+ * `@note/ui`'s ghost button with the bar's own size and radius on it, rather than the class string
+ * this used to be — which spelled out the hover pair by hand and, being a bare `<button>`, had no
+ * focus ring and no disabled state at all. The two overrides are what the bar genuinely differs on:
+ * it is smaller than any of the named sizes and it wears the plugin's radius.
+ */
+const ACTION = "size-[1.55rem] rounded-[calc(var(--radius)-4px)] text-muted-foreground";
 </script>
 
 <template>
@@ -214,30 +215,41 @@ const ACTION =
             class="absolute -top-3 right-2 z-10 flex items-center gap-[0.1rem] rounded-md border border-border bg-popover p-[0.1rem] opacity-0 shadow-[0_6px_16px_-8px_rgb(0_0_0/35%)] group-hover/message:opacity-100 focus-within:opacity-100"
             data-slot="message-actions"
         >
-            <button
+            <!-- The palette is anchored by the button it belongs to rather than by a rectangle
+                 measured from it: `PopoverTrigger` hands floating-ui the element itself, which is
+                 what keeps the two together when the transcript scrolls under an open picker. -->
+            <Popover v-model:open="picking">
+                <PopoverTrigger as-child>
+                    <Button
+                        :class="ACTION"
+                        variant="ghost"
+                        size="icon-xs"
+                        type="button"
+                        data-tip="React"
+                        aria-label="React to this message"
+                    >
+                        <svg
+                            viewBox="0 0 24 24"
+                            width="15"
+                            height="15"
+                            aria-hidden="true"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.8"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                        >
+                            <path d="M20.5 12a8.5 8.5 0 1 1-6-8.13" />
+                            <path d="M8.5 14.5S10 16.5 12 16.5s3.5-2 3.5-2M9 9.5h.01M15 9.5h.01M18 2v6M21 5h-6" />
+                        </svg>
+                    </Button>
+                </PopoverTrigger>
+                <ReactionPicker :mine="reacted" @pick="pick" />
+            </Popover>
+            <Button
                 :class="ACTION"
-                type="button"
-                data-tip="React"
-                aria-label="React to this message"
-                @click="openPicker"
-            >
-                <svg
-                    viewBox="0 0 24 24"
-                    width="15"
-                    height="15"
-                    aria-hidden="true"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.8"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                >
-                    <path d="M20.5 12a8.5 8.5 0 1 1-6-8.13" />
-                    <path d="M8.5 14.5S10 16.5 12 16.5s3.5-2 3.5-2M9 9.5h.01M15 9.5h.01M18 2v6M21 5h-6" />
-                </svg>
-            </button>
-            <button
-                :class="ACTION"
+                variant="ghost"
+                size="icon-xs"
                 type="button"
                 data-tip="Quote"
                 aria-label="Quote this message"
@@ -258,9 +270,11 @@ const ACTION =
                         d="M17.5 6C15.6 6 14 7.6 14 9.5S15.6 13 17.5 13h.5c0 2.2-1.3 3.6-3 4.2l.7 1.7c2.7-.9 5.3-3.5 5.3-7.9V9.5C21 7.6 19.4 6 17.5 6Z"
                     />
                 </svg>
-            </button>
-            <button
+            </Button>
+            <Button
                 :class="ACTION"
+                variant="ghost"
+                size="icon-xs"
                 type="button"
                 data-tip="Reply in a thread"
                 aria-label="Reply in a thread"
@@ -279,10 +293,12 @@ const ACTION =
                 >
                     <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
                 </svg>
-            </button>
-            <button
+            </Button>
+            <Button
                 v-if="canEdit"
                 :class="ACTION"
+                variant="ghost"
+                size="icon-xs"
                 type="button"
                 data-tip="Edit"
                 aria-label="Edit this message"
@@ -301,11 +317,13 @@ const ACTION =
                 >
                     <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
                 </svg>
-            </button>
+            </Button>
             <!-- Everything else, in the menu the right-click opens — so there is one list of what may
                  be done to a message and not two that drift apart. -->
-            <button
+            <Button
                 :class="ACTION"
+                variant="ghost"
+                size="icon-xs"
                 type="button"
                 data-tip="More"
                 aria-label="More"
@@ -323,10 +341,8 @@ const ACTION =
                 >
                     <path d="M12 12h.01M19 12h.01M5 12h.01" />
                 </svg>
-            </button>
+            </Button>
         </div>
-
-        <ReactionPicker v-if="picking" :at="picking" :mine="reacted" @pick="pick" @close="picking = undefined" />
 
         <!-- `items-start`, or the face's box stretches to the height of the whole message and the dot
              positioned against its bottom corner lands beside the last line of the text. -->

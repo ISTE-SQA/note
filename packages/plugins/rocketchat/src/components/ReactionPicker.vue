@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { canDrawEmoji, searchEmoji } from "../lib/emoji";
+import { PopoverContent } from "@note/ui/popover";
 import { ScrollArea } from "@note/ui/scroll-area";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
+import { computed, ref, useTemplateRef } from "vue";
 
 /**
  * Choosing a reaction: search at the top, sections under it, the emoji themselves in a grid.
@@ -11,26 +12,28 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } f
  * thousands. RocketChat takes any emoji it knows, so this offers a real list of them (`emoji.ts`,
  * every name in it posted to a real server and accepted) and draws the characters themselves.
  *
- * **Anchored by its own bottom edge, not by a measured height.** The first version put itself at
- * `pointer.y - height - gap`, which meant measuring itself on mount — and a flex-wrapped grid measures
- * one height before its final layout and another after, so it settled sixty-six pixels above where it
- * meant to be, reading as a panel floating in the middle of nothing. `bottom` needs no measurement at
- * all: the panel's foot is a fixed distance above the button whatever it turns out to contain.
+ * **This is a `PopoverContent`, so it is not positioned here at all.** It used to be: `fixed`, with a
+ * viewport rectangle passed down from the button that opened it, a `place` computed that chose above
+ * or below from the room left in the window, a manual clamp against the right-hand edge, and two
+ * capture-phase document listeners for Escape and for a pointer landing outside. Eighty lines, and
+ * every one of them is something reka does — `side`/`align` with floating-ui's flip and shift, and a
+ * dismissable layer that already knows about shadow roots and about being one of several open at
+ * once. The header used to explain that the panel anchors its own *bottom* edge so it would not have
+ * to measure a flex-wrapped grid that reports one height before its final layout and another after;
+ * floating-ui measures after layout and repositions on resize, so the problem it was working around
+ * is not there to work around.
+ *
+ * The one thing that did not come for free is the caret. reka focuses the panel itself on open, and
+ * the fast way to a reaction is to type two letters of its name, so `open-auto-focus` is prevented and
+ * the search box is focused instead.
  */
 const props = defineProps<{
-    /** The button that opened this, in viewport coordinates. */
-    at: { left: number; right: number; top: number; bottom: number };
     /** What this account has already reacted with, so those read as pressed. */
     mine: string[];
 }>();
 
-const emit = defineEmits<{ pick: [emoji: string]; close: [] }>();
+const emit = defineEmits<{ pick: [emoji: string] }>();
 
-const HEIGHT = 320;
-const WIDTH = 296;
-const GAP = 8;
-
-const palette = useTemplateRef<HTMLElement>("palette");
 const field = useTemplateRef<HTMLInputElement>("field");
 const query = ref("");
 /**
@@ -49,51 +52,6 @@ function named(char: string): boolean {
 }
 const sections = computed(() => searchEmoji(query.value));
 const found = computed(() => sections.value.reduce((count, section) => count + section.emoji.length, 0));
-
-/**
- * Above the button when there is room, below it when there is not — decided from the window, not from
- * the transcript, because the panel is `fixed` and the last message in a room is at the bottom of the
- * screen. Both edges are anchored so nothing here depends on how tall the contents turn out to be.
- */
-const place = computed(() => {
-    const room = props.at.top - GAP;
-    const above = room >= HEIGHT + GAP;
-    const right = Math.max(GAP, Math.min(window.innerWidth - props.at.right, window.innerWidth - WIDTH - GAP));
-    return above
-        ? { right: `${right}px`, bottom: `${window.innerHeight - props.at.top + GAP}px` }
-        : { right: `${right}px`, top: `${props.at.bottom + GAP}px` };
-});
-
-onMounted(async () => {
-    await nextTick();
-    // Straight into the search box: the fast way to a reaction is to type two letters of its name,
-    // and a picker that opens with the caret nowhere makes you reach for the mouse to start.
-    field.value?.focus();
-    // `composedPath`, not `target`: this lives in a shadow root, so a listener on the document is
-    // handed the *host* element and a `contains` check from there closes the panel on the way down to
-    // its own buttons. The editor's menu learnt this the hard way (`editor/menu.ts`).
-    document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("keydown", escape, true);
-});
-
-onBeforeUnmount(() => {
-    document.removeEventListener("pointerdown", outside, true);
-    document.removeEventListener("keydown", escape, true);
-});
-
-function outside(event: Event): void {
-    const element = palette.value;
-    if (element && !event.composedPath().includes(element)) {
-        emit("close");
-    }
-}
-
-function escape(event: KeyboardEvent): void {
-    if (event.key === "Escape") {
-        event.stopPropagation();
-        emit("close");
-    }
-}
 
 /** Return in the search box takes the first thing found, which is what a search box should do. */
 function takeFirst(): void {
@@ -120,13 +78,13 @@ const EMOJI =
 </script>
 
 <template>
-    <div
-        ref="palette"
-        class="fixed z-40 flex w-[18.5rem] flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-[0_10px_24px_-8px_rgb(0_0_0/35%)]"
-        :style="{ ...place, blockSize: `${HEIGHT}px` }"
-        role="dialog"
+    <PopoverContent
+        class="flex h-80 w-[18.5rem] flex-col overflow-hidden p-0"
+        side="top"
+        align="end"
         aria-label="React with"
         data-slot="reaction-picker"
+        @open-auto-focus.prevent="field?.focus()"
     >
         <div class="flex-none border-b border-border p-[0.4rem]">
             <input
@@ -173,7 +131,7 @@ const EMOJI =
                                     : 'w-8 text-[1.1rem]'
                             ]"
                             type="button"
-                            :data-mine="mine.includes(emoji.shortcode) || undefined"
+                            :data-mine="props.mine.includes(emoji.shortcode) || undefined"
                             :data-emoji="emoji.shortcode"
                             :data-tip="emoji.shortcode.replace(/^:|:$/g, '').replace(/_/g, ' ')"
                             :aria-label="emoji.shortcode.replace(/^:|:$/g, '').replace(/_/g, ' ')"
@@ -185,5 +143,5 @@ const EMOJI =
                 </template>
             </div>
         </ScrollArea>
-    </div>
+    </PopoverContent>
 </template>

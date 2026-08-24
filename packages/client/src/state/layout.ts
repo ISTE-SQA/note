@@ -15,6 +15,7 @@ import { shellEvents } from "@/lib/shell-events";
 // them one by one reads far worse than `tree.` at the call site.
 import * as tree from "@/lib/layout-tree";
 import { api, currentUser } from "@/state/auth";
+import { retainContainerSearches } from "@/state/container-search";
 import { retainViews, paneViewKey, tabViewKey } from "@/state/view-state";
 import { appendAfter, between, compareSiblings } from "@note/container-model";
 import { emptyLayout, validateLayout, type Layout, type ViewGroup, type ViewGroupUpdateRequest } from "@note/protocol";
@@ -113,6 +114,17 @@ export const activePaneId: ComputedRef<string | undefined> = computed(() => {
  * `undefined` for a blank tab, the start page and the agent's own tab: those are places in the shell,
  * not places in the tree, and a follower should stay where it is rather than clear itself.
  */
+/**
+ * The tab the focused pane is showing, for anything that needs to name the *view* rather than what is
+ * in it — the search panel is keyed by view (ADR 0059), so `Ctrl+F` has to resolve one.
+ */
+export const activeTabId: ComputedRef<string | undefined> = computed(() => {
+    const layout = activeLayout.value;
+    // `activeTabId` on a pane is nullable — a pane with no tabs at all shows the start page — and
+    // "no tab" is one answer here rather than two.
+    return (layout ? tree.activePane(layout)?.activeTabId : undefined) ?? undefined;
+});
+
 export const activeContainerId: ComputedRef<string | undefined> = computed(() => {
     const layout = activeLayout.value;
     const pane = layout ? tree.activePane(layout) : undefined;
@@ -878,7 +890,8 @@ function mutate(groupId: string | undefined, apply: (layout: Layout) => Layout):
 }
 
 /**
- * Releases the view state (`state/view-state.ts`) of every tab that is no longer open anywhere.
+ * Releases the view state (`state/view-state.ts`) and the search panel
+ * (`state/container-search.ts`) of every tab that is no longer open anywhere.
  *
  * Here rather than in `closeTab`, because closing a tab is not the only way to lose one: a group is
  * deleted, a container is removed underneath its tabs, a whole layout is replaced by one from the
@@ -896,6 +909,9 @@ function forgetClosedTabs(): void {
         }
     }
     retainViews(live);
+    // The same set and the same keys, and a separate call because this one has something to close:
+    // a panel holds a search controller, which holds a watcher and possibly a request in flight.
+    retainContainerSearches(live);
 }
 
 /**

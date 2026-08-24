@@ -5,6 +5,7 @@ import {
     adminPassword,
     createContainer,
     resetLayout,
+    waitUntilFindable,
     testsRoot,
     testsRootId,
     type Admin
@@ -660,5 +661,61 @@ test.describe("the shell", () => {
         await page.reload();
         await page.getByTestId("rail-notifications").click();
         await expect(page.getByTestId("notification-empty")).toBeVisible();
+    });
+    /**
+     * `Ctrl+F` (ADR 0059). Two claims that only a browser can settle: the panel's results are the
+     * subtree's and not the instance's, and the panel belongs to the **view** rather than to the
+     * container or the window — so a second tab opened beside it does not inherit one.
+     *
+     * The term is nonsense on purpose. A real word would match whatever else the fixture account has
+     * accumulated, and the assertion here is a *count*.
+     */
+    test("finds inside the container it is opened in, and nowhere else", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const folderTitle = `Find scope ${stamp}`;
+        const inside = `Zibblefrump inside ${stamp}`;
+        const outside = `Zibblefrump outside ${stamp}`;
+
+        const folder = await createContainer(admin, fixtureParent, "directory", folderTitle);
+        const insideId = await createContainer(admin, folder, "document", inside);
+        const outsideId = await createContainer(admin, fixtureParent, "document", outside);
+        // Indexing is a debounced background job: both have to be findable before a count means anything.
+        await waitUntilFindable(admin, "Zibblefrump", insideId);
+        await waitUntilFindable(admin, "Zibblefrump", outsideId);
+
+        await signIn(page);
+        await openFixtures(page, folderTitle);
+        await row(page, folderTitle).dblclick();
+
+        const live = page.locator("[data-testid=layout-instance][data-visible]");
+        await expect(live).toHaveCount(1);
+
+        // Capture phase, through the directory's shadow root — the same seam the palette's test covers.
+        await page.keyboard.press("Control+f");
+        const panel = live.getByTestId("container-search");
+        await expect(panel).toBeVisible();
+        await panel.getByTestId("container-search-input").fill("Zibblefrump");
+
+        // One of the two, and it is the one beneath the folder that is open.
+        const hits = panel.getByTestId("container-search-hit");
+        await expect(hits).toHaveCount(1, { timeout: 15_000 });
+        await expect(hits.first()).toContainText(inside);
+        await expect(panel.getByTestId("container-search-summary")).toHaveText("1 result");
+
+        // Enter opens the hit, and the tab it opens starts without a panel of its own: this is state
+        // that belongs to one view, not to the window and not to the container.
+        await hits.first().click();
+        await expect(tab(page, inside)).toBeVisible();
+        await expect(page.locator("[data-testid=layout-instance][data-visible]")).toHaveCount(1);
+        await expect(
+            page.locator("[data-testid=layout-instance][data-visible]").getByTestId("container-search")
+        ).toHaveCount(0);
+
+        // And the panel the folder's tab had is still there, with what was typed into it.
+        await tab(page, folderTitle).click();
+        const restored = page.locator("[data-testid=layout-instance][data-visible]").getByTestId("container-search");
+        await expect(restored).toBeVisible();
+        await expect(restored.getByTestId("container-search-input")).toHaveValue("Zibblefrump");
     });
 });

@@ -1,7 +1,10 @@
 import { bindPluginCommands, installKeybindings, registerBinding, shellOwnerId } from "@/lib/keybindings";
 import { authStatus } from "@/state/auth";
 import { createCommandRegistry } from "@/state/commands";
-import { closeActiveTab, newWorkspacePage } from "@/state/layout";
+import { activeContainerId, activeTabId, closeActiveTab, newWorkspacePage } from "@/state/layout";
+import { containersById } from "@/state/containers";
+import { toggleContainerSearch } from "@/state/container-search";
+import { tabViewKey } from "@/state/view-state";
 import { centreOpen } from "@/state/notifications";
 import { paletteOpen } from "@/state/search";
 import { openSettings } from "@/state/settings";
@@ -34,11 +37,51 @@ const shellCommands = createCommandRegistry(shellOwnerId);
 /** Only while there is a session: these are all shell actions, and the login view has no shell. */
 const signedIn = () => authStatus.value === "authenticated";
 
+/**
+ * Types whose own view still binds `Ctrl+F` for itself, and which the shell therefore leaves alone.
+ *
+ * `PdfViewer` counts every hit in a document that is nowhere near the DOM, boxes each one over the
+ * page and steps between them — an answer the shell's index cannot give, because the index holds one
+ * row per container and would say "this file matched" once. It becomes a search provider in phase 6
+ * of `docs/proposals/search-in-every-container.md` and this list goes with it.
+ *
+ * It has to be a list here rather than a refusal there. `installKeybindings` listens on the capture
+ * phase, so a chord the shell claims never reaches a plugin at all; the only way for the reader to
+ * keep the key is for the shell not to match on it, which is what the `when` guard below does.
+ */
+const findsForItself = new Set(["file"]);
+
+/** The view `Ctrl+F` would search, or nothing — an empty pane, the start page, a plugin's own view. */
+function searchTarget(): { tabId: string; containerId: string } | undefined {
+    const tabId = activeTabId.value;
+    const containerId = activeContainerId.value;
+    if (!tabId || !containerId) {
+        return undefined;
+    }
+    // A link is a second name for something that lives elsewhere (§2.3), and `ContainerHost` mounts
+    // what it points at — so the panel beside it must search the same subtree the pane is showing.
+    const resolved = containersById.get(containerId)?.linkTo ?? containerId;
+    if (findsForItself.has(containersById.get(resolved)?.type ?? "")) {
+        return undefined;
+    }
+    return { tabId, containerId: resolved };
+}
+
 interface ShellAction {
     id: string;
     label: string;
     /** Every chord that runs it. The first is the one the palette shows. */
     keys: [string, ...string[]];
+    /** Narrows when the chord applies, on top of "there is a session". A `false` leaves the key alone. */
+    when?(): boolean;
+    /**
+     * Whether it also appears in the command palette. Defaults to true.
+     *
+     * The one exception so far is finding inside a container, which needs one to be open: a palette
+     * has no way to hide an entry that does not apply right now, and an entry that does nothing when
+     * chosen is worse than one that is only in the keyboard settings.
+     */
+    inPalette?: boolean;
     run(): void | Promise<void>;
 }
 
@@ -60,6 +103,30 @@ const actions: ShellAction[] = [
         label: "Search with filters",
         keys: ["Mod+Shift+F"],
         run: () => openStartPage()
+    },
+    {
+        /**
+         * **Find inside what is open** (ADR 0059) — the panel beside the container, not a bar over it.
+         *
+         * `Mod+F` — the find key on every platform, and deliberately not the other two search
+         * chords, because both of those are questions about the whole instance: `Mod+K` is
+         * the palette and `Mod+Shift+F` is the filtered view. This one is about the thing you are
+         * reading, which is what the key means in every other application a person uses.
+         *
+         * The browser's own find-in-page is what is being taken, and taking it is the point: the shell
+         * cannot let the browser search a shadow root's worth of virtualised list and call it an answer.
+         */
+        id: "findInContainer",
+        label: "Find in this container",
+        keys: ["Mod+F"],
+        when: () => searchTarget() !== undefined,
+        inPalette: false,
+        run: () => {
+            const target = searchTarget();
+            if (target) {
+                toggleContainerSearch(tabViewKey(target.tabId), target.containerId);
+            }
+        }
     },
     {
         /**
@@ -124,19 +191,21 @@ export function installShellBindings(): () => void {
                     keys,
                     label: action.label,
                     ownerId: shellOwnerId,
-                    when: signedIn,
+                    when: () => signedIn() && (action.when?.() ?? true),
                     run: () => void action.run()
                 })
             );
         });
-        disposers.push(
-            shellCommands.register({
-                id: action.id,
-                label: action.label,
-                keys: [action.keys[0]],
-                run: action.run
-            })
-        );
+        if (action.inPalette !== false) {
+            disposers.push(
+                shellCommands.register({
+                    id: action.id,
+                    label: action.label,
+                    keys: [action.keys[0]],
+                    run: action.run
+                })
+            );
+        }
     }
 
     return () => {

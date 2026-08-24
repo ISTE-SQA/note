@@ -2,6 +2,44 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-24, later still: `Ctrl+F` works in every container** — phase 1 of
+`docs/proposals/search-in-every-container.md`, which is the plan for the whole feature and the place to
+read before touching any of it. Three ADRs were written first: 0059 (the seam), 0060 (capture),
+0061 (the local copy becomes a PGlite database, superseding 0044).
+
+**What is built is phase 1 and only phase 1.** Every container type has a working panel, over the
+platform's index, scoped by `?container=` — which already walked the subtree server-side, so no server
+code changed at all. What a plugin cannot do yet is any of the three things ADR 0059 promises it:
+there is no `search()`, no `renderHit`, no `reveal()`. Those are phase 2.
+
+- `state/container-search.ts` is a registry keyed by **view**, not by container and not by pane. It is
+  its own registry rather than entries in a `ViewScope` because a search controller has a disposer;
+  `forgetClosedTabs` in `state/layout.ts` calls `retainContainerSearches` beside `retainViews`.
+- The panel lives inside the tab's own element in `EditorPane`, so it is hidden and made `inert` with
+  the tab, and a tab switched away from comes back to the search it had. That element is now a flex
+  **row** — the three bodies it can hold each gained `min-w-0 flex-1`.
+- **`file` is exempt from the shell's `Mod+F`,** as a list in `lib/shell-bindings.ts`. It has to be a
+  list there rather than a refusal in the plugin: `installKeybindings` listens on the capture phase, so
+  a chord the shell claims never reaches a plugin at all, and `PdfViewer` still owns find-in-page for a
+  document the index can only say "matched" about once. Verified in a browser — the reader's own bar
+  opens and the shell's panel does not. The list goes when the file type becomes a provider (phase 6).
+- **Offline the panel refuses**, because ADR 0044's store does not answer `container` and results from
+  the whole instance under a narrower heading is the failure that ADR names. Removed by phase 4.
+- `SearchHitRow` gained `stacked` and `relativeTo`. Both are about a 340px column and both were found
+  by looking at it: side by side, two truncated spans made every table hit read `T… — Home / Projects /
+…`, and every row repeated the path of the container being searched.
+
+Covered by `packages/client/test/container-search.test.ts` (12 cases, the registry's bookkeeping) and
+`e2e/shell.spec.ts` → "finds inside the container it is opened in, and nowhere else", which asserts the
+count — one hit of two, the one under the open folder — and that a tab opened from a hit starts without
+a panel while the folder's keeps its term.
+
+Full e2e is 66 passed / 9 skipped. `packages/client` is 274, the plugin and protocol groups 791.
+**`packages/server`'s group was not run**: nothing server-side changed, and a whole-repo `vitest` is
+OOM-killed on this box and takes the dev stack with it.
+
+---
+
 **2026-08-24, later: the word "legacy" now appears once in the source, and it is pdf.js's.** The same
 argument as the migrations above — nothing has ever run this code but the instance on this box, so a
 shim for data written by an older build is a shim for data that does not exist. Each one was checked

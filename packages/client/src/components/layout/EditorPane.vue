@@ -2,6 +2,15 @@
 import PluginViewHost from "@/components/plugin/PluginViewHost.vue";
 import TabStrip from "@/components/layout/TabStrip.vue";
 import ContainerHost from "@/components/plugin/ContainerHost.vue";
+import ContainerSearchPanel from "@/components/search/ContainerSearchPanel.vue";
+import PanelResizer from "@/components/layout/PanelResizer.vue";
+import {
+    peekContainerSearchPanel,
+    resizeContainerSearch,
+    searchPanelCollapseAt,
+    searchPanelMaxWidth,
+    searchPanelWidth
+} from "@/state/container-search";
 import { activeDrag, dragPayload, endDrag, isContainerDrag } from "@/state/drag";
 import { minPaneSize } from "@/lib/layout-tree";
 import { acceptsEmbeds } from "@/state/plugins";
@@ -35,6 +44,17 @@ import { computed, ref, watch } from "vue";
 const props = defineProps<{ pane: LayoutNode }>();
 
 const focused = computed(() => activePaneId.value === props.pane.id);
+
+/**
+ * Whether this tab has its search panel open (ADR 0059).
+ *
+ * `peek`, never `containerSearchPanel`: asking would *create* a panel for every live tab in every
+ * pane, which is a controller and a watcher each, for a question whose answer is almost always no.
+ * The registry is reactive in the map itself, so a tab that gains one still re-renders here.
+ */
+function searchOpen(tabId: string): boolean {
+    return peekContainerSearchPanel(tabViewKey(tabId))?.open.value === true;
+}
 
 /**
  * How many container instances one pane keeps alive at once.
@@ -398,7 +418,7 @@ function viewIdOf(kind: string): string | undefined {
             <div
                 v-for="tab in liveTabs"
                 :key="tab.id"
-                class="absolute inset-0"
+                class="absolute inset-0 flex"
                 :class="tab.id === pane.activeTabId ? '' : 'invisible opacity-0'"
                 :inert="tab.id !== pane.activeTabId"
                 :aria-hidden="tab.id === pane.activeTabId ? undefined : 'true'"
@@ -415,7 +435,7 @@ function viewIdOf(kind: string): string | undefined {
                 -->
                 <ContainerHost
                     v-if="tab.containerId !== null"
-                    class="h-full"
+                    class="h-full min-w-0 flex-1"
                     :container-id="tab.containerId"
                     mode="full"
                     :view-key="tabViewKey(tab.id)"
@@ -427,12 +447,35 @@ function viewIdOf(kind: string): string | undefined {
                 -->
                 <PluginViewHost
                     v-else-if="tab.kind !== 'start'"
-                    class="h-full"
+                    class="h-full min-w-0 flex-1"
                     :kind="tab.kind"
                     :tab-id="tab.id"
                     :active="focused && tab.id === pane.activeTabId"
                 />
-                <StartPage v-else :pane-id="pane.id" :tab-id="tab.id" :autofocus="focused" />
+                <StartPage v-else class="min-w-0 flex-1" :pane-id="pane.id" :tab-id="tab.id" :autofocus="focused" />
+
+                <!--
+                    Ctrl+F, as a panel beside what is open rather than a bar floating over it
+                    (ADR 0059). It is inside the tab's own element, so it is hidden and made `inert`
+                    with the tab, and a tab switched away from comes back to the search it had.
+
+                    Rendered only while it is open, unlike the shell's two panels: those live at the
+                    edges of the window, where a divider is furniture, and this one would put a strip
+                    down the side of every container that had never been searched.
+                -->
+                <template v-if="tab.containerId !== null && searchOpen(tab.id)">
+                    <PanelResizer
+                        side="right"
+                        :width="searchPanelWidth"
+                        :max="searchPanelMaxWidth"
+                        :collapse-at="searchPanelCollapseAt"
+                        label="Resize the search panel"
+                        testid="container-search-resizer"
+                        @resize="(width: number) => resizeContainerSearch(tabViewKey(tab.id), width)"
+                        @toggle="() => resizeContainerSearch(tabViewKey(tab.id), 0)"
+                    />
+                    <ContainerSearchPanel :view-key="tabViewKey(tab.id)" :container-id="tab.containerId" />
+                </template>
             </div>
 
             <!--

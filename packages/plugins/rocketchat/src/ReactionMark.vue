@@ -63,7 +63,9 @@ const name = computed(() => props.emoji.replace(/^:|:$/g, "").replace(/_/g, " ")
         class="inline-flex items-center text-muted-foreground group-data-[mine]/reaction:text-primary"
         :data-tip="name"
     >
-        <span v-if="glyph" class="chat-reaction-glyph" aria-hidden="true">{{ glyph }}</span>
+        <!-- Sized like the icons it sits beside rather than like the text around it, and with a line
+             height that stops the taller characters pushing the pill out of shape. -->
+        <span v-if="glyph" class="text-[0.95rem] leading-none" aria-hidden="true">{{ glyph }}</span>
         <svg v-else-if="mark" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none">
             <g stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <template v-if="mark === 'up' || mark === 'down'">

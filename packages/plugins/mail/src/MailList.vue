@@ -721,7 +721,7 @@ onMounted(() => {
                         >checked {{ checkedLabel }}</span
                     >
                     <Button
-                        class="mail-icon-button size-8 text-muted-foreground"
+                        class="mail-icon-button size-8 flex-none text-muted-foreground"
                         variant="ghost"
                         size="icon"
                         type="button"
@@ -837,7 +837,7 @@ onMounted(() => {
                     {{ readingCount }} messages
                 </span>
                 <Button
-                    class="mail-icon-button size-8 text-muted-foreground"
+                    class="mail-icon-button size-8 flex-none text-muted-foreground"
                     variant="ghost"
                     size="icon"
                     type="button"
@@ -857,7 +857,7 @@ onMounted(() => {
                     </svg>
                 </Button>
                 <Button
-                    class="mail-icon-button size-8 text-muted-foreground"
+                    class="mail-icon-button size-8 flex-none text-muted-foreground"
                     variant="ghost"
                     size="icon"
                     type="button"

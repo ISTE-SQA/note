@@ -171,6 +171,20 @@ async function react(emoji: string, on: boolean): Promise<void> {
         busy.value = "";
     }
 }
+
+/**
+ * A button on the bar that rides a message's top right corner.
+ *
+ * A constant because there are five of them and they are one control repeated — and deliberately not
+ * `@note/ui`'s `Button`, which is `size-9` and a `rounded-md`: this is a 1.55rem square on a floating
+ * strip and would have to override both. It is not `chat-icon-button` either. That is a layout hook
+ * with no look of its own (`Conversation.vue` uses it for `ml-auto`), and the buttons that once
+ * expected a style from it were found with no cursor, no hover and no padding. A sixth appearance for
+ * a button is the thing this plugin has been careful not to grow.
+ */
+const ACTION =
+    "flex size-[1.55rem] cursor-pointer items-center justify-center rounded-[calc(var(--radius)-4px)] " +
+    "border-none bg-transparent p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground";
 </script>
 
 <template>
@@ -201,7 +215,7 @@ async function react(emoji: string, on: boolean): Promise<void> {
             data-slot="message-actions"
         >
             <button
-                class="chat-action"
+                :class="ACTION"
                 type="button"
                 data-tip="React"
                 aria-label="React to this message"
@@ -223,7 +237,7 @@ async function react(emoji: string, on: boolean): Promise<void> {
                 </svg>
             </button>
             <button
-                class="chat-action"
+                :class="ACTION"
                 type="button"
                 data-tip="Quote"
                 aria-label="Quote this message"
@@ -246,7 +260,7 @@ async function react(emoji: string, on: boolean): Promise<void> {
                 </svg>
             </button>
             <button
-                class="chat-action"
+                :class="ACTION"
                 type="button"
                 data-tip="Reply in a thread"
                 aria-label="Reply in a thread"
@@ -268,7 +282,7 @@ async function react(emoji: string, on: boolean): Promise<void> {
             </button>
             <button
                 v-if="canEdit"
-                class="chat-action"
+                :class="ACTION"
                 type="button"
                 data-tip="Edit"
                 aria-label="Edit this message"
@@ -291,7 +305,7 @@ async function react(emoji: string, on: boolean): Promise<void> {
             <!-- Everything else, in the menu the right-click opens — so there is one list of what may
                  be done to a message and not two that drift apart. -->
             <button
-                class="chat-action"
+                :class="ACTION"
                 type="button"
                 data-tip="More"
                 aria-label="More"

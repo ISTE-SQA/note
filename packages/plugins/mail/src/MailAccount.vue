@@ -150,6 +150,28 @@ onMounted(() => {
     }
     props.ctx.onDispose(() => observer.disconnect());
 });
+
+/**
+ * One tile on the folder rail.
+ *
+ * "You are here" is worn as a **tint** rather than a fill: at this size a filled tile reads as a
+ * button asking to be pressed, and what this one has to say is where you are.
+ */
+const RAIL_TILE =
+    "flex flex-none cursor-pointer items-center justify-center rounded-[calc(var(--radius)+2px)] " +
+    "border-0 bg-none font-[inherit] text-[0.875rem] font-medium " +
+    "text-[color-mix(in_oklab,var(--foreground)_70%,transparent)] transition-colors duration-120 " +
+    "[inline-size:2.25rem] [block-size:2.25rem] not-disabled:hover:bg-accent " +
+    "not-disabled:hover:text-accent-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 " +
+    "focus-visible:outline-ring disabled:cursor-default disabled:opacity-50 " +
+    "data-[selected]:bg-[var(--brand-tint,color-mix(in_oklch,var(--brand,currentColor)_18%,transparent))] " +
+    "data-[selected]:text-[var(--brand,currentColor)]";
+
+/** The one filled control on the rail: writing a mail is an action, not a place. */
+const WRITE_TILE =
+    "bg-[var(--brand,var(--primary))] text-[var(--brand-foreground,var(--primary-foreground))] " +
+    "not-disabled:hover:bg-[color-mix(in_oklab,var(--brand,var(--primary))_88%,black)] " +
+    "not-disabled:hover:text-[var(--brand-foreground,var(--primary-foreground))]";
 </script>
 
 <template>
@@ -178,7 +200,7 @@ onMounted(() => {
             -->
                 <button
                     v-if="canEdit"
-                    class="mail-rail-tile mail-write"
+                    :class="[RAIL_TILE, WRITE_TILE]"
                     type="button"
                     :disabled="composing || !draftsFolder"
                     aria-label="Write a new mail"
@@ -222,7 +244,7 @@ onMounted(() => {
                         rail is for.
                     -->
                         <button
-                            class="mail-rail-tile"
+                            :class="RAIL_TILE"
                             type="button"
                             draggable="true"
                             :data-selected="entry.container.id === showing || undefined"
@@ -258,7 +280,7 @@ onMounted(() => {
             keyed by folder id there, so coming back to the inbox comes back to the mail you were
             reading in it.
         -->
-        <MailList v-if="showing" :key="showing" :ctx="ctx" :folder-id="showing" class="mail-account-list" />
+        <MailList v-if="showing" :key="showing" :ctx="ctx" :folder-id="showing" class="min-w-0 flex-1" />
         <p v-else-if="canSplit && !loading" class="flex flex-1 items-center justify-center p-8 text-muted-foreground">
             Pick a folder on the left.
         </p>

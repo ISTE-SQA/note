@@ -102,6 +102,21 @@ function takeFirst(): void {
         emit("pick", first.shortcode);
     }
 }
+
+/**
+ * One emoji in the picker.
+ *
+ * A character rather than an icon, and sized in `em` against a `leading-none` that gives it a square
+ * to sit in: an emoji font draws well above and below the baseline, and a button sized in `rem` with
+ * the inherited line height clips the tops of some and not others, which reads as a grid that
+ * wobbles. Width and size are the caller's, because on a machine with no emoji font the names stand
+ * in for the faces (`canDrawEmoji`) and a word needs a word's worth of room — pills across the grid
+ * rather than squares in it.
+ */
+const EMOJI =
+    "flex h-8 cursor-pointer items-center justify-center rounded-[calc(var(--radius)-4px)] " +
+    "border border-transparent bg-transparent p-0 leading-none hover:bg-accent " +
+    "data-[mine]:border-primary data-[mine]:bg-[color-mix(in_oklab,var(--primary)_15%,transparent)]";
 </script>
 
 <template>
@@ -151,7 +166,12 @@ function takeFirst(): void {
                         <button
                             v-for="emoji in section.emoji"
                             :key="emoji.shortcode"
-                            :class="named(emoji.char) ? 'chat-emoji chat-emoji-named' : 'chat-emoji'"
+                            :class="[
+                                EMOJI,
+                                named(emoji.char)
+                                    ? 'w-auto min-w-8 px-[0.4rem] text-[0.75rem] text-muted-foreground'
+                                    : 'w-8 text-[1.1rem]'
+                            ]"
                             type="button"
                             :data-mine="mine.includes(emoji.shortcode) || undefined"
                             :data-emoji="emoji.shortcode"

@@ -48,7 +48,7 @@ function onHeaderClick(): void {
 </script>
 
 <template>
-    <article class="mail-entry" :data-open="open || undefined">
+    <article class="mail-entry flex flex-col gap-2 py-3 first-of-type:pt-0" :data-open="open || undefined">
         <!--
             The header is the drag handle rather than the whole article (ADR 0012), so that selecting
             text inside a message body is still selecting text. It is a `div` and not a `button` even
@@ -57,7 +57,11 @@ function onHeaderClick(): void {
             no screen reader can read out sensibly. The role is set only when it does something.
         -->
         <div
-            class="mail-entry-head"
+            class="grid cursor-grab grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-[0.15rem]"
+            :class="
+                collapsible &&
+                'cursor-pointer rounded-[calc(var(--radius)-2px)] mx-[-0.4rem] my-[-0.25rem] px-[0.4rem] py-1 hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:-outline-offset-1 focus-visible:outline-ring'
+            "
             draggable="true"
             :role="collapsible ? 'button' : undefined"
             :tabindex="collapsible ? 0 : undefined"
@@ -91,7 +95,7 @@ function onHeaderClick(): void {
                 </template>
                 <!-- Closed: the opening words, which is what tells you whether this is the message you
                      were looking for without opening every one of them. -->
-                <p v-else-if="!open" class="mail-entry-line mail-entry-preview">{{ info.preview }}</p>
+                <p v-else-if="!open" class="m-0 truncate text-[0.8125rem] text-muted-foreground">{{ info.preview }}</p>
             </div>
 
             <span class="text-[0.8125rem] whitespace-nowrap text-muted-foreground" :data-tip="info.date">{{

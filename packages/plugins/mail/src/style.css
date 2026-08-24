@@ -13,10 +13,17 @@
  * one element carrying forty classes and a second copy of every one of them under a variant — longer
  * than the rule it replaced and no longer sayable in one place.
  *
- * The rest of what stays is the same list every plugin here has: pseudo-elements, `@keyframes`, and
- * the custom properties that are this plugin's contract with the pane it mounts into. The scrollbar
- * used to be on that list and is not any more — every scroller here is reka's `ScrollArea`, and the
- * fallback for the ones that cannot be is one rule in `@note/ui/base.css`.
+ * The rest of what stays is the same list every plugin here has: `@keyframes`, one rule about a *pair*
+ * of messages, the reach-ins to CodeMirror's own DOM, and the custom properties that are this plugin's
+ * contract with the pane it mounts into. The scrollbar used to be on that list and is not any more —
+ * every scroller here is reka's `ScrollArea`, and the fallback for the ones that cannot be is one rule
+ * in `@note/ui/base.css`.
+ *
+ * The chrome that *was* still here went with it: the rail tiles and the write button are class strings
+ * in `MailAccount.vue`, the message header and its hit area are utilities in `MailEntry.vue`. Five
+ * rules turned out to be dead — `.mail-entry-who`, `-from`, `-address`, `-when` and `.mail-note-bad` —
+ * markup that had become utilities at some point without anyone removing the rules behind it, which is
+ * the quiet way a stylesheet this size grows.
  *
  * Every colour is a platform design token inherited through the boundary, so mail follows the theme
  * without knowing what the theme is.
@@ -99,66 +106,6 @@
     --mail-compose-padding: 0.6rem 1.25rem 0.75rem;
 }
 
-.mail-account > .mail-account-list {
-    flex: 1;
-    min-width: 0;
-}
-
-.mail-rail-tile {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    inline-size: 2.25rem;
-    block-size: 2.25rem;
-    border: 0;
-    border-radius: calc(var(--radius) + 2px);
-    background: none;
-    color: color-mix(in oklab, var(--foreground) 70%, transparent);
-    font: inherit;
-    font-size: 0.875rem;
-    font-weight: 500;
-    cursor: pointer;
-    transition:
-        background-color 120ms ease,
-        color 120ms ease;
-}
-
-.mail-rail-tile:hover:not(:disabled) {
-    background: var(--accent);
-    color: var(--accent-foreground);
-}
-
-/* "You are here", worn as a tint rather than a fill — at this size a filled tile reads as a button
-   asking to be pressed, and what this one has to say is where you are. */
-
-.mail-rail-tile[data-selected] {
-    background: var(--brand-tint, color-mix(in oklch, var(--brand, currentColor) 18%, transparent));
-    color: var(--brand, currentColor);
-}
-
-.mail-rail-tile:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -2px;
-}
-
-.mail-rail-tile:disabled {
-    opacity: 0.5;
-    cursor: default;
-}
-
-/* The one filled control on the rail: writing a mail is an action, not a place. */
-
-.mail-write {
-    background: var(--brand, var(--primary));
-    color: var(--brand-foreground, var(--primary-foreground));
-}
-
-.mail-write:hover:not(:disabled) {
-    background: color-mix(in oklab, var(--brand, var(--primary)) 88%, black);
-    color: var(--brand-foreground, var(--primary-foreground));
-}
-
 /*
  * The list's own two rules — `flex: 1; min-width: 0`, and the gap it keeps before the separator with a
  * conversation open — are utilities on the component in `MailList.vue` now. They had to move: the
@@ -169,13 +116,10 @@
  */
 
 /*
- * The skin is `@note/ui`'s ghost icon button. What belongs here is what is this button's own: it must
- * not shrink in the header's flex row beside the search field, and its arrow turns while a check runs.
+ * The skin is `@note/ui`'s ghost icon button and the `flex-none` is on the three call sites. What is
+ * left is the one thing a class list cannot say: the arrow inside it turns while a check runs, and the
+ * arrow is an `<svg>` this file does not write.
  */
-
-.mail-icon-button {
-    flex: none;
-}
 
 .mail-icon-button[data-busy] svg {
     animation: mail-spin 0.9s linear infinite;
@@ -404,10 +348,6 @@
     }
 }
 
-.mail-note-bad {
-    color: var(--destructive);
-}
-
 /*
  * One message: a header and a body, and **no box**.
  *
@@ -418,86 +358,38 @@
  * what every mail client draws, and a lone mail is the same view with one of them in it.
  */
 
-.mail-entry {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    padding: 0.75rem 0;
-}
-
+/*
+ * **The one rule here that is about a pair rather than an element.**
+ *
+ * A hairline *between* messages, which is what every mail client draws, and which is why a thread no
+ * longer draws each of its messages as a bordered card: a stack of framed rectangles reads as a list
+ * of objects rather than as a conversation, and the frames were what invited each message to scroll
+ * inside itself. The rest of the entry — the column, the header grid, the way a collapsible header
+ * grows a hit area — is utilities in `MailEntry.vue`, and so is `first-of-type:pt-0`, because the view
+ * above has already set the page's inset.
+ *
+ * `.mail-entry-who`, `-from`, `-address` and `-when` were here too, and were dead: that markup has
+ * been utilities for some time and nothing had removed the rules behind it.
+ */
 .mail-entry + .mail-entry {
     border-top: 1px solid var(--border);
 }
 
-/* The first one carries no padding of its own: the view above it already set the page's inset. */
-
-.mail-entry:first-of-type {
-    padding-top: 0;
-}
-
-.mail-entry-head {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 0.15rem 0.75rem;
-    align-items: start;
-    cursor: grab;
-}
-
-/* Collapsed rows are clickable, and say so; an open message's header is a handle and nothing else. */
-
-.mail-entry[data-open] .mail-entry-head[role="button"],
-.mail-entry-head[role="button"] {
-    cursor: pointer;
-    border-radius: calc(var(--radius) - 2px);
-    padding: 0.25rem 0.4rem;
-    margin: -0.25rem -0.4rem;
-}
-
-.mail-entry-head[role="button"]:hover {
-    background: var(--accent);
-    color: var(--accent-foreground);
-}
-
-.mail-entry-head[role="button"]:focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: -1px;
-}
-
-/* The badge carries the list's `grid-area: avatar`, which names nothing in this grid and would
-   auto-place it in the last column, beside the time. */
-
-.mail-entry-head .mail-avatar {
+/*
+ * **The badge in a message header has to be told the list's grid does not apply here.**
+ *
+ * `.mail-avatar` sets `grid-area: avatar` for the row grid above; the header is a different grid, in
+ * which that name means nothing, so the badge is auto-placed — into the last column, beside the time,
+ * with the sender pushed left into the space it left.
+ *
+ * This has to be a rule. It was tried as `[grid-area:auto]` on the call site and the badge went to
+ * the last column anyway: `.mail-avatar` is unlayered CSS and a Tailwind utility is inside
+ * `@layer utilities`, and unlayered beats layered whatever the specificity says. The general form —
+ * you cannot override an unlayered rule of ours from a class list — is worth remembering before
+ * converting anything else that a rule in this file still touches.
+ */
+.mail-entry .mail-avatar {
     grid-area: auto;
-}
-
-.mail-entry-who {
-    min-width: 0;
-}
-
-.mail-entry-from {
-    margin: 0;
-    font-weight: 600;
-}
-
-.mail-entry-address {
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
-    font-weight: 400;
-}
-
-.mail-entry-line {
-    margin: 0;
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.mail-entry-when {
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
-    white-space: nowrap;
 }
 
 :is([data-mode="embed"], [data-mode="sidebar"]) .mail-compose {

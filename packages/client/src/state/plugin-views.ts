@@ -20,8 +20,7 @@ import { computed, type Component, type Ref } from "vue";
  * conversation — and it is stored in the layout as the tab's `kind`, so it survives a reload and can
  * be moved, split and closed like any other tab.
  *
- * The kind is `"<pluginId>:<viewId>"`, with one legacy spelling: `chat`, which is what every layout
- * written before this said and still means the agent's tab.
+ * The kind is `"<pluginId>:<viewId>"` — `dev.note.chat:chat` for the agent's tab.
  */
 
 const views = new Map<string, PluginView>();
@@ -47,7 +46,7 @@ export function releasePluginViewsOf(pluginId: string): void {
  * a missing bundle should not turn one into a stack trace.
  */
 export function pluginViewFor(kind: string): Component | undefined {
-    return views.get(canonicalKind(kind))?.component;
+    return views.get(kind)?.component;
 }
 
 /**
@@ -57,7 +56,7 @@ export function pluginViewFor(kind: string): Component | undefined {
  * which is a second at worst and honest in the meantime.
  */
 export function pluginViewLabel(kind: string): { title: string; icon?: string } | undefined {
-    const view = views.get(canonicalKind(kind));
+    const view = views.get(kind);
     return view ? { title: view.title, ...(view.icon && { icon: view.icon }) } : undefined;
 }
 
@@ -69,7 +68,7 @@ export function pluginViewLabel(kind: string): { title: string; icon?: string } 
  * everything did before plugin views existed.
  */
 export function pluginViewAcceptsEmbeds(kind: string): boolean {
-    return views.get(canonicalKind(kind))?.acceptsEmbeds === true;
+    return views.get(kind)?.acceptsEmbeds === true;
 }
 
 export function isPluginViewKind(kind: string): boolean {
@@ -78,16 +77,6 @@ export function isPluginViewKind(kind: string): boolean {
 
 function tabKind(pluginId: string, viewId: string): string {
     return `${pluginId}:${viewId}`;
-}
-
-/**
- * `chat` is what stored layouts say, and there are people with one open right now.
- *
- * Rewriting them would mean a migration over every saved view group for a string; accepting the old
- * spelling costs one line and is what "never break somebody's tabs" is worth.
- */
-function canonicalKind(kind: string): string {
-    return kind === "chat" ? "dev.note.chat:chat" : kind;
 }
 
 /**
@@ -122,9 +111,8 @@ export function createViewApi(pluginId: string): PluginViewApi {
     return {
         tab(viewId: string): Ref<PluginViewTab | undefined> {
             const found = tabOfKind(kindOf(viewId));
-            const legacy = kindOf(viewId) === "dev.note.chat:chat" ? tabOfKind("chat") : undefined;
             return computed(() => {
-                const open = found.value ?? legacy?.value;
+                const open = found.value;
                 return open ? { tabId: open.tabId, containerId: open.containerId, visible: open.visible } : undefined;
             });
         },
@@ -134,7 +122,7 @@ export function createViewApi(pluginId: string): PluginViewApi {
             const kind = kindOf(viewId);
             const existing = this.tab(viewId).value;
             if (existing) {
-                const found = tabOfKind(kind).value ?? tabOfKind("chat").value;
+                const found = tabOfKind(kind).value;
                 if (found) {
                     activateTab(found.paneId, found.tabId);
                 }

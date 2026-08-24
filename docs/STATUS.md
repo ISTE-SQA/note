@@ -2,6 +2,49 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-24: twenty-three migrations become one, and the backfills are gone.** Nothing has ever run
+this schema except the dev instance on this box, so the history the migrations preserved was history
+of a database nobody has.
+
+- **`packages/server/drizzle` is one file again**: `0000_init.sql`, generated from `schema.ts`, plus a
+  hand-written tail carrying the two `COLLATE "C"` statements that were migration 0005. drizzle-kit
+  does not model a collation — it neither generates that nor reverts it — so **the tail has to be
+  re-appended if the baseline is ever regenerated**, and both the file and `container.sortKey`'s doc
+  comment say so. Twenty-two `.sql` files, twenty snapshots and the two data migrations (0012's
+  `chats` → `directory`, 0009's re-fetch note) went with them, along with three that were empty.
+- **Proved rather than assumed**: the baseline was applied to an empty database and `pg_dump -s`
+  compared against the live one, normalised for column order (`ALTER TABLE ADD COLUMN` appends;
+  a `CREATE TABLE` does not). The only difference was the collation, which is why the tail exists.
+  With the tail, the two dumps are identical.
+- **The dev database's ledger was rewritten to match**: `drizzle.__drizzle_migrations` now holds one
+  row, the baseline's hash and its journal `when`. Without that, `db:migrate` would have tried to
+  create every table again — the row's `created_at` is what the migrator compares, not the file list.
+  `npm run db:migrate` is a no-op there now, and the 21,738 containers are untouched.
+- **This also fixes the out-of-order journal.** Entry 0016 carried a `when` later than several entries
+  after it, so anything generated afterwards landed below the watermark and was silently skipped —
+  "Migrations applied." over a table that was not there. One entry cannot be out of order.
+- **`npm run tree:backfill` and `npm run chat:backfill` are deleted**, with their CLIs. Both existed
+  to carry an installation that predated a feature (ADR 0040's tree documents, ADR 0051's message
+  documents) across the change, and the only installation there will ever be has already run them. The
+  live paths they backstopped are untouched: `TreeService.rebuild` is still the repair and still builds
+  an ACL root's first document, and `ChatMessageProjection` still runs on settle. The comments that
+  called them a deployment step no longer do. **Older entries in this file and ADRs 0040 and 0051 still
+  name the commands** — they are the record of when the work happened, not instructions.
+- **The client's legacy `chat` tab kind is gone** (three read paths in `state/plugin-views.ts`). It
+  translated the spelling stored before ADR 0052 into `dev.note.chat:chat`; no saved view group in the
+  database carries it — checked, across all 48 — and nothing has written it since. `data-kind="chat"`
+  in the DOM is unrelated: `EditorPane` derives it from the _view_ half of the canonical kind.
+- Stale build output for CLIs deleted earlier (`dist/cli/reproject-once.*`) went too. `tsc -b` never
+  removes what it no longer emits.
+
+Verified with `npm run typecheck`, `npm run lint:check`, `npm run format:check`, the three test groups
+(425 + 262 + 652), and a browser: the agent's tab opens from the corner button and comes back after a
+reload, which is the round trip the removed shim used to cover. The server suite fails ~9 tests with
+`53300` when run alongside the dev stack at full file parallelism — `--no-file-parallelism` is green,
+same as the note further down this file.
+
+---
+
 **2026-08-21, later still: the assistant can build a workflow** (ADR 0057). It could not, and the
 measurement is the entry: asked for "when a mail arrives, summarise it and tell me if it is urgent",
 `qwen-38-27B` designed the right five-step graph in prose, tried to write it as a markdown list

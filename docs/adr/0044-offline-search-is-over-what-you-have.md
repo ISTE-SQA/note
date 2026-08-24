@@ -1,6 +1,7 @@
 # 0044 — Offline search is over what this machine has
 
-- **Status:** accepted
+- **Status:** superseded by [ADR 0061](0061-the-local-copy-is-a-database.md) (2026-08-24) — in
+  force until the PGlite store ships (`docs/proposals/search-in-every-container.md`, phase 4)
 - **Date:** 2026-08-19
 - **Follows:** [ADR 0041](0041-the-local-copy.md), [ADR 0042](0042-the-peer-in-the-middle.md)
 

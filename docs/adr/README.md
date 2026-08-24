@@ -82,7 +82,7 @@ Nothing outstanding.
 | [0041](0041-the-local-copy.md)                                             | The local copy is a sealed cache of what the server answered                        | accepted   |
 | [0042](0042-the-peer-in-the-middle.md)                                     | The desktop app is a peer in the middle                                             | accepted   |
 | [0043](0043-an-unsendable-message-waits.md)                                | An unsendable message waits, and goes exactly once                                  | accepted   |
-| [0044](0044-offline-search-is-over-what-you-have.md)                       | Offline search is over what this machine has                                        | accepted   |
+| [0044](0044-offline-search-is-over-what-you-have.md)                       | Offline search is over what this machine has                                        | superseded |
 | [0045](0045-a-copy-you-can-live-on.md)                                     | A copy you can live on                                                              | accepted   |
 | [0046](0046-structure-with-no-server.md)                                   | Structure with no server                                                            | accepted   |
 | [0047](0047-a-browser-container-is-the-shells.md)                          | A browser container belongs to the shell, not to a plugin                           | proposed   |
@@ -97,3 +97,6 @@ Nothing outstanding.
 | [0056](0056-a-container-on-the-canvas.md)                                  | A container on the canvas                                                           | accepted   |
 | [0057](0057-the-assistant-writes-a-workflow.md)                            | The assistant writes a workflow, and never turns one on                             | accepted   |
 | [0058](0058-a-plugin-writes-its-own-layout.md)                             | A plugin's service writes its own layout, and the assistant fills a table           | accepted   |
+| [0059](0059-search-is-a-question-a-container-answers.md)                   | Search is a question a container answers                                            | accepted   |
+| [0060](0060-a-container-captures-its-subtrees-search.md)                   | A container can capture its subtree's search results                                | accepted   |
+| [0061](0061-the-local-copy-is-a-database.md)                               | The local copy is a database, not a cache of answers                                | accepted   |

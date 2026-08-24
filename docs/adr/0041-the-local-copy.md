@@ -3,6 +3,9 @@
 - **Status:** accepted
 - **Date:** 2026-08-19
 - **Follows:** [ADR 0039](0039-the-desktop-app-is-a-local-origin.md)
+- **Amended by:** [ADR 0061](0061-the-local-copy-is-a-database.md) (2026-08-24) — the store
+  becomes relational and the whole of it is sealed; the native-module constraint behind
+  per-value encryption no longer holds
 
 ## Context
 

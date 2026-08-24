@@ -126,8 +126,10 @@ The heaviest phase, and the one that answers requirement 1 for mail and RocketCh
 
 - A server-side `container.search` RPC door, modelled on ADR 0036's `container.toText`: the platform
   checks the permission, dispatches to whoever owns the type, and holds the bounds.
-- `risk: "read"` in the manifest — ADR 0035's "pull, never push" permits it, and it is a genuinely
-  useful agent operation, so `docs/agent/operations.md` gains a row per type.
+- A **bounded pull** for the assistant — ADR 0035's "pull, never push" permits it, and it is a
+  genuinely useful agent operation, so `docs/agent/operations.md` gains a row per type. (This said
+  `risk: "read"` when it was written; see [ADR 0063](../adr/0063-an-outbound-read-is-a-pull.md) for
+  why an outbound read is 🔵.)
 - Mail: IMAP `SEARCH`. RocketChat: `chat.search`. MediaWiki: `list=search`.
 - Mirror-on-demand, so an upstream hit becomes a real container that can be opened.
 

@@ -2,6 +2,105 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-25: a mirror can be asked what it has not fetched** (ADR 0062, ADR 0063) — phase 5 of
+`docs/proposals/search-in-every-container.md`, and the half of requirement 1 that the index could
+never answer. `Ctrl+F` in a mail account, a chat server or a wiki page now asks the platform's index
+first, as it always did, and then appends what the **system itself** has under a heading that says
+**On the server**. A result there is not a container; clicking one fetches it, files it through the
+mirror's own writer, and shows it where it now lives.
+
+The mirrors are bounded on purpose (§7.7 — there is never a sync-all path), so "search my mail"
+answered with _some_ of somebody's mail and said nothing about the rest. That is what this closes.
+
+### Two doors, not one
+
+`POST /api/containers/:id/search` and `.../mirror`, modelled line for line on ADR 0036's projection
+door: the browser cannot reach an external origin, the credentials belong to the plugin's service, so
+the platform checks the permission and forwards. They are two because folding them together would
+make **typing into a search box file mail into the tree** — and their permissions differ for the same
+reason: `view` to search, **`edit` to mirror**. A test fails when that check is removed.
+
+The platform never reads a hit's `locator`. What a mailbox and a uid mean is the mail plugin's
+business, exactly as `ContainerSearchHit.locator` already was.
+
+### Three upstreams, three different shapes
+
+- **Mail** — IMAP `SEARCH`, eight mailboxes at most, inbox/sent/archive first and junk/trash last.
+  **Envelopes only**: a subject, a sender, a date. Fetching every candidate's source to quote from is
+  what turns one search into megabytes over somebody else's connection, so the snippet marks the
+  subject where the words are in it and is **empty where they are not** — the subject repeated as
+  though it were the match is not an honest snippet.
+- **RocketChat** — `chat.search`, which is per room: there is no endpoint that spans the rooms an
+  account is in. So searching a server is a request per room, twelve of them, most recently spoken in
+  first, four at a time. The bound started at eight and was raised because of what it cost when it
+  bit: "deploy" searched an account of twelve rooms, missed `#deployments`, and that reads as a broken
+  search rather than a bounded one. Twelve, four at a time, is 167 ms end to end.
+- **MediaWiki** — `list=search`, one request for the whole namespace. The cheapest of the three and
+  the one that adds the most, because a wiki's mirror is a window over pages somebody opened. The
+  snippet is the wiki's own highlighted extract — it knows its own stems — translated to the one tag
+  a snippet may carry.
+
+### The things that were easy to get wrong
+
+**A chat hit from 2023 must not move the room's cursor.** How far back a room has been read is derived
+from the oldest message stored, so a message filed by clicking a search result would step that cursor
+over three years and scrolling up would silently skip all of it. Mirrored-by-search messages carry
+`viaSearch` and are excluded from that calculation. There is a test that asserts the cursor stays
+where paging left it.
+
+**Somebody else's HTML.** MediaWiki answers with markup: the marks become bytes no wiki text can
+contain, every remaining tag is dropped, what is left is escaped, and only then do the marks come
+back. A page about `<script>` arrives as the word.
+
+**A redirect is a page with a title that matched.** The wiki's search returns them; this mirror
+deliberately never stores one as a container. Clicking one follows it, once, to the page it points at
+— which is what somebody who searched "Wiki" and clicked it meant.
+
+**No dedupe between the index and upstream.** A mail can honestly appear on both sides, and two
+identical rows with nothing between them read as a bug. The heading is the answer: above it is here,
+below it is there, and both are true.
+
+### Where it is reachable, and where it is not
+
+`searchUpstream` sits on mail accounts and folders, on chat servers, sections and rooms, and on wiki
+**pages** as well as sites. The page is there because a `mediawiki-site` is `structural` — a click
+expands it, there is no pane, and therefore no `Ctrl+F`. Searching the whole wiki from a page is a
+scope jump, and the **On the server** label is what makes it legible. A site gets its own panel the day
+a site is something you can open, which is phase 6's business.
+
+### The assistant, and one corrected sentence
+
+`search_upstream` and `mirror_upstream` are agent operations, so "find the mail about the export
+pipeline" no longer answers "there is none" when the mail is older than the window. ADR 0062 had
+classified the search 🟢 `read`; **ADR 0063 corrects that to 🔵**, a bounded pull that spends one of
+the turn's eight. It is right about what it changes and wrong about what it is: a call that reaches a
+wiki or somebody's chat spends an API budget that is not ours, appears in somebody else's logs, and
+can get an account rate-limited. The general rule is now stated once — 🟢 is for reads that cannot
+reach outside the deployment.
+
+Still no push, and a test asserts the file contains exactly those two operations.
+
+### Verified
+
+Against the dev RocketChat and MediaWiki, not only against fakes: a message posted to a channel the
+tree had never seen was found upstream, filed into a room that was created for it, and resolved to the
+same container when clicked twice; a redirect hit opened the page behind it; both doors answer 404
+once the thing is gone and 400 on a container with no upstream. In a browser, clicking a chat hit
+under **On the server** opened `#deployments` inside the same client — one tab, the transcript scrolled
+to the message — and clicking a wiki hit opened the page it fetched.
+
+### The dev stack rotted mid-session, again
+
+The supervisor had been reaped before this session started, so the plugin watch-builds were dead, the
+log was frozen and the survivors were writing to a closed pipe. Editing a service killed it — mail,
+chat and wiki were all down before anything was verified, and editing the server killed the API
+mid-session. The three services and the API were restarted detached; the **client on 4242 stays dead**
+and a second Vite on 4243 stood in for it. That is also the one e2e failure below.
+
+`68 passed` of the full suite, `9 skipped`, `1 failed`: the PDF export test, whose render service
+fetches `http://localhost:4242` — the dead client, not the change. A second failure on the first run
+(a 1 s bound on a socket notification) passed alone.
+
 **2026-08-24, later still: the local copy is a database** (ADR 0061) — phase 4 of
 `docs/proposals/search-in-every-container.md`, and the end of ADR 0044 in fact as well as on paper.
 The desktop app now holds a PGlite database — Postgres compiled to WebAssembly — in memory,

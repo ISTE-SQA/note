@@ -3,6 +3,7 @@ import MailList from "./MailList.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { draftConfig } from "../lib/draft";
 import { railEntries, type RailEntry } from "../lib/folders";
+import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
 import { startMailDrag } from "../lib/drag";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -51,6 +52,16 @@ const canSplit = computed(() => paneWidth.value >= SPLIT_AT);
 const showing = computed(() => (canSplit.value ? selected.value : undefined));
 const canEdit = computed(() => props.ctx.permission.value !== "view");
 const draftsFolder = computed(() => entries.value.find((entry) => entry.role === "drafts")?.container);
+
+/**
+ * The first listing, as something to wait for.
+ *
+ * A capture reveals a hit the moment the tab is up (ADR 0060), which is while this view is still
+ * asking the server what folders it has. Without this the rail is empty, `reveal` finds nothing to
+ * select and answers "I cannot show that" — and the mail opens in a tab of its own beside the client
+ * that was opened to hold it, which is the failure this whole phase exists to remove.
+ */
+let listed: Promise<void> | undefined;
 
 async function load(): Promise<void> {
     failure.value = "";
@@ -127,8 +138,53 @@ async function compose(): Promise<void> {
     }
 }
 
+/**
+ * Showing a mail somebody found somewhere else (ADR 0060).
+ *
+ * The manifest declares `searchCapture` on this type, so a hit anywhere beneath an account opens the
+ * **client** and is then handed here. Which folder, which row and which mail inside it all come out
+ * of the hit's own ancestry (`targetOf`), so nothing is fetched to answer this.
+ *
+ * The selection is written into the list's own view state *before* the folder is switched to, which
+ * is the same move `compose` makes and is not a trick: `ctx.view` is scoped to this view rather than
+ * to a component, so the refs `MailList` reads on mount are the refs these lines write. The list is
+ * keyed by the folder, so switching to one is a fresh list — and a fresh list that already knows what
+ * it is meant to be showing.
+ */
+async function reveal(target: MailTarget): Promise<boolean> {
+    await listed;
+    if (!canSplit.value) {
+        // The pane holds the rail and nothing else, so there is nowhere to show a conversation. The
+        // shell opens the mail in a tab, which is where a narrow pane sends everything anyway.
+        return false;
+    }
+    if (!folders.value.some((folder) => folder.id === target.folderId)) {
+        // A folder nested inside another one is not on the rail, and neither is one this account has
+        // not mirrored. Selecting its parent would be showing a different folder's mail and calling
+        // it the answer.
+        return false;
+    }
+    if (target.rowId) {
+        props.ctx.view.ref<string | undefined>(`${target.folderId}:selected`, undefined).value = target.rowId;
+        // The reader's header, for the moment before the list has a row of its own to read it from —
+        // and for a conversation that is not a row of this folder at all.
+        props.ctx.view.ref(`${target.folderId}:selectedSubject`, "").value = target.subject;
+        // Taken by the list once its rows are up, which is what scrolls to it. One-shot: see `MailList`.
+        props.ctx.view.ref<string | undefined>(`${target.folderId}:reveal`, undefined).value = target.rowId;
+    }
+    selected.value = target.folderId;
+    if (target.rowId && target.messageId && !showInThread(target.rowId, target.messageId)) {
+        // The conversation is drawn by the platform in a shadow root of its own, three asynchronous
+        // steps from here — unless it was already the one open, which is the line above. It picks
+        // this up as it loads.
+        queueMessage(target.rowId, target.messageId);
+    }
+    return true;
+}
+
 onMounted(() => {
-    void load();
+    listed = load();
+    props.ctx.onDispose(registerNavigator(props.ctx, { reveal }));
 
     // A folder appearing, being renamed or being removed is a change on the account itself. What
     // happens *inside* a folder is the list's business, and reloading the rail for it would redraw

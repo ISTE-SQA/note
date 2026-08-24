@@ -45,7 +45,12 @@ function onHeaderClick(): void {
 </script>
 
 <template>
-    <article class="mail-entry flex flex-col gap-2 py-3 first-of-type:pt-0" :data-open="open || undefined">
+    <!-- `data-container` is how the conversation finds one mail to scroll to; see `MailThread.show`. -->
+    <article
+        class="mail-entry flex flex-col gap-2 py-3 first-of-type:pt-0"
+        :data-container="container.id"
+        :data-open="open || undefined"
+    >
         <!--
             The header is the drag handle rather than the whole article (ADR 0012), so that selecting
             text inside a message body is still selecting text. It is a `div` and not a `button` even

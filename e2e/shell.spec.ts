@@ -820,4 +820,67 @@ test.describe("the shell", () => {
         await expect(shellRow).not.toHaveCSS("color", "rgb(255, 0, 0)");
         await expect(panel.getByTestId("container-search-summary")).not.toHaveCSS("color", "rgb(255, 0, 0)");
     });
+
+    /**
+     * Capture (ADR 0060): a hit inside a container that claims its subtree opens **that** container,
+     * and is then shown inside it.
+     *
+     * The two types that make this claim in earnest — a RocketChat server and a mail account — both
+     * need somebody else's server to exist at all, so the machinery that decides where a hit opens
+     * had no browser test. That machinery got three ordering bugs wrong in a row, every one of them
+     * invisible to a unit test and obvious in a browser: a reveal that fired before the plugin had
+     * mounted, a wait keyed on a tab that did not exist yet, and a view that scrolled itself back to
+     * where it started. `probe-nest` is the smallest fixture that makes them assertable.
+     *
+     * **With nothing open**, which is the case that broke: capture is most useful from the palette,
+     * the palette is most useful when the screen is empty, and an empty screen has no active tab for
+     * a reveal to be aimed at.
+     */
+    test("opens the container that captures a hit, and shows the hit inside it", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const nestTitle = `Capture nest ${stamp}`;
+        // One whole word both probes share: the index is `websearch_to_tsquery` over the `simple`
+        // configuration, which does not match prefixes.
+        const shared = `Zibblecapture${stamp}`;
+        const inside = `${shared} inside`;
+        const loose = `${shared} loose`;
+
+        const nest = await createContainer(admin, fixtureParent, "probe-nest", nestTitle);
+        const insideId = await createContainer(admin, nest, "probe", inside);
+        const looseId = await createContainer(admin, fixtureParent, "probe", loose);
+        await waitUntilFindable(admin, shared, insideId);
+        await waitUntilFindable(admin, shared, looseId);
+
+        await signIn(page);
+        await expect(page.getByTestId("layout-tab")).toHaveCount(0);
+
+        await page.keyboard.press("Control+k");
+        await expect(page.getByTestId("search-palette-input")).toBeVisible();
+        await page.getByTestId("search-palette-input").fill(shared);
+        const hits = page.getByTestId("search-hit");
+        await expect(hits).toHaveCount(2, { timeout: 15_000 });
+
+        // The probe inside the nest. What opens is the **nest**, not the probe — one tab, and it is
+        // the container that made the claim.
+        await hits.filter({ hasText: inside }).click();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+        await expect(tab(page, nestTitle)).toBeVisible();
+        await expect(tab(page, inside)).toHaveCount(0);
+
+        // And the thing that was actually clicked on was not thrown away: the nest was handed it and
+        // says so. This is the half that makes capture worth having rather than merely surprising.
+        await expect(page.getByTestId("probe-nest-revealed")).toHaveText(inside, { timeout: 15_000 });
+
+        /**
+         * The other probe is in the fixture directory, which claims nothing — so it opens as itself.
+         * Capture is a claim one container makes about its own subtree, not a rule about a type.
+         */
+        await page.keyboard.press("Control+k");
+        await page.getByTestId("search-palette-input").fill(shared);
+        await expect(hits).toHaveCount(2, { timeout: 15_000 });
+        await hits.filter({ hasText: loose }).click();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(2);
+        await expect(tab(page, loose)).toBeVisible();
+    });
 });

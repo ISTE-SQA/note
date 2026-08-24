@@ -2,6 +2,37 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-24, later still: mail captures its subtree, and capture finally has an e2e** — phase 3b of
+`docs/proposals/search-in-every-container.md`. A mail found from the palette opens the **client**: one
+tab, the folder on the rail, the conversation beside the list, and the mail that matched expanded
+inside it. Verified in a browser against the mirrored `Alice (GreenMail)` account — searching
+"release" and clicking the hit lands on the first message of "Rewriting the export pipeline", which is
+the one the thread would otherwise have left collapsed.
+
+- `searchCapture: true` on `mail-account` and on nothing below it. `mail-folder` and `mail-thread`
+  implement `reveal` without capturing, because a panel attached to _them_ needs one either way.
+- `targetOf` in `packages/plugins/mail/src/lib/navigators.ts` reads folder, row and message out of
+  the hit's ancestry, so revealing costs no request at all. `false` for a folder nested inside another
+  one — it is not on the account's rail, and selecting its parent would be showing different mail and
+  calling it the answer.
+- Mail has **two** registries where RocketChat needs one. The account and a folder-as-a-tab are
+  mounted instances with a `ContainerContext` to key on; the conversation in the reading pane is
+  mounted by `ui.embed` and has a context of its own that nothing outside it holds, so it is reached
+  by the container it draws — with a short-lived queue for the case where the account has just asked
+  for a thread that is still three mounts from existing.
+
+### The fixture that passed with the bug put back
+
+Capture had no browser test, because the only two types that make the claim need somebody else's
+server. `probe-nest` is the fixture that fixes that: a dev-only container type with children that
+captures and says which child it was asked to show.
+
+**Its first version was worthless.** `reveal` wrote `ctx.view.ref("revealed")` directly, which works
+whether or not the plugin has mounted — so with the `nextTick` fix from phase 3 reverted, the test
+still passed. It reaches the mounted component through a navigator now, exactly as mail and RocketChat
+do, and without the fix it fails on the assertion that matters: two tabs instead of one, because
+`reveal` answered `false` and the shell fell back to opening the hit on its own.
+
 **2026-08-24, later still: a container can capture its subtree's search results** (ADR 0060) —
 phase 3, less mail. A RocketChat message found from the palette now opens the **client**, with the
 room selected and the message scrolled to, in one tab. Verified in a browser against the mirrored

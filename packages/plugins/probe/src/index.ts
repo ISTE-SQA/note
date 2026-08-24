@@ -2,7 +2,9 @@ import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
 import { manifest } from "../manifest";
 import ProbeHit from "./views/ProbeHit.vue";
+import ProbeNest from "./views/ProbeNest.vue";
 import ProbePanel from "./views/ProbePanel.vue";
+import { nestFor } from "./lib/nests";
 import { probeExternalFetch, probeExternalWebSocket } from "./lib/probes";
 import "./style.css";
 
@@ -56,10 +58,43 @@ const probe: ContainerTypeImpl = {
     }
 };
 
+/**
+ * The capture fixture (ADR 0060), and the smallest possible implementation of one.
+ *
+ * `searchCapture` on this type means a hit on a probe **inside** a nest opens the nest rather than
+ * the probe, and the shell then hands the hit here to be shown in place. What "in place" means for a
+ * nest is one line of text, which is enough to assert on and is the whole point of a fixture.
+ *
+ * The reveal reaches the **mounted component** through a navigator, which is what mail and
+ * RocketChat do and is the only version of this that tests anything: see `lib/nests.ts`.
+ */
+const nest: ContainerTypeImpl = {
+    type: "probe-nest",
+
+    render(): Component {
+        return ProbeNest;
+    },
+
+    reveal(ctx, hit): boolean {
+        return nestFor(ctx)?.show(hit.containerId) ?? false;
+    },
+
+    /**
+     * Deliberately **not** the titles of what is inside it.
+     *
+     * A real application over a subtree would say more, and this is a fixture: what `toText` says
+     * lands in the search index, so a nest that repeated its children's titles would be a third hit
+     * for every search a test makes about the two containers it actually seeded.
+     */
+    async toText(ctx): Promise<string> {
+        return `Probe nest: ${ctx.container.value.title.trim() || "Untitled"}`;
+    }
+};
+
 const plugin: NotePlugin = {
     // From the manifest, not repeated: the loader refuses a plugin whose module and manifest disagree.
     id: manifest.id,
-    containerTypes: [probe]
+    containerTypes: [probe, nest]
 };
 
 export default plugin;

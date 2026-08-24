@@ -77,7 +77,7 @@ export const manifest = {
             // exact name — so it is "Probe", not the plugin's longer title.
             name: "Probe",
             icon: "flask-conical",
-            creatableIn: ["directory"],
+            creatableIn: ["directory", "probe-nest"],
             contains: [],
             referencable: false,
             copyable: false,
@@ -86,6 +86,31 @@ export const manifest = {
             structural: false,
             capabilities: []
             // No `agentSchema`: the agent has no business creating fixtures.
+        },
+        {
+            /**
+             * The capture fixture (ADR 0060). See `src/views/ProbeNest.vue` for what it is for.
+             *
+             * The two types that capture in earnest — a RocketChat server and a mail account — both
+             * need somebody else's server to exist at all, so neither can be stood up by the
+             * end-to-end suite. This can: it is a container with children, it declares the claim, and
+             * it says which of its children it was asked to show.
+             */
+            type: "probe-nest",
+            // Distinct from "Probe" as a whole word: `e2e/plugins.spec.ts` clicks the other one by
+            // exact name out of the same menu.
+            name: "Probe nest",
+            icon: "boxes",
+            creatableIn: ["directory"],
+            contains: ["probe"],
+            referencable: false,
+            copyable: false,
+            requiresConfiguration: false,
+            // It has children *and* a view, which is the shape capture is interesting for: a place
+            // the shell refuses to open could not be what a hit opens.
+            structural: false,
+            searchCapture: true,
+            capabilities: []
         }
     ]
 } satisfies Omit<PluginManifestInput, "frontend">;

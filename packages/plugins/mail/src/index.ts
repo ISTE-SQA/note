@@ -6,6 +6,7 @@ import MailThread from "./views/MailThread.vue";
 import { readDraft } from "./lib/draft";
 import { readMessage, senderLabel } from "./lib/config";
 import { searchContacts, sendInvitation } from "./lib/contacts";
+import { messageOf, navigatorFor, showInThread, targetOf } from "./lib/navigators";
 import { manifest } from "../manifest.js";
 import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import { CONTENT } from "@note/editor-document";
@@ -50,6 +51,30 @@ const account: ContainerTypeImpl = {
         const page = await ctx.containers.children(ctx.containerId, { limit: 200 });
         return [ctx.container.value.title, ...page.items.map((folder) => folder.title)].join("\n");
     },
+    /**
+     * Showing a mail somebody found somewhere else (ADR 0060).
+     *
+     * The manifest declares `searchCapture` on this type, so a hit anywhere beneath an account — a
+     * mail, a conversation, a folder, an attachment — opens the **client** rather than the container
+     * itself, and is then handed here. A mirrored mail opened on its own is a message with no folder
+     * around it, no conversation above it and nothing to reply with; this is what makes clicking a
+     * search result land in the mailbox instead.
+     *
+     * Where it goes comes out of the hit's own ancestry, which the server populates so a result list
+     * can draw a breadcrumb without a request per hit — so nothing is fetched to answer this.
+     *
+     * `false` when the view cannot show it: a pane too narrow to hold a list, a folder nested inside
+     * another one and so not on the rail. The shell then opens the mail in a tab of its own, which is
+     * what happened before any of this existed and is still a reasonable answer.
+     */
+    async reveal(ctx, hit): Promise<boolean> {
+        const target = targetOf(hit);
+        const navigator = navigatorFor(ctx);
+        if (!target || !navigator) {
+            return false;
+        }
+        return navigator.reveal(target);
+    },
     capabilities: [searchContacts, sendInvitation],
     acceptsEmbeds: true
 };
@@ -62,6 +87,23 @@ const folder: ContainerTypeImpl = {
     async toText(ctx): Promise<string> {
         const page = await ctx.containers.children(ctx.containerId, { limit: 200 });
         return [ctx.container.value.title, ...page.items.map((thread) => thread.title)].join("\n");
+    },
+    /**
+     * The same, one level in: a mail found by searching **this folder** opens beside the list rather
+     * than in a tab of its own.
+     *
+     * This type does not capture — where two capturing claims nest the outermost wins, and a folder
+     * is a place in a mailbox rather than a smaller one. `reveal` is a different question from
+     * capture and is worth answering anyway: it is what a panel attached to *this* container calls,
+     * and the panel exists whether anything captures or not.
+     */
+    async reveal(ctx, hit): Promise<boolean> {
+        const target = targetOf(hit);
+        const navigator = navigatorFor(ctx);
+        if (!target || !navigator) {
+            return false;
+        }
+        return navigator.reveal(target);
     }
 };
 
@@ -85,6 +127,17 @@ const thread: ContainerTypeImpl = {
             parts.push(`\n${senderLabel(info)} — ${info.date}\n${body}`);
         }
         return parts.join("\n");
+    },
+    /**
+     * A conversation showing one of its own messages.
+     *
+     * A thread opens with its last mail expanded and the rest as one line each, so a hit in the third
+     * of eight is behind a collapsed row: the panel says it found something and the conversation
+     * shows no sign of it. This expands that mail and scrolls to it.
+     */
+    reveal(ctx, hit): boolean {
+        const message = messageOf(hit);
+        return message !== undefined && showInThread(ctx.containerId, message);
     },
     acceptsEmbeds: true
 };

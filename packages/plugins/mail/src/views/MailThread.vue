@@ -7,9 +7,10 @@ import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import MailEntry from "../components/MailEntry.vue";
 import { readMessage, type MessageInfo } from "../lib/config";
 import { markRead } from "../lib/read";
+import { registerThread, takeRevealed } from "../lib/navigators";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, onMounted, ref, shallowRef, useTemplateRef } from "vue";
+import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef } from "vue";
 
 /**
  * A conversation: its messages in the order they happened, and a composer under them.
@@ -50,6 +51,63 @@ const failure = ref("");
 const opened = props.ctx.view.ref<string[]>("opened", []);
 
 const last = computed(() => entries.value.at(-1));
+
+const paneEl = ref<HTMLElement>();
+
+/**
+ * What actually scrolls, which is not the element this component writes: the conversation is a
+ * `ScrollArea` (CLAUDE.md §3) and reka puts the scrolling box one level in. A `computed` because the
+ * viewport does not exist until this has mounted.
+ */
+const scrollEl = computed(
+    () => paneEl.value?.querySelector<HTMLElement>(".mail-scroll > [data-slot=scroll-area-viewport]") ?? undefined
+);
+
+/**
+ * Showing one message of this conversation, because somebody searched for it (ADR 0060).
+ *
+ * A thread opens with its last message expanded and the rest as one line each, which is how a
+ * conversation is read and exactly wrong for a hit in the third mail of eight: the words somebody
+ * searched for are behind a collapsed row, and the reader is told the search found something and then
+ * shown a conversation with no sign of it.
+ *
+ * `false` when this conversation does not hold that message — the caller then falls back to opening
+ * it on its own, and to leaving the request for a conversation that has not been drawn yet.
+ */
+function show(messageId: string): boolean {
+    const entry = entries.value.find((candidate) => candidate.container.id === messageId);
+    if (!entry) {
+        return false;
+    }
+    if (!entry.open) {
+        entry.open = true;
+        opened.value = [...opened.value, messageId];
+        entries.value = [...entries.value];
+    }
+    void scrollToMessage(messageId);
+    return true;
+}
+
+/**
+ * Centres a message in the conversation.
+ *
+ * By hand rather than `scrollIntoView`, which walks every scroller it can reach — through the shadow
+ * root, through the folder's list beside this and out into the shell's own panes, so bringing a mail
+ * into view moves the page under the tab strip. Only the viewport this component owns is touched.
+ */
+async function scrollToMessage(messageId: string): Promise<void> {
+    await nextTick();
+    const viewport = scrollEl.value;
+    const element = viewport?.querySelector<HTMLElement>(`[data-container="${messageId}"]`);
+    if (!viewport || !element) {
+        return;
+    }
+    const mail = element.getBoundingClientRect();
+    const frame = viewport.getBoundingClientRect();
+    // `max` rather than the raw offset: a mail taller than the pane is read from its top, and
+    // centring one would open it halfway down its own first paragraph.
+    viewport.scrollTop += mail.top - frame.top - Math.max(0, (frame.height - mail.height) / 2);
+}
 
 /**
  * Whether this draft was just started, and so should have the caret in it.
@@ -102,6 +160,13 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
         }
         entries.value = rows;
 
+        // Asked for while this conversation was still mounting: a search hit under the account, three
+        // mounts ago. See `lib/navigators.ts`.
+        const wanted = takeRevealed(props.ctx.containerId);
+        if (wanted) {
+            show(wanted);
+        }
+
         /**
          * Opening a conversation reads **all** of it (`read.ts`) — not only the message the view
          * happens to have expanded.
@@ -149,6 +214,9 @@ function toggle(entry: Entry): void {
 
 onMounted(() => {
     void load();
+    // Reachable by the container it is drawing rather than by its context: in a folder's reading pane
+    // this is mounted by `ui.embed` and has a context of its own that nothing outside it holds.
+    props.ctx.onDispose(registerThread(props.ctx.containerId, { show }));
     /**
      * Reloading when something under this conversation changes.
      *
@@ -217,7 +285,14 @@ async function onDrop(event: DragEvent): Promise<void> {
 </script>
 
 <template>
-    <div class="mail-thread relative" :data-mode="ctx.mode" data-slot="mail-thread" @dragover="overDrop" @drop="onDrop">
+    <div
+        ref="paneEl"
+        class="mail-thread relative"
+        :data-mode="ctx.mode"
+        data-slot="mail-thread"
+        @dragover="overDrop"
+        @drop="onDrop"
+    >
         <!--
             Only when this thread *is* the page. Embedded — in the folder's reading pane, or in
             somebody's document — the header around it already names the conversation, and a heading

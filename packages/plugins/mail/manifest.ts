@@ -90,6 +90,20 @@ export const manifest = {
             // the RocketChat server made (§7.7) for the same reason.
             structural: false,
             referencable: true,
+            /**
+             * A hit anywhere beneath an account opens the **client**, not the mail on its own
+             * (ADR 0060).
+             *
+             * A mirrored mail has a container of its own and is findable by it, which is right — and
+             * opening one from a global search used to put a message on screen with no folder around
+             * it, no conversation above it and nothing to reply with. Declared here and on nothing
+             * below it: where two capturing claims nest the outermost wins, and a folder is a place
+             * in a mailbox rather than a smaller one.
+             *
+             * It does not narrow what search covers. Opening a folder and pressing `Ctrl+F` in it
+             * still searches that folder, which is the point of the panel being per container.
+             */
+            searchCapture: true,
             // An account is a live connection to somebody else's server. A second copy of the row
             // would be a second client polling the same mailbox.
             copyable: false,

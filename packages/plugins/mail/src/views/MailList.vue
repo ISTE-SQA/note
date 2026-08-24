@@ -6,6 +6,7 @@ import MailAvatar from "../components/MailAvatar.vue";
 import { startMailDrag } from "../lib/drag";
 import { readDraft } from "../lib/draft";
 import { readMessage, senderLabel, text, whenLabel, type MessageInfo } from "../lib/config";
+import { queueMessage, registerNavigator, showInThread, type MailTarget } from "../lib/navigators";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
@@ -96,6 +97,19 @@ const selectedSubject = props.ctx.view.ref(scope("selectedSubject"), "");
 const scrollTop = props.ctx.view.ref(scope("scrollTop"), 0);
 /** How wide the list is with a conversation open beside it, in pixels — dragged by the separator. */
 const listWidth = props.ctx.view.ref("listWidth", 384);
+/**
+ * A row somebody asked to see, written from **outside** this component (ADR 0060).
+ *
+ * A search hit under a mail account opens the client and is resolved to a folder and a row there; the
+ * account view writes it here and switches the rail, and this list — which may be one it has only
+ * just mounted — takes it and scrolls to it. View state rather than a prop because the account is not
+ * this component's parent for long enough to hand it one: the list is keyed by the folder, so
+ * switching to another one destroys and rebuilds it.
+ *
+ * **One-shot.** Cleared by whoever acts on it, so asking twice for the same row scrolls twice rather
+ * than once — which is what somebody clicking the same hit again is asking for.
+ */
+const revealed = props.ctx.view.ref<string | undefined>(scope("reveal"), undefined);
 
 const shown = computed(() => {
     const needle = filter.value.trim().toLowerCase();
@@ -250,7 +264,9 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
         rows.value = described.filter((row): row is Row => row !== undefined).sort((left, right) => right.at - left.at);
         void follow();
         if (!options.quiet) {
-            void restoreScroll();
+            // A reveal is a scroll of its own, and the two must not both run: putting the list back
+            // where it was and then jumping somewhere else is one jump too many, in that order.
+            void (revealed.value ? showRevealed() : restoreScroll());
         }
     } catch (error) {
         failure.value = error instanceof Error ? error.message : String(error);
@@ -310,6 +326,83 @@ async function restoreScroll(): Promise<void> {
 
 function onScroll(): void {
     scrollTop.value = listEl.value?.scrollTop ?? 0;
+}
+
+/**
+ * The row {@link revealed} names: selected, unhidden and scrolled to.
+ *
+ * Selected even when it is not a row of this folder — the reader draws any container it is given, and
+ * {@link follow} hoists a mail into the conversation holding it when there is one. Only the scrolling
+ * needs a row, because only a row is a thing on screen to scroll to.
+ */
+async function showRevealed(): Promise<void> {
+    const id = revealed.value;
+    if (!id) {
+        return;
+    }
+    revealed.value = undefined;
+    selected.value = id;
+    const row = rows.value.find((candidate) => candidate.container.id === id);
+    if (!row) {
+        return;
+    }
+    selectedSubject.value = row.subject;
+    // A filter typed earlier can be hiding the very row that was asked for, and a list that answers
+    // "no thread matches" to a mail somebody has just clicked on is the search saying it found
+    // nothing where it has in fact found something.
+    if (!shown.value.some((candidate) => candidate.id === row.id)) {
+        filter.value = "";
+    }
+    await nextTick();
+    scrollToRow(row.id);
+}
+
+/**
+ * Centres a row in the list.
+ *
+ * By hand rather than `scrollIntoView`: this row is inside a `ScrollArea`, inside a shadow root,
+ * inside the shell's own panes, and the native call walks all of them — which moves the page under
+ * the tab strip to bring a mail into view. Only the viewport this component owns is touched, and the
+ * offset the view remembers is brought along so the next reload does not undo it.
+ */
+function scrollToRow(rowId: string): void {
+    const viewport = listEl.value;
+    const element = viewport?.querySelector<HTMLElement>(`[data-row="${rowId}"]`);
+    if (!viewport || !element) {
+        return;
+    }
+    const row = element.getBoundingClientRect();
+    const frame = viewport.getBoundingClientRect();
+    viewport.scrollTop += row.top - frame.top - (frame.height - row.height) / 2;
+    scrollTop.value = viewport.scrollTop;
+}
+
+/**
+ * A folder opened as a tab of its own, answering for what is found in it (ADR 0059).
+ *
+ * Registered only when this list **is** the container's view. Inside the account it shares that
+ * view's context, and a second registrar on one context is two answers to the same question — so the
+ * account's own navigator would be the one overwritten, and a hit under the account would be shown by
+ * whichever folder happened to be on screen.
+ */
+async function revealHere(target: MailTarget): Promise<boolean> {
+    if (target.folderId !== folderId.value || !canSplit.value) {
+        // Another folder entirely, or a pane with no room to read in. Either way this view cannot
+        // show it and the shell opens the mail in a tab, which is what a narrow pane gets anyway.
+        return false;
+    }
+    if (!target.rowId) {
+        // The folder itself was the hit, and it is what this view already is.
+        return true;
+    }
+    revealed.value = target.rowId;
+    if (!loading.value) {
+        await showRevealed();
+    }
+    if (target.messageId && !showInThread(target.rowId, target.messageId)) {
+        queueMessage(target.rowId, target.messageId);
+    }
+    return true;
 }
 
 /**
@@ -500,6 +593,17 @@ async function mountReader(containerId: string | undefined): Promise<void> {
 
 watch(reading, (containerId) => void mountReader(containerId));
 
+/**
+ * A reveal written while this list is already up — the account showing a hit in the folder on screen,
+ * rather than switching to another one. The freshly-mounted case is handled by {@link load}, which is
+ * the only place that knows when the rows have arrived.
+ */
+watch(revealed, (id) => {
+    if (id && !loading.value) {
+        void showRevealed();
+    }
+});
+
 onBeforeUnmount(() => {
     readerGeneration += 1;
     disposeReader?.();
@@ -564,6 +668,12 @@ const checkedLabel = computed(() =>
 
 onMounted(() => {
     void load();
+
+    // Only when this list *is* the folder's view, and torn down with the component for the same
+    // reason everything else here is: see `revealHere`, and the note on `stop` below.
+    if (!props.folderId) {
+        onBeforeUnmount(registerNavigator(props.ctx, { reveal: revealHere }));
+    }
 
     /**
      * Following the tree, in the smallest redraw each change actually needs.
@@ -725,6 +835,7 @@ const BUSY = "data-[busy]:[&_svg]:animate-spin motion-reduce:[&_svg]:animate-non
                             class="mail-row"
                             type="button"
                             draggable="true"
+                            :data-row="row.id"
                             :data-unread="row.unread || undefined"
                             :data-selected="row.container.id === reading || undefined"
                             :aria-current="row.container.id === reading ? 'true' : undefined"

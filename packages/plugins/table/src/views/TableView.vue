@@ -43,7 +43,16 @@ const handle = shallowRef<DocumentHandle>();
 const grid = shallowRef<Grid>();
 let release: (() => void) | undefined;
 
-/** Which row and column the pointer is inside at all, which is what makes that axis' grip appear. */
+/**
+ * Which row and column the pointer is inside at all, which is what makes that axis' grip appear.
+ *
+ * A row is an element, so `hoverRow` is one listener on the `<tr>` and the whole row counts. **A
+ * column is not**, and that asymmetry was visible: `hoverColumn` was set by the header strip alone,
+ * so the column's ⋯ only existed while the pointer was in the 1.25rem band above the grid — reaching
+ * for it from inside the column meant crossing a gap where nothing was drawn yet, and from inside a
+ * cell the control simply was not there. The cells set it too, which is the same statement made once
+ * per element because HTML has no element for a column.
+ */
 const hoverRow = ref<string | null>(null);
 const hoverColumn = ref<string | null>(null);
 /**
@@ -470,7 +479,9 @@ const reveal =
 
 /**
  * A grip is the same square, but it needs *its own* row or column hovered rather than the table —
- * revealing all of them at once turns a quiet grid into a dotted margin.
+ * revealing all of them at once turns a quiet grid into a dotted margin. "Its own column" means
+ * anywhere in the column, cells included; see {@link hoverColumn} for why that takes more than one
+ * listener.
  */
 const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[120ms] ease-in-out focus-visible:opacity-100`;
 </script>
@@ -589,6 +600,8 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                                         'note-table-corner-br':
                                             rowIndex === rows.length - 1 && columnIndex === columns.length - 1
                                     }"
+                                    @mouseenter="hoverColumn = column.id"
+                                    @mouseleave="hoverColumn = null"
                                 >
                                     <TableCell
                                         :doc="doc()"

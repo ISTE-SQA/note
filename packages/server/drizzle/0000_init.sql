@@ -1,5 +1,210 @@
+CREATE TYPE "public"."agent_mode" AS ENUM('auto', 'ask');--> statement-breakpoint
+CREATE TYPE "public"."approval_state" AS ENUM('pending', 'approved', 'declined', 'expired');--> statement-breakpoint
+CREATE TYPE "public"."blob_extraction_status" AS ENUM('pending', 'ready', 'unsupported', 'failed');--> statement-breakpoint
+CREATE TYPE "public"."blob_safety" AS ENUM('safe', 'unsafe');--> statement-breakpoint
+CREATE TYPE "public"."blob_status" AS ENUM('pending', 'ready');--> statement-breakpoint
+CREATE TYPE "public"."chat_node_status" AS ENUM('running', 'awaiting', 'done', 'error', 'aborted');--> statement-breakpoint
+CREATE TYPE "public"."chat_role" AS ENUM('user', 'agent');--> statement-breakpoint
+CREATE TYPE "public"."chat_turn_state" AS ENUM('running', 'awaiting', 'done', 'error', 'aborted');--> statement-breakpoint
+CREATE TYPE "public"."crdt_doc_kind" AS ENUM('content', 'tree');--> statement-breakpoint
+CREATE TYPE "public"."export_job_status" AS ENUM('queued', 'running', 'done', 'failed');--> statement-breakpoint
 CREATE TYPE "public"."identity_provider" AS ENUM('local', 'oidc');--> statement-breakpoint
+CREATE TYPE "public"."permission_level" AS ENUM('view', 'comment', 'edit', 'admin');--> statement-breakpoint
+CREATE TYPE "public"."subject_type" AS ENUM('user', 'group');--> statement-breakpoint
 CREATE TYPE "public"."user_role" AS ENUM('admin', 'member');--> statement-breakpoint
+CREATE TYPE "public"."workflow_run_state" AS ENUM('running', 'awaiting', 'done', 'error', 'cancelled');--> statement-breakpoint
+CREATE TABLE "acl_grant" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"container_id" uuid NOT NULL,
+	"subject_type" "subject_type" NOT NULL,
+	"subject_id" uuid NOT NULL,
+	"level" "permission_level" NOT NULL,
+	"created_by" uuid,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "agent_approval" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"user_id" uuid NOT NULL,
+	"chat_id" uuid,
+	"tool" text NOT NULL,
+	"risk" text NOT NULL,
+	"question" text NOT NULL,
+	"args" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"state" "approval_state" DEFAULT 'pending' NOT NULL,
+	"sticky" boolean DEFAULT false NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL,
+	"answered_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "agent_grant" (
+	"chat_id" uuid NOT NULL,
+	"tool" text NOT NULL,
+	"granted_by" uuid NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "agent_grant_pk" PRIMARY KEY("chat_id","tool")
+);
+--> statement-breakpoint
+CREATE TABLE "blob_reference" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"blob_id" uuid NOT NULL,
+	"container_id" uuid NOT NULL,
+	"role" text DEFAULT 'content' NOT NULL,
+	"verified" boolean DEFAULT true NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "blob" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"sha256" text NOT NULL,
+	"size" bigint NOT NULL,
+	"content_type" text NOT NULL,
+	"storage_key" text NOT NULL,
+	"status" "blob_status" DEFAULT 'pending' NOT NULL,
+	"safety" "blob_safety" DEFAULT 'safe' NOT NULL,
+	"refcount" integer DEFAULT 0 NOT NULL,
+	"extraction_status" "blob_extraction_status" DEFAULT 'pending' NOT NULL,
+	"extracted_text" text,
+	"uploaded_by" uuid,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "chat_message" (
+	"id" uuid NOT NULL,
+	"chat_id" uuid NOT NULL,
+	"parent_id" uuid,
+	"active_child_id" uuid,
+	"role" "chat_role" NOT NULL,
+	"content" text DEFAULT '' NOT NULL,
+	"steps" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"status" "chat_node_status" DEFAULT 'done' NOT NULL,
+	"model" text,
+	"error" text,
+	"context" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"container_id" uuid,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "chat_message_pk" PRIMARY KEY("chat_id","id")
+);
+--> statement-breakpoint
+CREATE TABLE "chat_turn" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"chat_id" uuid NOT NULL,
+	"user_id" uuid NOT NULL,
+	"state" "chat_turn_state" DEFAULT 'running' NOT NULL,
+	"user_node_id" uuid NOT NULL,
+	"parent_id" uuid,
+	"model" text NOT NULL,
+	"round" integer DEFAULT 0 NOT NULL,
+	"attempts" integer DEFAULT 0 NOT NULL,
+	"messages" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"steps" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"answer" text DEFAULT '' NOT NULL,
+	"created" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"pulls_spent" integer DEFAULT 0 NOT NULL,
+	"awaiting_approval_id" uuid,
+	"cancelled" boolean DEFAULT false NOT NULL,
+	"finalizing" boolean DEFAULT false NOT NULL,
+	"started_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "chat" (
+	"container_id" uuid PRIMARY KEY NOT NULL,
+	"active_child_id" uuid,
+	"model" text,
+	"mode" "agent_mode",
+	"fork_of_container_id" uuid,
+	"fork_at_node_id" uuid,
+	"summary" text,
+	"summary_through_node_id" uuid,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "container_reference" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"source_container_id" uuid NOT NULL,
+	"target_container_id" uuid NOT NULL,
+	"mode" text DEFAULT 'embed' NOT NULL,
+	"placement" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "container_secret" (
+	"container_id" uuid NOT NULL,
+	"name" text NOT NULL,
+	"plugin_id" text NOT NULL,
+	"nonce" "bytea" NOT NULL,
+	"ciphertext" "bytea" NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "container_secret_container_id_name_pk" PRIMARY KEY("container_id","name")
+);
+--> statement-breakpoint
+CREATE TABLE "container" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"type" text NOT NULL,
+	"plugin_id" text NOT NULL,
+	"parent_id" uuid,
+	"root_id" uuid NOT NULL,
+	"sort_key" text NOT NULL,
+	"title" text DEFAULT '' NOT NULL,
+	"icon" text,
+	"color" text,
+	"owner_id" uuid NOT NULL,
+	"link_target_id" uuid,
+	"config" jsonb,
+	"inherit_acl" boolean DEFAULT true NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"deleted_at" timestamp with time zone
+);
+--> statement-breakpoint
+CREATE TABLE "crdt_snapshot" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"container_id" uuid NOT NULL,
+	"doc_kind" "crdt_doc_kind" DEFAULT 'content' NOT NULL,
+	"payload" "bytea" NOT NULL,
+	"version" "bytea" NOT NULL,
+	"through_seq" bigint NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "crdt_update" (
+	"seq" bigserial PRIMARY KEY NOT NULL,
+	"container_id" uuid NOT NULL,
+	"doc_kind" "crdt_doc_kind" DEFAULT 'content' NOT NULL,
+	"peer" text,
+	"payload" "bytea" NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "export_job" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"container_id" uuid NOT NULL,
+	"requested_by" uuid,
+	"format" text NOT NULL,
+	"status" "export_job_status" DEFAULT 'queued' NOT NULL,
+	"blob_id" uuid,
+	"error" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"finished_at" timestamp with time zone
+);
+--> statement-breakpoint
+CREATE TABLE "idempotency_record" (
+	"user_id" uuid NOT NULL,
+	"key" text NOT NULL,
+	"route" text NOT NULL,
+	"response" jsonb NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "idempotency_record_user_id_key_pk" PRIMARY KEY("user_id","key")
+);
+--> statement-breakpoint
 CREATE TABLE "identity" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"user_id" uuid NOT NULL,
@@ -19,6 +224,64 @@ CREATE TABLE "invite" (
 	"expires_at" timestamp with time zone NOT NULL,
 	"redeemed_at" timestamp with time zone,
 	"redeemed_user_id" uuid
+);
+--> statement-breakpoint
+CREATE TABLE "notification_mute" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"user_id" uuid NOT NULL,
+	"source" text NOT NULL,
+	"kind" text DEFAULT '*' NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "notification" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"user_id" uuid NOT NULL,
+	"source" text NOT NULL,
+	"kind" text NOT NULL,
+	"container_id" uuid,
+	"title" text NOT NULL,
+	"body" text,
+	"actions" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"dedupe_key" text,
+	"count" integer DEFAULT 1 NOT NULL,
+	"read_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "plugin_user_setting" (
+	"user_id" uuid NOT NULL,
+	"plugin_id" text NOT NULL,
+	"settings" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "plugin_user_setting_user_id_plugin_id_pk" PRIMARY KEY("user_id","plugin_id")
+);
+--> statement-breakpoint
+CREATE TABLE "plugin" (
+	"id" text PRIMARY KEY NOT NULL,
+	"url" text NOT NULL,
+	"version" text NOT NULL,
+	"manifest" json NOT NULL,
+	"enabled" boolean DEFAULT true NOT NULL,
+	"settings" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"service_token_hash" text,
+	"service_token_nonce" "bytea",
+	"service_token_cipher" "bytea",
+	"service_token_expires_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "search_document" (
+	"container_id" uuid PRIMARY KEY NOT NULL,
+	"root_id" uuid NOT NULL,
+	"type" text NOT NULL,
+	"title" text DEFAULT '' NOT NULL,
+	"body" text DEFAULT '' NOT NULL,
+	"tsv" "tsvector" GENERATED ALWAYS AS (setweight(to_tsvector('simple', coalesce(title, '')), 'A') || setweight(to_tsvector('simple', coalesce(body, '')), 'B')) STORED,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "session" (
@@ -43,21 +306,184 @@ CREATE TABLE "user" (
 	"password_hash" text,
 	"totp_secret" text,
 	"totp_enabled" boolean DEFAULT false NOT NULL,
+	"settings" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"disabled_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "view_group" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"user_id" uuid NOT NULL,
+	"name" text DEFAULT '' NOT NULL,
+	"icon" text,
+	"color" text,
+	"pinned" boolean DEFAULT false NOT NULL,
+	"open" boolean DEFAULT true NOT NULL,
+	"sort_key" text NOT NULL,
+	"folder" text,
+	"layout" jsonb NOT NULL,
+	"last_active_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "workflow_run_node" (
+	"run_id" uuid NOT NULL,
+	"node_id" text NOT NULL,
+	"kind" text NOT NULL,
+	"label" text DEFAULT '' NOT NULL,
+	"state" text DEFAULT 'pending' NOT NULL,
+	"operation" text,
+	"risk" text,
+	"summary" text DEFAULT '' NOT NULL,
+	"outputs" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"error" text,
+	"started_at" timestamp with time zone,
+	"finished_at" timestamp with time zone,
+	CONSTRAINT "workflow_run_node_pk" PRIMARY KEY("run_id","node_id")
+);
+--> statement-breakpoint
+CREATE TABLE "workflow_run" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"workflow_id" uuid NOT NULL,
+	"user_id" uuid NOT NULL,
+	"state" "workflow_run_state" DEFAULT 'running' NOT NULL,
+	"trigger" jsonb NOT NULL,
+	"graph" jsonb NOT NULL,
+	"outputs" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"awaiting_approval_id" uuid,
+	"created" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"pulls_spent" integer DEFAULT 0 NOT NULL,
+	"error" text,
+	"started_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"finished_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "workflow_trigger_delivery" (
+	"trigger_id" text NOT NULL,
+	"dedupe_key" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "workflow_trigger_delivery_pk" PRIMARY KEY("trigger_id","dedupe_key")
+);
+--> statement-breakpoint
+CREATE TABLE "workflow_trigger" (
+	"workflow_id" uuid NOT NULL,
+	"node_id" text NOT NULL,
+	"trigger_id" text NOT NULL,
+	"user_id" uuid NOT NULL,
+	"config" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"due_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "workflow_trigger_pk" PRIMARY KEY("workflow_id","node_id")
+);
+--> statement-breakpoint
+ALTER TABLE "acl_grant" ADD CONSTRAINT "acl_grant_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "acl_grant" ADD CONSTRAINT "acl_grant_created_by_user_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_approval" ADD CONSTRAINT "agent_approval_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_approval" ADD CONSTRAINT "agent_approval_chat_id_chat_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("container_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_grant" ADD CONSTRAINT "agent_grant_chat_id_chat_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("container_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "agent_grant" ADD CONSTRAINT "agent_grant_granted_by_user_id_fk" FOREIGN KEY ("granted_by") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "blob_reference" ADD CONSTRAINT "blob_reference_blob_id_blob_id_fk" FOREIGN KEY ("blob_id") REFERENCES "public"."blob"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "blob_reference" ADD CONSTRAINT "blob_reference_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "blob" ADD CONSTRAINT "blob_uploaded_by_user_id_fk" FOREIGN KEY ("uploaded_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_message" ADD CONSTRAINT "chat_message_chat_id_chat_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("container_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_turn" ADD CONSTRAINT "chat_turn_chat_id_chat_container_id_fk" FOREIGN KEY ("chat_id") REFERENCES "public"."chat"("container_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat_turn" ADD CONSTRAINT "chat_turn_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat" ADD CONSTRAINT "chat_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "chat" ADD CONSTRAINT "chat_fork_of_container_id_container_id_fk" FOREIGN KEY ("fork_of_container_id") REFERENCES "public"."container"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "container_reference" ADD CONSTRAINT "container_reference_source_container_id_container_id_fk" FOREIGN KEY ("source_container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "container_reference" ADD CONSTRAINT "container_reference_target_container_id_container_id_fk" FOREIGN KEY ("target_container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "container_secret" ADD CONSTRAINT "container_secret_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "container" ADD CONSTRAINT "container_owner_id_user_id_fk" FOREIGN KEY ("owner_id") REFERENCES "public"."user"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "container" ADD CONSTRAINT "container_link_target_id_container_id_fk" FOREIGN KEY ("link_target_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "crdt_snapshot" ADD CONSTRAINT "crdt_snapshot_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "crdt_update" ADD CONSTRAINT "crdt_update_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "export_job" ADD CONSTRAINT "export_job_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "export_job" ADD CONSTRAINT "export_job_requested_by_user_id_fk" FOREIGN KEY ("requested_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "export_job" ADD CONSTRAINT "export_job_blob_id_blob_id_fk" FOREIGN KEY ("blob_id") REFERENCES "public"."blob"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "idempotency_record" ADD CONSTRAINT "idempotency_record_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "identity" ADD CONSTRAINT "identity_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "invite" ADD CONSTRAINT "invite_created_by_user_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "invite" ADD CONSTRAINT "invite_redeemed_user_id_user_id_fk" FOREIGN KEY ("redeemed_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "notification_mute" ADD CONSTRAINT "notification_mute_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "notification" ADD CONSTRAINT "notification_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "notification" ADD CONSTRAINT "notification_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "plugin_user_setting" ADD CONSTRAINT "plugin_user_setting_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "plugin_user_setting" ADD CONSTRAINT "plugin_user_setting_plugin_id_plugin_id_fk" FOREIGN KEY ("plugin_id") REFERENCES "public"."plugin"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "search_document" ADD CONSTRAINT "search_document_container_id_container_id_fk" FOREIGN KEY ("container_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "view_group" ADD CONSTRAINT "view_group_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "workflow_run_node" ADD CONSTRAINT "workflow_run_node_run_id_workflow_run_id_fk" FOREIGN KEY ("run_id") REFERENCES "public"."workflow_run"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "workflow_run" ADD CONSTRAINT "workflow_run_workflow_id_container_id_fk" FOREIGN KEY ("workflow_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "workflow_run" ADD CONSTRAINT "workflow_run_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "workflow_trigger" ADD CONSTRAINT "workflow_trigger_workflow_id_container_id_fk" FOREIGN KEY ("workflow_id") REFERENCES "public"."container"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "workflow_trigger" ADD CONSTRAINT "workflow_trigger_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "acl_grant_unique" ON "acl_grant" USING btree ("container_id","subject_type","subject_id");--> statement-breakpoint
+CREATE INDEX "acl_grant_subject_idx" ON "acl_grant" USING btree ("subject_type","subject_id");--> statement-breakpoint
+CREATE INDEX "agent_approval_user_idx" ON "agent_approval" USING btree ("user_id","state");--> statement-breakpoint
+CREATE UNIQUE INDEX "blob_reference_unique" ON "blob_reference" USING btree ("blob_id","container_id","role");--> statement-breakpoint
+CREATE INDEX "blob_reference_container_idx" ON "blob_reference" USING btree ("container_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "blob_sha256_unique" ON "blob" USING btree ("sha256");--> statement-breakpoint
+CREATE INDEX "blob_refcount_idx" ON "blob" USING btree ("refcount");--> statement-breakpoint
+CREATE INDEX "blob_status_idx" ON "blob" USING btree ("status");--> statement-breakpoint
+CREATE INDEX "chat_message_parent_idx" ON "chat_message" USING btree ("chat_id","parent_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "chat_turn_chat_idx" ON "chat_turn" USING btree ("chat_id");--> statement-breakpoint
+CREATE INDEX "chat_turn_user_idx" ON "chat_turn" USING btree ("user_id","started_at");--> statement-breakpoint
+CREATE INDEX "container_reference_source_idx" ON "container_reference" USING btree ("source_container_id");--> statement-breakpoint
+CREATE INDEX "container_reference_target_idx" ON "container_reference" USING btree ("target_container_id");--> statement-breakpoint
+CREATE INDEX "container_parent_sort_idx" ON "container" USING btree ("parent_id","sort_key");--> statement-breakpoint
+CREATE INDEX "container_root_idx" ON "container" USING btree ("root_id");--> statement-breakpoint
+CREATE INDEX "container_owner_idx" ON "container" USING btree ("owner_id");--> statement-breakpoint
+CREATE INDEX "container_type_idx" ON "container" USING btree ("type");--> statement-breakpoint
+CREATE INDEX "container_deleted_idx" ON "container" USING btree ("deleted_at") WHERE deleted_at is not null;--> statement-breakpoint
+CREATE INDEX "container_link_target_idx" ON "container" USING btree ("link_target_id") WHERE link_target_id is not null;--> statement-breakpoint
+CREATE INDEX "crdt_snapshot_doc_idx" ON "crdt_snapshot" USING btree ("container_id","doc_kind","created_at");--> statement-breakpoint
+CREATE INDEX "crdt_update_doc_seq_idx" ON "crdt_update" USING btree ("container_id","doc_kind","seq");--> statement-breakpoint
+CREATE INDEX "export_job_container_idx" ON "export_job" USING btree ("container_id");--> statement-breakpoint
+CREATE INDEX "export_job_status_idx" ON "export_job" USING btree ("status");--> statement-breakpoint
+CREATE INDEX "idempotency_created_idx" ON "idempotency_record" USING btree ("created_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "identity_provider_subject_unique" ON "identity" USING btree ("provider","subject");--> statement-breakpoint
 CREATE INDEX "identity_user_idx" ON "identity" USING btree ("user_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "invite_token_hash_unique" ON "invite" USING btree ("token_hash");--> statement-breakpoint
 CREATE INDEX "invite_email_idx" ON "invite" USING btree (lower("email"));--> statement-breakpoint
+CREATE UNIQUE INDEX "notification_mute_unique" ON "notification_mute" USING btree ("user_id","source","kind");--> statement-breakpoint
+CREATE UNIQUE INDEX "notification_dedupe_unique" ON "notification" USING btree ("user_id","source","kind","dedupe_key") WHERE dedupe_key is not null;--> statement-breakpoint
+CREATE INDEX "notification_user_created_idx" ON "notification" USING btree ("user_id","created_at");--> statement-breakpoint
+CREATE INDEX "notification_user_unread_idx" ON "notification" USING btree ("user_id") WHERE read_at is null;--> statement-breakpoint
+CREATE UNIQUE INDEX "plugin_url_unique" ON "plugin" USING btree ("url");--> statement-breakpoint
+CREATE INDEX "plugin_service_token_idx" ON "plugin" USING btree ("service_token_hash");--> statement-breakpoint
+CREATE INDEX "search_document_tsv_idx" ON "search_document" USING gin ("tsv");--> statement-breakpoint
+CREATE INDEX "search_document_type_idx" ON "search_document" USING btree ("type");--> statement-breakpoint
+CREATE INDEX "search_document_root_idx" ON "search_document" USING btree ("root_id");--> statement-breakpoint
+CREATE INDEX "search_document_updated_idx" ON "search_document" USING btree ("updated_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "session_token_hash_unique" ON "session" USING btree ("token_hash");--> statement-breakpoint
 CREATE INDEX "session_user_idx" ON "session" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "session_family_idx" ON "session" USING btree ("family_id");--> statement-breakpoint
 CREATE INDEX "session_expires_idx" ON "session" USING btree ("expires_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "user_email_lower_unique" ON "user" USING btree (lower("email"));
+CREATE UNIQUE INDEX "user_email_lower_unique" ON "user" USING btree (lower("email"));--> statement-breakpoint
+CREATE INDEX "view_group_user_sort_idx" ON "view_group" USING btree ("user_id","sort_key");--> statement-breakpoint
+CREATE INDEX "workflow_run_workflow_idx" ON "workflow_run" USING btree ("workflow_id","started_at");--> statement-breakpoint
+CREATE INDEX "workflow_run_user_idx" ON "workflow_run" USING btree ("user_id","started_at");--> statement-breakpoint
+CREATE INDEX "workflow_trigger_delivery_created_idx" ON "workflow_trigger_delivery" USING btree ("created_at");--> statement-breakpoint
+CREATE INDEX "workflow_trigger_id_idx" ON "workflow_trigger" USING btree ("trigger_id");--> statement-breakpoint
+CREATE INDEX "workflow_trigger_due_idx" ON "workflow_trigger" USING btree ("due_at");--> statement-breakpoint
+-- Hand-written tail, kept through the collapse of migrations 0000–0022 into this baseline.
+--
+-- Fractional sort keys are compared as *strings*, and the two sides of this system do not compare
+-- them the same way unless the column says so. `@note/container-model` generates keys from the
+-- fractional-indexing alphabet, where prepending before "a0" produces "Zz". JavaScript compares by
+-- code point, so "Zz" < "a0" — the premise of the scheme, and what `compareSiblings` implements on
+-- the client. Postgres, with the database's `en_US.utf8` collation, sorts case-insensitively first
+-- and puts "a0" before "Zz". So the server's ORDER BY, its keyset pagination and the client's own
+-- sort disagreed for exactly the keys a "move to the front" produces.
+--
+-- It is at the column rather than at every query site, so a comparison against these columns is
+-- byte-ordered wherever it is written, including in queries nobody has written yet. drizzle-kit does
+-- not model a collation: it neither generates this nor ever reverts it, which is why it is appended
+-- here by hand and must be re-appended if this baseline is ever regenerated.
+ALTER TABLE "container" ALTER COLUMN "sort_key" TYPE text COLLATE "C";--> statement-breakpoint
+ALTER TABLE "view_group" ALTER COLUMN "sort_key" TYPE text COLLATE "C";

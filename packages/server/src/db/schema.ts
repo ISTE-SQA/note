@@ -200,8 +200,9 @@ export const containers = pgTable(
         rootId: uuid("root_id").notNull(),
         /**
          * Fractional index among siblings, mirrored from the tree CRDT. Compared as text — and the
-         * column carries `COLLATE "C"`, applied by migration 0005, which drizzle-kit does not model
-         * and therefore never reverts. Without it Postgres's `en_US.utf8` sorts "a0" before "Zz"
+         * column carries `COLLATE "C"`, applied by the hand-written tail of `drizzle/0000_init.sql`,
+         * which drizzle-kit does not model and therefore neither generates nor reverts. Without it
+         * Postgres's `en_US.utf8` sorts "a0" before "Zz"
          * while JavaScript (and `compareSiblings`, and the fractional-indexing scheme itself) sorts
          * them the other way round, so a "move to the front" landed at the back on the server.
          */

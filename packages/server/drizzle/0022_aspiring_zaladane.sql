@@ -1,1 +1,0 @@
-ALTER TABLE "chat_message" ADD COLUMN "container_id" uuid;

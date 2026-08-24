@@ -60,6 +60,27 @@ export interface WikiFileInfo {
     height?: number;
 }
 
+/**
+ * One thing the wiki's own search found (ADR 0062).
+ *
+ * The mirror holds a window — the `pages` most recently edited — so a wiki of any size has more
+ * outside it than in it, and `list=search` is how the rest is reached. What comes back is a stub with
+ * a quotation attached: enough to draw a result row, and not the page.
+ */
+export interface WikiSearchHit {
+    pageId: number;
+    title: string;
+    /**
+     * The wiki's own extract, with the matched words already marked.
+     *
+     * MediaWiki highlights its snippets itself, which is better than anything this could do
+     * downstream: it knows what its own search matched, including the stems and the synonyms.
+     */
+    snippet: string;
+    /** ISO 8601, when the page was last edited. */
+    editedAt: string;
+}
+
 export interface WikiSource {
     /**
      * The `limit` **most recently edited** pages of a namespace, with their revision ids and no text.
@@ -81,6 +102,17 @@ export interface WikiSource {
     listFiles(names: string[]): Promise<WikiFileInfo[]>;
     /** The bytes of one file. Called only for a file that is new or whose hash moved. */
     downloadFile(file: WikiFileInfo): Promise<Uint8Array>;
+    /**
+     * What the **wiki** finds, which is not the same question as what has been mirrored (ADR 0062).
+     *
+     * One request for the whole site, unlike chat's per-room search: MediaWiki's `list=search` spans
+     * every page in the searched namespaces, which is the API this mirror has always wanted and the
+     * reason a wiki's upstream search costs one round trip rather than eight.
+     *
+     * The query goes through untouched — MediaWiki's search syntax (`insource:`, `intitle:`) is the
+     * wiki's own, and anybody who has used the site knows it.
+     */
+    search(query: string, limit: number): Promise<WikiSearchHit[]>;
     close(): Promise<void>;
 }
 

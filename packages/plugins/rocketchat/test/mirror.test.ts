@@ -1,7 +1,7 @@
 import type { JobControl, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
-import { ChatMirror } from "../service/mirror.js";
+import { ChatMirror, maxSearchRooms, roomsToSearch } from "../service/mirror.js";
 import type { ChatHistory, ChatMessage, ChatRoom, ChatSource } from "../service/source.js";
 
 /**
@@ -126,7 +126,8 @@ const GENERAL: ChatRoom = {
     kind: "c",
     parentRoomId: undefined,
     topic: "",
-    unread: 0
+    unread: 0,
+    lastAt: "2026-08-01T10:00:00.000Z"
 };
 
 /**
@@ -140,6 +141,8 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
     const avatars: string[] = [];
     /** Which rooms were marked read upstream, so a test can check that opening one says so. */
     const read: string[] = [];
+    /** Every upstream search this fake was asked, so a test can check which rooms were reached. */
+    const searched: { room: string; text: string }[] = [];
     let deleted: string[] = [];
 
     const source: ChatSource = {
@@ -160,6 +163,13 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
             const mark = older.map((entry) => entry.updatedAt).reduce((newest, e) => (e > newest ? e : newest), "");
             return { messages: older, deletedIds: [], mark };
         },
+        searchMessages: async (room, text, limit) => {
+            searched.push({ room: room.id, text });
+            return messages
+                .filter((entry) => entry.markdown.toLowerCase().includes(text.toLowerCase()))
+                .slice(0, limit);
+        },
+        fetchMessage: async (id) => messages.find((entry) => entry.id === id),
         fetchFile: async (file) => ({
             filename: file.name,
             contentType: file.contentType,
@@ -196,7 +206,7 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
         },
         close: async () => undefined
     };
-    return { source, asked, before, avatars, read, remove: (ids: string[]) => (deleted = ids) };
+    return { source, asked, before, avatars, read, searched, remove: (ids: string[]) => (deleted = ids) };
 }
 
 function serverIn(platform: ReturnType<typeof fakePlatform>): Container {
@@ -304,8 +314,16 @@ describe("mirroring a chat server", () => {
             [message("m1", "2026-08-01T10:00:00.000Z", "Hi")],
             [
                 GENERAL,
-                { id: "D1", name: "Nik", kind: "d", parentRoomId: undefined, topic: "", unread: 3 },
-                { id: "R1", name: "Rollback plan", kind: "c", parentRoomId: "GENERAL", topic: "", unread: 0 }
+                { id: "D1", name: "Nik", kind: "d", parentRoomId: undefined, topic: "", unread: 3, lastAt: undefined },
+                {
+                    id: "R1",
+                    name: "Rollback plan",
+                    kind: "c",
+                    parentRoomId: "GENERAL",
+                    topic: "",
+                    unread: 0,
+                    lastAt: undefined
+                }
             ]
         );
 
@@ -679,6 +697,201 @@ describe("mirroring a chat server", () => {
         await mirror.syncServer(server.id);
 
         expect((await open(platform, mirror, server)).reachedStart).toBe(true);
+    });
+});
+
+/**
+ * Which rooms an upstream search asks (ADR 0062).
+ *
+ * The interesting half of searching a chat server, because RocketChat has no search that spans rooms:
+ * the answer is only as good as the eight rooms this picks, and picking badly is indistinguishable
+ * from the server having nothing.
+ */
+describe("choosing the rooms an upstream search asks", () => {
+    const room = (id: string, lastAt: string | undefined, extra: Partial<ChatRoom> = {}): ChatRoom => ({
+        id,
+        name: id,
+        kind: "c",
+        parentRoomId: undefined,
+        topic: "",
+        unread: 0,
+        lastAt,
+        ...extra
+    });
+
+    it("asks the rooms that are alive, newest first", () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const rooms = [
+            room("quiet", "2026-01-01T00:00:00.000Z"),
+            room("busy", "2026-08-24T00:00:00.000Z"),
+            room("middling", "2026-06-01T00:00:00.000Z")
+        ];
+
+        expect(roomsToSearch(server, "rocketchat-server", rooms).map((entry) => entry.id)).toEqual([
+            "busy",
+            "middling",
+            "quiet"
+        ]);
+    });
+
+    it("stops at the bound, however many rooms the account is in", () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const rooms = Array.from({ length: 30 }, (_, index) =>
+            room(`r${index}`, `2026-08-${String(index + 1).padStart(2, "0")}T00:00:00.000Z`)
+        );
+
+        const asked = roomsToSearch(server, "rocketchat-server", rooms);
+
+        // Twelve requests to somebody else's server per search, not thirty — and the twelve are the
+        // twelve most recent, which is what makes the bound worth having rather than merely cheap.
+        expect(asked).toHaveLength(maxSearchRooms);
+        expect(asked[0]!.id).toBe("r29");
+    });
+
+    it("searches only its own rooms when it is a section", () => {
+        const platform = fakePlatform();
+        const section = platform.make({
+            type: "rocketchat-group",
+            title: "Direct messages",
+            config: { group: "direct" }
+        });
+        const rooms = [
+            room("general", "2026-08-24T00:00:00.000Z"),
+            room("nik", "2026-08-01T00:00:00.000Z", { kind: "d" })
+        ];
+
+        // `Ctrl+F` in Direct messages is a question about the people, not about the channels — even
+        // though a channel is the room something was most recently said in.
+        expect(roomsToSearch(section, "rocketchat-group", rooms).map((entry) => entry.id)).toEqual(["nik"]);
+    });
+
+    it("searches one room from its own container, not from the listing", () => {
+        const platform = fakePlatform();
+        const channel = platform.make({
+            type: "rocketchat-channel",
+            title: "closed",
+            config: { channelId: "CLOSED", kind: "p" }
+        });
+
+        // A conversation the account has closed is not in the listing at all, and is still a room
+        // somebody has open in a tab and is typing into the search box of.
+        expect(roomsToSearch(channel, "rocketchat-channel", []).map((entry) => entry.id)).toEqual(["CLOSED"]);
+    });
+});
+
+/**
+ * Mirror-on-demand: one message, because somebody clicked it in a search (ADR 0062).
+ *
+ * The other half of "a mirror can be asked what it has not fetched". The search itself is somebody
+ * else's server answering, which is not this mirror's business; what is tested here is what happens
+ * to the tree when a hit is clicked — including the thing that is easy to get wrong, which is what a
+ * message from three years ago does to a room's idea of how far back it has read.
+ */
+describe("mirroring one message on demand", () => {
+    it("files a message that no pass had reached, in the room it was said in", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([
+            message("old", "2023-01-04T09:00:00.000Z", "The rollback took eleven minutes"),
+            message("m2", "2026-08-01T10:00:00.000Z", "Morning")
+        ]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await platform.client.updateContainer(server.id, {
+            config: { url: "http://chat.test", username: "anna", recent: 1 }
+        });
+        await open(platform, mirror, server);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+        // What the mirror holds is the recent window; the 2023 message is upstream and nowhere else.
+        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toEqual(["Morning"]);
+
+        const id = await mirror.storeOne(server.id, "GENERAL", "old");
+
+        expect(id).toBeDefined();
+        const stored = platform.containers.get(id!)!;
+        expect(stored.parentId).toBe(room.id);
+        expect(stored.title).toBe("The rollback took eleven minutes");
+        // The body too, through the same writer as everything else — a row with no text would be a
+        // search result that opens onto nothing.
+        expect(platform.content.get(id!)).toBe("The rollback took eleven minutes");
+    });
+
+    it("resolves to the container that already exists rather than making a second one", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        const first = await mirror.storeOne(server.id, "GENERAL", "m1");
+        const second = await mirror.storeOne(server.id, "GENERAL", "m1");
+
+        expect(first).toBe(second);
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(1);
+    });
+
+    it("answers with nothing when the server no longer has the message", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+
+        // Deleted between the search and the click. Nothing is written, and the platform turns the
+        // absence into "no longer available on the server it came from".
+        expect(await mirror.storeOne(server.id, "GENERAL", "gone")).toBeUndefined();
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(0);
+    });
+
+    it("makes the room when no listing pass has reached it yet", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")]);
+        const mirror = mirrorFor(platform, source);
+        // No `syncServer`: nothing about this account has been mirrored at all, which is what a hit
+        // clicked seconds after the account was added looks like.
+
+        const id = await mirror.storeOne(server.id, "GENERAL", "m1");
+
+        expect(id).toBeDefined();
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+        expect(room.title).toBe("general");
+        expect(platform.containers.get(id!)!.parentId).toBe(room.id);
+        // In its section, like any other room — a hit must not create a shape a pass would not.
+        expect(ofType(platform, "rocketchat-group")[0]!.title).toBe("Channels");
+    });
+
+    it("does not move how far back the room has been read", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source, before } = fakeSource([
+            message("ancient", "2023-01-04T09:00:00.000Z", "The rollback took eleven minutes"),
+            message("m1", "2026-08-01T09:00:00.000Z", "Oldest"),
+            message("m2", "2026-08-01T10:00:00.000Z", "Newer")
+        ]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+        await platform.client.updateContainer(server.id, {
+            config: { url: "http://chat.test", username: "anna", recent: 1 }
+        });
+        await mirror.loadHistory(server.id, room.id);
+        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toEqual(["Newer"]);
+
+        // A hit from 2023, clicked. It lands in the room like any other message.
+        await mirror.storeOne(server.id, "GENERAL", "ancient");
+        expect(ofType(platform, "rocketchat-message")).toHaveLength(2);
+
+        await mirror.loadHistory(server.id, room.id);
+
+        // The page above what has been *paged to* — 10:00 — and not the page above 2023. Counting a
+        // message that arrived by a click would step the cursor over three years of this room and
+        // scrolling up would silently skip all of it.
+        expect(before).toEqual(["2026-08-01T10:00:00.000Z"]);
+        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toContain("Oldest");
     });
 });
 

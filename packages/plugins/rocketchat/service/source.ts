@@ -25,6 +25,15 @@ export interface ChatRoom {
     topic: string;
     /** How many messages this account has not read. What the rail's badge shows. */
     unread: number;
+    /**
+     * When something was last said here, as the subscription reports it. Undefined for a room nobody
+     * has spoken in.
+     *
+     * Read for one reason: an upstream search has to pick which rooms to ask (ADR 0062), RocketChat's
+     * `chat.search` is per room, and "the ones that are alive" is the only ordering that makes eight
+     * requests worth more than eighty. It costs nothing — the subscription listing already carries it.
+     */
+    lastAt: string | undefined;
 }
 
 /**
@@ -144,6 +153,25 @@ export interface ChatSource {
      * and nowhere else until somebody asks for it.
      */
     fetchBefore(room: ChatRoom, limit: number, before: string): Promise<ChatHistory>;
+    /**
+     * What the **server** finds in one room, which is not the same question as what is mirrored
+     * (ADR 0062).
+     *
+     * Per room, because that is the only message search RocketChat has: `chat.search` takes a
+     * `roomId` and there is no endpoint that spans the ones an account is in. Everything above this
+     * therefore decides *which* rooms and how many, and this asks about exactly one.
+     *
+     * Newest first, as the server answers. The messages are the same shape a history page carries, so
+     * a hit that somebody clicks is stored by the same writer as everything else.
+     */
+    searchMessages(room: ChatRoom, text: string, limit: number): Promise<ChatMessage[]>;
+    /**
+     * One message by its upstream id, for mirroring the thing somebody clicked.
+     *
+     * Undefined when the server no longer has it — deleted between the search and the click, or in a
+     * room this account has since left. That is a fact to report rather than an error to raise.
+     */
+    fetchMessage(messageId: string): Promise<ChatMessage | undefined>;
     /** The bytes of one uploaded file. Undefined when the server no longer has it — retention (§7.7). */
     fetchFile(file: { id: string; name: string; contentType: string }): Promise<ChatAttachment | undefined>;
     /**

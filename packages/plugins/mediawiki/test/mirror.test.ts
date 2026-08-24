@@ -1,5 +1,5 @@
 import { WikiMirror } from "../service/mirror.js";
-import type { WikiFileInfo, WikiPageContent, WikiPageStub, WikiSource } from "../service/source.js";
+import type { WikiFileInfo, WikiPageContent, WikiPageStub, WikiSearchHit, WikiSource } from "../service/source.js";
 import type { JobControl, PluginServiceClient } from "@note/plugin-sdk-server";
 import type { Container } from "@note/protocol";
 import { describe, expect, it } from "vitest";
@@ -109,6 +109,8 @@ interface FakePage {
 function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = []) {
     const fetched: string[][] = [];
     const downloaded: string[] = [];
+    /** Every upstream search this fake was asked, so a test can check that one was — or was not. */
+    const searched: string[] = [];
     let listCalls = 0;
     const source: WikiSource = {
         async listFiles(names: string[]): Promise<WikiFileInfo[]> {
@@ -148,11 +150,24 @@ function fakeWiki(pages: FakePage[], files: { name: string; sha1: string }[] = [
                     editedAt: editedAt ?? "2026-08-13T10:00:00Z"
                 }));
         },
+        async search(query: string, limit: number): Promise<WikiSearchHit[]> {
+            searched.push(query);
+            return pages
+                .filter((page) => page.wikitext.toLowerCase().includes(query.toLowerCase()))
+                .slice(0, limit)
+                .map(({ pageId, title, editedAt }) => ({
+                    pageId,
+                    title,
+                    snippet: `…<mark>${query}</mark>…`,
+                    editedAt: editedAt ?? "2026-08-13T10:00:00Z"
+                }));
+        },
         async close() {}
     };
     return {
         source,
         fetched,
+        searched,
         downloaded,
         get listCalls() {
             return listCalls;
@@ -464,6 +479,107 @@ describe("the wiki mirror", () => {
         await new WikiMirror({ client: platform.client, logger, connect: () => wiki.source }).syncAll();
 
         expect(wiki.listCalls).toBe(0);
+    });
+});
+
+/**
+ * Mirror-on-demand: one page, because somebody clicked it in a search (ADR 0062).
+ *
+ * A wiki's window is `pages` deep and a wiki is deeper, so the interesting case is a page the listing
+ * has never mentioned — no row, no id, nothing here at all — becoming a container because a search
+ * result was clicked.
+ */
+describe("mirroring one page on demand", () => {
+    it("makes the row and its text for a page the listing never reached", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([
+            { title: "Note (software)", pageId: 2, revisionId: 2, wikitext: "'''Note''' is a platform." },
+            { title: "Rollback runbook", pageId: 9, revisionId: 3, wikitext: "Stop the writer first." }
+        ]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+        // A window of one: the runbook exists on the wiki and is nowhere in this tree.
+        await platform.client.updateContainer(site.id, { config: { url: "http://wiki.test", pages: 1 } });
+        await mirror.syncSite(site.id);
+        expect(pagesOf(platform).map((page) => page.title)).toEqual(["Note (software)"]);
+
+        const id = await mirror.storeOne(site.id, 9, "Rollback runbook");
+
+        expect(id).toBeDefined();
+        const stored = platform.containers.get(id!)!;
+        expect(stored.title).toBe("Rollback runbook");
+        expect(stored.parentId).toBe(site.id);
+        // The text too, and the revision with it — a row with neither would be a search result that
+        // opens onto an empty page and offers to fetch itself.
+        expect(platform.content.get(id!)).toBe("Stop the writer first.\n");
+        expect(stored.config).toMatchObject({ pageId: 9, revisionId: 3, latestRevisionId: 3 });
+    });
+
+    it("fills the empty row a listing already made, rather than making a second one", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([{ title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+        await mirror.syncSite(site.id);
+        const listed = pageNamed(platform, "Glossary");
+        expect(platform.content.has(listed.id)).toBe(false);
+
+        const id = await mirror.storeOne(site.id, 5, "Glossary");
+
+        expect(id).toBe(listed.id);
+        expect(pagesOf(platform)).toHaveLength(1);
+        expect(platform.content.get(listed.id)).toBe("## Terms\n");
+    });
+
+    it("costs nothing for a page whose text is already current", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([{ title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+        await mirror.syncSite(site.id);
+        const glossary = pageNamed(platform, "Glossary");
+        await mirror.loadPage(glossary.id);
+        expect(wiki.fetched).toEqual([["Glossary"]]);
+
+        // The same page found upstream as well as here — which is the normal case, because the index
+        // and the wiki both hold it and neither is told about the other.
+        expect(await mirror.storeOne(site.id, 5, "Glossary")).toBe(glossary.id);
+        expect(wiki.fetched).toEqual([["Glossary"]]);
+    });
+
+    it("follows a redirect the wiki's search returned, to the page it points at", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([
+            { title: "Note (software)", pageId: 2, revisionId: 2, wikitext: "'''Note''' is a platform." },
+            { title: "Wiki", pageId: 6, revisionId: 6, wikitext: "#REDIRECT [[Note (software)]]", redirect: true }
+        ]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+        await mirror.syncSite(site.id);
+        // A redirect is a signpost and never a row, so the listing left it out — and the wiki's own
+        // search returns it anyway, because it is a page with a title that matched.
+        expect(pagesOf(platform).map((page) => page.title)).toEqual(["Note (software)"]);
+
+        const id = await mirror.storeOne(site.id, 6, "Wiki");
+
+        // The page it points at, which is what somebody who clicked "Wiki" meant. Not a container
+        // whose whole content is the name of another container.
+        expect(id).toBe(pageNamed(platform, "Note (software)").id);
+        expect(pagesOf(platform)).toHaveLength(1);
+        expect(platform.content.get(id!)).toBe("**Note** is a platform.\n");
+    });
+
+    it("answers with nothing when the wiki no longer has the page", async () => {
+        const platform = fakePlatform();
+        const site = siteWith(platform);
+        const wiki = fakeWiki([{ title: "Glossary", pageId: 5, revisionId: 5, wikitext: "== Terms ==" }]);
+        const mirror = new WikiMirror({ client: platform.client, logger, connect: () => wiki.source });
+        await mirror.syncSite(site.id);
+
+        // Deleted between the search and the click. Nothing is written, and the platform turns the
+        // absence into "no longer available on the server it came from".
+        expect(await mirror.storeOne(site.id, 404, "Deleted yesterday")).toBeUndefined();
+        expect(pagesOf(platform)).toHaveLength(1);
     });
 });
 

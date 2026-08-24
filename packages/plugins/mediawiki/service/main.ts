@@ -1,5 +1,17 @@
 import { WikiMirror, type FetchReport } from "./mirror.js";
-import { BulkJobs, definePluginService, JobAlreadyRunning, serveRpc, type Logger } from "@note/plugin-sdk-server";
+import {
+    BulkJobs,
+    definePluginService,
+    JobAlreadyRunning,
+    mirrorAction,
+    readMirrorInput,
+    readSearchInput,
+    searchAction,
+    serveRpc,
+    type Logger
+} from "@note/plugin-sdk-server";
+import { MediaWikiSource } from "./mediawiki.js";
+import { readSettings } from "./source.js";
 import type { PluginRpcEnvelope } from "@note/protocol";
 
 /**
@@ -11,7 +23,8 @@ import type { PluginRpcEnvelope } from "@note/protocol";
  *
  * **Every handler reads; none of them writes upstream.** The chat service has a `send`; this has
  * nothing of the kind. What a caller can ask for is more of the wiki — check now, fetch this page,
- * fetch all of them — and that is the complete list.
+ * fetch all of them, search it, mirror one result — and that is the complete list. `container.mirror`
+ * writes a container, which is a write *here*; nothing in this file can change a word on the wiki.
  */
 
 const level = process.env.LOG_LEVEL ?? "info";
@@ -170,6 +183,64 @@ const rpc = serveRpc({
                 throw new Error("page must be called on a wiki page");
             }
             return mirrorOf().loadPage(container.id);
+        },
+
+        /**
+         * What the **wiki** finds, past the window this instance has mirrored (ADR 0062).
+         *
+         * One request rather than chat's eight: `list=search` spans the namespace, so a wiki's
+         * upstream search is the cheapest of the three mirrors' — and the most complete, because the
+         * mirror's own listing is only the `pages` most recently edited and a real wiki has decades
+         * of pages below that line.
+         *
+         * The snippet is the wiki's own highlighted extract, translated to the one tag a snippet may
+         * carry. Its search understands its own stems and synonyms; nothing here could quote it better.
+         */
+        [searchAction]: async (envelope: PluginRpcEnvelope) => {
+            const input = readSearchInput(envelope);
+            const siteId = await siteOf(envelope.containerId);
+            const site = await service.client.getContainer(siteId);
+            const secrets = await service.client.getSecrets(siteId);
+            const source = new MediaWikiSource(readSettings((site.config as Record<string, unknown>) ?? {}, secrets));
+            try {
+                const found = await source.search(input.q, input.limit);
+                return {
+                    hits: found.map((hit) => ({
+                        id: String(hit.pageId),
+                        title: hit.title,
+                        snippet: hit.snippet,
+                        at: hit.editedAt,
+                        locator: { pageId: hit.pageId, title: hit.title }
+                    })),
+                    // A full page from a wiki's search always means "and more": `list=search` orders
+                    // by relevance over the whole namespace and stops where it was told to.
+                    truncated: found.length >= input.limit
+                };
+            } finally {
+                await source.close();
+            }
+        },
+
+        /**
+         * Mirror-on-demand: one page, fetched and filed because somebody clicked it (ADR 0062).
+         *
+         * The same two writes the listing pass makes, in the same order — the row, then its text —
+         * so a page that arrived this way is indistinguishable from one the window happened to
+         * include. Idempotent: a page already here resolves to its container, and one that is here
+         * as an empty row is filled rather than duplicated.
+         */
+        [mirrorAction]: async (envelope: PluginRpcEnvelope) => {
+            const input = readMirrorInput(envelope);
+            const locator = (input.locator ?? {}) as { pageId?: unknown; title?: unknown };
+            const pageId = typeof locator.pageId === "number" ? locator.pageId : undefined;
+            const title = typeof locator.title === "string" ? locator.title : undefined;
+            if (pageId === undefined || !title) {
+                throw new Error("A page can only be mirrored by its id and title");
+            }
+            const containerId = await mirrorOf().storeOne(await siteOf(envelope.containerId), pageId, title);
+            // Absent means the wiki no longer has it — deleted, or renamed since the search ran. The
+            // platform turns that into "no longer available", which is what the reader needs told.
+            return containerId ? { containerId } : {};
         },
 
         /** Every page's text, and no files. Bounded by the site's `pages` window, paced, stoppable. */

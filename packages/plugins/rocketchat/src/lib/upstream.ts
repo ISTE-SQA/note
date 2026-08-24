@@ -1,0 +1,122 @@
+import type { ContainerContext, ContainerSearchHit, ContainerSearchRequest } from "@note/plugin-api";
+import type { ChatNavigator } from "./navigators";
+
+/**
+ * Searching the chat server itself, past what has been mirrored (ADR 0062).
+ *
+ * A room's history arrives a page at a time and only when somebody asks for it (§7.7), so what the
+ * platform's index holds is what people have read — and a company's RocketChat is years deeper than
+ * that. `chat.search` reaches the rest in one request per room, and this is how the panel gets there:
+ * `ctx.containers.searchUpstream` goes to the platform, which forwards to this plugin's own service,
+ * which is the only thing holding the credential (ADR 0010).
+ *
+ * A hit that comes back is **not a container**. It has never been mirrored, so it has no id in this
+ * instance and no place in the tree — which is why clicking one is a second call rather than an open.
+ */
+
+/**
+ * What a hit carries so that clicking it can fetch the message behind it.
+ *
+ * Nested under `upstream` rather than being the locator outright, for the reason mail's is: `reveal`
+ * gets hits from two places, and one shape to test for beats guessing from the absence of fields.
+ */
+export interface UpstreamLocator {
+    upstream: {
+        /** Handed back to the service untouched. For chat: a room id and a message id. */
+        locator: unknown;
+        upstreamId: string;
+        /** The room it was said in, for the breadcrumb. Not a container — see {@link toHit}. */
+        room: string;
+    };
+}
+
+export function isUpstream(locator: unknown): locator is UpstreamLocator {
+    return typeof locator === "object" && locator !== null && "upstream" in locator;
+}
+
+/** One upstream answer, as a row the shell can draw. */
+function toHit(
+    hit: { id: string; title: string; snippet: string; by?: string; at?: string; locator?: unknown },
+    containerId: string
+): ContainerSearchHit {
+    // The room's name travels inside the locator, which is this plugin's to shape: the service put it
+    // there so that a result list can say where something was said without a request per row.
+    const room = ((hit.locator ?? {}) as { room?: unknown }).room;
+    const name = typeof room === "string" ? room : "";
+    return {
+        // Prefixed, because this list also holds hits from the index and the two id spaces are
+        // unrelated: a message id and a container id must not collapse into one row.
+        id: `upstream:${hit.id}`,
+        /**
+         * The container the panel is attached to.
+         *
+         * There is nothing else honest to put here — this message has no container yet — and it is
+         * the right fallback besides: a `reveal` that cannot mirror ends with the shell opening the
+         * server or the room, which is where the message is.
+         */
+        containerId,
+        type: "rocketchat-message",
+        title: hit.title,
+        snippet: hit.snippet,
+        /**
+         * The room it is in **upstream**, drawn as a breadcrumb.
+         *
+         * The `id` here is not a container id and is never used as one: `SearchHitRow` compares it
+         * against `relativeTo` to trim the shared prefix and otherwise renders titles.
+         */
+        ...(name ? { path: [{ id: `upstream:${name}`, title: name, type: "rocketchat-channel" }] } : {}),
+        locator: {
+            upstream: { locator: hit.locator, upstreamId: hit.id, room: name }
+        } satisfies UpstreamLocator
+    };
+}
+
+/**
+ * Asks the account's own server, and turns what it says into rows.
+ *
+ * The signal is passed on, which is not a nicety: the panel debounces and aborts, and without it a
+ * fast typist opens a search per keystroke against somebody else's chat server — eight rooms at a
+ * time.
+ */
+export async function searchUpstream(
+    ctx: ContainerContext,
+    request: ContainerSearchRequest
+): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean }> {
+    const answer = await ctx.containers.searchUpstream(ctx.containerId, request.query, {
+        limit: request.limit,
+        signal: request.signal
+    });
+    return {
+        hits: answer.hits.map((hit) => toHit(hit, ctx.containerId)),
+        truncated: answer.truncated
+    };
+}
+
+/**
+ * Clicking an upstream hit: fetch the message, file it, and show it where it now lives (ADR 0062).
+ *
+ * Three steps, and the third is the one that is easy to leave out. Mirroring gives a container id,
+ * and opening that in a tab would put one line of chat on screen with no room around it and nothing
+ * above it — the exact failure `searchCapture` exists to prevent (ADR 0060), arrived at from inside
+ * the client rather than from the palette. So the room it landed in is read back and handed to the
+ * same navigator a local hit uses.
+ *
+ * `false` when the message has gone upstream since the search — deleted, or a room this account has
+ * left. The shell then falls back to opening the container the hit named.
+ */
+export async function revealUpstream(
+    ctx: ContainerContext,
+    locator: UpstreamLocator,
+    navigator: ChatNavigator
+): Promise<boolean> {
+    let containerId: string;
+    try {
+        containerId = await ctx.containers.mirror(ctx.containerId, locator.upstream.locator, locator.upstream.upstreamId);
+    } catch {
+        return false;
+    }
+    // One `get`, because a message is exactly one level under its room. The alternative is a search
+    // hit's `path`, and this message was not in the index when the search ran — it did not exist here.
+    const message = await ctx.containers.get(containerId).catch(() => undefined);
+    return navigator.reveal(message?.parentId ?? undefined, containerId);
+}

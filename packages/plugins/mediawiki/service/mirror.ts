@@ -460,6 +460,87 @@ export class WikiMirror {
     }
 
     /**
+     * One page, fetched and filed because somebody clicked it in a search (ADR 0062).
+     *
+     * The mirror's listing is a window — the `pages` most recently edited — so a wiki of any size has
+     * more outside it than in, and the wiki's own search reaches all of it. What it finds is not a
+     * container: this is what makes it one, and it is the same operation the listing pass performs,
+     * in the same order (the row first, then its text), so what lands is indistinguishable from a
+     * page the window happened to include.
+     *
+     * Idempotent, in both of the ways that matter: a page already mirrored resolves to its container,
+     * and a page mirrored-but-empty — a row from the listing that nobody has opened — is filled
+     * rather than duplicated.
+     *
+     * Undefined when the wiki no longer has the page: deleted, or renamed since the search ran.
+     */
+    async storeOne(siteId: string, pageId: number, pageTitle: string): Promise<string | undefined> {
+        return this.serialize(siteId, async () => {
+            const { settings, source } = await this.open(siteId);
+            try {
+                const { existing, media } = await this.readTree(siteId);
+                const known = existing.get(pageId);
+                if (known && isCurrent(known)) {
+                    return known.id;
+                }
+
+                // The text first, because it is also how the row's revision and title are learned: a
+                // search hit carries neither, and inventing a `revisionId` would make the page read
+                // as current when nothing of it had been stored. The stored title where there is one,
+                // because a page renamed since the search is the same page and the row knows its name.
+                let page = (await source.fetchPages([known ? titleOf(known) : pageTitle]))[0];
+                if (!page) {
+                    return undefined;
+                }
+                let ast = parseWikitext(page.wikitext);
+
+                if (ast.redirectTo) {
+                    /**
+                     * A signpost, which never becomes a container (see {@link readSignposts}) — and
+                     * which the wiki's own search happily returns, because a redirect is a page with
+                     * a title that matched.
+                     *
+                     * Following it is what a signpost is for: somebody who searched for "Wiki" and
+                     * clicked it means the page it points at. One hop, like MediaWiki's own
+                     * `redirects=1`; a redirect that points at another redirect is a wiki with a
+                     * problem, and mirroring a signpost as a page would be a worse answer than none.
+                     */
+                    const followed = (await source.fetchPages([ast.redirectTo]))[0];
+                    if (!followed) {
+                        return undefined;
+                    }
+                    const target = existing.get(followed.pageId);
+                    if (target && isCurrent(target)) {
+                        return target.id;
+                    }
+                    page = followed;
+                    ast = parseWikitext(followed.wikitext);
+                    if (ast.redirectTo) {
+                        this.deps.logger.warn(`${pageTitle} points at a redirect chain; not mirroring it`);
+                        return undefined;
+                    }
+                }
+
+                const container = await this.ensureRow(
+                    siteId,
+                    {
+                        pageId: page.pageId,
+                        title: page.title,
+                        revisionId: page.revisionId,
+                        editedAt: page.editedAt,
+                        redirect: false
+                    },
+                    existing.get(page.pageId)
+                );
+                await this.storePage(container, page, ast, settings, this.filesFor(siteId, source, media));
+                return container.id;
+            } finally {
+                await source.close();
+            }
+        });
+    }
+
+    /**
      * Every page of a site, slowly (ADR 0023).
      *
      * The one path in this plugin that is allowed to want everything, and the only one a person can

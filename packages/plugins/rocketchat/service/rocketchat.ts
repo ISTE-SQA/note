@@ -57,6 +57,9 @@ interface RawSubscription {
     prid?: string;
     unread?: number;
     open?: boolean;
+    /** When the last message in the room was posted. RocketChat's own sidebar sorts by it. */
+    lm?: string;
+    _updatedAt?: string;
 }
 
 interface RawRoom {
@@ -96,6 +99,11 @@ function readStatus(status: string | undefined): ChatUser["status"] {
 }
 
 export class RocketChatSource implements ChatSource {
+    /**
+     * Where a failure that is not worth failing over goes — one room in a search refusing, so far.
+     * Set by the service, which owns the logger; unset in a test, where nothing is listening.
+     */
+    log: ((message: string, error?: unknown) => void) | undefined;
     private auth: { userId: string; token: string; username: string } | undefined;
     /**
      * The login that is currently in flight, so concurrent first calls share one.
@@ -230,7 +238,10 @@ export class RocketChatSource implements ChatSource {
                     kind: subscription.t ?? "c",
                     parentRoomId: subscription.prid,
                     topic: topics.get(subscription.rid) ?? "",
-                    unread: typeof subscription.unread === "number" ? subscription.unread : 0
+                    unread: typeof subscription.unread === "number" ? subscription.unread : 0,
+                    // `_updatedAt` as the fallback: a room whose only event is somebody joining has no
+                    // `lm`, and reading that as "never" would sort it below rooms that are deader.
+                    lastAt: subscription.lm ?? subscription._updatedAt
                 }))
         );
     }
@@ -323,6 +334,34 @@ export class RocketChatSource implements ChatSource {
             reactions,
             editedAt: raw.editedAt
         };
+    }
+
+    /**
+     * What the server finds in one room (ADR 0062).
+     *
+     * `chat.search` is RocketChat's own search — the one behind the magnifying glass in their client —
+     * so it already understands the operators people type there (`from:anna`, `before:2024-01-01`),
+     * and the text goes through untouched rather than being interpreted here.
+     *
+     * A room this account may no longer read answers 403, and a server with search turned off answers
+     * something else again. Both mean "nothing from this room", which is why the caller gets an empty
+     * list rather than a failure: several rooms are asked in one search, and one of them saying no
+     * must not lose the answers from the others.
+     */
+    async searchMessages(room: ChatRoom, text: string, limit: number): Promise<ChatMessage[]> {
+        const query = new URLSearchParams({ roomId: room.id, searchText: text, count: String(limit) });
+        const result = await this.call<{ messages?: RawMessage[] }>(`chat.search?${query}`).catch((error: unknown) => {
+            this.log?.(`could not search ${room.name}`, error);
+            return {} as { messages?: RawMessage[] };
+        });
+        return (result.messages ?? []).map((raw) => this.toMessage(raw));
+    }
+
+    /** One message by id, or undefined where the server no longer has it. */
+    async fetchMessage(messageId: string): Promise<ChatMessage | undefined> {
+        const query = new URLSearchParams({ msgId: messageId });
+        const result = await this.call<{ message?: RawMessage }>(`chat.getMessage?${query}`).catch(() => undefined);
+        return result?.message ? this.toMessage(result.message) : undefined;
     }
 
     /**

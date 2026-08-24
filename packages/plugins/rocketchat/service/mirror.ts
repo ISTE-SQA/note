@@ -88,7 +88,7 @@ function textAt(container: Container, key: string): string | undefined {
  * it findable in search results and legible in the tree — the alternative is a thousand rows called
  * "Message", which is a thousand rows nobody can tell apart.
  */
-function titleOf(message: ChatMessage): string {
+export function titleOf(message: ChatMessage): string {
     const firstLine = message.markdown.split("\n").find((line) => line.trim().length > 0) ?? "";
     const clipped = firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine;
     return clipped || (message.file ? message.file.name : "(no text)");
@@ -174,7 +174,7 @@ function same(left: unknown, right: unknown): boolean {
  * scrolling upwards asks for one room's past, and re-listing the account to find out what kind of room
  * it is would be a request to learn what the container already says.
  */
-function roomOf(container: Container): ChatRoom {
+export function roomOf(container: Container): ChatRoom {
     const config = configOf(container);
     return {
         id: textAt(container, "channelId") ?? "",
@@ -182,8 +182,48 @@ function roomOf(container: Container): ChatRoom {
         kind: textAt(container, "kind") ?? "c",
         parentRoomId: textAt(container, "parentRoomId"),
         topic: textAt(container, "topic") ?? "",
-        unread: typeof config.unread === "number" ? config.unread : 0
+        unread: typeof config.unread === "number" ? config.unread : 0,
+        // Not mirrored onto the container: it changes on every message and would be a revision, and a
+        // write that wakes every browser watching the tree, for a number only an upstream search sorts
+        // by. It is read from the listing where it is needed, and is honestly unknown here.
+        lastAt: undefined
     };
+}
+
+/**
+ * How many rooms one upstream search asks (ADR 0062).
+ *
+ * RocketChat's message search is **per room** — `chat.search` takes a `roomId`, and there is no
+ * endpoint that spans the rooms an account is in — so searching "the server" is a request per room,
+ * and an account in ninety rooms would mean ninety requests every time somebody stops typing.
+ *
+ * Twelve rather than a smaller number because of what the bound costs when it bites: a person who
+ * searches their whole chat and is not shown the one channel the words are actually in reads that as
+ * "the search is broken", not as "the search was bounded". Twelve covers an ordinary account outright
+ * and, run a few at a time, costs about as long as one request.
+ */
+export const maxSearchRooms = 12;
+
+/**
+ * Which rooms one upstream search asks, most recently spoken in first.
+ *
+ * The container decides the field: a **room** is itself and nothing else; a **section** is the rooms
+ * in it, so `Ctrl+F` in Direct messages searches the people and not the channels; a **server** is
+ * everything, narrowed to the ones that are alive. Recency rather than unread or the alphabet,
+ * because something said last week was overwhelmingly said in a room somebody is still in the middle
+ * of — and the alphabet would mean every search on this account asked the same eight rooms.
+ */
+export function roomsToSearch(container: Container, containerType: string, rooms: ChatRoom[]): ChatRoom[] {
+    if (containerType === "rocketchat-channel") {
+        // From the container's own config rather than from the listing: a conversation the account
+        // has closed is not in the listing at all, and it is still a room somebody has open in a tab.
+        return [roomOf(container)];
+    }
+    const group = textAt(container, "group");
+    const wanted = group ? rooms.filter((room) => groupOf(room) === (group as RoomGroup)) : rooms;
+    return [...wanted]
+        .sort((left, right) => (right.lastAt ?? "").localeCompare(left.lastAt ?? ""))
+        .slice(0, maxSearchRooms);
 }
 
 export interface MirrorDeps {
@@ -560,6 +600,93 @@ export class ChatMirror {
         return { added, reachedStart: false, cancelled: false };
     }
 
+    /**
+     * One message, fetched and filed because somebody clicked it in a search (ADR 0062).
+     *
+     * The counterpart of {@link loadHistory} for a message that is nowhere near the window anybody has
+     * paged to: an upstream search reaches the whole room, so what it finds is usually older than
+     * everything mirrored, and clicking a result cannot mean "page backwards until you reach 2019".
+     *
+     * Through the same queue and the same writer as every other message, so what lands is threaded,
+     * quoted and attached exactly as a mirrored one is. Idempotent: a message that is already here
+     * resolves to the container that already exists.
+     *
+     * Undefined when the server no longer has it, or when this account is not in that room — both of
+     * which the platform turns into "no longer available on the server it came from".
+     */
+    async storeOne(serverId: string, roomId: string, messageId: string): Promise<string | undefined> {
+        return this.serialize(serverId, () => this.fetchAndStore(serverId, roomId, messageId));
+    }
+
+    private async fetchAndStore(serverId: string, roomId: string, messageId: string): Promise<string | undefined> {
+        const server = await this.deps.client.getContainer(serverId);
+        const secrets = await this.deps.client.getSecrets(serverId);
+        const settings = readSettings(configOf(server), secrets);
+        const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
+        try {
+            const { room, sections } = await this.findRoom(serverId, roomId);
+            let container = room;
+            if (!container) {
+                // A room this account is in that no listing pass has reached yet. Creating it here is
+                // the same operation the pass would do, and skipping it would mean a hit that can be
+                // found and never opened.
+                const listed = (await source.listRooms()).find((candidate) => candidate.id === roomId);
+                if (!listed) {
+                    return undefined;
+                }
+                const section = await this.ensureSection(serverId, groupOf(listed), sections);
+                container = await this.ensureRoom(listed, section, undefined);
+            }
+
+            const stored = await this.storedMessages(container.id);
+            const already = stored.get(messageId);
+            if (already) {
+                return already.id;
+            }
+            const message = await source.fetchMessage(messageId);
+            if (!message) {
+                return undefined;
+            }
+            const created = await this.storeMessage(source, container, message, stored, { viaSearch: true });
+            return created.id;
+        } finally {
+            await source.close();
+        }
+    }
+
+    /**
+     * The container for one upstream room, plus the sections, in one walk of the tree.
+     *
+     * Both, because the caller needs the second only when the first is missing, and finding out costs
+     * the same walk either way.
+     */
+    private async findRoom(
+        serverId: string,
+        roomId: string
+    ): Promise<{ room?: Container; sections: Map<RoomGroup, Container> }> {
+        const sections = new Map<RoomGroup, Container>();
+        let room: Container | undefined;
+        for await (const child of this.deps.client.iterateChildren(serverId)) {
+            if (child.type === "rocketchat-group") {
+                const group = textAt(child, "group");
+                if (group) {
+                    sections.set(group as RoomGroup, child);
+                }
+                for await (const candidate of this.deps.client.iterateChildren(child.id)) {
+                    if (textAt(candidate, "channelId") === roomId) {
+                        room = candidate;
+                    }
+                }
+                continue;
+            }
+            // The older shape: rooms directly under the server, which a pass moves down.
+            if (textAt(child, "channelId") === roomId) {
+                room = child;
+            }
+        }
+        return { ...(room && { room }), sections };
+    }
+
     private async readHistory(serverId: string, roomContainerId: string): Promise<HistoryPage> {
         const server = await this.deps.client.getContainer(serverId);
         const secrets = await this.deps.client.getSecrets(serverId);
@@ -575,6 +702,11 @@ export class ChatMirror {
         try {
             const stored = await this.storedMessages(container.id);
             const storedOldest = [...stored.values()]
+                // A message filed because somebody clicked a search result is **not** evidence that
+                // this room has been read back that far (ADR 0062): it can be from years before
+                // anything else here, and counting it would move the cursor past every page in
+                // between — which is how scrolling up would silently skip a decade of a room.
+                .filter((child) => configOf(child).viaSearch !== true)
                 .map((child) => textAt(child, "at") ?? "")
                 .filter((at) => at.length > 0)
                 .sort()[0];
@@ -733,13 +865,14 @@ export class ChatMirror {
         source: ChatSource,
         room: Container,
         message: ChatMessage,
-        stored: Map<string, Container>
+        stored: Map<string, Container>,
+        extra: Record<string, unknown> = {}
     ): Promise<Container> {
         const container = await this.deps.client.createContainer({
             type: "rocketchat-message",
             parentId: room.id,
             title: titleOf(message),
-            config: messageConfig(message) as unknown as Record<string, unknown>
+            config: { ...(messageConfig(message) as unknown as Record<string, unknown>), ...extra }
         });
         // Known before its own body is written, so that the next message in this same page can quote
         // it: a question and the answer quoting it arrive together far more often than not.

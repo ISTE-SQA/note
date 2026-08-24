@@ -1,9 +1,10 @@
-import { assertAllowedHost, assertSameOrigin } from "@note/plugin-sdk-server";
+import { assertAllowedHost, assertSameOrigin, escapeSnippet } from "@note/plugin-sdk-server";
 import {
     MAX_SCAN,
     type WikiFileInfo,
     type WikiPageContent,
     type WikiPageStub,
+    type WikiSearchHit,
     type WikiSiteSettings,
     type WikiSource
 } from "./source.js";
@@ -56,6 +57,7 @@ interface ApiPage {
 interface ApiResponse {
     query?: {
         pages?: Record<string, ApiPage> | ApiPage[];
+        search?: { pageid?: number; title?: string; snippet?: string; timestamp?: string }[];
         redirects?: { from: string; to: string }[];
         tokens?: { logintoken?: string };
         userinfo?: { id?: number; name?: string };
@@ -70,6 +72,39 @@ interface ApiResponse {
         redirecttarget?: string;
     };
     continue?: Record<string, string>;
+}
+
+/**
+ * MediaWiki's own highlighted extract, as a snippet this product may render (ADR 0062).
+ *
+ * The wiki answers with HTML: the matched words in `<span class="searchmatch">`, and whatever else
+ * its parser felt like emitting around them. `<mark>` is the only markup a snippet may carry — the
+ * shell renders a snippet as markup in order to show the highlight — so this is a translation and a
+ * boundary at once, and the boundary is the important half: **this is somebody else's HTML**.
+ *
+ * Three steps, in this order. The marks become bytes no wiki text can contain; every remaining tag
+ * is dropped rather than trusted; what is left is escaped, so a page whose text contains `<script>`
+ * arrives as the word. Only then do the marks come back.
+ */
+export function markedSnippet(html: string): string {
+    const OPEN = "\u0001";
+    const CLOSE = "\u0002";
+    const marked = html
+        .replaceAll(/<span class="searchmatch">/g, OPEN)
+        .replaceAll(/<\/span>/g, CLOSE)
+        // Anything else the wiki put in — a `<b>`, a stray `<div>`, an unclosed anything.
+        .replaceAll(/<[^>]*>/g, "");
+    // The entities the API escaped on the way out, undone before this escapes them again: without
+    // this a page about `A&B` reads as `A&amp;B` in the result list.
+    const text = marked
+        .replaceAll("&quot;", '"')
+        .replaceAll("&#039;", "'")
+        .replaceAll("&#39;", "'")
+        .replaceAll("&lt;", "<")
+        .replaceAll("&gt;", ">")
+        .replaceAll("&nbsp;", " ")
+        .replaceAll("&amp;", "&");
+    return escapeSnippet(text).replaceAll(OPEN, "<mark>").replaceAll(CLOSE, "</mark>");
 }
 
 /** An API error that kept its code, so a caller can tell "wrong password" from "session expired". */
@@ -562,6 +597,39 @@ export class MediaWikiSource implements WikiSource {
                 Date.parse(right.editedAt || "0") - Date.parse(left.editedAt || "0") || right.pageId - left.pageId
         );
         return stubs.slice(0, limit);
+    }
+
+    /**
+     * What the wiki's own search finds (ADR 0062).
+     *
+     * One request for the whole site — `list=search` spans the namespace rather than the window this
+     * mirror keeps — and the query goes through untouched, so `insource:` and `intitle:` work here
+     * exactly as they do in the wiki's own search box.
+     *
+     * `srnamespace` is the site's own setting: a mirror that lists articles should not answer with
+     * talk pages nobody asked to see, and MediaWiki defaults to article space alone.
+     */
+    async search(query: string, limit: number): Promise<WikiSearchHit[]> {
+        await this.ensureLogin();
+        const response = await this.call({
+            action: "query",
+            list: "search",
+            srsearch: query,
+            srlimit: String(limit),
+            srnamespace: String(this.settings.namespace),
+            srprop: "snippet|timestamp"
+        });
+        return (response.query?.search ?? [])
+            .filter(
+                (hit): hit is { pageid: number; title: string; snippet?: string; timestamp?: string } =>
+                    typeof hit.pageid === "number" && typeof hit.title === "string"
+            )
+            .map((hit) => ({
+                pageId: hit.pageid,
+                title: hit.title,
+                snippet: markedSnippet(hit.snippet ?? ""),
+                editedAt: hit.timestamp ?? ""
+            }));
     }
 
     async fetchPages(titles: string[]): Promise<WikiPageContent[]> {

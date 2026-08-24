@@ -1,4 +1,5 @@
 import ChatView from "./views/ChatView.vue";
+import { isUpstream, revealUpstream, searchUpstream } from "./lib/upstream";
 import { navigatorFor } from "./lib/navigators";
 import Conversation from "./views/Conversation.vue";
 import DraftView from "./views/DraftView.vue";
@@ -69,6 +70,11 @@ const server: ContainerTypeImpl = {
         if (!navigator) {
             return false;
         }
+        // A hit from the chat server rather than from the index (ADR 0062). It has no container yet,
+        // so showing it means fetching it first.
+        if (isUpstream(hit.locator)) {
+            return revealUpstream(ctx, hit.locator, navigator);
+        }
         // A **room**: selecting it is the whole of showing it, and it has no channel above it.
         if (hit.type === "rocketchat-channel") {
             return navigator.reveal(hit.containerId, undefined);
@@ -90,6 +96,14 @@ const server: ContainerTypeImpl = {
         }
         return navigator.reveal(room, hit.containerId);
     },
+    /**
+     * And what the chat *server* has, which the index cannot know about (ADR 0062).
+     *
+     * `searchUpstream` rather than `search`: the platform's index is still the first answer and is
+     * still the right one — it is instant, ranked, and covers what has been mirrored. This is the
+     * second half, appended, for the years of a room that were never paged back to.
+     */
+    searchUpstream,
     capabilities: [searchContacts, sendInvitation],
     acceptsEmbeds: true
 };
@@ -103,6 +117,13 @@ const group: ContainerTypeImpl = {
         const page = await ctx.containers.children(ctx.containerId, { limit: 300 });
         return [ctx.container.value.title, ...page.items.map((room) => room.title)].join("\n");
     },
+    /**
+     * A section draws the whole client with one of the three groups in it, so a hit found here is
+     * shown the same way the server shows one — the same view, the same navigator, the same question.
+     */
+    reveal: server.reveal,
+    /** And the same upstream, narrowed: the service searches the rooms in *this* group (ADR 0062). */
+    searchUpstream,
     acceptsEmbeds: true
 };
 
@@ -121,8 +142,17 @@ const channel: ContainerTypeImpl = {
      * panel attached to *this* container calls, and the panel exists whether anything captures or not.
      */
     async reveal(ctx, hit): Promise<boolean> {
-        return (await navigatorFor(ctx)?.reveal(undefined, hit.containerId)) ?? false;
+        const navigator = navigatorFor(ctx);
+        if (!navigator) {
+            return false;
+        }
+        if (isUpstream(hit.locator)) {
+            return revealUpstream(ctx, hit.locator, navigator);
+        }
+        return navigator.reveal(undefined, hit.containerId);
     },
+    /** The same, narrowed to this room: the service reads the container's own `channelId` (ADR 0062). */
+    searchUpstream,
     /**
      * The conversation as a transcript: who said what, in order, with the replies under what they
      * answer.

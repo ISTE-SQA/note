@@ -1,8 +1,19 @@
-import { BulkJobs, definePluginService, serveRpc, toTextAction, type Logger } from "@note/plugin-sdk-server";
+import {
+    BulkJobs,
+    definePluginService,
+    mirrorAction,
+    readMirrorInput,
+    readSearchInput,
+    searchAction,
+    serveRpc,
+    snippetAround,
+    toTextAction,
+    type Logger
+} from "@note/plugin-sdk-server";
 import type { Container, PluginRpcEnvelope } from "@note/protocol";
-import { ChatMirror } from "./mirror.js";
+import { ChatMirror, roomsToSearch, titleOf } from "./mirror.js";
 import { RocketChatSource } from "./rocketchat.js";
-import { readSettings } from "./source.js";
+import { readSettings, type ChatMessage, type ChatRoom } from "./source.js";
 
 /**
  * The RocketChat plugin's backend service (D9, §7.7).
@@ -138,6 +149,17 @@ interface OutboundFile {
 /** How many of a room's messages its projection carries. The last N, not the first N — see below. */
 const maxRoomMessages = 80;
 
+/** How many hits one upstream search takes from each room it asks. */
+const perRoomHits = 10;
+/**
+ * How many of those rooms are asked at once.
+ *
+ * Serially, twelve rooms is twelve round trips end to end and a search box that lags a second behind
+ * the typing. All twelve at once is a burst somebody else's server would be right to throttle. Four
+ * is the middle: three waves, and the whole search costs about what one request does.
+ */
+const searchConcurrency = 4;
+
 const rpc = serveRpc({
     token,
     port,
@@ -180,6 +202,92 @@ const rpc = serveRpc({
             }
             return { text: parts.join("\n") };
         },
+        /**
+         * What the chat **server** finds, past the window this instance has mirrored (ADR 0062).
+         *
+         * A room's history is fetched a page at a time and only when somebody asks for it (§7.7), so
+         * the platform's index holds what people have actually read and the rest of a room's years is
+         * upstream. `chat.search` reaches it — the same search the RocketChat client's own magnifying
+         * glass runs, with the same operators, because the text goes through untouched.
+         *
+         * The snippet is real text here, unlike mail's: RocketChat answers a search with the messages
+         * themselves, so there is nothing more to fetch in order to quote them.
+         */
+        [searchAction]: async (envelope: PluginRpcEnvelope) => {
+            const input = readSearchInput(envelope);
+            const container = await service.client.getContainer(envelope.containerId);
+            const server = await serverOf(envelope.containerId);
+            const source = await connect(server);
+            source.log = (message, error) => logger.warn(message, error);
+            try {
+                // Only asked for when a listing is needed: a search inside one room knows its room.
+                const listed = envelope.containerType === "rocketchat-channel" ? [] : await source.listRooms();
+                const rooms = roomsToSearch(container, envelope.containerType, listed);
+                const found: { room: ChatRoom; message: ChatMessage }[] = [];
+                for (let start = 0; start < rooms.length; start += searchConcurrency) {
+                    const wave = rooms.slice(start, start + searchConcurrency);
+                    const answers = await Promise.all(
+                        wave.map((room) => source.searchMessages(room, input.q, perRoomHits))
+                    );
+                    answers.forEach((messages, index) => {
+                        for (const message of messages) {
+                            // A join notice matching "deploy" because somebody is called deploy-bot is
+                            // a row nobody wants, and the mirror does not store them either.
+                            if (!message.system) {
+                                found.push({ room: wave[index]!, message });
+                            }
+                        }
+                    });
+                }
+                // Across rooms, newest first — the order a person reading results expects, and the one
+                // the per-room answers cannot have between them.
+                found.sort((left, right) => Date.parse(right.message.at) - Date.parse(left.message.at));
+                const hits = found.slice(0, input.limit).map(({ room, message }) => ({
+                    id: `${room.id}:${message.id}`,
+                    title: titleOf(message),
+                    snippet: snippetAround(message.markdown, input.q),
+                    by: message.authorName || message.username,
+                    at: message.at,
+                    // The room's name travels with the hit so the result list can say where it was
+                    // said without a request per row. Opaque to the platform, read by the plugin.
+                    locator: { roomId: room.id, messageId: message.id, room: room.name }
+                }));
+                return {
+                    hits,
+                    // Two ways to be partial, and both are true statements: more matches than were
+                    // asked for, or more rooms than were searched.
+                    truncated: found.length > hits.length || listed.length > rooms.length
+                };
+            } finally {
+                await source.close();
+            }
+        },
+
+        /**
+         * Mirror-on-demand: one message, fetched and filed because somebody clicked it (ADR 0062).
+         *
+         * Through the mirror's own writer, so what lands is threaded, quoted and attached exactly as
+         * the same message would have been had somebody scrolled back to it — and idempotent, so a
+         * message that is already here resolves to the container that already exists rather than a
+         * second copy of it.
+         */
+        [mirrorAction]: async (envelope: PluginRpcEnvelope) => {
+            const input = readMirrorInput(envelope);
+            const locator = (input.locator ?? {}) as { roomId?: unknown; messageId?: unknown };
+            const roomId = typeof locator.roomId === "string" ? locator.roomId : undefined;
+            const messageId = typeof locator.messageId === "string" ? locator.messageId : undefined;
+            if (!roomId || !messageId) {
+                throw new Error("A message can only be mirrored by room and message id");
+            }
+            const server = await serverOf(envelope.containerId);
+            mirror ??= new ChatMirror({ client: service.client, logger });
+            const containerId = await mirror.storeOne(server.id, roomId, messageId);
+            // Absent means it has gone upstream since the search, or that this account is not in that
+            // room. The platform turns both into "no longer available", which is what the person who
+            // clicked needs to be told.
+            return containerId ? { containerId } : {};
+        },
+
         /**
          * Posts a message to a channel, with whatever the composer could not say in text attached.
          *

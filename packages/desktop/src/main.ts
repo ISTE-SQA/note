@@ -8,6 +8,8 @@ import { loadKey } from "./store/crypto.js";
 import { LocalStore, type OfflinePolicy } from "./store/store.js";
 import { Outbox } from "./store/outbox.js";
 import { OfflineContainers } from "./store/containers.js";
+import { LocalDatabase } from "./store/database.js";
+import { Projection } from "./store/projection.js";
 import { LocalSearch } from "./store/search.js";
 import { Snapshots } from "./store/snapshot.js";
 import { restore } from "./sync/restore.js";
@@ -68,11 +70,16 @@ let gateway: SyncGateway | undefined;
 let documents: LocalDocuments | undefined;
 let outbox: Outbox | undefined;
 let search: LocalSearch | undefined;
+let database: LocalDatabase | undefined;
+let projection: Projection | undefined;
 let snapshots: Snapshots | undefined;
 let offlineContainers: OfflineContainers | undefined;
 let courier: Courier | undefined;
 let vpn: VpnRoute | undefined;
 let enforcing: ReturnType<typeof setInterval> | undefined;
+let checkpointing: ReturnType<typeof setInterval> | undefined;
+/** Set by the first `before-quit`, so the teardown below runs once rather than once per pass. */
+let shuttingDown = false;
 
 async function start(): Promise<void> {
     session = new Session(sessionFile(app.getPath("userData")), safeStorage, log);
@@ -116,7 +123,34 @@ async function start(): Promise<void> {
     // is exactly as offline-capable as a browser tab, which is what "nothing" means.
     if (store && sealer) {
         documents = new LocalDocuments(store, log);
-        search = new LocalSearch(store, documents, log);
+        /**
+         * The local copy's database (ADR 0061), and the index that lives in it.
+         *
+         * Started here and **not awaited**. Reading a checkpoint back is about a quarter of a second
+         * and a cold boot is a second and a bit; neither is time a window should spend not existing.
+         * Nothing on the launch path searches, and every query inside waits for the open on its own.
+         */
+        database = new LocalDatabase(join(app.getPath("userData"), "local", "index.pglite"), sealer, log);
+        projection = new Projection(database, store, documents, log);
+        search = new LocalSearch(database);
+        // A document's text moving is a row that needs reading again. The listing half comes through
+        // the proxy; this is the half the CRDT peer owns.
+        documents.onChanged((containerId) => projection?.touched(containerId));
+        void database
+            .open()
+            .then(async ({ loaded }) => {
+                if (!loaded) {
+                    // Nothing came back from disk: a first launch, a discarded checkpoint, or a copy
+                    // that was filled before this database existed. The harvest is the only thing
+                    // that finds those, and it is a walk over the cache rather than a request.
+                    await projection?.rebuild();
+                }
+            })
+            .catch((error: unknown) => {
+                // An index that will not come up is a search that has to go to the server, which is
+                // what happened before any of this existed. It is not a reason to refuse to start.
+                log.error({ err: error }, "the local database could not be opened; searching needs the server");
+            });
         snapshots = new Snapshots(store, documents, session, log);
         gateway = new SyncGateway({ session, documents, log, route: vpn });
         outbox = new Outbox(join(app.getPath("userData"), "local", "outbox.sqlite"), sealer, log);
@@ -146,6 +180,7 @@ async function start(): Promise<void> {
         ...(store && { store }),
         ...(gateway && { gateway }),
         ...(search && { search }),
+        ...(projection && { projection }),
         ...(offlineContainers && { containers: offlineContainers }),
         ...(outbox && {
             outbox: {
@@ -168,6 +203,20 @@ async function start(): Promise<void> {
         }
     }, 60_000);
     enforcing.unref?.();
+
+    /**
+     * The database's checkpoint (ADR 0061), on a timer for the same reason eviction is.
+     *
+     * A dump is the whole database compressed — about a quarter of a second for a few thousand rows —
+     * so it happens on a cadence rather than per write, and only when something has changed. What a
+     * crash costs is therefore up to this interval's worth of *cache*, which is a rebuild.
+     */
+    checkpointing = setInterval(() => {
+        void database?.checkpoint().catch((error: unknown) => {
+            log.warn({ err: error }, "could not checkpoint the local database");
+        });
+    }, 30_000);
+    checkpointing.unref?.();
 
     // The tunnel, if the settings ask for one. Awaited rather than left running, so that the shell
     // request below goes through it instead of failing and falling back to the bundled floor.
@@ -297,6 +346,9 @@ function registerHandlers(): void {
             // Another instance's data is not this one's, and the shell caches are keyed by server
             // anyway. Dropping it here is what stops a switch leaving rows nothing can ever answer.
             store?.clear();
+            // And the projection of it. A row that outlives the responses it was harvested from is a
+            // search hit pointing at another instance's container.
+            void database?.clear();
         }
         // The server may have moved to or from somewhere the VPN is needed for, and the tunnel's
         // list of what it may dial is built from the address that was just saved.
@@ -482,8 +534,15 @@ app.on("activate", () => {
     }
 });
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+    if (shuttingDown) {
+        // The second pass, from the `app.quit()` below. Everything here has already run once and
+        // several of these throw if they are asked twice.
+        return;
+    }
+    shuttingDown = true;
     clearInterval(enforcing);
+    clearInterval(checkpointing);
     courier?.stop();
     // The helper exits on its own when this process goes — it watches the pipe — but saying so is
     // what makes the gateway free the session now rather than when it times out.
@@ -495,6 +554,22 @@ app.on("before-quit", () => {
     gateway?.close();
     void origin?.stop();
     store?.close();
+
+    /**
+     * The last checkpoint, which is the one thing here that cannot finish synchronously.
+     *
+     * The quit is held for it — otherwise every session ends by throwing away whatever arrived since
+     * the last timer, and the index would be a little behind the copy on every launch. Held for at
+     * most a few seconds: this is a cache, and a cache is never worth a window that will not close.
+     */
+    const closing = database?.close();
+    database = undefined;
+    if (!closing) {
+        return;
+    }
+    event.preventDefault();
+    const deadline = new Promise((resolve) => setTimeout(resolve, 5_000).unref?.());
+    void Promise.race([closing, deadline]).finally(() => app.quit());
 });
 
 /**

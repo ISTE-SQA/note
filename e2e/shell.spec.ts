@@ -674,15 +674,22 @@ test.describe("the shell", () => {
         await resetLayout(admin);
         const stamp = Date.now();
         const folderTitle = `Find scope ${stamp}`;
-        const inside = `Zibblefrump inside ${stamp}`;
-        const outside = `Zibblefrump outside ${stamp}`;
+        // **Its own nonsense word, not a shared one.** These titles land in the platform's index and
+        // stay there, so a word two specs both use is a word they compete over: `files.spec.ts` owns
+        // `zibblefrump` — it is baked into the bytes of a PDF fixture — and this test used to seed two
+        // more documents carrying it on every run. `ts_rank_cd` put the three-occurrence documents
+        // above the PDF's single one, and after enough runs the PDF fell off the first page of its
+        // own assertion. The scoped searches below do not need the word to be unique; the *index*
+        // does.
+        const inside = `Zibblescope inside ${stamp}`;
+        const outside = `Zibblescope outside ${stamp}`;
 
         const folder = await createContainer(admin, fixtureParent, "directory", folderTitle);
         const insideId = await createContainer(admin, folder, "document", inside);
         const outsideId = await createContainer(admin, fixtureParent, "document", outside);
         // Indexing is a debounced background job: both have to be findable before a count means anything.
-        await waitUntilFindable(admin, "Zibblefrump", insideId);
-        await waitUntilFindable(admin, "Zibblefrump", outsideId);
+        await waitUntilFindable(admin, "Zibblescope", insideId);
+        await waitUntilFindable(admin, "Zibblescope", outsideId);
 
         await signIn(page);
         await openFixtures(page, folderTitle);
@@ -695,7 +702,7 @@ test.describe("the shell", () => {
         await page.keyboard.press("Control+f");
         const panel = live.getByTestId("container-search");
         await expect(panel).toBeVisible();
-        await panel.getByTestId("container-search-input").fill("Zibblefrump");
+        await panel.getByTestId("container-search-input").fill("Zibblescope");
 
         // One of the two, and it is the one beneath the folder that is open.
         const hits = panel.getByTestId("container-search-hit");
@@ -716,7 +723,7 @@ test.describe("the shell", () => {
         await tab(page, folderTitle).click();
         const restored = page.locator("[data-testid=layout-instance][data-visible]").getByTestId("container-search");
         await expect(restored).toBeVisible();
-        await expect(restored.getByTestId("container-search-input")).toHaveValue("Zibblefrump");
+        await expect(restored.getByTestId("container-search-input")).toHaveValue("Zibblescope");
     });
     /**
      * Find-in-view (ADR 0059, phase 2). The claim the platform's index cannot make: a document
@@ -740,11 +747,14 @@ test.describe("the shell", () => {
         // Typed rather than seeded: a document's text lives in a CRDT, so the editor is the only
         // writer there is. Three occurrences, which is what makes "every one of them" assertable.
         await editor.locator(".cm-line").first().click();
-        await page.keyboard.type("zibblefrump one\nmiddle\nzibblefrump two\nmore\nzibblefrump three\n");
+        // Three occurrences of a word of this test's own — see the note above about `zibblefrump`.
+        // This one is the worst offender: three occurrences rank above the PDF's one, so every run
+        // of this test pushed `files.spec.ts` further down a page it has to be on.
+        await page.keyboard.type("zibblewhirl one\nmiddle\nzibblewhirl two\nmore\nzibblewhirl three\n");
 
         await page.keyboard.press("Control+f");
         const panel = live.getByTestId("container-search");
-        await panel.getByTestId("container-search-input").fill("zibblefrump");
+        await panel.getByTestId("container-search-input").fill("zibblewhirl");
 
         // The document's own provider answered, not the index — which would have said "this document
         // matched", once, because it holds one row per container.
@@ -766,7 +776,7 @@ test.describe("the shell", () => {
                 const selection = (root as unknown as { getSelection?(): Selection | null })?.getSelection?.();
                 return (selection ?? window.getSelection())?.toString() ?? "";
             });
-            expect(selected.toLowerCase()).toBe("zibblefrump");
+            expect(selected.toLowerCase()).toBe("zibblewhirl");
         }).toPass({ timeout: 5000 });
     });
 

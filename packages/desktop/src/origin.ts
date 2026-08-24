@@ -72,6 +72,14 @@ export interface OriginOptions {
     };
     /** Answers `/api/search` out of what this machine holds when the server cannot (ADR 0044). */
     search?: LocalSearch;
+    /**
+     * Where a stored response is turned into rows (ADR 0061).
+     *
+     * Handed the same bytes the store keeps, at the same moment, so the index is current rather than
+     * as current as the last sweep. It queues and writes on a timer of its own — nothing here waits
+     * for the database.
+     */
+    projection?: { absorb(contentType: string, body: Buffer): void };
     /** Makes, renames, moves and deletes containers with no server (ADR 0046). */
     containers?: OfflineContainers;
     /**
@@ -294,7 +302,7 @@ export class LocalOrigin {
             // Search is the one thing the copy cannot answer from a stored response — a query it has
             // never seen has no cached answer — so it has an index of its own (ADR 0044).
             if (this.options.search && url.pathname === "/api/search") {
-                this.answerSearch(url, response);
+                await this.answerSearch(url, response);
                 return;
             }
 
@@ -366,29 +374,51 @@ export class LocalOrigin {
         }
         response.end();
         if (storable) {
+            const contentType = upstream.headers.get("content-type") ?? "application/octet-stream";
+            const body = Buffer.concat(chunks);
             try {
-                store.put(path, {
-                    status: upstream.status,
-                    contentType: upstream.headers.get("content-type") ?? "application/octet-stream",
-                    body: Buffer.concat(chunks)
-                });
+                store.put(path, { status: upstream.status, contentType, body });
             } catch (error) {
                 this.options.log.warn({ err: error, path }, "could not keep a response");
             }
+            // And into the projection, from the same bytes rather than by reading the row back: the
+            // store seals what it keeps, and this would otherwise unseal every response it just wrote.
+            this.options.projection?.absorb(contentType, body);
         }
     }
 
-    /** A search over what is here, in the platform's own answer shape so the shell needs no branch. */
-    private answerSearch(url: URL, response: ServerResponse): void {
-        const types = url.searchParams.getAll("type");
-        const answer = this.options.search!.search({
-            q: url.searchParams.get("q") ?? "",
-            type: types,
-            limit: Number(url.searchParams.get("limit") ?? 20),
-            offset: Number(url.searchParams.get("offset") ?? 0)
-        });
-        response.writeHead(200, { "content-type": "application/json", [offlineHeader]: "1" });
-        response.end(JSON.stringify(answer));
+    /**
+     * A search over what is here, in the platform's own answer shape so the shell needs no branch.
+     *
+     * **Every filter the platform's query has**, since ADR 0061: `container` walks a subtree, and the
+     * date range and the type list are `where` clauses. Under ADR 0044 the last three were dropped
+     * silently and `container` was declined outright, which is what the container search panel had to
+     * refuse offline — a filter quietly ignored makes results look like a smaller answer rather than
+     * a different question.
+     */
+    private async answerSearch(url: URL, response: ServerResponse): Promise<void> {
+        const container = url.searchParams.get("container");
+        const from = url.searchParams.get("from");
+        const to = url.searchParams.get("to");
+        try {
+            const answer = await this.options.search!.search({
+                q: url.searchParams.get("q") ?? "",
+                type: url.searchParams.getAll("type"),
+                ...(container ? { container } : {}),
+                ...(from ? { from } : {}),
+                ...(to ? { to } : {}),
+                limit: Number(url.searchParams.get("limit") ?? 20),
+                offset: Number(url.searchParams.get("offset") ?? 0)
+            });
+            response.writeHead(200, { "content-type": "application/json", [offlineHeader]: "1" });
+            response.end(JSON.stringify(answer));
+        } catch (error) {
+            // The index is a cache of a cache; one that cannot answer is not a reason to hang the
+            // request that asked. The shell shows the offline failure it already knows how to show.
+            this.options.log.warn({ err: error }, "the local index could not answer a search");
+            response.writeHead(503, { "content-type": "application/json", [offlineHeader]: "1" });
+            response.end(JSON.stringify({ code: "offline", message: "This machine cannot search right now." }));
+        }
     }
 
     /**

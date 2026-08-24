@@ -41,6 +41,20 @@ extraResources:
 # not meant to be — the isolation that matters is in the renderer (D4).
 asar: true
 
+# PGlite's Postgres, which is 9.7 MB of WebAssembly and 6.1 MB of data directory (ADR 0061).
+#
+# **Unpacked on purpose.** Its Node loader resolves the assets as `new URL("./pglite.wasm", …)` and
+# hands the resulting `file:` URL straight to `readFileSync`. Electron's asar shim is reliable for
+# string paths and much less so for URL objects, and the failure would be at the first search on a
+# packaged build — a place nothing in this repository can reach, because the test suites run in plain
+# Node where there is no archive at all. Unpacking costs nothing: the bytes are in the installer
+# either way, beside the asar rather than inside it.
+#
+# Not verified in a packaged app. This machine cannot run Electron (it starts as plain Node here), so
+# what is claimed here is that the risk is removed, not that the alternative was observed to fail.
+asarUnpack:
+  - node_modules/@electric-sql/pglite/dist/**
+
 win:
   target:
     # The installer people double-click, and the one they can run from a memory stick without one.

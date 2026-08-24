@@ -2,6 +2,62 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-24, later still: the local copy is a database** (ADR 0061) — phase 4 of
+`docs/proposals/search-in-every-container.md`, and the end of ADR 0044 in fact as well as on paper.
+The desktop app now holds a PGlite database — Postgres compiled to WebAssembly — in memory,
+checkpointed to disk as one sealed dump. **The index is alive at launch** instead of being rebuilt in
+`:memory:` on the first search of every session, which was impossible in principle before: an FTS
+index over sealed values is not an index.
+
+- `packages/desktop/src/store/database.ts` opens the checkpoint or an empty database, and **is not
+  awaited on the launch path** — every query waits for it instead. Reading a checkpoint back is about
+  a quarter of a second and a cold boot over a second; neither is time a window should spend not
+  existing.
+- `projection.ts` harvests the response cache into `container` and `search_document` rows. Two ways
+  in, and both are needed: a sweep when the database came up empty, and a trickle from the proxy as
+  each response is stored, so the index is current rather than as current as the last sweep. The body
+  comes from the CRDT peer and is written by a separate path, so a listing arriving cannot wipe text
+  a document put there.
+- Offline now honours **`container`, `type`, `from` and `to`**, returns a real **path** (walked up
+  `parent_id`, as much of the tree as this machine holds), and ranks with `ts_rank_cd` — the
+  platform's own, so a result list does not reorder itself when the network comes back. The container
+  search panel's offline refusal is gone; what stays is the "this machine" label beside the count.
+
+### Measured, not assumed
+
+`dumpDataDir()` gzips by default: 4.6 MB for 2000 rows against 41 MB raw, ~300 ms to write and
+**255 ms to load back** against 1217 ms for a cold boot. PGlite's assets are 9.7 MB of wasm and
+6.1 MB of data, `asarUnpack`ed — its Node loader hands a `file:` URL to `readFileSync`, and Electron's
+asar shim is reliable for string paths and much less so for URL objects. **Not verified in a packaged
+app:** this machine cannot start Electron, so that is a removed risk rather than an observed fix.
+
+### Two things given up on purpose
+
+**Prefix matching offline.** FTS5 was handed a trailing `*`, so "migra" found "migration". The
+platform's `simple` configuration matches whole tokens and never did — offline was quietly the _more_
+forgiving of the two, which meant the same query gave different answers depending on the network.
+There is a test asserting the new behaviour rather than an omission where the old one was.
+
+**One shared query.** ADR 0061 said the SQL would be extracted so both sides share one; `@note/search-sql`
+shares the _fragments_ that can diverge silently — the text search configuration, the `setweight`
+weights, the `ts_headline` options, the HTML escaping — and each side composes its own query. The
+server's is a multi-round scan because its ACL filter removes rows _after_ ranking; the desktop has one
+user and nothing to filter. A common builder would have had an ACL-shaped hole in it used by one caller.
+
+### An e2e failure that was mine, from phase 2
+
+`files.spec.ts` → "finds the text inside the uploaded PDF" started failing. It was not phase 4 — it
+failed with the changes stashed — and it was not flaky either. **Three specs were using the word
+`zibblefrump`**, which `files.spec.ts` owns because the word is baked into the bytes of a PDF fixture.
+Phase 2's find-in-view test typed it three times into a document; `ts_rank_cd` put every one of those
+above the PDF's single occurrence, and once enough had accumulated the PDF fell off the first page of
+its own assertion. The other two specs have their own words now (`Zibblescope`, `zibblewhirl`), and
+nine leftovers were cleared through the API.
+
+Worth keeping: **a nonsense word in an e2e fixture is global state.** It goes into the platform's index
+and stays there, so two specs using one word compete, and which wins is decided by how many runs have
+accumulated. Scoped searches do not need the word to be unique; the index does.
+
 **2026-08-24, later still: mail captures its subtree, and capture finally has an e2e** — phase 3b of
 `docs/proposals/search-in-every-container.md`. A mail found from the palette opens the **client**: one
 tab, the folder on the rail, the conversation beside the list, and the mail that matched expanded

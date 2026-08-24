@@ -6,13 +6,12 @@ import { answeringOffline } from "@/lib/api";
 import { containerInstance } from "@/state/container-instances";
 import { closeContainerSearch, containerSearchPanel, searchPanelWidth } from "@/state/container-search";
 import { containerTypeFor } from "@/state/plugins";
-import { openPalette } from "@/state/search";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import type { ContainerSearchHit } from "@note/plugin-api";
 import { useIntersectionObserver } from "@vueuse/core";
-import { Loader2, Search, X } from "@lucide/vue";
+import { CloudOff, Loader2, Search, X } from "@lucide/vue";
 import { computed, nextTick, useTemplateRef, watch, type ComponentPublicInstance } from "vue";
 
 /**
@@ -50,17 +49,22 @@ const root = useTemplateRef<HTMLElement>("root");
 const instance = computed(() => containerInstance(props.viewKey));
 
 /**
- * Offline, a subtree filter is not answered at all — ADR 0044 declined it deliberately, because a
- * filter silently ignored makes the results look like a smaller answer rather than a different
- * question. So the panel refuses rather than showing the whole instance under a heading that says
- * otherwise, and points at the search that can honestly be run instead.
+ * Whether this machine is answering, which is worth saying and is no longer worth refusing over.
+ *
+ * The panel used to put a refusal here instead. Offline the index was FTS5 over a flat set of cached
+ * responses with no tree in it, so a subtree filter could not be answered at all — and a filter
+ * silently ignored makes results look like a smaller answer rather than a different question, so the
+ * honest move was to decline and point at the palette. ADR 0061 made the local copy a database with a
+ * `container` table, and the walk is now the same recursive one the server does.
+ *
+ * What stays is the label. What is *here* is still less than what is on the server, so "nothing
+ * matches" means something narrower than it does online and the reader has to know which they are
+ * looking at.
  *
  * **Only when the platform is what would answer.** A type with its own `search` is reading something
- * this machine holds — a document's text, a page of a PDF — and none of that involves the index.
- *
- * Removed when the local copy becomes a database that can walk a subtree (ADR 0061).
+ * this machine holds anyway — a document's text, a page of a PDF — and never involved the index.
  */
-const cannotScope = computed(() => answeringOffline.value && instance.value?.impl.search === undefined);
+const searchingThisMachine = computed(() => answeringOffline.value && instance.value?.impl.search === undefined);
 
 /**
  * What to say when there is nothing, which is not always "nothing matched".
@@ -221,33 +225,26 @@ function onKeydown(event: KeyboardEvent): void {
             </Button>
         </div>
 
-        <p
-            v-if="summary"
-            class="shrink-0 px-3 py-1.5 text-xs text-muted-foreground"
-            data-testid="container-search-summary"
-        >
-            {{ summary }}
-        </p>
+        <div v-if="summary || searchingThisMachine" class="flex shrink-0 items-center gap-2 px-3 py-1.5 text-xs">
+            <p v-if="summary" class="text-muted-foreground" data-testid="container-search-summary">{{ summary }}</p>
+            <!--
+                Said where the results are rather than in a banner elsewhere, exactly as the palette
+                says it: an offline search is over what this machine happens to hold, so "nothing
+                matches" means something narrower than usual and the reader has to know.
+            -->
+            <span
+                v-if="searchingThisMachine"
+                class="ml-auto flex items-center gap-1 text-muted-foreground"
+                data-testid="container-search-offline"
+            >
+                <CloudOff class="size-3" /> this machine
+            </span>
+        </div>
 
         <ScrollArea ref="resultsArea" class="min-h-0 flex-1">
             <div class="flex flex-col gap-2 px-2 pb-6">
-                <!--
-                    The one state this panel has that no other search surface has: the question it asks
-                    cannot be asked at all right now. See `cannotScope`.
-                -->
-                <div
-                    v-if="cannotScope"
-                    class="rounded-md border border-border p-3 text-xs text-muted-foreground"
-                    data-testid="container-search-offline"
-                >
-                    <p>This machine is answering, and it cannot search inside one container yet.</p>
-                    <Button variant="outline" size="sm" class="mt-2" @click="openPalette(term)">
-                        Search everything instead
-                    </Button>
-                </div>
-
                 <p
-                    v-else-if="error"
+                    v-if="error"
                     class="rounded-md border border-destructive/40 p-3 text-sm text-destructive"
                     data-testid="container-search-error"
                 >
@@ -272,7 +269,7 @@ function onKeydown(event: KeyboardEvent): void {
 
                 <!-- The next page, asked for by arriving at it. `StartPage` explains the sentinel. -->
                 <div
-                    v-if="hasMore && !cannotScope"
+                    v-if="hasMore"
                     ref="sentinel"
                     class="flex justify-center py-3 text-xs text-muted-foreground"
                     data-testid="container-search-more"
@@ -281,7 +278,7 @@ function onKeydown(event: KeyboardEvent): void {
                 </div>
 
                 <p
-                    v-if="!cannotScope && status === 'ready' && hits.length === 0"
+                    v-if="status === 'ready' && hits.length === 0"
                     class="px-2 py-6 text-center text-sm text-muted-foreground"
                     data-testid="container-search-empty"
                 >

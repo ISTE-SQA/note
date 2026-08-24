@@ -3,23 +3,30 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LoroDoc } from "loro-crdt";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createLogger } from "../src/logger.js";
 import { LocalOrigin, launchHeader, offlineHeader, type RunningOrigin } from "../src/origin.js";
 import { Session } from "../src/session.js";
 import { ShellSource } from "../src/shell-source.js";
 import { loadKey } from "../src/store/crypto.js";
+import { LocalDatabase } from "../src/store/database.js";
+import { Projection } from "../src/store/projection.js";
 import { LocalSearch } from "../src/store/search.js";
 import { LocalStore } from "../src/store/store.js";
 import { LocalDocuments } from "../src/sync/documents.js";
 
 /**
- * Finding something with no server (ADR 0044).
+ * Finding something with no server (ADR 0044, as amended by ADR 0061).
  *
- * The index is built from two places and it matters which: the containers the copy has seen — mostly
+ * The index is fed from two places and it matters which: the containers the copy has seen — mostly
  * from listings, not from fetching each one — and the text of the documents this peer holds. A
  * container whose text lives somewhere this machine has never been is findable by its **title** and
  * no further, and that is a stated limit rather than a surprise.
+ *
+ * What ADR 0061 changed is the rest of it. This used to be SQLite FTS5 in a `:memory:` database,
+ * rebuilt on the first search of every launch, unable to answer a subtree filter or a date range at
+ * all. It is Postgres now, over a projection that survives a launch — so the assertions below are
+ * about a search that answers the *same questions as the server's*, with the same ranking.
  */
 
 const log = createLogger({ level: "error", console: false });
@@ -29,18 +36,55 @@ const box = {
     decryptString: (encrypted: Buffer) => encrypted.toString("utf8").replace(/^enc:/, "")
 };
 
+const root = "01a00000-0000-7000-8000-0000000000ff";
+const folder = "01a00000-0000-7000-8000-00000000cccc";
 const meeting = "01a00000-0000-7000-8000-00000000aaaa";
 const recipe = "01a00000-0000-7000-8000-00000000bbbb";
+
+/** One listing, as a shell leaves behind after a session, plus the folder that holds part of it. */
+function listing(): Buffer {
+    return Buffer.from(
+        JSON.stringify({
+            items: [
+                {
+                    id: folder,
+                    parentId: root,
+                    type: "directory",
+                    title: "Kitchen",
+                    icon: null,
+                    updatedAt: "2026-08-17T10:00:00.000Z"
+                },
+                {
+                    id: meeting,
+                    parentId: root,
+                    type: "document",
+                    title: "Tuesday meeting",
+                    icon: null,
+                    updatedAt: "2026-08-18T10:00:00.000Z"
+                },
+                {
+                    id: recipe,
+                    parentId: folder,
+                    type: "document",
+                    title: "Bread",
+                    icon: "wheat",
+                    updatedAt: "2026-08-19T10:00:00.000Z"
+                }
+            ]
+        })
+    );
+}
 
 let dir: string;
 let session: Session;
 let store: LocalStore;
+let database: LocalDatabase;
 let documents: LocalDocuments;
 let origin: LocalOrigin;
 let running: RunningOrigin;
 let upstream: Server;
 
-beforeEach(async () => {
+beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "note-search-"));
     mkdirSync(join(dir, "bundled"), { recursive: true });
     writeFileSync(join(dir, "bundled", "index.html"), "<!doctype html>");
@@ -54,31 +98,10 @@ beforeEach(async () => {
     const sealer = loadKey(box, session.storeKey(), (value) => session.rememberStoreKey(value))!;
     store = new LocalStore(join(dir, "store.sqlite"), sealer, log);
     documents = new LocalDocuments(store, log);
-
-    // What a shell leaves behind after a session: one listing, holding both containers.
     store.put("/api/containers/01a0-root/children", {
         status: 200,
         contentType: "application/json",
-        body: Buffer.from(
-            JSON.stringify({
-                items: [
-                    {
-                        id: meeting,
-                        type: "document",
-                        title: "Tuesday meeting",
-                        icon: null,
-                        updatedAt: "2026-08-18T10:00:00.000Z"
-                    },
-                    {
-                        id: recipe,
-                        type: "document",
-                        title: "Bread",
-                        icon: "wheat",
-                        updatedAt: "2026-08-19T10:00:00.000Z"
-                    }
-                ]
-            })
-        )
+        body: listing()
     });
 
     // And one document this peer actually holds.
@@ -87,19 +110,27 @@ beforeEach(async () => {
     peer.commit();
     documents.apply(meeting, "content", peer.export({ mode: "snapshot" }));
 
+    database = new LocalDatabase(join(dir, "index.pglite"), sealer, log);
+    await database.open();
+    const projection = new Projection(database, store, documents, log);
+    documents.onChanged((containerId) => projection.touched(containerId));
+    await projection.rebuild();
+
     const shell = new ShellSource({ bundled: join(dir, "bundled"), cacheRoot: join(dir, "cache"), session, log });
     origin = new LocalOrigin({
         session,
         shell,
         log,
         store,
-        search: new LocalSearch(store, documents, log)
+        search: new LocalSearch(database),
+        projection
     });
     running = await origin.start();
 });
 
-afterEach(async () => {
+afterAll(async () => {
     await origin?.stop();
+    await database?.close();
     store?.close();
     upstream?.close();
 });
@@ -116,7 +147,14 @@ const find = async (query: string): Promise<{ status: number; offline: boolean; 
 };
 
 interface SearchAnswer {
-    hits: { containerId: string; title: string; snippet: string; type: string }[];
+    hits: {
+        containerId: string;
+        title: string;
+        snippet: string;
+        type: string;
+        rank: number;
+        path: { id: string; title: string; type: string }[];
+    }[];
     hasMore: boolean;
 }
 
@@ -135,8 +173,17 @@ describe("searching with no server", () => {
         expect(answer.body.hits[0]?.snippet).toContain("<mark>hardware</mark>");
     });
 
-    it("matches a prefix, so a search box works as it is typed into", async () => {
-        expect((await find("q=migra")).body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
+    /**
+     * The behaviour ADR 0061 deliberately **gave up**.
+     *
+     * FTS5 was handed a trailing `*`, so "migra" found "migration" — offline was quietly the more
+     * forgiving of the two indexes, and the same query gave different answers depending on the
+     * network. The platform's `simple` configuration matches whole tokens; agreeing with it is worth
+     * more than the leniency, and this is the test that says so on purpose rather than by omission.
+     */
+    it("matches whole words, exactly as the server does", async () => {
+        expect((await find("q=migration")).body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
+        expect((await find("q=migra")).body.hits).toHaveLength(0);
     });
 
     /**
@@ -149,8 +196,14 @@ describe("searching with no server", () => {
         expect((await find("q=sourdough")).body.hits).toHaveLength(0);
     });
 
-    it("answers an empty query with the most recent, like the server does", async () => {
-        const answer = await find("q=&limit=10");
+    it("answers an empty query with nothing, like the server does", async () => {
+        // Neither words nor filters is not a question. The server refuses it because answering would
+        // be its most expensive query; this refuses it because the answer would be just as wrong.
+        expect((await find("q=&limit=10")).body.hits).toHaveLength(0);
+    });
+
+    it("answers an empty query that carries a filter with the most recent", async () => {
+        const answer = await find("q=&type=document&limit=10");
         expect(answer.body.hits.map((hit) => hit.containerId)).toEqual([recipe, meeting]);
     });
 
@@ -160,24 +213,150 @@ describe("searching with no server", () => {
     });
 
     /**
-     * A search box takes whatever somebody types, and FTS5's query language is full of characters
-     * people use in sentences. Every term is quoted, so a stray quote is a search rather than a
-     * syntax error — and certainly not an injection.
+     * The question ADR 0044 declined outright, and the whole of what the container search panel asks
+     * (ADR 0059). A filter silently ignored would make the results look like a smaller answer rather
+     * than a different question, which is why the panel refused to run at all offline until now.
+     */
+    it("searches inside one container, and nowhere else", async () => {
+        const inside = await find(`q=&type=document&container=${folder}`);
+        expect(inside.body.hits.map((hit) => hit.containerId)).toEqual([recipe]);
+
+        // The scope includes itself, so a folder's own name is findable from inside it.
+        expect((await find(`q=kitchen&container=${folder}`)).body.hits.map((hit) => hit.containerId)).toEqual([folder]);
+
+        // And a scope that names nothing this machine holds matches nothing, rather than everything.
+        expect((await find("q=bread&container=01a00000-0000-7000-8000-000000000001")).body.hits).toHaveLength(0);
+    });
+
+    it("narrows by date, which it could not before either", async () => {
+        expect((await find("q=&type=document&from=2026-08-19T00:00:00.000Z")).body.hits).toHaveLength(1);
+        expect((await find("q=&type=document&to=2026-08-18T23:00:00.000Z")).body.hits).toHaveLength(1);
+        expect((await find("q=&type=document&from=2027-01-01T00:00:00.000Z")).body.hits).toHaveLength(0);
+    });
+
+    /**
+     * A path, which the old index answered as `[]` because it had no tree to walk. It is as much of
+     * the ancestry as this machine holds — shorter than the server's when the copy is smaller, and
+     * never wrong.
+     */
+    it("says where a hit sits, as far as the copy knows", async () => {
+        const answer = await find("q=bread");
+        expect(answer.body.hits[0]?.path.map((entry) => entry.title)).toEqual(["Kitchen"]);
+    });
+
+    /**
+     * A search box takes whatever somebody types, and every one of these is a character with meaning
+     * in some query language. `websearch_to_tsquery` is the one that takes them as a *search* —
+     * which is the reason the server uses it too, and they must not disagree about that either.
      */
     it("takes punctuation as words rather than as syntax", async () => {
-        for (const query of ['q="', "q=don't", "q=a OR b", "q=*", "q=NEAR(x y)"]) {
+        for (const query of ['q="', "q=don't", "q=a OR b", "q=*", "q=NEAR(x y)", "q=-", "q=<script>"]) {
             const answer = await find(query);
             expect(answer.status, query).toBe(200);
         }
     });
 
     it("pages, and says when there is more", async () => {
-        const first = await find("q=&limit=1");
+        const first = await find("q=&type=document&limit=1");
         expect(first.body.hits).toHaveLength(1);
         expect(first.body.hasMore).toBe(true);
 
-        const second = await find("q=&limit=1&offset=1");
+        const second = await find("q=&type=document&limit=1&offset=1");
         expect(second.body.hits[0]?.containerId).not.toBe(first.body.hits[0]?.containerId);
         expect(second.body.hasMore).toBe(false);
+    });
+
+    /** Text arriving after the listing must reach the row the listing made, rather than replacing it. */
+    it("indexes a document whose text arrives later", async () => {
+        expect((await find("q=sourdough")).body.hits).toHaveLength(0);
+
+        const peer = new LoroDoc();
+        peer.getText("content").insert(0, "A sourdough starter wants feeding twice a day.");
+        peer.commit();
+        documents.apply(recipe, "content", peer.export({ mode: "snapshot" }));
+        // The projection writes on a debounce of its own; this is the same wait a person's next
+        // keystroke would be.
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+
+        const answer = await find("q=sourdough");
+        expect(answer.body.hits.map((hit) => hit.containerId)).toEqual([recipe]);
+        // And the title the listing gave it is still there beside the text that arrived after.
+        expect(answer.body.hits[0]?.title).toBe("Bread");
+    });
+});
+
+/**
+ * The point of the whole phase: an index that is **alive at launch**.
+ *
+ * Under ADR 0044 this was impossible in principle — the index lived in a `:memory:` SQLite database
+ * built on the first search of every launch, because an FTS index over sealed values is not an index.
+ * The database is sealed as one file now, so the second launch reads it back rather than rebuilding.
+ */
+describe("across a restart", () => {
+    it("comes back from its checkpoint, with no harvest", async () => {
+        const restartDir = mkdtempSync(join(tmpdir(), "note-search-restart-"));
+        const restartSession = new Session(join(restartDir, "session.json"), box, log);
+        const sealer = loadKey(box, restartSession.storeKey(), (value) => restartSession.rememberStoreKey(value))!;
+        const restartStore = new LocalStore(join(restartDir, "store.sqlite"), sealer, log);
+        const restartDocuments = new LocalDocuments(restartStore, log);
+        restartStore.put("/api/containers/01a0-root/children", {
+            status: 200,
+            contentType: "application/json",
+            body: listing()
+        });
+
+        const file = join(restartDir, "index.pglite");
+        const first = new LocalDatabase(file, sealer, log);
+        expect((await first.open()).loaded).toBe(false);
+        await new Projection(first, restartStore, restartDocuments, log).rebuild();
+        await first.close();
+
+        // A second launch: the checkpoint opens, and what is in it is what the first one harvested.
+        const second = new LocalDatabase(file, sealer, log);
+        expect((await second.open()).loaded).toBe(true);
+        const search = new LocalSearch(second);
+        // Nothing has run a harvest in this process — the rows came off the disk.
+        expect((await search.search({ q: "bread", type: [], limit: 10, offset: 0 })).hits).toHaveLength(1);
+        await second.close();
+
+        restartStore.close();
+    });
+
+    /**
+     * The launch does not wait for this, so the first search may arrive before the database is up.
+     *
+     * Opening is a quarter of a second from a checkpoint and over a second cold — time a window
+     * should not spend not existing. The queries wait instead, which only works if a search issued
+     * during the boot queues rather than throwing.
+     */
+    it("answers a search that arrives while it is still opening", async () => {
+        const raceDir = mkdtempSync(join(tmpdir(), "note-search-race-"));
+        const raceSession = new Session(join(raceDir, "session.json"), box, log);
+        const sealer = loadKey(box, raceSession.storeKey(), (value) => raceSession.rememberStoreKey(value))!;
+        const database = new LocalDatabase(join(raceDir, "index.pglite"), sealer, log);
+        const search = new LocalSearch(database);
+
+        // Started, deliberately not awaited — exactly what `main.ts` does.
+        const opening = database.open();
+        const answer = await search.search({ q: "anything", type: [], limit: 10, offset: 0 });
+        expect(answer.hits).toEqual([]);
+        await opening;
+        await database.close();
+    });
+
+    it("starts again rather than guessing when the checkpoint will not open", async () => {
+        const brokenDir = mkdtempSync(join(tmpdir(), "note-search-broken-"));
+        const brokenSession = new Session(join(brokenDir, "session.json"), box, log);
+        const sealer = loadKey(box, brokenSession.storeKey(), (value) => brokenSession.rememberStoreKey(value))!;
+        const file = join(brokenDir, "index.pglite");
+        // A file that is not a sealed dump: a half-finished write, a different key, a different build.
+        writeFileSync(file, Buffer.from("this is not a database"));
+
+        const database = new LocalDatabase(file, sealer, log);
+        expect((await database.open()).loaded).toBe(false);
+        // And it is usable, which is the whole point of not treating this as an error.
+        const search = new LocalSearch(database);
+        expect((await search.search({ q: "anything", type: [], limit: 10, offset: 0 })).hits).toEqual([]);
+        await database.close();
     });
 });

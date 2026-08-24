@@ -42,11 +42,26 @@ interface Entry {
 
 export class LocalDocuments {
     private readonly entries = new Map<string, Entry>();
+    /**
+     * Told whenever a container's **text** actually moves, so the offline index can read it again
+     * (ADR 0061).
+     *
+     * `content` only: the tree document describes the hierarchy and holds no indexed text, which is
+     * the same filter the server's indexer applies to its own settle hook. And only when something
+     * changed — an echo of this peer's own update coming back from the server is not a reason to
+     * re-read a document.
+     */
+    private watcher: ((containerId: string) => void) | undefined;
 
     constructor(
         private readonly store: LocalStore,
         private readonly log: Logger
     ) {}
+
+    /** Registers the one listener there is. The projection is the only caller. */
+    onChanged(watcher: (containerId: string) => void): void {
+        this.watcher = watcher;
+    }
 
     /** The document, loaded from the store the first time it is asked for. */
     open(containerId: string, kind: DocKind): LoroDoc {
@@ -75,6 +90,9 @@ export class LocalDocuments {
         const changed = entry.doc.export({ mode: "update", from: before }).length > 0;
         if (changed) {
             this.touch(entry);
+            if (kind === "content") {
+                this.watcher?.(containerId);
+            }
         }
         return changed;
     }

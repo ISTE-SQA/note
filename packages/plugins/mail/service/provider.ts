@@ -176,7 +176,51 @@ export interface MailProvider {
      * mailbox with no record, here or on the phone in your pocket.
      */
     send(message: OutgoingMail): Promise<SentMail>;
+    /**
+     * `SEARCH` on the server, over folders the mirror has never fetched (ADR 0062).
+     *
+     * This is the half of "search my mail" the index cannot answer. The mirror keeps the most recent
+     * `recent` per folder on purpose, so a mail from March is upstream and nowhere else — and IMAP
+     * has had a server-side search since 1988 that finds it in one round trip per mailbox.
+     *
+     * Bounded twice over, because the risk register's line about melting somebody else's server
+     * applies to a search box more than to anything: **how many folders** are opened at all, and how
+     * many hits are taken from each. A search that walked two hundred mailboxes on every keystroke is
+     * the thing this must never become.
+     *
+     * `folder` narrows it to one mailbox — the panel attached to a folder rather than to the account.
+     */
+    search(query: string, options: { limit: number; folder?: string }): Promise<MailSearchHit[]>;
+    /**
+     * One message, by mailbox and uid, for mirror-on-demand (ADR 0062).
+     *
+     * `undefined` when it is no longer there — deleted, moved, or a mailbox whose `UIDVALIDITY` has
+     * been reset since the search. The reader sees the same thing for all three, which is that the
+     * mail they clicked has gone.
+     */
+    fetchOne(path: string, uid: number): Promise<MailMessage | undefined>;
     close(): Promise<void>;
+}
+
+/**
+ * One thing the server says it has, from an envelope and nothing more.
+ *
+ * **No body, deliberately.** Fetching the source of every candidate to build a snippet is what turns
+ * one search into megabytes over somebody else's connection, so what comes back is what `ENVELOPE`
+ * carries: who, what, when. The body arrives when the mail is mirrored, and from then on it is in the
+ * platform's index like everything else.
+ */
+export interface MailSearchHit {
+    /** The mailbox it is in, upstream — `INBOX`, `Archive/2024`. Half of what identifies it. */
+    path: string;
+    /** The other half. Stable within a mailbox for as long as its `UIDVALIDITY` does not change. */
+    uid: number;
+    messageId: string;
+    subject: string;
+    /** The sender, as a display name where there is one and an address where there is not. */
+    from: string;
+    /** ISO instant, from the envelope's own `Date`. */
+    date: string;
 }
 
 /** Everything needed to reach one account. The password comes from the platform's secret store. */

@@ -7,6 +7,7 @@ import { readDraft } from "./lib/draft";
 import { readMessage, senderLabel } from "./lib/config";
 import { searchContacts, sendInvitation } from "./lib/contacts";
 import { messageOf, navigatorFor, showInThread, targetOf } from "./lib/navigators";
+import { isUpstream, revealUpstream, searchUpstream } from "./lib/upstream";
 import { manifest } from "../manifest.js";
 import type { ContainerContext, ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import { CONTENT } from "@note/editor-document";
@@ -68,13 +69,26 @@ const account: ContainerTypeImpl = {
      * what happened before any of this existed and is still a reasonable answer.
      */
     async reveal(ctx, hit): Promise<boolean> {
-        const target = targetOf(hit);
         const navigator = navigatorFor(ctx);
-        if (!target || !navigator) {
+        if (!navigator) {
             return false;
         }
-        return navigator.reveal(target);
+        // A hit from the mail server rather than from the index (ADR 0062). It has no container yet,
+        // so showing it means fetching it first.
+        if (isUpstream(hit.locator)) {
+            return revealUpstream(ctx, hit.locator, navigator.reveal);
+        }
+        const target = targetOf(hit);
+        return target ? navigator.reveal(target) : false;
     },
+    /**
+     * And what the mail *server* has, which the index cannot know about (ADR 0062).
+     *
+     * `searchUpstream` rather than `search`: the platform's index is still the first answer and is
+     * still the right one — it is instant, ranked, and covers what has been mirrored. This is the
+     * second half, appended, for the mail that was never copied here.
+     */
+    searchUpstream,
     capabilities: [searchContacts, sendInvitation],
     acceptsEmbeds: true
 };
@@ -98,13 +112,18 @@ const folder: ContainerTypeImpl = {
      * and the panel exists whether anything captures or not.
      */
     async reveal(ctx, hit): Promise<boolean> {
-        const target = targetOf(hit);
         const navigator = navigatorFor(ctx);
-        if (!target || !navigator) {
+        if (!navigator) {
             return false;
         }
-        return navigator.reveal(target);
-    }
+        if (isUpstream(hit.locator)) {
+            return revealUpstream(ctx, hit.locator, navigator.reveal);
+        }
+        const target = targetOf(hit);
+        return target ? navigator.reveal(target) : false;
+    },
+    /** The same, narrowed to this mailbox: the service reads the folder's own `path` (ADR 0062). */
+    searchUpstream
 };
 
 const thread: ContainerTypeImpl = {

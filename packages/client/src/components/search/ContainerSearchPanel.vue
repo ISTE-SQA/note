@@ -11,7 +11,7 @@ import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import type { ContainerSearchHit } from "@note/plugin-api";
 import { useIntersectionObserver } from "@vueuse/core";
-import { CloudOff, Loader2, Search, X } from "@lucide/vue";
+import { Cloud, CloudOff, Loader2, Search, X } from "@lucide/vue";
 import { computed, nextTick, useTemplateRef, watch, type ComponentPublicInstance } from "vue";
 
 /**
@@ -39,6 +39,10 @@ const status = computed(() => panel.value.status.value);
 const error = computed(() => panel.value.error.value);
 const hasMore = computed(() => panel.value.hasMore.value);
 const loadingMore = computed(() => panel.value.loadingMore.value);
+/** Two things the upstream half of a search can say beyond its hits — see `container-search.ts`. */
+const upstreamFrom = computed(() => panel.value.upstreamFrom.value);
+const upstreamTruncated = computed(() => panel.value.upstreamTruncated.value);
+const upstreamFailed = computed(() => panel.value.upstreamFailed.value);
 
 const box = useTemplateRef<ComponentPublicInstance>("box");
 const resultsArea = useTemplateRef<ComponentPublicInstance>("resultsArea");
@@ -252,20 +256,58 @@ function onKeydown(event: KeyboardEvent): void {
                 </p>
 
                 <ul v-else class="flex flex-col gap-1" data-testid="container-search-results">
-                    <li v-for="(hit, index) in hits" :key="hit.id">
-                        <button
-                            type="button"
-                            class="flex w-full items-start gap-2 rounded-md border border-transparent px-2 py-1.5 text-left hover:border-border hover:bg-accent/50 data-[active=true]:border-border data-[active=true]:bg-accent"
-                            data-testid="container-search-hit"
-                            :data-active="index === panel.cursor.value"
-                            @click="activate(index)"
+                    <template v-for="(hit, index) in hits" :key="hit.id">
+                        <!--
+                            Where this instance's answer ends and the server's begins (ADR 0062).
+                            Said out loud, because the same mail can honestly appear on both sides —
+                            once because it has been copied here and once because it is still up
+                            there — and two identical rows with no heading between them read as a
+                            duplicate rather than as two true statements.
+                        -->
+                        <li
+                            v-if="index === upstreamFrom"
+                            class="mt-2 flex items-center gap-2 px-2 pt-2 text-[0.6875rem] tracking-wide text-muted-foreground uppercase"
+                            data-testid="container-search-upstream-heading"
                         >
-                            <!-- Drawn by whoever declared this hit's type, in a shadow root of its own. -->
-                            <PluginHitRow v-if="drawnByPlugin(hit)" :hit="hit" :ctx="instance!.ctx" />
-                            <SearchHitRow v-else :hit="hit" show-snippet stacked :relative-to="containerId" />
-                        </button>
-                    </li>
+                            <Cloud class="size-3" />
+                            <span>On the server</span>
+                            <span class="h-px flex-1 bg-border"></span>
+                        </li>
+                        <li>
+                            <button
+                                type="button"
+                                class="flex w-full items-start gap-2 rounded-md border border-transparent px-2 py-1.5 text-left hover:border-border hover:bg-accent/50 data-[active=true]:border-border data-[active=true]:bg-accent"
+                                data-testid="container-search-hit"
+                                :data-active="index === panel.cursor.value"
+                                @click="activate(index)"
+                            >
+                                <!-- Drawn by whoever declared this hit's type, in a shadow root of its own. -->
+                                <PluginHitRow v-if="drawnByPlugin(hit)" :hit="hit" :ctx="instance!.ctx" />
+                                <SearchHitRow v-else :hit="hit" show-snippet stacked :relative-to="containerId" />
+                            </button>
+                        </li>
+                    </template>
                 </ul>
+
+                <!--
+                    What the server this mirrors could not be asked, or could not finish saying
+                    (ADR 0062). Under the results rather than over them: the local answer is correct
+                    and is what the reader came for, and this is a note about the other half.
+                -->
+                <p
+                    v-if="upstreamFailed"
+                    class="rounded-md border border-border px-2 py-2 text-xs text-muted-foreground"
+                    data-testid="container-search-upstream-failed"
+                >
+                    The server this mirrors could not be reached, so these are only what has been copied here.
+                </p>
+                <p
+                    v-else-if="upstreamTruncated"
+                    class="px-2 py-1 text-xs text-muted-foreground"
+                    data-testid="container-search-upstream-more"
+                >
+                    There is more on the server than fits here — narrow the search to see it.
+                </p>
 
                 <!-- The next page, asked for by arriving at it. `StartPage` explains the sentinel. -->
                 <div

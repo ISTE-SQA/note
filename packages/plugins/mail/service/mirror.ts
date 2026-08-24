@@ -331,35 +331,7 @@ export class MailMirror {
         let highest = baseline;
         for (const message of messages) {
             try {
-                const key = threadKeyOf(message);
-                const thread = index.threads.get(key);
-                if (thread) {
-                    // The conversation exists — here, or in whichever folder it started in. The mail
-                    // goes into it either way, and this folder gets a link when it is somewhere else.
-                    const stored = await this.storeIntoThread(thread, message, path, account);
-                    await this.fileHere(folder, thread, stored, index);
-                } else {
-                    const lone = index.singles.get(key);
-                    if (!lone) {
-                        // Nothing of this conversation anywhere yet: the mail goes straight into the
-                        // folder it arrived in, and stays there unless somebody answers it.
-                        index.singles.set(key, await this.createMessage(folder, message, path, account, key));
-                    } else if (textAt(lone, "messageId") === message.messageId) {
-                        // The same mail again — a re-read window, a pass that died partway, or the
-                        // one message filed in two folders upstream. Its attachments are finished;
-                        // nothing else is touched but the link that makes it visible from here.
-                        await this.storeAttachments(lone, message);
-                        await this.fileHere(folder, lone, lone, index);
-                    } else {
-                        // The reply that turns a mail into a conversation. The thread is built where
-                        // the *first* mail is, which is where the conversation started.
-                        const promoted = await this.promote(lone, key);
-                        index.threads.set(key, promoted);
-                        index.singles.delete(key);
-                        const stored = await this.createMessage(promoted, message, path, account);
-                        await this.fileHere(folder, promoted, stored, index);
-                    }
-                }
+                await this.storeMessage(folder, message, path, account, index);
                 highest = Math.max(highest, message.uid);
             } catch (error) {
                 // A message that cannot be stored — a body the platform refuses, an attachment over
@@ -374,6 +346,151 @@ export class MailMirror {
             await this.deps.client.updateContainer(current.id, {
                 config: { ...configOf(current), lastUid: highest }
             });
+        }
+    }
+
+    /**
+     * One message, filed where the account says it belongs — and the **only** writer that does it.
+     *
+     * Extracted from the folder pass so that mirror-on-demand (ADR 0062) files a mail exactly as the
+     * poll does. A search result and a poll producing subtly different containers for the same mail
+     * is the kind of divergence nobody notices until a thread has two copies of one message in it.
+     *
+     * Answers with the container for the **message**, which is what a caller who clicked on it wants
+     * to open — not the thread it may have been filed into.
+     */
+    private async storeMessage(
+        folder: Container,
+        message: MailMessage,
+        path: string,
+        account: Container,
+        index: AccountIndex
+    ): Promise<Container> {
+        const key = threadKeyOf(message);
+        const thread = index.threads.get(key);
+        if (thread) {
+            // The conversation exists — here, or in whichever folder it started in. The mail goes into
+            // it either way, and this folder gets a link when it is somewhere else.
+            const stored = await this.storeIntoThread(thread, message, path, account);
+            await this.fileHere(folder, thread, stored, index);
+            return stored;
+        }
+        const lone = index.singles.get(key);
+        if (!lone) {
+            // Nothing of this conversation anywhere yet: the mail goes straight into the folder it
+            // arrived in, and stays there unless somebody answers it.
+            const created = await this.createMessage(folder, message, path, account, key);
+            index.singles.set(key, created);
+            return created;
+        }
+        if (textAt(lone, "messageId") === message.messageId) {
+            // The same mail again — a re-read window, a pass that died partway, the one message filed
+            // in two folders upstream, or somebody clicking a search result for a mail that is already
+            // here. Its attachments are finished; nothing else is touched but the link that makes it
+            // visible from this folder.
+            await this.storeAttachments(lone, message);
+            await this.fileHere(folder, lone, lone, index);
+            return lone;
+        }
+        // The reply that turns a mail into a conversation. The thread is built where the *first* mail
+        // is, which is where the conversation started.
+        const promoted = await this.promote(lone, key);
+        index.threads.set(key, promoted);
+        index.singles.delete(key);
+        const stored = await this.createMessage(promoted, message, path, account);
+        await this.fileHere(folder, promoted, stored, index);
+        return stored;
+    }
+
+    /**
+     * Mirror-on-demand: one message, fetched and filed because somebody clicked a search hit
+     * (ADR 0062).
+     *
+     * **Idempotent, and that is what makes it the right answer to a click.** A hit for a mail that is
+     * already mirrored resolves to the container that already exists — `storeMessage` checks by
+     * `messageId` — so the panel does not have to know which of its hits are already here, and
+     * clicking twice cannot produce two mails.
+     *
+     * **The folder's high-water mark is deliberately not advanced.** A mail from March has a uid far
+     * below the mark, and one from a folder nobody has mirrored is not evidence about any other
+     * message in it. Moving the cursor here would tell the next poll that everything up to this uid
+     * has been fetched, which is exactly the opposite of the truth.
+     *
+     * Serialised against a running pass on the same account, for the same reason two passes are: both
+     * write into the same folders, and two writers filing the same conversation is how a thread ends
+     * up with two copies of a message.
+     */
+    async storeOne(accountId: string, path: string, uid: number): Promise<string | undefined> {
+        let stored: string | undefined;
+        /**
+         * Chained onto whatever is running, and published **synchronously**.
+         *
+         * Awaiting the previous pass and then registering would leave a gap of one microtask in which
+         * a poll sees an idle account, starts, and gets overwritten here — after which neither is in
+         * the map and both are writing into the same folders. Chaining registers before anything can
+         * look.
+         *
+         * The cost, stated: a poll arriving while this is in flight sees the map, waits for it and
+         * returns — treating one message as a whole pass. It is a skipped poll, not a lost mail, and
+         * the next one is a minute away.
+         */
+        const pass = (this.running.get(accountId) ?? Promise.resolve())
+            .catch(() => undefined)
+            .then(async () => {
+                stored = await this.fetchAndStore(accountId, path, uid);
+            });
+        this.running.set(accountId, pass);
+        try {
+            await pass;
+            return stored;
+        } finally {
+            if (this.running.get(accountId) === pass) {
+                this.running.delete(accountId);
+            }
+        }
+    }
+
+    private async fetchAndStore(accountId: string, path: string, uid: number): Promise<string | undefined> {
+        const account = await this.deps.client.getContainer(accountId);
+        const secrets = await this.deps.client.getSecrets(accountId);
+        const settings = readSettings(configOf(account), secrets);
+        const provider = this.deps.connect?.(settings) ?? new ImapMailProvider(settings);
+        try {
+            const message = await provider.fetchOne(path, uid);
+            if (!message) {
+                return undefined;
+            }
+
+            // The folder container this mail belongs in. Made when it is not there: a search reaches
+            // mailboxes the mirror has never opened, which is the whole point, and a mail cannot be
+            // filed into a folder that does not exist here yet.
+            let folder: Container | undefined;
+            const children: Container[] = [];
+            for await (const child of this.deps.client.iterateChildren(accountId)) {
+                children.push(child);
+                if (child.type === "mail-folder" && textAt(child, "path") === path) {
+                    folder = child;
+                }
+            }
+            folder ??= await this.deps.client.createContainer({
+                type: "mail-folder",
+                parentId: accountId,
+                title: path.split(/[/.]/).pop() || path,
+                // No `lastUid`: this folder has had exactly one message taken out of it and the next
+                // poll must start from its own window, not from here.
+                config: { path }
+            });
+
+            // The whole account, because a conversation is account-wide: the mail being filed may
+            // belong to a thread that started in a different folder.
+            const index = await this.indexAccount(children.filter((child) => child.type === "mail-folder"));
+            if (!index.links.has(folder.id)) {
+                index.links.set(folder.id, new Set());
+            }
+            const stored = await this.storeMessage(folder, message, path, account, index);
+            return stored.id;
+        } finally {
+            await provider.close();
         }
     }
 

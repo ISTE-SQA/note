@@ -15,6 +15,7 @@ import type {
     MailFolderRole,
     MailMessage,
     MailProvider,
+    MailSearchHit,
     OutgoingMail,
     SentMail
 } from "./provider.js";
@@ -80,8 +81,92 @@ function referencesOf(parsed: ParsedMail): string[] {
     return (Array.isArray(raw) ? raw : [raw]).filter((entry) => typeof entry === "string" && entry.length > 0);
 }
 
+/**
+ * How many mailboxes one search may open.
+ *
+ * Not a performance tuning number: it is the bound between a search box and somebody else's IMAP
+ * server. An account with a folder per year and a folder per project has dozens, and a search that
+ * selected every one of them on every query is the thing §7.7's "never a sync-all path" is about,
+ * arrived at through a different door.
+ */
+const maxSearchFolders = 8;
+
+/** And how many hits are taken from each, so one broad match cannot fill the answer by itself. */
+const perFolderHits = 10;
+
+/**
+ * Which mailboxes to try, in the order a person would look.
+ *
+ * The walk stops as soon as it has enough, so this is not cosmetic — it decides which folders go
+ * unsearched when the cap bites. What arrived, what was sent, what was filed; then everything else in
+ * the order the server lists it. The two nobody means when they search are last, because a match in
+ * `Trash` is usually not the one being looked for.
+ */
+function orderedForSearch(folders: MailFolder[]): string[] {
+    const rank = (folder: MailFolder): number => {
+        switch (folder.specialUse) {
+            case "inbox":
+                return 0;
+            case "sent":
+                return 1;
+            case "archive":
+                return 2;
+            case "junk":
+                return 8;
+            case "trash":
+                return 9;
+            default:
+                return 4;
+        }
+    };
+    return folders
+        .filter((folder) => !folder.noSelect)
+        .map((folder, index) => ({ folder, order: [rank(folder), index] as const }))
+        .sort((left, right) => left.order[0] - right.order[0] || left.order[1] - right.order[1])
+        .map((entry) => entry.folder.path);
+}
+
+/**
+ * One parsed MIME message, as the mirror's containers are written from.
+ *
+ * Extracted so that {@link ImapMailProvider.fetchOne} — the mirror-on-demand path — produces exactly
+ * what a mirror pass produces (ADR 0062). A mail filed by clicking a search result and the same mail
+ * filed by the poll must be the same container, or the two write paths drift and only one of them is
+ * ever looked at closely.
+ */
+function toMessage(parsed: ParsedMail, uid: number, path: string, seen: boolean | undefined): MailMessage {
+    return {
+        uid,
+        messageId: parsed.messageId ?? `${path}:${uid}`,
+        inReplyTo: parsed.inReplyTo ?? undefined,
+        references: referencesOf(parsed),
+        subject: parsed.subject ?? "(no subject)",
+        from: addressesOf(parsed.from)[0],
+        to: addressesOf(parsed.to),
+        cc: addressesOf(parsed.cc),
+        date: (parsed.date ?? new Date()).toISOString(),
+        markdown: bodyOf(parsed),
+        // Kept whole, unparsed and unsanitised. Everything that makes it safe to look at happens where
+        // it is looked at (`html.ts`), because that is the only place that knows what "safe" means for
+        // the surface it is being drawn on.
+        html: typeof parsed.html === "string" ? parsed.html : undefined,
+        attachments: attachmentsOf(parsed),
+        seen: seen ?? false
+    };
+}
+
 export class ImapMailProvider implements MailProvider {
     private client: ImapFlow | undefined;
+
+    /**
+     * Where a folder-level failure goes.
+     *
+     * A search touches several mailboxes and any one of them may refuse — a permission, a folder that
+     * has gone since it was listed — and none of that is a failed search. The provider has no logger
+     * of its own, so the caller lends it one; without it the failures are silent, which is the right
+     * default for a class that is also used in tests.
+     */
+    log: ((message: string, error?: unknown) => void) | undefined;
 
     constructor(private readonly settings: MailAccountSettings) {}
 
@@ -153,25 +238,9 @@ export class ImapMailProvider implements MailProvider {
                 if (sinceUid && message.uid <= sinceUid) {
                     continue;
                 }
-                const parsed = await simpleParser(message.source);
-                messages.push({
-                    uid: message.uid,
-                    messageId: parsed.messageId ?? `${path}:${message.uid}`,
-                    inReplyTo: parsed.inReplyTo ?? undefined,
-                    references: referencesOf(parsed),
-                    subject: parsed.subject ?? "(no subject)",
-                    from: addressesOf(parsed.from)[0],
-                    to: addressesOf(parsed.to),
-                    cc: addressesOf(parsed.cc),
-                    date: (parsed.date ?? new Date()).toISOString(),
-                    markdown: bodyOf(parsed),
-                    // Kept whole, unparsed and unsanitised. Everything that makes it safe to look at
-                    // happens where it is looked at (`html.ts`), because that is the only place that
-                    // knows what "safe" means for the surface it is being drawn on.
-                    html: typeof parsed.html === "string" ? parsed.html : undefined,
-                    attachments: attachmentsOf(parsed),
-                    seen: message.flags?.has("\\Seen") ?? false
-                });
+                messages.push(
+                    toMessage(await simpleParser(message.source), message.uid, path, message.flags?.has("\\Seen"))
+                );
             }
             // Oldest first: the mirror creates containers in this order, and a thread reads in the
             // order it happened.
@@ -182,6 +251,103 @@ export class ImapMailProvider implements MailProvider {
         } finally {
             lock.release();
         }
+    }
+
+    /**
+     * One message, by mailbox and uid — what mirror-on-demand fetches when a search hit is clicked
+     * (ADR 0062).
+     *
+     * `undefined` rather than an error when it is not there: between the search and the click the mail
+     * may have been deleted, moved, or had its `UIDVALIDITY` reset underneath it. All three mean the
+     * same thing to the person who clicked, and none of them is this plugin failing.
+     */
+    async fetchOne(path: string, uid: number): Promise<MailMessage | undefined> {
+        const client = await this.connected();
+        const lock = await client.getMailboxLock(path);
+        try {
+            const message = await client.fetchOne(String(uid), { source: true, uid: true, flags: true }, { uid: true });
+            if (!message || !message.source) {
+                return undefined;
+            }
+            return toMessage(await simpleParser(message.source), message.uid, path, message.flags?.has("\\Seen"));
+        } finally {
+            lock.release();
+        }
+    }
+
+    /**
+     * `SEARCH TEXT`, folder by folder, bounded at both ends (ADR 0062).
+     *
+     * IMAP has no cross-mailbox search — `SEARCH` runs against the selected mailbox and nothing else —
+     * so this is a lock, a search and a fetch per folder, and the whole design is about how few of
+     * those to do. Two bounds:
+     *
+     * - **how many mailboxes are opened at all** ({@link maxSearchFolders}), which is what stops a
+     *   server with two hundred archive folders being walked on somebody's keystroke;
+     * - **how many hits are taken from each** ({@link perFolderHits}), because a query like "invoice"
+     *   matches half a mailbox and the reader is going to look at the first few.
+     *
+     * The order the folders are tried in is the order a person would: what arrived, what they sent,
+     * what they filed, then everything else. That matters because the walk stops early once it has
+     * enough, so the cap decides *which* mailboxes go unsearched.
+     *
+     * `TEXT` rather than `SUBJECT` or `BODY`: it is headers *and* body, which is what somebody typing
+     * into a search box means, and it is the server's own index doing the work.
+     */
+    async search(query: string, options: { limit: number; folder?: string }): Promise<MailSearchHit[]> {
+        const terms = query.trim();
+        if (!terms) {
+            return [];
+        }
+        const client = await this.connected();
+        const folders = options.folder
+            ? [options.folder]
+            : orderedForSearch(await this.listFolders()).slice(0, maxSearchFolders);
+
+        const hits: MailSearchHit[] = [];
+        for (const path of folders) {
+            if (hits.length >= options.limit) {
+                break;
+            }
+            let lock;
+            try {
+                lock = await client.getMailboxLock(path);
+            } catch (error) {
+                // A mailbox that will not open — permissions, a folder that has gone — is one folder's
+                // worth of nothing, not a failed search.
+                this.log?.(`could not open ${path} to search it`, error);
+                continue;
+            }
+            try {
+                const found = await client.search({ text: terms }, { uid: true });
+                if (!found || found.length === 0) {
+                    continue;
+                }
+                // The newest, which is the end: uids ascend with arrival. A folder of four hundred
+                // matches contributes its most recent handful and the rest stay on the server.
+                const newest = [...found].sort((left, right) => left - right).slice(-perFolderHits);
+                for await (const message of client.fetch(newest, { envelope: true, uid: true }, { uid: true })) {
+                    const envelope = message.envelope;
+                    const sender = envelope?.from?.[0];
+                    hits.push({
+                        path,
+                        uid: message.uid,
+                        messageId: envelope?.messageId ?? `${path}:${message.uid}`,
+                        subject: envelope?.subject ?? "(no subject)",
+                        from: sender?.name || sender?.address || "",
+                        date: (envelope?.date ?? new Date(0)).toISOString()
+                    });
+                }
+            } catch (error) {
+                this.log?.(`could not search ${path}`, error);
+            } finally {
+                lock.release();
+            }
+        }
+
+        // Newest first across everything that was searched. The folders were tried in a useful order,
+        // but within the answer the reader wants recency, not mailbox order.
+        return hits.sort((left, right) => Date.parse(right.date) - Date.parse(left.date)).slice(0, options.limit);
     }
 
     /**

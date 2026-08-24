@@ -63,6 +63,19 @@ function fakeProvider(messages: MailMessage[], uidValidity = 1) {
             }
         },
         send: async () => ({ messageId: "<sent@note.test>", appended: { path: "Sent", uid: 1 } }),
+        search: async (query, options) =>
+            state.messages
+                .filter((entry) => entry.subject.toLowerCase().includes(query.toLowerCase()))
+                .slice(0, options.limit)
+                .map((entry) => ({
+                    path: "INBOX",
+                    uid: entry.uid,
+                    messageId: entry.messageId,
+                    subject: entry.subject,
+                    from: entry.from?.address ?? "",
+                    date: entry.date
+                })),
+        fetchOne: async (_path, uid) => state.messages.find((entry) => entry.uid === uid),
         close: async () => undefined
     };
     return { provider, asked, flagged, state };
@@ -92,6 +105,24 @@ function fakeMailbox(folders: { path: string; name?: string; specialUse?: MailFo
         },
         markSeen: async () => undefined,
         send: async () => ({ messageId: "<sent@note.test>", appended: { path: "Sent", uid: 1 } }),
+        search: async (query, options) =>
+            [...state.entries()]
+                .flatMap(([path, messages]) => messages.map((entry) => ({ path, entry })))
+                .filter(({ entry }) => entry.subject.toLowerCase().includes(query.toLowerCase()))
+                .slice(0, options.limit)
+                .map(({ path, entry }) => ({
+                    path,
+                    uid: entry.uid,
+                    messageId: entry.messageId,
+                    subject: entry.subject,
+                    from: entry.from?.address ?? "",
+                    date: entry.date
+                })),
+        /**
+         * Answers for a mailbox the *mirror* has never listed, which is what mirror-on-demand is for:
+         * a search reaches folders no poll has opened, and `fetchOne` has to work there.
+         */
+        fetchOne: async (path, uid) => (state.get(path) ?? []).find((entry) => entry.uid === uid),
         close: async () => undefined
     };
     return { provider, state };
@@ -403,5 +434,131 @@ describe("a conversation across folders", () => {
         expect(roles).toContain("inbox");
         expect(roles).toContain("sent");
         expect(roles).toContain("drafts");
+    });
+});
+
+/**
+ * Mirror-on-demand (ADR 0062): one mail, fetched and filed because somebody clicked a search result.
+ *
+ * Everything here is about it being the **same writer** as the poll. A mail filed by clicking a search
+ * hit and the same mail filed by the timer must be one container — threaded where it belongs, linked
+ * from the folder it arrived in — or the two write paths drift and only one of them is ever looked at
+ * closely.
+ */
+describe("storing one message on demand", () => {
+    it("files a mail from a mailbox no pass has ever opened", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = fakeMailbox([
+            { path: "INBOX", specialUse: "inbox", messages: [message(1, "Recent")] },
+            // Never listed by a pass in this test — it is reached only by uid, which is what a search
+            // hit gives you.
+            { path: "Archive/2019", messages: [message(88, "The one from years ago")] }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+
+        const stored = await mirror.storeOne(account.id, "Archive/2019", 88);
+
+        expect(stored).toBeDefined();
+        const message88 = platform.containers.get(stored!);
+        expect(message88?.type).toBe("mail-message");
+        expect(message88?.title).toBe("The one from years ago");
+        // The folder was made for it, because a mail cannot be filed into a folder that is not here.
+        const folder = ofType(platform, "mail-folder").find(
+            (entry) => (entry.config as Record<string, unknown>).path === "Archive/2019"
+        );
+        expect(folder).toBeDefined();
+        expect(message88?.parentId).toBe(folder!.id);
+    });
+
+    /**
+     * The claim that makes this safe to hang off a click: clicking twice cannot make two mails, and a
+     * hit for something already mirrored resolves to what is already there.
+     */
+    it("is idempotent, so a second click is the same container", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = fakeMailbox([{ path: "INBOX", specialUse: "inbox", messages: [message(7, "Only once")] }]);
+        const mirror = mirrorFor(platform, provider);
+
+        const first = await mirror.storeOne(account.id, "INBOX", 7);
+        const second = await mirror.storeOne(account.id, "INBOX", 7);
+
+        expect(second).toBe(first);
+        expect(ofType(platform, "mail-message").filter((entry) => entry.title === "Only once")).toHaveLength(1);
+    });
+
+    /** And the same when the poll got there first: one mail, whichever writer arrived. */
+    it("resolves to what a pass already mirrored rather than filing it again", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = fakeMailbox([
+            { path: "INBOX", specialUse: "inbox", messages: [message(3, "Already here")] }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        const stored = await mirror.storeOne(account.id, "INBOX", 3);
+
+        expect(platform.containers.get(stored!)?.title).toBe("Already here");
+        expect(ofType(platform, "mail-message").filter((entry) => entry.title === "Already here")).toHaveLength(1);
+    });
+
+    /**
+     * **The high-water mark must not move.**
+     *
+     * A mail from years ago has a uid far below the mark, and one from a folder nobody has mirrored is
+     * not evidence about any other message in it. Advancing the cursor here would tell the next poll
+     * that everything up to that uid has been fetched, which is the opposite of the truth — and the
+     * mail between would never arrive.
+     */
+    it("does not tell the next poll that it has read the folder", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = fakeMailbox([
+            { path: "INBOX", specialUse: "inbox", messages: [message(1, "First"), message(2, "Second")] }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        const inbox = ofType(platform, "mail-folder").find(
+            (entry) => (entry.config as Record<string, unknown>).path === "INBOX"
+        )!;
+        const markBefore = (platform.containers.get(inbox.id)!.config as Record<string, unknown>).lastUid;
+        // Or the assertion below passes by both values being `undefined`, which would prove nothing.
+        expect(markBefore).toBe(2);
+
+        // A mail the pass has already seen, clicked again from a search result.
+        await mirror.storeOne(account.id, "INBOX", 1);
+
+        expect((platform.containers.get(inbox.id)!.config as Record<string, unknown>).lastUid).toBe(markBefore);
+    });
+
+    it("threads a mail into the conversation it belongs to, exactly as a pass would", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const reply = message(9, "Re: Plans", { inReplyTo: "<4@note.test>", references: ["<4@note.test>"] });
+        const { provider } = fakeMailbox([
+            { path: "INBOX", specialUse: "inbox", messages: [message(4, "Plans")] },
+            { path: "Archive", messages: [reply] }
+        ]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        const stored = await mirror.storeOne(account.id, "Archive", 9);
+
+        const parent = platform.containers.get(platform.containers.get(stored!)!.parentId!);
+        expect(parent?.type).toBe("mail-thread");
+        // Both messages in it, which is the whole of "the same writer as the poll".
+        expect(ofType(platform, "mail-message").filter((entry) => entry.parentId === parent!.id)).toHaveLength(2);
+    });
+
+    it("answers with nothing when the mail has gone since the search", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = fakeMailbox([{ path: "INBOX", specialUse: "inbox", messages: [message(1, "Here")] }]);
+
+        // Deleted upstream between the search and the click, which is the case this exists for.
+        expect(await mirrorFor(platform, provider).storeOne(account.id, "INBOX", 999)).toBeUndefined();
     });
 });

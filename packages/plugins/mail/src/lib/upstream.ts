@@ -1,0 +1,162 @@
+import type { ContainerContext, ContainerSearchHit, ContainerSearchRequest } from "@note/plugin-api";
+import { targetOf, type MailTarget } from "./navigators";
+
+/**
+ * Searching the mail server itself, past what has been mirrored (ADR 0062).
+ *
+ * The mirror keeps the most recent `recent` per folder on purpose — §7.7's "never a sync-all path" —
+ * so the platform's index holds a window and the rest of somebody's mail is upstream. IMAP has had a
+ * server-side `SEARCH` since 1988 that finds it in one round trip per mailbox, and this is how the
+ * panel reaches it: `ctx.containers.searchUpstream` goes to the platform, which forwards to this
+ * plugin's own service, which is the only thing holding the password (ADR 0010).
+ *
+ * A hit that comes back is **not a container**. It has never been mirrored, so it has no id in this
+ * instance and no place in the tree — which is why clicking one is a second call rather than an open.
+ */
+
+/**
+ * What a hit carries so that clicking it can fetch the mail behind it.
+ *
+ * Nested under `upstream` rather than being the locator outright, because `reveal` gets hits from two
+ * places: the index, whose hits are containers with no locator at all, and this. One shape to test
+ * for beats guessing from the absence of fields.
+ */
+export interface UpstreamLocator {
+    upstream: {
+        /** Handed back to the service untouched. For mail: a mailbox and a uid. */
+        locator: unknown;
+        upstreamId: string;
+        /** The mailbox, for the breadcrumb. Not a container path — see {@link toHit}. */
+        mailbox: string;
+    };
+}
+
+export function isUpstream(locator: unknown): locator is UpstreamLocator {
+    return typeof locator === "object" && locator !== null && "upstream" in locator;
+}
+
+/** One upstream answer, as a row the shell can draw. */
+function toHit(hit: {
+    id: string;
+    title: string;
+    snippet: string;
+    by?: string;
+    at?: string;
+    locator?: unknown;
+}, containerId: string): ContainerSearchHit {
+    const mailbox = String(hit.id).split(":")[0] ?? "";
+    return {
+        // Prefixed, because this list also holds hits from the index and the two id spaces are
+        // unrelated: a uid of `12` and a container of `12` must not collapse into one row.
+        id: `upstream:${hit.id}`,
+        /**
+         * The container the panel is attached to.
+         *
+         * There is nothing else honest to put here — this mail has no container yet — and it is the
+         * right fallback besides: a `reveal` that cannot mirror ends with the shell opening the
+         * mailbox, which is where the mail is.
+         */
+        containerId,
+        type: "mail-message",
+        title: hit.title,
+        snippet: hit.snippet,
+        /**
+         * The mailbox it is in **upstream**, drawn as a breadcrumb.
+         *
+         * The `id` here is not a container id and is never used as one: `SearchHitRow` compares it
+         * against `relativeTo` to trim the shared prefix and otherwise renders titles. Using the
+         * account's real id would make the row trim *itself* away and show no mailbox at all.
+         */
+        ...(mailbox ? { path: [{ id: `upstream:${mailbox}`, title: mailbox, type: "mail-folder" }] } : {}),
+        locator: {
+            upstream: { locator: hit.locator, upstreamId: hit.id, mailbox }
+        } satisfies UpstreamLocator
+    };
+}
+
+/**
+ * Asks the account's own server, and turns what it says into rows.
+ *
+ * The signal is passed on, which is not a nicety: the panel debounces and aborts, and without it a
+ * fast typist opens an IMAP search per keystroke against somebody else's mail server.
+ */
+export async function searchUpstream(
+    ctx: ContainerContext,
+    request: ContainerSearchRequest
+): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean }> {
+    const answer = await ctx.containers.searchUpstream(ctx.containerId, request.query, {
+        limit: request.limit,
+        signal: request.signal
+    });
+    return {
+        hits: answer.hits.map((hit) => toHit(hit, ctx.containerId)),
+        truncated: answer.truncated
+    };
+}
+
+/**
+ * Clicking an upstream hit: fetch the mail, file it, and show it where it now lives (ADR 0062).
+ *
+ * Three steps, and the third is the one that is easy to leave out. Mirroring gives a container id, and
+ * opening it in a tab would put a mail on screen with no folder around it and no conversation above
+ * it — which is the exact failure `searchCapture` exists to prevent (ADR 0060), arrived at from
+ * inside the client rather than from the palette. So the ancestry of what was just written is walked
+ * and handed to the same navigator a local hit uses.
+ *
+ * `false` when the mail has gone upstream since the search — deleted, moved, a mailbox whose validity
+ * was reset. The shell then falls back to opening the container the hit named, which is the mailbox.
+ */
+export async function revealUpstream(
+    ctx: ContainerContext,
+    locator: UpstreamLocator,
+    reveal: (target: MailTarget) => boolean | Promise<boolean>
+): Promise<boolean> {
+    let containerId: string;
+    try {
+        containerId = await ctx.containers.mirror(ctx.containerId, locator.upstream.locator, locator.upstream.upstreamId);
+    } catch {
+        return false;
+    }
+
+    const target = targetOf({
+        containerId,
+        type: "mail-message",
+        title: "",
+        path: await ancestry(ctx, containerId)
+    });
+    if (!target) {
+        return false;
+    }
+    return reveal(target);
+}
+
+/**
+ * The ancestry of a container that has just been written, root first.
+ *
+ * One `get` per level, which is at most three: a mail sits in a folder, or in a thread in a folder.
+ * The alternative is a search hit's `path`, and this mail was not in the index when the search ran —
+ * it did not exist here at all.
+ */
+async function ancestry(
+    ctx: ContainerContext,
+    containerId: string
+): Promise<{ id: string; title: string; type: string }[]> {
+    const path: { id: string; title: string; type: string }[] = [];
+    let current = containerId;
+    for (let depth = 0; depth < 6; depth += 1) {
+        const container = await ctx.containers.get(current).catch(() => undefined);
+        if (!container?.parentId) {
+            break;
+        }
+        const parent = await ctx.containers.get(container.parentId).catch(() => undefined);
+        if (!parent) {
+            break;
+        }
+        path.unshift({ id: parent.id, title: parent.title, type: parent.type });
+        if (parent.type === "mail-account") {
+            break;
+        }
+        current = parent.id;
+    }
+    return path;
+}

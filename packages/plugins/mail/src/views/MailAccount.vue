@@ -159,6 +159,18 @@ async function reveal(target: MailTarget): Promise<boolean> {
         return false;
     }
     if (!folders.value.some((folder) => folder.id === target.folderId)) {
+        /**
+         * Listed again before giving up, because of mirror-on-demand (ADR 0062).
+         *
+         * Clicking a hit from the mail server fetches that mail and files it — into a folder this
+         * account may never have opened, which the service therefore has to create. The rail is
+         * refreshed by the change event that follows, and that has not arrived yet: this call is one
+         * `await` behind the write. Without this the first mail from an unmirrored mailbox always
+         * opened in a tab of its own, and the second one worked.
+         */
+        await load();
+    }
+    if (!folders.value.some((folder) => folder.id === target.folderId)) {
         // A folder nested inside another one is not on the rail, and neither is one this account has
         // not mirrored. Selecting its parent would be showing a different folder's mail and calling
         // it the answer.

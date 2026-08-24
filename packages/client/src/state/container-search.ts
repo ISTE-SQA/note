@@ -83,6 +83,22 @@ export interface ContainerSearchPanel {
     readonly hasMore: Ref<boolean>;
     readonly loadingMore: Ref<boolean>;
     readonly source: Ref<ContainerSearchSource>;
+    /** Where the upstream's hits begin in {@link hits}, or `-1` when there are none. */
+    readonly upstreamFrom: Ref<number>;
+    /**
+     * The upstream had more than it was asked for (ADR 0062).
+     *
+     * Said out loud because the alternative reading is wrong in a way that matters: a list of twenty
+     * with no note is a claim that there are twenty.
+     */
+    readonly upstreamTruncated: Ref<boolean>;
+    /**
+     * The upstream could not be reached, and the local answer is all there is.
+     *
+     * Distinct from `error`, which means the panel has nothing: here it has the index's answer and is
+     * missing the other half, and a reader who is not told that will read "nothing else matches".
+     */
+    readonly upstreamFailed: Ref<boolean>;
     /** Which hit the keyboard is on; `-1` for none. Reset whenever the results are replaced. */
     readonly cursor: Ref<number>;
     /**
@@ -122,6 +138,19 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
     const hasMore = ref(false);
     const loadingMore = ref(false);
     const source = ref<ContainerSearchSource>("platform");
+    /**
+     * Where the upstream's hits begin in {@link ContainerSearchPanel.hits}, or `-1` when there are none.
+     *
+     * The two halves are appended rather than merged (see `fromUpstream`), and a reader cannot be
+     * expected to work out which is which from the shape of a breadcrumb — the same mail can appear in
+     * both, once because it is here and once because it is on the server, and unlabelled that reads as
+     * a duplicate rather than as two true statements.
+     */
+    const upstreamFrom = ref(-1);
+    /** The upstream had more than it was asked for — see `fromUpstream`. Reset with every query. */
+    const upstreamTruncated = ref(false);
+    /** The upstream could not be reached. The local answer stands; the panel says the rest is missing. */
+    const upstreamFailed = ref(false);
     const cursor = ref(-1);
     const focusRequest = ref(0);
 
@@ -205,11 +234,58 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         hasMore.value = response.hasMore;
     }
 
+    /**
+     * And then whatever the *upstream* has that this instance does not (ADR 0062).
+     *
+     * After the platform's page rather than instead of it, and appended rather than merged: the two
+     * are ranked by different things, by different software, and there is no combined ordering that
+     * means anything. The local answer is a list and the upstream answer is a list after it, which is
+     * also what the reader needs to understand about the difference.
+     *
+     * **First page only.** Upstream paging is somebody else's idea of a page and there is nothing to
+     * line it up with — asking again on "load more" would repeat the same hits under the local ones.
+     *
+     * **A failure here does not fail the panel.** The mail server is unreachable, a token expired, the
+     * request timed out; the local answer is on screen and still correct. It is logged and the list
+     * stands, which is the whole reason this runs separately.
+     */
+    async function fromUpstream(mine: number, request: { query: string; signal: AbortSignal }): Promise<void> {
+        const instance = containerInstance(viewKey);
+        if (!instance?.impl.searchUpstream) {
+            return;
+        }
+        try {
+            const answer = await instance.impl.searchUpstream(instance.ctx, {
+                query: request.query,
+                signal: request.signal,
+                limit: pageSize
+            });
+            if (mine !== ticket) {
+                return;
+            }
+            if (answer.hits.length > 0) {
+                upstreamFrom.value = hits.value.length;
+            }
+            hits.value = [...hits.value, ...answer.hits];
+            upstreamTruncated.value = answer.truncated === true;
+        } catch (thrown) {
+            if (mine !== ticket || request.signal.aborted) {
+                return;
+            }
+            logger.warn("could not search upstream", viewKey, thrown);
+            upstreamFailed.value = true;
+        }
+    }
+
     async function run(more: boolean): Promise<void> {
         cancelPending();
         if (!more) {
             abandon();
             hits.value = [];
+            // All three are statements about the answer being replaced, so they go with it.
+            upstreamFrom.value = -1;
+            upstreamTruncated.value = false;
+            upstreamFailed.value = false;
         }
 
         const trimmed = term.value.trim();
@@ -239,6 +315,9 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
             const request = { query: term.value, signal: controller.signal };
             if (!(await fromPlugin(mine, request))) {
                 await fromPlatform(mine, request);
+                if (!more) {
+                    await fromUpstream(mine, request);
+                }
             }
             if (mine !== ticket) {
                 return;
@@ -302,6 +381,9 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         hasMore,
         loadingMore,
         source,
+        upstreamFrom,
+        upstreamTruncated,
+        upstreamFailed,
         cursor,
         focusRequest,
         runNow(): Promise<void> {

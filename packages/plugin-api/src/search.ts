@@ -114,6 +114,33 @@ export interface ContainerSearchProvider {
      */
     search?(ctx: ContainerContext, request: ContainerSearchRequest): AsyncIterable<ContainerSearchHit>;
     /**
+     * What the **upstream** behind this container has, past what has been mirrored (ADR 0062).
+     *
+     * A third answer, beside {@link search} and the platform's index, and it exists because a mirror
+     * is bounded on purpose: the platform's index holds the recent slice a poll has fetched, and the
+     * rest is on somebody else's server. Without this, "search my mail" answers with *some* of
+     * somebody's mail and does not say so.
+     *
+     * **Runs after the platform's own answer, and only when there is one.** A type that implements
+     * {@link search} has replaced the default outright and is expected to say everything it wants to
+     * say there; this is for the types that keep the index's answer and have more to add. It runs on
+     * the first page only — upstream paging is somebody else's idea of a page and there is nothing
+     * useful to line it up with.
+     *
+     * **Failing is not failing the panel.** The mail server is unreachable, the token has expired, the
+     * request timed out: the local answer is still on screen and still correct, so a rejection here is
+     * logged and the list stands. That is the whole reason this is separate from {@link search} rather
+     * than more of it.
+     *
+     * Pass `request.signal` on. A search box that reaches somebody else's mail server on every
+     * keystroke is a denial-of-service attempt with good intentions, and the panel's debounce and
+     * abort are what stop it being one.
+     */
+    searchUpstream?(
+        ctx: ContainerContext,
+        request: ContainerSearchRequest
+    ): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean }>;
+    /**
      * Draws one hit **on a container of this type**, wherever it was found.
      *
      * Looked up by the hit's own `type`, not by what is being searched: a search under a folder

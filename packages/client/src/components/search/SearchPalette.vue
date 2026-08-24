@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { openContainer } from "@/components/search/navigate";
+import { openSearchHit } from "@/components/search/navigate";
+import type { SearchHit } from "@note/protocol";
 import SearchHitRow from "@/components/search/SearchHitRow.vue";
 import { Command, CommandGroup, CommandItem, CommandList } from "@note/ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@note/ui/dialog";
@@ -106,9 +107,17 @@ async function runCommand(entry: CommandEntry): Promise<void> {
     }
 }
 
-async function openHit(containerId: string): Promise<void> {
+/**
+ * `openSearchHit`, not `openContainer` — capture (ADR 0060).
+ *
+ * A RocketChat message found here opens the RocketChat client with that room and that message
+ * showing, rather than one mirrored message on its own with no room around it. The palette does not
+ * decide that and does not know which types claim it; it hands the whole hit to the one door and the
+ * hit's own ancestry answers.
+ */
+async function openHit(hit: SearchHit): Promise<void> {
     paletteOpen.value = false;
-    await openContainer(containerId);
+    await openSearchHit(hit);
 }
 
 /**
@@ -183,7 +192,7 @@ async function openFullSearch(): Promise<void> {
                                 :value="`hit:${hit.containerId}`"
                                 data-testid="search-hit"
                                 class="items-start py-2"
-                                @select="openHit(hit.containerId)"
+                                @select="openHit(hit)"
                             >
                                 <SearchHitRow :hit="hit" show-snippet />
                             </CommandItem>

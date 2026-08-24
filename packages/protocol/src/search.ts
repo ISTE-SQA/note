@@ -41,8 +41,14 @@ export const searchHitSchema = z.object({
     title: z.string(),
     /** The container's own icon, or null to fall back to the container type's. */
     icon: z.string().nullable(),
-    /** Where it sits, root first, so the UI can show a path without a query per hit. */
-    path: z.array(z.object({ id: idSchema, title: z.string() })),
+    /**
+     * Where it sits, root first, so the UI can show a path without a query per hit.
+     *
+     * The `type` is carried for search **capture** (ADR 0060): resolving which ancestor a hit should
+     * open is a walk over this list, and it has to be answerable without a request per ancestor —
+     * which is the same reason the path is here at all.
+     */
+    path: z.array(z.object({ id: idSchema, title: z.string(), type: z.string() })),
     /** `ts_headline` output: the matching words wrapped in `<mark>`, everything else escaped. */
     snippet: z.string(),
     rank: z.number(),

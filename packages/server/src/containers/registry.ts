@@ -62,6 +62,11 @@ export interface ContainerTypeDescriptor {
      */
     structural: boolean;
     /**
+     * This type handles search for everything beneath it (ADR 0060): a hit anywhere in its subtree
+     * opens **it**, and is then handed to its `reveal`. Declared per type in the manifest.
+     */
+    searchCapture: boolean;
+    /**
      * Context-menu items the owning plugin adds to this type (ADR 0023). Empty for the built-in
      * floor: the platform's own types have no service to forward an action to.
      */
@@ -110,6 +115,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: true,
+        searchCapture: false,
         actions: [],
         capabilities: []
     },
@@ -135,6 +141,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: false,
+        searchCapture: false,
         actions: [],
         capabilities: []
     },
@@ -164,6 +171,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         // Not structural: a section has something to show — the slice of the document under its
         // heading — so clicking one opens it rather than merely expanding it.
         structural: false,
+        searchCapture: false,
         actions: [],
         capabilities: []
     },
@@ -195,6 +203,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: false,
+        searchCapture: false,
         actions: [],
         capabilities: []
     },
@@ -214,6 +223,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         requiresConfiguration: false,
         secrets: [],
         structural: false,
+        searchCapture: false,
         actions: [],
         capabilities: []
     }
@@ -294,6 +304,7 @@ export class ContainerTypeRegistry {
                     copyable: declared.copyable,
                     requiresConfiguration: declared.requiresConfiguration,
                     structural: declared.structural,
+                    searchCapture: declared.searchCapture,
                     crdtSchema: declared.crdt?.schema,
                     configSchema: declared.configSchema,
                     secrets: declared.secrets,

@@ -1,5 +1,5 @@
 import type { ContainerContext, ContainerTypeImpl } from "@note/plugin-api";
-import { shallowReactive } from "vue";
+import { nextTick, shallowReactive } from "vue";
 
 /**
  * The live plugin instances, by view key (ADR 0059).
@@ -33,9 +33,66 @@ export interface ContainerInstance {
  */
 const instances = shallowReactive(new Map<string, ContainerInstance>());
 
+/**
+ * Reveals waiting for a container that has not mounted yet, **by container id**.
+ *
+ * Capture (ADR 0060) opens a container and then asks it to show a descendant, and those are not
+ * simultaneous: the tab appears, the plugin's bundle may still be loading, and the request has to
+ * survive the gap.
+ *
+ * Keyed on the container rather than on the view, and that is the whole of what makes it work. The
+ * caller does not know which view it will land in — `openContainer` may have to create a workspace
+ * first, and until that has happened `activeTabId` is `undefined`, so a caller reading it straight
+ * afterwards addressed a view that did not exist yet and the reveal was silently dropped. What the
+ * caller *does* know is what it asked to be opened.
+ *
+ * One request per container: a person clicking two hits in the same client means the second one.
+ */
+const pending = new Map<string, (instance: ContainerInstance) => void>();
+
+/**
+ * Runs `show` against an instance of `containerId`, now or as soon as one mounts.
+ *
+ * Returns the cancellation, for a caller that stops caring. A request nobody cancels is replaced by
+ * the next one for the same container; it is never timed out, because the honest end of "waiting for
+ * this to finish opening" is the tab going away, and nothing here can tell that from slowness.
+ */
+export function whenContainerShown(containerId: string, show: (instance: ContainerInstance) => void): () => void {
+    for (const instance of instances.values()) {
+        if (instance.containerId === containerId) {
+            show(instance);
+            return () => undefined;
+        }
+    }
+    pending.set(containerId, show);
+    return () => {
+        if (pending.get(containerId) === show) {
+            pending.delete(containerId);
+        }
+    };
+}
+
 /** Registers a mounted instance and hands back the release. */
 export function registerContainerInstance(instance: ContainerInstance): () => void {
     instances.set(instance.viewKey, instance);
+    const waiting = pending.get(instance.containerId);
+    if (waiting) {
+        pending.delete(instance.containerId);
+        /**
+         * **On the next tick, not now.**
+         *
+         * `ContainerHost` registers here *before* it mounts the plugin's application, deliberately, so
+         * that a plugin's own `setup` can ask what is open. The consequence is that at this moment the
+         * plugin has not run yet — its component has registered nothing, and anything `reveal` needs
+         * to reach does not exist. Called synchronously, a queued reveal therefore always failed on
+         * the first try: the RocketChat client opened with no room selected, because its view had not
+         * yet registered the navigator that selects one.
+         *
+         * A tick is enough. `mount` is synchronous through a plugin's `setup`, so by the time this
+         * runs the component has published whatever it publishes.
+         */
+        void nextTick(() => waiting(instance));
+    }
     return () => {
         // Only if it is still ours: a remount registers the new instance before the old one's
         // deferred teardown runs, and a release that did not check would delete the live entry.
@@ -53,4 +110,9 @@ export function containerInstance(viewKey: string | undefined): ContainerInstanc
 /** For tests, and for anything that wants to assert this does not grow without bound. */
 export function containerInstanceCount(): number {
     return instances.size;
+}
+
+/** For tests: how many reveals are still waiting for a view to mount. */
+export function pendingRevealCount(): number {
+    return pending.size;
 }

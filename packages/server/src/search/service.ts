@@ -84,6 +84,7 @@ type PathRow = {
     origin: string;
     id: string;
     title: string;
+    type: string;
 };
 
 export class SearchService {
@@ -534,28 +535,31 @@ export class SearchService {
      * always the end of it nearest the hit. Walking up until the first refusal is therefore the whole
      * rule, and a breadcrumb that starts partway down is the honest picture of what this reader knows.
      */
-    private async paths(userId: string, ids: readonly string[]): Promise<Map<string, { id: string; title: string }[]>> {
+    private async paths(
+        userId: string,
+        ids: readonly string[]
+    ): Promise<Map<string, { id: string; title: string; type: string }[]>> {
         const idList = sql.join(
             ids.map((id) => sql`${id}::uuid`),
             sql`, `
         );
         const rows = await this.db.execute<PathRow>(sql`
             with recursive up as (
-                select c.id as origin, c.id, c.parent_id, c.title, 0 as depth
+                select c.id as origin, c.id, c.parent_id, c.title, c.type, 0 as depth
                 from ${containers} c
                 where c.id in (${idList})
                 union all
-                select up.origin, parent.id, parent.parent_id, parent.title, up.depth + 1
+                select up.origin, parent.id, parent.parent_id, parent.title, parent.type, up.depth + 1
                 from ${containers} parent
                 join up on parent.id = up.parent_id
             )
-            select origin, id, title, depth from up where depth > 0 order by origin, depth desc
+            select origin, id, title, type, depth from up where depth > 0 order by origin, depth desc
         `);
 
-        const paths = new Map<string, { id: string; title: string }[]>();
+        const paths = new Map<string, { id: string; title: string; type: string }[]>();
         for (const row of rows) {
             const path = paths.get(row.origin) ?? [];
-            path.push({ id: row.id, title: row.title });
+            path.push({ id: row.id, title: row.title, type: row.type });
             paths.set(row.origin, path);
         }
 

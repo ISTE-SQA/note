@@ -4,12 +4,13 @@ import { ScrollArea } from "@note/ui/scroll-area";
 import { Input } from "@note/ui/input";
 import Conversation from "./Conversation.vue";
 import RoomMark from "../components/RoomMark.vue";
+import { registerNavigator } from "../lib/navigators";
 import { sectionsOf, unreadIn, type GroupedRooms } from "../lib/rooms";
 import { startChatDrag } from "../lib/drag";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { computed, onMounted, ref, shallowRef, useTemplateRef } from "vue";
+import { computed, nextTick, onMounted, ref, shallowRef, useTemplateRef } from "vue";
 
 /**
  * A RocketChat server, or one section of one: the rooms on the left, the conversation on the right
@@ -46,6 +47,35 @@ const SPLIT_AT = 820;
 const MIN_RAIL = 200;
 const MIN_ROOM = 380;
 const STEP = 24;
+
+/**
+ * Showing a message the reader found somewhere else (ADR 0060).
+ *
+ * This is what `searchCapture` on `rocketchat-server` buys: a hit on a mirrored message opens the
+ * **client**, with the room selected and the message scrolled to and lit, rather than one message on
+ * its own with no room around it and no history above it.
+ *
+ * The room has to be selected before there is a transcript to scroll, and selecting it mounts a
+ * different `Conversation` — hence the `nextTick` and the `key` on that component. Its own registrar
+ * stands down while it is mounted underneath us, so there is exactly one answer per context.
+ */
+props.ctx.onDispose(
+    registerNavigator(props.ctx, {
+        async reveal(roomId, messageId): Promise<boolean> {
+            if (roomId && selected.value !== roomId) {
+                selected.value = roomId;
+                await nextTick();
+            }
+            if (!messageId) {
+                // A hit on the **room itself**: selecting it is the whole of showing it. True only if
+                // the room is actually on screen — in a pane too narrow to split there is no
+                // conversation column, and claiming success would swallow the click.
+                return roomId !== undefined && showing.value === roomId;
+            }
+            return (await conversation.value?.revealMessage(messageId)) ?? false;
+        }
+    })
+);
 
 const isSection = computed(() => props.ctx.container.value.type === "rocketchat-group");
 const only = computed(() =>
@@ -203,6 +233,8 @@ onMounted(() => {
  */
 interface ConversationBox {
     accept(containerId: string, mode: "embed" | "link"): Promise<void>;
+    /** Scrolls to a message and lights it, widening the drawn window or opening a thread to get there. */
+    revealMessage(containerId: string): Promise<boolean>;
 }
 const conversation = useTemplateRef<ConversationBox>("conversation");
 

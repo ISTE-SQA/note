@@ -100,6 +100,11 @@ export interface ContainerTypeDescriptor {
     secrets: string[];
     /** Pure structure: a container of containers, with no view to open. See `state/container-types`. */
     structural: boolean;
+    /**
+     * This type handles search for everything beneath it (ADR 0060): a hit anywhere in its subtree
+     * opens **it**, and is handed the hit to reveal. Where two nest, the outermost wins.
+     */
+    searchCapture: boolean;
     /** Parent types this may live under, created or moved; `"*"` means anywhere the user may edit. */
     creatableIn: string[];
     /** Child types this one will hold; `"*"` means anything the child's own rule allows. */

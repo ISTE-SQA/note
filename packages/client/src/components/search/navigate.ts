@@ -1,8 +1,17 @@
 import { logger } from "@/lib/logger";
-import { containerInstance } from "@/state/container-instances";
+import { containerInstance, whenContainerShown } from "@/state/container-instances";
 import type { ContainerSearchHit } from "@note/plugin-api";
+
+/**
+ * What any search surface can hand {@link openSearchHit}.
+ *
+ * A container's panel holds {@link ContainerSearchHit}; the palette and the start page hold the
+ * index's `SearchHit`, which has no `id` because there a container is its own identity. The one
+ * difference between them is that field, so it is the one thing made optional here.
+ */
+export type OpenableHit = Omit<ContainerSearchHit, "id"> & { id?: string };
 import { router } from "@/router";
-import { isStructural } from "@/state/container-types";
+import { capturesSearch, isStructural } from "@/state/container-types";
 import { ensureContainer, reveal, select } from "@/state/containers";
 import { ensureViewGroupsLoaded, openInLayout } from "@/state/layout";
 import { hasView } from "@/state/plugins";
@@ -126,4 +135,72 @@ export async function revealOrOpen(viewKey: string, hit: ContainerSearchHit): Pr
         }
     }
     await openContainer(hit.containerId);
+}
+
+/**
+ * The container a search hit should **open**, which is not always the container it names (ADR 0060).
+ *
+ * A type that declares `searchCapture` is claiming to be an application over everything beneath it,
+ * so a hit inside its subtree opens *it*. The walk is over the ancestry the hit already carries —
+ * root first, populated by the server so the UI can draw a breadcrumb without a query per hit — which
+ * is why this costs nothing and needs no round trip.
+ *
+ * **Outermost, not nearest.** A RocketChat message's path is `… / server / group / channel / message`,
+ * and where two capturing claims nest the outer one is the application while the inner is a view
+ * inside it. A channel is not a smaller RocketChat.
+ *
+ * A hit whose ancestry the ACL trimmed resolves to whatever is visible, which is the correct answer
+ * and not always the expected one.
+ */
+export function captureFor(hit: OpenableHit): { id: string; title: string } | undefined {
+    return hit.path?.find((entry) => capturesSearch(entry.type));
+}
+
+/**
+ * Opening a search hit, from any surface: the palette, the start page, a container's own panel.
+ *
+ * Three things in order, and the order is the whole of it — resolve what should open, open it, then
+ * hand it the hit. The last two are not simultaneous: the tab appears before the plugin's bundle has
+ * necessarily finished loading, so the reveal waits on the instance rather than on a timer.
+ *
+ * `viewKey` is the panel's own view, when the caller has one. A container's search panel passes it so
+ * that a hit *inside what is already open* is revealed in place rather than opening a second copy of
+ * it; the palette has no view of its own and passes nothing.
+ */
+export async function openSearchHit(hit: OpenableHit, options: { viewKey?: string } = {}): Promise<void> {
+    /**
+     * The index's hit has no `id` of its own, because a container **is** its identity there — only a
+     * find-in-view returns several hits on one container and needs to tell them apart. Filling it in
+     * here is what lets the palette, the start page and a container's panel all hand the same door
+     * the hit they happen to hold.
+     */
+    const whole: ContainerSearchHit = { ...hit, id: hit.id ?? hit.containerId };
+    // Already open in the view that asked: the instance is right there, and revealing beats opening.
+    if (options.viewKey) {
+        const instance = containerInstance(options.viewKey);
+        if (instance?.containerId === whole.containerId || instance?.impl.reveal) {
+            await revealOrOpen(options.viewKey, whole);
+            return;
+        }
+    }
+
+    const capture = captureFor(whole);
+    if (!capture || capture.id === whole.containerId) {
+        await openContainer(whole.containerId);
+        return;
+    }
+
+    await openContainer(capture.id);
+    /**
+     * Waited for **by container**, not by tab.
+     *
+     * `openContainer` may have had to create a workspace before it could put a tab in one, and until
+     * that lands there is no active tab to name — which is exactly what a reveal after a capture runs
+     * into, because capture is most useful from the palette and the palette is most useful when
+     * nothing is open. Reading `activeTabId` here returned `undefined` and the reveal was dropped in
+     * silence; the container is the thing this call actually knows about.
+     */
+    whenContainerShown(capture.id, (instance) => {
+        void revealOrOpen(instance.viewKey, whole);
+    });
 }

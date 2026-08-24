@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import Composer from "../components/Composer.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
+import { registerNavigator } from "../lib/navigators";
 import MessageRow from "../components/MessageRow.vue";
 import PersonCard from "../components/PersonCard.vue";
 import RoomMark from "../components/RoomMark.vue";
@@ -395,6 +396,115 @@ function jumpTo(containerId: string): void {
 }
 
 onBeforeUnmount(() => clearTimeout(landingLight));
+
+/** Polls a condition on the next few frames, for state that arrives asynchronously. */
+async function settles<T>(read: () => T | undefined, within = 6000): Promise<T | undefined> {
+    const deadline = Date.now() + within;
+    for (;;) {
+        const value = read();
+        if (value !== undefined || Date.now() > deadline) {
+            return value;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+}
+
+/**
+ * Showing a message somebody found somewhere else (ADR 0059, ADR 0060).
+ *
+ * Three things stand between a search hit and the reader seeing it, and each is why this is not
+ * simply `jumpTo`:
+ *
+ * - **the room may not be loaded yet.** A reveal arrives with the view, not after it, so the first
+ *   step is to wait for the transcript rather than to conclude the message is not there;
+ * - **it may be above the window.** Only the newest {@link shown} messages are drawn, so a message
+ *   further up has no row to scroll to until the window is widened to include it;
+ * - **it may be a thread reply**, which is deliberately not in the channel at all — it lives in the
+ *   panel beside it, and the panel has to be opened on the right parent first.
+ *
+ * `false` when none of that finds it — a message the mirror has never fetched, most often. The shell
+ * then opens it in a tab, which is what a link to something out of reach has always done here.
+ */
+async function revealMessage(containerId: string): Promise<boolean> {
+    const entry = await settles(() => messages.value.find((row) => row.container.id === containerId));
+    if (!entry) {
+        return false;
+    }
+
+    if (entry.info.threadId) {
+        threadOf.value = entry.info.threadId;
+    } else {
+        const at = channel.value.findIndex((row) => row.container.id === containerId);
+        if (at === -1) {
+            return false;
+        }
+        // Counted from the newest, which is what `shown` means; widening is never narrowing.
+        shown.value = Math.max(shown.value, channel.value.length - at);
+        /**
+         * **Before scrolling, not after.**
+         *
+         * Widening the window admits rows whose text is not in hand, and this transcript deliberately
+         * draws nothing until it is. So the rows appear in a batch some time after `shown` changes,
+         * each one adding height *above* the target — and a scroll issued before that lands on
+         * whatever happened to be at that offset, which in practice was the bottom of the room.
+         */
+        await loadBodies(visible(messages.value, shown.value));
+    }
+
+    /**
+     * **Give up the pin before scrolling anywhere.**
+     *
+     * A room opens pinned to its newest message, and `stickToBottom` puts it back there on every
+     * event that might have moved it — a picture finishing loading, a page of history arriving. So a
+     * jump that only scrolled was undone a moment later by whichever of those fired next, and the
+     * reader watched the transcript slide back to the bottom having been shown nothing.
+     *
+     * Dropping the pin is what a reader scrolling away from the end does, and arriving somewhere
+     * further up on purpose is the same intent. (`jumpTo` above has the same hazard and gets away
+     * with it because a quote is followed on a room that has already settled.)
+     */
+    pinned.value = false;
+
+    await nextTick();
+    const row = await settles(
+        () => view.value?.querySelector<HTMLElement>(`[data-container-id="${CSS.escape(containerId)}"]`) ?? undefined
+    );
+    if (!row) {
+        return false;
+    }
+    // Centred rather than merely in view: a hit at the very bottom edge arrives with nothing above it
+    // and reads as the end of the room rather than as an answer. Same reasoning as `jumpTo`.
+    // Centred rather than merely in view: a hit at the very bottom edge arrives with nothing above it
+    // and reads as the end of the room rather than as an answer. Same reasoning as `jumpTo`.
+    row.scrollIntoView({ block: "center" });
+    // Re-asserted on the next frame, because a face or a picture finishing loading above the target
+    // moves it after the fact. Cheap, and the alternative is a jump that lands a screen out.
+    requestAnimationFrame(() => row.scrollIntoView({ block: "center" }));
+
+    landedOn.value = containerId;
+    clearTimeout(landingLight);
+    landingLight = setTimeout(() => {
+        landedOn.value = "";
+    }, 1600);
+    return true;
+}
+
+/**
+ * Registered **only when this is the container's own view**.
+ *
+ * `ChatView` mounts this component with its own `ctx` and a `roomId`, so both would otherwise write
+ * the same key in the registry. When there is a room list above us, it is the one that answers — it
+ * has to select the room before there is a transcript to scroll.
+ */
+if (props.roomId === undefined) {
+    props.ctx.onDispose(
+        registerNavigator(props.ctx, {
+            // No room list here: this component *is* the room, so a hit on the room itself is
+            // already shown and a hit on a message is a scroll.
+            reveal: (_roomId, messageId) => (messageId === undefined ? Promise.resolve(true) : revealMessage(messageId))
+        })
+    );
+}
 
 /**
  * Every mirrored message in the room, in the order it was said.
@@ -1024,7 +1134,9 @@ async function onDrop(event: DragEvent, where: "room" | "thread"): Promise<void>
 defineExpose({
     async accept(containerId: string, mode: "embed" | "link"): Promise<void> {
         await composer.value?.accept(containerId, mode);
-    }
+    },
+    /** For `ChatView`, which owns the room list and therefore has to select the room first. */
+    revealMessage
 });
 </script>
 

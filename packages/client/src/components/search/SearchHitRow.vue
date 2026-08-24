@@ -22,7 +22,7 @@ const props = defineProps<{
         type: string;
         title: string;
         icon?: string | null;
-        path?: { id: string; title: string }[];
+        path?: { id: string; title: string; type: string }[];
         snippet?: string;
         updatedAt?: string;
     };

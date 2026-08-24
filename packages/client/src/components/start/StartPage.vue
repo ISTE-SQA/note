@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import BrandMark from "@/components/BrandMark.vue";
-import { openContainer } from "@/components/search/navigate";
+import { openContainer, openSearchHit } from "@/components/search/navigate";
 import SearchFilters from "@/components/search/SearchFilters.vue";
 import SearchHitRow from "@/components/search/SearchHitRow.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
@@ -158,7 +158,7 @@ useIntersectionObserver(
 function openFirstHit(): void {
     const first = hits.value[0];
     if (first) {
-        void openContainer(first.containerId);
+        void openSearchHit(first);
     }
 }
 
@@ -259,7 +259,7 @@ function pathOf(containerId: string): string {
                             type="button"
                             class="flex w-full items-start gap-2 rounded-md border border-transparent px-3 py-2 text-left hover:border-border hover:bg-accent/50"
                             data-testid="search-hit"
-                            @click="openContainer(hit.containerId)"
+                            @click="openSearchHit(hit)"
                         >
                             <SearchHitRow :hit="hit" show-snippet show-date />
                         </button>

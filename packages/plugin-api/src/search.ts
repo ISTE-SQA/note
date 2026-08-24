@@ -52,7 +52,7 @@ export interface ContainerSearchHit {
      * already attached to, and repeating its path on every row spends the column on what the reader
      * can see in the tab strip.
      */
-    path?: { id: string; title: string }[];
+    path?: { id: string; title: string; type: string }[];
     /**
      * The matching words with everything else around them. `<mark>` is the only markup that may
      * appear and the only one that is rendered; **everything else must be escaped by whoever wrote

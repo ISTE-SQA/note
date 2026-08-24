@@ -108,6 +108,24 @@ export const manifest = {
             // conversation beside it — and a place the shell refuses to open is a place nobody can
             // use as one. Its sections are still in the tree, and still expand there.
             structural: false,
+            /**
+             * **This server handles search for everything under it** (ADR 0060).
+             *
+             * A message found from anywhere — the palette, the start page, a folder's own panel —
+             * opens *this*, with the room selected and the message scrolled to and lit. The
+             * alternative is what happened before: one mirrored message in a tab, with no room
+             * around it, no history above it and no composer below it, which is technically what was
+             * found and is not what anybody meant.
+             *
+             * The channel below deliberately does **not** declare it. Where two capturing claims
+             * nest the outermost wins, so declaring it there would change nothing; and the reason it
+             * would change nothing is the reason it is right — a channel is not a smaller
+             * RocketChat, it is a room in this one.
+             *
+             * It says nothing about what a search *covers*: open a channel and `Ctrl+F` searches that
+             * channel, exactly as before.
+             */
+            searchCapture: true,
             referencable: true,
             copyable: false,
             requiresConfiguration: true,

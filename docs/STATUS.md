@@ -2,6 +2,60 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-24, later still: a container can capture its subtree's search results** (ADR 0060) —
+phase 3, less mail. A RocketChat message found from the palette now opens the **client**, with the
+room selected and the message scrolled to, in one tab. Verified in a browser against the mirrored
+`RocketChat (dev)` account: searching "flaky" and clicking `#1038` lands on `#1038` in `#backlog`.
+
+- `searchCapture` is a manifest flag, threaded through the server's descriptor and
+  `GET /api/container-types`. Only `rocketchat-server` declares it. **`SearchHit.path` now carries
+  `type`** as well as id and title, because resolving capture is a walk over the ancestry the hit
+  already has and must not cost a request per ancestor.
+- The palette, the start page and a container's own panel all go through one door,
+  `openSearchHit` — which resolves capture, opens, then reveals.
+
+### Three bugs found by running it, all of them ordering
+
+1. **The queue fired before the plugin existed.** `ContainerHost` registers an instance _before_
+   mounting the app, deliberately, so a plugin's `setup` can ask what is open — which means a waiter
+   called synchronously runs before the plugin's component has registered anything. It now fires on
+   `nextTick`. Symptom: the client opened with no room selected.
+2. **`activeTabId` was `undefined` right after the open.** Capture is most useful from the palette,
+   and the palette is most useful when nothing is open — so `openContainer` had to create a workspace
+   first, and there was no active tab to name yet. The wait is keyed on the **container id** now, not
+   the view key, which is the thing the caller actually knows.
+3. **The transcript pulled itself back to the bottom.** A room opens pinned to its newest message and
+   `stickToBottom` restores that on every event that might have moved it. `revealMessage` drops the
+   pin, exactly as a reader scrolling away does, loads the bodies of the widened window _before_
+   scrolling (nothing draws until its text is in hand, so rows were arriving above the target after
+   the scroll), and re-asserts on the next frame. `jumpTo` shares the hazard and gets away with it
+   because a quote is followed on a room that has already settled.
+
+### Two deviations from ADR 0060, recorded rather than hidden
+
+- It said capture would be honoured by `openContainer(id, { via: "search" })`. It is a separate
+  function, `openSearchHit`, because resolution needs the hit's `path` and `openContainer` takes only
+  an id. The semantics are the ADR's: capture on the search path and nowhere else.
+- It said `packages/server/test/manifests.test.ts` would fail a type that captures without a
+  `reveal`. **It cannot** — the server holds the manifest and has never seen a `ContainerTypeImpl`,
+  which is browser code. The check lives in `packages/plugins/rocketchat/test/capture.test.ts`, where
+  both halves are in scope, and belongs in each plugin that declares capture.
+
+### Not done
+
+**Mail does not capture yet.** Same shape as RocketChat — a message means a folder, a list and a
+reading pane — and it is phase 3b in `PLAN.md`. There is also **no e2e for capture**: it needs a
+capturing type with children, and the only one is RocketChat, which the suite has no server for.
+Covered by unit tests for the rule and the queue, the manifest/impl test, and the browser check above.
+
+Server tests **must be run with the dev stack stopped** — 8 failed with Postgres `53300` (too many
+connections) and all 423 passed once it was down. The note about the mock stack applies to the dev
+stack too.
+
+Full e2e 69 passed / 9 skipped, on a warm stack; two tests flake against one that has just restarted.
+
+---
+
 **2026-08-24, later still: the PDF reader answers the shell's find panel, and the exemption list is
 gone** — phase 2b, which closes phase 2 of `docs/proposals/search-in-every-container.md`. There is one
 find bar in the product now, in every container type without exception.

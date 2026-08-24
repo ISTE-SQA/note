@@ -94,6 +94,16 @@ export function canContain(parentType: string | undefined, childType: string | u
 }
 
 /** Whether a link to a container of this type may be put where the container itself may not go. */
+/**
+ * Whether this type handles search for everything beneath it (ADR 0060).
+ *
+ * Read by `openSearchHit` and by nothing else, which is the point: capture changes where a search hit
+ * opens and never what a search covers, nor what the container is when it is reached any other way.
+ */
+export function capturesSearch(type: string | undefined): boolean {
+    return describeType(type)?.searchCapture === true;
+}
+
 export function isReferencable(type: string | undefined): boolean {
     return describeType(type)?.referencable ?? false;
 }

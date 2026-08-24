@@ -1,4 +1,5 @@
 import ChatView from "./views/ChatView.vue";
+import { navigatorFor } from "./lib/navigators";
 import Conversation from "./views/Conversation.vue";
 import DraftView from "./views/DraftView.vue";
 import MessageView from "./views/MessageView.vue";
@@ -51,6 +52,44 @@ const server: ContainerTypeImpl = {
         }
         return lines.join("\n");
     },
+    /**
+     * Showing a message somebody found somewhere else (ADR 0060).
+     *
+     * The manifest declares `searchCapture` on this type, so a hit anywhere beneath a server opens
+     * the **client** and is then handed here. The room comes out of the hit's own ancestry — the
+     * server populates it so a result list can draw a breadcrumb without a request per hit, and it
+     * is the same list capture was resolved from, so nothing extra is fetched to answer this.
+     *
+     * `false` when the view cannot show it — a message the mirror has never fetched, a room that has
+     * gone — and the shell then opens the message in a tab, which is what happened before any of this
+     * existed and is still a reasonable answer.
+     */
+    async reveal(ctx, hit): Promise<boolean> {
+        const navigator = navigatorFor(ctx);
+        if (!navigator) {
+            return false;
+        }
+        // A **room**: selecting it is the whole of showing it, and it has no channel above it.
+        if (hit.type === "rocketchat-channel") {
+            return navigator.reveal(hit.containerId, undefined);
+        }
+        // A **message** or a draft: the nearest channel above it, and then the scroll. A reverse walk
+        // rather than `findLast`, which needs a newer lib target than this package builds against.
+        const path = hit.path ?? [];
+        let room: string | undefined;
+        for (let index = path.length - 1; index >= 0; index -= 1) {
+            if (path[index]!.type === "rocketchat-channel") {
+                room = path[index]!.id;
+                break;
+            }
+        }
+        if (!room) {
+            // A person, a section, a file under a message: nothing this view navigates by. The shell
+            // opens it in a tab of its own, beside the client that capture has already put up.
+            return false;
+        }
+        return navigator.reveal(room, hit.containerId);
+    },
     capabilities: [searchContacts, sendInvitation],
     acceptsEmbeds: true
 };
@@ -71,6 +110,18 @@ const channel: ContainerTypeImpl = {
     type: "rocketchat-channel",
     render(): Component {
         return Conversation;
+    },
+    /**
+     * The same, one level in: a message found by searching **this room** scrolls the transcript
+     * rather than opening the message in a tab beside it.
+     *
+     * This type does not capture — where two capturing claims nest the outermost wins, so declaring
+     * it here would change nothing, and a channel is a room in a RocketChat rather than a smaller
+     * one. `reveal` is a different question from capture and is worth answering anyway: it is what a
+     * panel attached to *this* container calls, and the panel exists whether anything captures or not.
+     */
+    async reveal(ctx, hit): Promise<boolean> {
+        return (await navigatorFor(ctx)?.reveal(undefined, hit.containerId)) ?? false;
     },
     /**
      * The conversation as a transcript: who said what, in order, with the replies under what they

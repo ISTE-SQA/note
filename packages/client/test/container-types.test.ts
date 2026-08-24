@@ -37,6 +37,7 @@ function registry(): ContainerTypeDescriptor[] {
         offered: true,
         referencable: true,
         copyable: true,
+        searchCapture: false,
         actions: []
     };
     return [
@@ -142,5 +143,59 @@ describe("the registry itself", () => {
         // needed it.
         connectionState.value = "open";
         await vi.waitFor(() => expect(types.canContain("directory", "literature")).toBe(true));
+    });
+});
+
+describe("search capture", () => {
+    /**
+     * Which ancestor a search hit opens (ADR 0060). The walk is `captureFor` in
+     * `components/search/navigate.ts`; what these hold is the rule it walks by, because that rule is
+     * the whole decision and it is one line of code either way round.
+     */
+    function capturing(type: string): ContainerTypeDescriptor {
+        return { ...registry()[0]!, type, label: type, searchCapture: true };
+    }
+
+    it("reads the flag off the type, and defaults to not capturing", async () => {
+        listContainerTypes.mockResolvedValue([...registry(), capturing("chat-server")]);
+        const types = await freshModule();
+        await types.ensureContainerTypesLoaded();
+
+        expect(types.capturesSearch("chat-server")).toBe(true);
+        expect(types.capturesSearch("document")).toBe(false);
+        // A type nobody has heard of captures nothing, which is the same answer an empty registry
+        // gives — and the safe one, since it means the hit opens itself.
+        expect(types.capturesSearch("nothing-of-the-sort")).toBe(false);
+        expect(types.capturesSearch(undefined)).toBe(false);
+    });
+
+    it("takes the outermost claim, not the nearest", async () => {
+        // A message's ancestry is root / server / group / channel. If both the server and the channel
+        // claimed capture, the nearest would give the channel — and a channel is not a smaller
+        // RocketChat, it is a room in this one.
+        listContainerTypes.mockResolvedValue([...registry(), capturing("chat-server"), capturing("chat-channel")]);
+        const types = await freshModule();
+        await types.ensureContainerTypesLoaded();
+
+        const path = [
+            { id: "root", type: "directory" },
+            { id: "server", type: "chat-server" },
+            { id: "group", type: "directory" },
+            { id: "channel", type: "chat-channel" }
+        ];
+        // Root first, so the first match down the list is the outermost one.
+        expect(path.find((entry) => types.capturesSearch(entry.type))?.id).toBe("server");
+    });
+
+    it("finds nothing when no ancestor claims it, so the hit opens itself", async () => {
+        listContainerTypes.mockResolvedValue(registry());
+        const types = await freshModule();
+        await types.ensureContainerTypesLoaded();
+
+        const path = [
+            { id: "root", type: "directory" },
+            { id: "folder", type: "directory" }
+        ];
+        expect(path.find((entry) => types.capturesSearch(entry.type))).toBeUndefined();
     });
 });

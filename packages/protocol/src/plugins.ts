@@ -208,6 +208,31 @@ export const containerTypeManifestSchema = z.object({
      * understand from anyone, not a property of the one type that shipped with it.
      */
     structural: z.boolean().default(false),
+    /**
+     * This type **handles search for everything beneath it** (ADR 0060).
+     *
+     * A RocketChat message found from anywhere opens the RocketChat client with that room and that
+     * message showing, rather than opening one mirrored message on its own with no room around it,
+     * no history above it and no composer below it. The same is true of a mail in its folder and a
+     * citation in its library: the thing that knows how to *show* one of those is the application
+     * over the subtree, and the message is a place inside it.
+     *
+     * Two things it deliberately does not mean.
+     *
+     * It does not change what a search **covers**. Open the channel itself and `Ctrl+F` searches that
+     * channel; a container that captures its subtree's *results* has said nothing about scoping, and
+     * conflating the two would make a captured subtree unsearchable from the inside.
+     *
+     * It does not change what the container **is**. A message is still `referencable`, so a link or
+     * an embed pointing at one still resolves to the message. Capture is honoured on the search path
+     * and nowhere else — it is a claim about a gesture, in ADR 0028's sense.
+     *
+     * Where two capturing types nest, the **outermost** wins: a channel is not a smaller RocketChat.
+     * A type that declares this must implement `reveal` (ADR 0059), or capture is strictly worse than
+     * not declaring it — the client opens and the container the user clicked on is thrown away.
+     * `packages/server/test/manifests.test.ts` fails a declaration that does not.
+     */
+    searchCapture: z.boolean().default(false),
     /** Identifies the CRDT layout, e.g. `document@1`. The platform stores bytes; the plugin reads them. */
     crdt: z.object({ schema: z.string().min(1).max(120) }).optional(),
     /** JSON Schemas the AI agent uses to create and edit containers of this type (§5.4). */

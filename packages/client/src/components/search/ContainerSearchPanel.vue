@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { revealOrOpen } from "@/components/search/navigate";
+import { openSearchHit } from "@/components/search/navigate";
 import PluginHitRow from "@/components/search/PluginHitRow.vue";
 import SearchHitRow from "@/components/search/SearchHitRow.vue";
 import { answeringOffline } from "@/lib/api";
@@ -144,13 +144,15 @@ function move(delta: number): void {
 /**
  * Enter with nothing selected takes the top hit, which is the one the ranking is most sure of.
  *
- * `revealOrOpen`, not `openContainer`: a hit may name a place *inside* what is already on screen, and
- * the instance mounted in this view is the only thing that can scroll to it.
+ * `openSearchHit`, so that one door decides what activating a hit means wherever it was clicked. It
+ * tries this view first — a hit naming a place *inside* what is already on screen is revealed in
+ * place rather than opening a second copy of it — and otherwise resolves capture (ADR 0060) exactly
+ * as the palette does.
  */
 function activate(index = panel.value.cursor.value): void {
     const hit = hits.value[index] ?? hits.value[0];
     if (hit) {
-        void revealOrOpen(props.viewKey, hit);
+        void openSearchHit(hit, { viewKey: props.viewKey });
     }
 }
 

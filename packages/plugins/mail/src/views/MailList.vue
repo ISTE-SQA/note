@@ -6,10 +6,8 @@ import MailAvatar from "../components/MailAvatar.vue";
 import { startMailDrag } from "../lib/drag";
 import { readDraft } from "../lib/draft";
 import { readMessage, senderLabel, text, whenLabel, type MessageInfo } from "../lib/config";
-import { previewOf } from "../lib/preview";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
-import { CONTENT } from "@note/editor-document";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
@@ -23,11 +21,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
  * A row is drawn from `config` — sender, date, preview, whether anything is unread — which is why the
  * mirror writes those. Reading the bodies to draw a list would mean opening every mail in the folder
  * to show you that they exist.
- *
- * The one exception is a message mirrored before previews existed, whose `config.preview` is empty.
- * Those bodies *are* read, once, for the rows actually on screen and no more (see {@link backfill}) —
- * a list where half the rows have no content line looks broken in a way that is worth one bounded
- * fetch to avoid.
  *
  * **A row can also be a link** (ADR 0027). A conversation belongs to the account rather than to a
  * folder, so the reply you sent lives in the thread it answers and `Sent` holds a pointer to it. The
@@ -103,9 +96,6 @@ const selectedSubject = props.ctx.view.ref(scope("selectedSubject"), "");
 const scrollTop = props.ctx.view.ref(scope("scrollTop"), 0);
 /** How wide the list is with a conversation open beside it, in pixels — dragged by the separator. */
 const listWidth = props.ctx.view.ref("listWidth", 384);
-
-/** How many missing previews are worth reading bodies for. Beyond this the rows stay bare. */
-const BACKFILL_LIMIT = 40;
 
 const shown = computed(() => {
     const needle = filter.value.trim().toLowerCase();
@@ -259,7 +249,6 @@ async function load(options: { quiet?: boolean } = {}): Promise<void> {
         // do: the sidebar orders by sort key, and a thread's position there is where it was created.
         rows.value = described.filter((row): row is Row => row !== undefined).sort((left, right) => right.at - left.at);
         void follow();
-        void backfill();
         if (!options.quiet) {
             void restoreScroll();
         }
@@ -321,39 +310,6 @@ async function restoreScroll(): Promise<void> {
 
 function onScroll(): void {
     scrollTop.value = listEl.value?.scrollTop ?? 0;
-}
-
-/**
- * Previews for rows the mirror never wrote one for.
- *
- * Sequential rather than parallel, and capped: this opens a CRDT document per message, and forty of
- * those at once on a folder somebody has just scrolled to is the melting-the-server pattern the mirror
- * is careful to avoid. It also runs *after* the list has painted, so the rows appear immediately and
- * the content lines fill in behind them.
- *
- * Nothing is written back. Storing the result would be the browser writing a field the service owns,
- * racing the next mirror pass for it; the cost of recomputing is one document read per legacy message
- * per visit, and legacy messages are a set that only shrinks.
- */
-async function backfill(): Promise<void> {
-    const pending = rows.value.filter((row) => row.preview === "" && row.lastMessageId).slice(0, BACKFILL_LIMIT);
-    for (const row of pending) {
-        try {
-            const handle = await props.ctx.document(row.lastMessageId!);
-            await handle.ready;
-            const preview = previewOf(handle.doc.getText(CONTENT).toString());
-            if (preview) {
-                // Replaced rather than mutated: `rows` is a `shallowRef`, so the row objects are not
-                // reactive and only the array identity changing redraws the list.
-                rows.value = rows.value.map((current) =>
-                    current.container.id === row.container.id ? { ...current, preview } : current
-                );
-            }
-        } catch {
-            // A body that cannot be read is a row without a content line, which is what it was
-            // already. Not worth a message to the user, and certainly not worth stopping the rest.
-        }
-    }
 }
 
 /**

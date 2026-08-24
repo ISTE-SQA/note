@@ -62,6 +62,20 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
   once restated the scrollbar in CSS on the belief that it was. The utilities the component needs are
   compiled into the sheet the shell adopts into every root. What genuinely cannot be the component is a
   `<textarea>`, CodeMirror and pdf.js; those fall back to the bar in `@note/ui/base.css`.
+- **Reach for `@note/ui` before hand-rolling a popup.** `Popover`, `DropdownMenu`, `Dialog` and the
+  rest work inside a plugin's shadow root: `ContainerHost` wraps every plugin in reka's
+  `ConfigProvider` with `teleportTo` pointed at the mount element (ADR 0026), so a portalled menu
+  lands inside the root and the adopted sheet reaches it. Eight panels across two plugins once
+  rebuilt collision-aware placement, click-outside and an Escape stack by hand on the belief that
+  they could not. For a popup anchored to a _place_ rather than an element — a menu at the pointer —
+  pass `anchorAt(rect)` from `@note/ui/lib/anchor` to `PopoverAnchor`'s `reference`.
+- **Where a rule lives is decided by who can match it.** A rule only one template can match goes in
+  that component's `<style scoped>`; a rule two components share, or one reaching DOM we did not
+  render, goes in the plugin's `style.css`. `v-html` output and third-party trees (vue-flow, pdf.js,
+  rendered wikitext) get no scope id, so they are permanently the stylesheet's. Scoped blocks do
+  reach a plugin's shadow root — plugins build with `cssCodeSplit: false`, so an SFC's CSS is in the
+  one sheet the shell adopts — and a parent's scope id lands on a child component's root element,
+  which is how a grid can place a component it does not style.
 - **Never hand-write, generate or copy shadcn-vue components.** Install them with the official CLI:
   `npx shadcn-vue@latest add <name>` (run from `packages/client`). Re-add with `--overwrite` to update.
   `src/components/ui/**` is CLI-owned output — excluded from prettier and eslint, never hand-edited.

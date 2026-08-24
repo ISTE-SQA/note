@@ -4,6 +4,7 @@ import { OperationRegistry, PullBudget, type Operation, type OperationContext } 
 import type { LlmMessage } from "../src/agent/provider.js";
 import { outgrown } from "../src/agent/runtime.js";
 import { offeredCapabilities, pluginOperations } from "../src/agent/operations/plugins.js";
+import { upstreamOperations } from "../src/agent/operations/upstream.js";
 import type { OperationDeps } from "../src/agent/operations/registry.js";
 import type { ContainerTypeDescriptor } from "../src/containers/registry.js";
 
@@ -195,6 +196,115 @@ describe("the pull budget", () => {
         // escalated — charging it would spend the budget on exactly the calls meant to be free.
         expect(await registry.riskOf(capability, turn(8), call)).toBe("read");
         expect(await capability.describe!(turn(8), call)).not.toContain("past the");
+    });
+});
+
+/**
+ * Asking a mirror what it has not fetched, as the assistant (ADR 0062, ADR 0035).
+ *
+ * Two properties, and the first is the one worth a test: a call that leaves this deployment is a
+ * **pull**, whatever it does or does not change, and is bounded per turn like every other one. The
+ * second is that the locator is carried, untouched, in both directions — the platform never reads it,
+ * and a model that reformats it has broken the round trip.
+ */
+describe("searching the system behind a mirror", () => {
+    const asked: { q: string; limit: number }[] = [];
+    const mirrored: unknown[] = [];
+    const deps = {
+        containers: { row: async () => ({ title: "Alice (GreenMail)" }) },
+        upstream: {
+            search: async (_userId: string, _containerId: string, query: { q: string; limit: number }) => {
+                asked.push(query);
+                return {
+                    hits: [
+                        {
+                            id: "INBOX:41",
+                            title: "Rewriting the export pipeline",
+                            snippet: "the export <mark>pipeline</mark> before the release",
+                            by: "Bob Fischer",
+                            at: "2026-03-02T09:00:00.000Z",
+                            locator: { path: "INBOX", uid: 41 }
+                        }
+                    ],
+                    truncated: true
+                };
+            },
+            mirror: async (_userId: string, _containerId: string, request: { locator: unknown }) => {
+                mirrored.push(request.locator);
+                return { containerId: "01a035ee-19f9-712e-90ac-6d174ef9dfb3" };
+            }
+        }
+    } as unknown as OperationDeps;
+
+    const operations = upstreamOperations(deps);
+    const search = operations.find((entry) => entry.name === "search_upstream")!;
+    const copy = operations.find((entry) => entry.name === "mirror_upstream")!;
+    const registry = new OperationRegistry(operations);
+    const turn = (spent: number): OperationContext => {
+        const pulls = new PullBudget(8);
+        for (let index = 0; index < spent; index += 1) {
+            pulls.spend();
+        }
+        return { userId: "u", own: new Set(), pulls };
+    };
+    const call = { containerId: "019ffada-11c3-712f-8cb9-f85e18ce7989", q: "pipeline" };
+
+    it("is a pull, not a read, and spends one of the turn's eight", async () => {
+        const ctx = turn(0);
+
+        await search.run(ctx, call);
+
+        // It changes nothing anywhere, which by the letter of the table is `read` — and it is not,
+        // because it is a request to somebody else's server, made with the user's credential.
+        expect(search.risk).toBe("write");
+        expect(ctx.pulls.spent).toBe(1);
+    });
+
+    it("asks once the allowance is gone, and says why", async () => {
+        expect(await registry.riskOf(search, turn(7), call)).toBe("write");
+        expect(await registry.riskOf(search, turn(8), call)).toBe("confirm");
+        expect(await search.describe!(turn(8), call)).toContain("past the 8");
+        // The approval names the mirror rather than the operation: "search the system behind X" is a
+        // question somebody can answer.
+        expect(await search.describe!(turn(0), call)).toContain("Alice (GreenMail)");
+    });
+
+    it("hands the model prose and keeps the locator whole", async () => {
+        const result = await search.run(turn(0), { ...call, limit: 5 });
+
+        expect(asked.at(-1)).toEqual({ q: "pipeline", limit: 5 });
+        // The panel's highlight is markup, and a model reads prose.
+        expect(result.detail).toContain("the export pipeline before the release");
+        expect(result.detail).not.toContain("<mark>");
+        // And it says what these rows are, because they are not containers and read_container on one
+        // is the mistake this sentence exists to prevent.
+        expect(result.detail).toContain("mirror_upstream");
+        expect((result.value as { hits: { locator: unknown }[] }).hits[0]!.locator).toEqual({
+            path: "INBOX",
+            uid: 41
+        });
+    });
+
+    it("passes the locator back untouched, and counts what it filed as its own", async () => {
+        const ctx = turn(0);
+
+        const result = await copy.run(ctx, {
+            containerId: call.containerId,
+            locator: { path: "INBOX", uid: 41 }
+        });
+
+        // Never parsed here: what a mailbox and a uid mean is the mail plugin's business (ADR 0062).
+        expect(mirrored.at(-1)).toEqual({ path: "INBOX", uid: 41 });
+        expect(ctx.pulls.spent).toBe(1);
+        expect(result.value).toEqual({ containerId: "01a035ee-19f9-712e-90ac-6d174ef9dfb3" });
+        // Filed by this turn, so undoing it in the same turn is ordinary rather than a confirmation.
+        expect(ctx.own.has("01a035ee-19f9-712e-90ac-6d174ef9dfb3")).toBe(true);
+    });
+
+    it("offers no way to push anything upstream", () => {
+        // §8's rule, stated by absence: pull, never push. A `send` here would be one line and is the
+        // line this test exists to stop somebody adding.
+        expect(operations.map((entry) => entry.name)).toEqual(["search_upstream", "mirror_upstream"]);
     });
 });
 

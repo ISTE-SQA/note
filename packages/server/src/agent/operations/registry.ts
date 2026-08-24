@@ -1,4 +1,4 @@
-import { escalate, type Risk } from "@note/protocol";
+import { escalate, type Risk, type UpstreamHit } from "@note/protocol";
 import type { AclService } from "../../containers/acl.js";
 import type { ContentWriter } from "../../containers/content.js";
 import type { DocumentProjection } from "../../containers/projection.js";
@@ -47,6 +47,8 @@ export interface OperationDeps {
     memory: MemoryWriter;
     /** Building a workflow out of a description of one (ADR 0057). */
     workflows: WorkflowAuthor;
+    /** Asking a mirror what it has not fetched (ADR 0062). */
+    upstream: UpstreamAsker;
 }
 
 /**
@@ -63,6 +65,24 @@ export interface MemoryWriter {
  * a graph to be written, and nothing about how a graph is stored.
  */
 export type { WorkflowAuthor } from "../../workflows/authoring.js";
+
+/**
+ * The upstream doors (ADR 0062), as the operations see them. The implementation lives in
+ * `containers/upstream.ts`; these are the two methods they need, and the shape keeps the dependency
+ * one-way — an operation knows how to ask a mirror about its own system, and nothing about IMAP.
+ */
+export interface UpstreamAsker {
+    search(
+        userId: string,
+        containerId: string,
+        query: { q: string; limit: number }
+    ): Promise<{ hits: UpstreamHit[]; truncated: boolean }>;
+    mirror(
+        userId: string,
+        containerId: string,
+        request: { locator: unknown; upstreamId?: string }
+    ): Promise<{ containerId: string }>;
+}
 
 /**
  * The projection door (ADR 0036), as the operations see it. The implementation lives in

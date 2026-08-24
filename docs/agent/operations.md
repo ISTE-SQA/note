@@ -180,6 +180,28 @@ among them is refused with the list rather than gated.
 > `invitees`, because a guest list is the part of an appointment that turns into messages later.
 > Every capability's class is in its plugin's section below.
 
+**`search_upstream`** — searches the **external system a mirror stands for**: a mail account's IMAP
+server, a chat server, a wiki. It exists because `search_containers` reads what this instance holds,
+and for a mirror that is the recent part on purpose (§7.7) — the mail from March, the room's first
+year and the wiki page nobody here has opened are all upstream and all invisible to it. Takes the
+mirror's `containerId`, the words, and a `limit` (≤ 20); the words are passed on untouched, so the
+upstream's own syntax works. It is narrowed by what it is called on: a folder searches that mailbox, a
+room that room, an account or a server everything it can reach. **The results are not containers** —
+they have no id here and cannot be read — and each carries an opaque `locator` for the next call.
+
+**`mirror_upstream`** — takes one of those locators back and files the thing behind it in the tree, so
+it can be read, quoted and linked like anything else. Answers with a container id, which may be one
+that already existed: something already here is not copied twice.
+
+> **Both are 🔵, and neither changes anything of yours.** By the letter of the table above a search
+> that writes nothing is 🟢 — it is not, because of the rule about the outside world. A call that
+> reaches a wiki, a mail server or somebody's chat spends an API budget that is not ours, appears in
+> somebody else's logs, and can get an account rate-limited; a person who agreed the assistant may
+> read their tree did not thereby agree it may interrogate their employer's chat server. So both are
+> bounded pulls, both spend from the turn's eight, and the ninth asks like every other call that
+> leaves the building. On a container with no upstream — a document, a folder — they are refused with
+> a sentence, which is most containers in the product.
+
 **`run_action`** — runs one of a container type's own actions: `containerId`, the `action` id, and its
 arguments. Actions are the verbs on a mirror — refresh a mailbox, fetch a wiki page, load another page
 of a room's history. The class works exactly as it does for a capability: the door declares 🟢, the
@@ -371,6 +393,8 @@ leave the building — including a read receipt.
 | Operation                        | Class | What it does                                                                                                                                                          |
 | -------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `refresh` (action)               | 🔵    | Asks the server whether anything new arrived, and mirrors what has. Counts against the turn's pull budget. The service already does this every 60 seconds on its own. |
+| `search_upstream`                | 🔵    | IMAP `SEARCH`, across the account's mailboxes — inbox, sent, archive first, junk and trash last, eight of them at most. Envelopes only: a subject, a sender, a date.  |
+| `mirror_upstream`                | 🔵    | Fetches one of those mails and files it where the mirror would have. The body arrives with it, so `read_container` works from then on.                                |
 | reading or writing `password`    | 🔴    | It is a container secret. No client sees it (ADR 0010).                                                                                                               |
 | changing the host, port, address | 🔴    | Reconfiguring an account is administration of a credentialed connection.                                                                                              |
 
@@ -383,6 +407,7 @@ leave the building — including a read receipt.
 | ---------------------------------------- | ----- | --------------------------------------------------------------------------------- |
 | `list_children`                          | 🟢    | Pages the folder. A folder with 40 000 mails lists a window, not the whole thing. |
 | `create_container` (a `mail-draft` here) | 🔵    | Starts a new draft in this folder.                                                |
+| `search_upstream`                        | 🔵    | The same IMAP search, narrowed to **this mailbox** — the folder's own path.       |
 
 ### `mail-thread`, `mail-message`
 
@@ -428,11 +453,13 @@ cannot make anything appear on the server — not a message, not an emoji, not a
 - **Text:** the server's description — URL, the channels mirrored.
 - **Assistant may create:** no (`requiresConfiguration`).
 
-| Operation                           | Class | What it does                                                                                                                    |
-| ----------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------- |
-| reading/writing `password`, `token` | 🔴    | Container secrets.                                                                                                              |
-| `contacts.search` (capability)      | 🟢    | People on this server by name or handle. Reads what is mirrored locally.                                                        |
-| `rocketchat.startDirectMessage`     | 🔴    | **Creates a conversation upstream** if one does not exist — visible to the other person as you starting a chat with them. Push. |
+| Operation                           | Class | What it does                                                                                                                                                           |
+| ----------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| reading/writing `password`, `token` | 🔴    | Container secrets.                                                                                                                                                     |
+| `contacts.search` (capability)      | 🟢    | People on this server by name or handle. Reads what is mirrored locally.                                                                                               |
+| `search_upstream`                   | 🔵    | `chat.search`, one request per room — the twelve most recently spoken in, four at a time. RocketChat has no search that spans rooms, so this bound is the whole of it. |
+| `mirror_upstream`                   | 🔵    | Fetches one of those messages and files it in its room, threaded and attached as the mirror would have. Does not tell the server anything was read.                    |
+| `rocketchat.startDirectMessage`     | 🔴    | **Creates a conversation upstream** if one does not exist — visible to the other person as you starting a chat with them. Push.                                        |
 
 ### `rocketchat-channel` — a room
 
@@ -446,6 +473,7 @@ cannot make anything appear on the server — not a message, not an emoji, not a
 | `history` (action)                 | 🔵    | Loads **one more page** of older messages — the same paging your scroll does. Bounded per call and against the turn's budget; the 9th pull in a turn escalates to 🟡.                                   |
 | `fetchAll` (action)                | 🟡    | Reads the room back to its **first message**, page after page. Always asks, in both modes: its manifest already carries the sentence to ask with, and it is a sustained load on somebody else's server. |
 | `stopFetching` (action)            | 🔵    | Ends a fetch in progress. Safe by construction — it only ever does less.                                                                                                                                |
+| `search_upstream`                  | 🔵    | The same search narrowed to **this room**, which is one request rather than twelve — and reaches its whole history, not the pages anybody has scrolled back to.                                         |
 | `read` (action)                    | 🔴    | Tells the server you have read the room. Push.                                                                                                                                                          |
 | `send` (action)                    | 🔴    | Posts a message.                                                                                                                                                                                        |
 | `react` (action)                   | 🔴    | Puts an emoji on somebody's message, under your name, visible to the room. Small, public, and not the assistant's to do.                                                                                |
@@ -501,17 +529,20 @@ operations at all — its whole risk is _how much_ it reads.
 | `fetchAllPages` (action)   | 🟡    | Mirrors the text of **every listed page**. This is the action §7.8's "mirrored locally for agent access" is about, and it is exactly the one that should be a decision rather than a side effect. |
 | `fetchEverything` (action) | 🟡    | Every page's text **plus every picture they embed**. The most expensive single thing in the product.                                                                                              |
 | `stopFetching` (action)    | 🔵    | Ends a fetch in progress.                                                                                                                                                                         |
+| `search_upstream`          | 🔵    | `list=search`, one request for the whole namespace — the wiki's own search, its own syntax, its own highlighted extract. The cheapest of the three mirrors', and the one that adds the most.      |
+| `mirror_upstream`          | 🔵    | Fetches one page found that way and files it as a row with its text. A redirect is followed once, to the page it points at.                                                                       |
 
 ### `mediawiki-page`
 
 - **Text:** the page, translated to markdown at mirror time.
 - **Assistant may create:** no. Pages arrive from the wiki.
 
-| Operation        | Class | What it does                                                                                                                                                                                                    |
-| ---------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read_container` | 🟢    | The page — if it has been fetched.                                                                                                                                                                              |
-| `page` (action)  | 🔵    | Fetches **this one page's** text. Bounded, one request, counts against the pull budget. This is the sensible middle: the assistant reads a wiki page it needs without anyone deciding to mirror the whole wiki. |
-| `edit_container` | 🔴    | The mirror is one-way (ADR 0014). A local edit would be silently overwritten by the next pass, which is worse than refusing.                                                                                    |
+| Operation         | Class | What it does                                                                                                                                                                                                    |
+| ----------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read_container`  | 🟢    | The page — if it has been fetched.                                                                                                                                                                              |
+| `page` (action)   | 🔵    | Fetches **this one page's** text. Bounded, one request, counts against the pull budget. This is the sensible middle: the assistant reads a wiki page it needs without anyone deciding to mirror the whole wiki. |
+| `edit_container`  | 🔴    | The mirror is one-way (ADR 0014). A local edit would be silently overwritten by the next pass, which is worse than refusing.                                                                                    |
+| `search_upstream` | 🔵    | Searches the **whole wiki**, not this page: a site is `structural` and a page is what anybody has open. The scope is the reason the panel labels these results "on the server".                                 |
 
 ---
 

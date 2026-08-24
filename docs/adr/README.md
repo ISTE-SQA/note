@@ -101,3 +101,4 @@ Nothing outstanding.
 | [0060](0060-a-container-captures-its-subtrees-search.md)                   | A container can capture its subtree's search results                                | accepted   |
 | [0061](0061-the-local-copy-is-a-database.md)                               | The local copy is a database, not a cache of answers                                | accepted   |
 | [0062](0062-a-mirror-can-be-asked-what-it-has-not-fetched.md)              | A mirror can be asked what it has not fetched                                       | accepted   |
+| [0063](0063-an-outbound-read-is-a-pull.md)                                 | An outbound read is a pull                                                          | accepted   |

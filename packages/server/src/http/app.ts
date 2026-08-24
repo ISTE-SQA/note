@@ -326,6 +326,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
         text: textProjection,
         plugins: pluginRegistry,
         memory,
+        upstream: upstreamSearch,
         workflows: {
             steps: () => workflowAuthoring.steps(),
             write: (containerId, spec) => workflowAuthoring.write(containerId, spec)

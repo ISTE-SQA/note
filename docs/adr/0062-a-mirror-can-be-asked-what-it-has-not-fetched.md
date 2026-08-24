@@ -4,6 +4,8 @@
 - **Date:** 2026-08-24
 - **Follows:** [ADR 0036](0036-a-containers-text-is-its-plugins-answer.md), [ADR 0059](0059-search-is-a-question-a-container-answers.md)
 - **Constrained by:** [ADR 0035](0035-what-the-agent-may-do.md) — this is a pull, and stays one
+- **Corrected by:** [ADR 0063](0063-an-outbound-read-is-a-pull.md) — one sentence below classifies the
+  assistant's upstream search as 🟢 `read`; it is a bounded pull, 🔵, and spends from the turn's budget
 
 ## Context
 

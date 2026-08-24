@@ -1,6 +1,7 @@
 import { offeredActions, offeredCapabilities, pluginOperations } from "./plugins.js";
 import { readOperations } from "./read.js";
 import { OperationRegistry, type Operation, type OperationDeps } from "./registry.js";
+import { upstreamOperations } from "./upstream.js";
 import { creatableTypes, writeOperations } from "./write.js";
 import { workflowOperations } from "./workflows.js";
 
@@ -33,6 +34,7 @@ export async function buildRegistry(deps: OperationDeps): Promise<OperationRegis
         ...readOperations(deps),
         ...writeOperations(deps),
         ...workflowOperations(deps),
+        ...upstreamOperations(deps),
         ...pluginOperations(deps)
     ];
     const [types, capabilities, actions] = await Promise.all([

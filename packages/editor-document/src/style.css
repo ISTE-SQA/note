@@ -541,6 +541,23 @@
     cursor: zoom-in;
 }
 
+/*
+ * A **selected** picture (`live-preview.ts`), which is what clicking beside one does.
+ *
+ * The same ring a selected card wears, said in one property instead of a pseudo-element: a picture is
+ * one element with a box of its own, so there is nothing here of the problem that rule solves — no
+ * frame wider than the thing in it, and nothing underneath to keep legible. `outline` rather than
+ * `border`, so the picture does not move by two pixels when it is pressed.
+ *
+ * `drawSelection` paints its own rectangle over the range as well; that is correct and wanted, because
+ * a picture in the middle of a sweep across three paragraphs should look like part of the sweep. This
+ * is the ring that says the picture alone is the selection.
+ */
+.cm-note-image-selected {
+    outline: 2px solid var(--brand, currentColor);
+    outline-offset: 1px;
+}
+
 /* --- floating chrome: the format bar and the context menu -------------------------------------
  *
  * Both are absolutely positioned inside `.cm-editor`, which CodeMirror's base theme already makes a
@@ -667,6 +684,22 @@
     display: block;
     padding: 0.5rem 0;
     /*
+     * The lane the ⋯ button stands in: the button, the air either side of it, and nothing else.
+     *
+     * "Beside what was drawn" needs there to *be* a beside, and a table with eight columns fills the
+     * frame — the inset clamped to zero and the button came down on the strip the column grips live
+     * in. Padding here is the room, and it is the card that gives it up, which is the right one to
+     * ask: a table that does not fit is scrolling inside its own box either way.
+     *
+     * Only for a container that marked its extent, and then always — `traceExtent` writes the width
+     * and writes `0px` for everything else, because narrowing a PDF by a button's width to stand
+     * beside it would be taking room from the thing to make space for its own menu. Always, rather
+     * than when it turns out to be needed, because that measurement changes what it measured: the
+     * lane makes the card narrower, a table that just fitted stops fitting, and the answer flips on
+     * every pass.
+     */
+    padding-inline-end: var(--cm-note-embed-menu-lane, 0px);
+    /*
      * Where the container's own edges are, as insets from this wrapper — measured in `traceExtent` and
      * written back over these. Declared here rather than left to each `var()`'s fallback because a
      * custom property inherits *through a shadow boundary*: an embed inside an embedded document, or a
@@ -677,6 +710,14 @@
     --cm-note-embed-drawn-bottom: 0.5rem;
     --cm-note-embed-drawn-left: 0px;
     --cm-note-embed-inset: 0px;
+    /*
+     * The other half of where the ⋯ stands, and it is measured for the same reason the inset is: a
+     * constant is a claim about how tall the thing is, and a citation is two lines with no border.
+     * `0.9rem` — the frame's padding plus a corner gap — is what a card computes, so a card is
+     * unchanged; see `traceExtent`.
+     */
+    --cm-note-embed-menu-top: 0.9rem;
+    --cm-note-embed-menu-lane: 0px;
     /*
      * Whether the ⋯ button is on screen over this card — 0 or 1, and the only statement of it. The
      * button reads it as its own opacity and the card's shadow root reads it as the room to leave for
@@ -849,7 +890,9 @@
  */
 .cm-note-embed-menu {
     position: absolute;
-    top: 0.9rem;
+    /* Measured, not assumed — see `--cm-note-embed-menu-top`: a citation is two lines with no border,
+       and a corner gap below the top of the frame is a card's answer. */
+    top: var(--cm-note-embed-menu-top, 0.9rem);
     /*
      * `--cm-note-embed-inset` is how much of the frame the container left empty on its right, measured
      * from what it marked as its extent (`widgets.ts`). Zero — the default — for everything that fills
@@ -870,11 +913,32 @@
     border-radius: calc(var(--radius, 0.625rem) - 4px);
     opacity: var(--cm-note-embed-menu-shown, 0);
     cursor: pointer;
-    /* `right` as well as `opacity`: the extent is re-measured as a table's columns are typed in, and
-       a button that jumped a centimetre on every keystroke would be worse than one in the corner. */
+    /* `right` and `top` as well as `opacity`: the extent is re-measured as a table's columns are typed
+       in, and a button that jumped a centimetre on every keystroke would be worse than one in the
+       corner. */
     transition:
         opacity 120ms ease,
-        right 140ms ease;
+        right 140ms ease,
+        top 140ms ease;
+}
+
+/*
+ * …except while the edge is being dragged, where the same easing is the thing that looks broken.
+ *
+ * A resize re-measures on every frame, so an eased `right` is 140ms behind the hand the whole way:
+ * the button trails the card's edge, and the gap between them opens and closes as the drag speeds up
+ * and slows down. The transition is there for a change that arrives in one jump — a column being
+ * typed into — and a drag is the opposite of that, a stream of small ones already smooth by virtue of
+ * being continuous. So it is off for exactly the gesture that supplies its own animation.
+ *
+ * The selection ring is measured from the same properties and lagged the same way, so it is here too.
+ */
+.cm-note-embed-block:has(> .cm-note-size-grip[data-dragging]) > .cm-note-embed-menu {
+    transition: opacity 120ms ease;
+}
+
+.cm-note-embed-block:has(> .cm-note-size-grip[data-dragging]).cm-note-embed-selected::after {
+    transition: none;
 }
 
 .cm-note-embed-menu svg {

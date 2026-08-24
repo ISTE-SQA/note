@@ -266,18 +266,25 @@ export class ImageWidget extends WidgetType {
     constructor(
         private readonly src: string,
         private readonly alt: string,
-        private readonly width: number | undefined
+        private readonly width: number | undefined,
+        /** Whether a selection covers the whole picture — the ring, and why the source is not shown. */
+        private readonly selected: boolean
     ) {
         super();
     }
 
     override eq(other: ImageWidget): boolean {
-        return other.src === this.src && other.alt === this.alt && other.width === this.width;
+        return (
+            other.src === this.src &&
+            other.alt === this.alt &&
+            other.width === this.width &&
+            other.selected === this.selected
+        );
     }
 
     override toDOM(view: EditorView): HTMLElement {
         const image = document.createElement("img");
-        image.className = "cm-note-image";
+        image.className = this.selected ? "cm-note-image cm-note-image-selected" : "cm-note-image";
         image.src = this.src;
         image.alt = this.alt;
         showWidth(image, this.width);
@@ -402,13 +409,36 @@ function alignGripToFirstRow(wrapper: HTMLElement, host: HTMLElement): () => voi
  *   visible until the pointer is on them — and it is what the selection ring traces. Several elements
  *   may carry it; the union is the region, which is how a table marks two opposite corner cells.
  *
- * Measured through both shadow roots, which a stylesheet could not do, and published as five custom
+ * Measured through both shadow roots, which a stylesheet could not do, and published as custom
  * properties. Anything that marks nothing — a document, a drawing, a PDF, all of which fill the width
  * — keeps the frame's own edges, which is what the properties fall back to.
  *
  * Every inset is clamped at zero, because a table *wider* than the page is scrolled inside its own
  * box: its edges are then off the side of the pane, and chrome that followed them there would be
  * chrome nobody can reach.
+ *
+ * ## Beside is a claim about two axes, and neither of them held
+ *
+ * "The ⋯ stands beside what was drawn" needs somewhere to stand and a height to stand at, and both
+ * were assumed. The two containers that are not cards each broke a different half:
+ *
+ * - **A container as wide as the frame has no beside.** The inset clamped to zero and the button came
+ *   to rest *on* the container — for a full-width table, on the strip its column grips live in and
+ *   ten pixels into the header row. So a container that marks its extent is given a **lane**: the
+ *   wrapper keeps `--cm-note-embed-menu-lane` of padding on its trailing edge, the card is that much
+ *   narrower than the frame, and the space beside is space that exists.
+ *
+ *   Unconditionally, and that is the point. Reserving it only when a container turned out to be too
+ *   wide is a measurement that changes what it measured: the lane makes the card narrower, a table
+ *   that just fitted stops fitting, and the answer flips on every pass. A rule with no "if" in it
+ *   cannot oscillate — and it costs the narrow case nothing visible, because a container that marks
+ *   an extent is one that is drawing narrower than its frame already.
+ * - **A container shorter than the button has no corner.** The height used to be the constant
+ *   `0.9rem`, a corner gap below the top of the frame, which is right for a card and only for a card.
+ *   A one-line citation is 21px tall and the button is 24: inset a further 6.4 from the top, it hung a
+ *   third of its height below the line it belongs to. A box too short to hold the button centres it
+ *   instead — the same shape of reasoning as `CARD_GRIP` above, and by the same argument it changes
+ *   nothing that was already right, since every card clears the threshold.
  */
 /** `0.4rem`, the inset `.cm-note-embed-menu` keeps from the frame's corner on its own. */
 const CORNER_GAP = 6.4;
@@ -499,7 +529,7 @@ function traceExtent(wrapper: HTMLElement, host: HTMLElement, box: DOMRect): Box
     if (!menu) {
         return drawn;
     }
-    // Where the ⋯ button stands, as an inset from the frame the stylesheet positions it against.
+    // Where the ⋯ button stands, as insets from the frame the stylesheet positions it against.
     //
     // Marked, it goes *beside* what was drawn rather than on top of it: the last column of a table has
     // a header and a grip of its own in exactly the corner this would otherwise cover. The corner gap
@@ -509,14 +539,34 @@ function traceExtent(wrapper: HTMLElement, host: HTMLElement, box: DOMRect): Box
     // product keeps its menu — and the card's corner, not the frame's, since the two parted company
     // when embeds stopped being full width.
     const chrome = outer ?? marked;
+    const stand = chrome ?? card;
     const button = menu.getBoundingClientRect();
+    // The lane, and only for a container that said where it stops. An unmarked one fills the frame by
+    // definition — narrowing it to make room would be taking width from a PDF to stand beside it.
+    wrapper.style.setProperty(
+        "--cm-note-embed-menu-lane",
+        chrome ? `${GAP_BESIDE + button.width + CORNER_GAP}px` : "0px"
+    );
     wrapper.style.setProperty(
         "--cm-note-embed-inset",
-        chrome
-            ? inset(box.right - chrome.right - GAP_BESIDE - button.width - CORNER_GAP)
-            : inset(box.right - card.right)
+        inset(chrome ? box.right - chrome.right - GAP_BESIDE - button.width - CORNER_GAP : box.right - card.right)
     );
+    wrapper.style.setProperty("--cm-note-embed-menu-top", `${stand.top - box.top + descent(stand, button.height)}px`);
     return drawn;
+}
+
+/**
+ * How far below the top of the box the button starts: the corner gap, or centred when the box is too
+ * short to hold both.
+ *
+ * The threshold is the only number here that means anything — a box that can hold the gap and the
+ * button keeps the corner it always had, and every card can. What cannot is a citation, two lines of a
+ * bibliography with no border at all; centring is what puts the button level with the text instead of
+ * a third of its height below it.
+ */
+function descent(box: Box, height: number): number {
+    const room = box.bottom - box.top;
+    return room >= CORNER_GAP + height ? CORNER_GAP : (room - height) / 2;
 }
 
 /**
@@ -600,6 +650,30 @@ function createEmbedMenu(view: EditorView, wrapper: HTMLElement): HTMLElement {
 }
 
 /**
+ * The box the ⋯ stands beside, asked again on a click.
+ *
+ * The same answer `traceExtent` computes and for the same reason, recomputed rather than read back:
+ * what it publishes are insets from the wrapper, and a click has viewport coordinates. Null for a
+ * container that marked nothing, which is the honest answer — an unmarked container fills its frame,
+ * so it has no beside.
+ */
+function chromeBox(host: HTMLElement): Box | null {
+    const root = host.shadowRoot ?? host;
+    const found = markedBox(root, OUTER_EXTENT) ?? markedBox(root, CONTENT_EXTENT);
+    return found && clipTo(found, host.getBoundingClientRect());
+}
+
+/** Whether a press landed level with what the container drew, and to the left or right of it. */
+function besideTheContent(host: HTMLElement, event: MouseEvent): boolean {
+    const chrome = chromeBox(host);
+    if (!chrome) {
+        return false;
+    }
+    const level = event.clientY >= chrome.top && event.clientY <= chrome.bottom;
+    return level && (event.clientX < chrome.left || event.clientX > chrome.right);
+}
+
+/**
  * Clicking the card — but not what is mounted inside it — selects it.
  *
  * The wrapper is full width and the card is as tall as the container in it, so there is real estate
@@ -611,11 +685,30 @@ function createEmbedMenu(view: EditorView, wrapper: HTMLElement): HTMLElement {
  * is mounted: every click inside the container retargets to it, and `target` cannot tell the two
  * apart. The composed path is the real innermost element, and it is only the host or the wrapper when
  * the click landed on our own chrome.
+ *
+ * ## The space beside a container is not always outside it
+ *
+ * That test — the wrapper or the host, nothing else — is a test about *elements*, and it answers the
+ * question only while the empty space beside the container is the wrapper's. For a type that takes the
+ * page's width it is not: a citation's card is as wide as the paragraph above it while the citation
+ * itself is one line of text, so everything to the right of that line is the container's own root, and
+ * clicking there hit the guard and did nothing at all. Selecting is what a caret is for an object, and
+ * the place a person clicks to get one is beside the thing.
+ *
+ * So a press is also ours when it lands level with what the container **marked** and outside it
+ * horizontally — the same box the ⋯ stands beside, and the same argument: a container that has said
+ * where it stops has said that past there is nobody's. Only marked containers, deliberately. Clicking
+ * inside an embedded document has to reach the document, and an unmarked container is one that never
+ * claimed to be narrower than its frame.
+ *
+ * Level, and not merely outside: a table's footer — "add a row", the header-row checkbox — is below
+ * the grid and inside nothing, and clicking a checkbox should tick it rather than select the page it
+ * is on.
  */
 function selectOnClick(view: EditorView, wrapper: HTMLElement, host: HTMLElement): void {
     wrapper.addEventListener("mousedown", (event) => {
         const innermost = event.composedPath()[0];
-        if (innermost !== wrapper && innermost !== host) {
+        if (innermost !== wrapper && innermost !== host && !besideTheContent(host, event)) {
             return;
         }
         const line = lineOf(view, wrapper);

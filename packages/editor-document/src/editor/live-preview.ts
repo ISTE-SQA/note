@@ -11,7 +11,15 @@ import {
 } from "./widgets.js";
 import type { EmbedRenderer } from "./widgets.js";
 import { syntaxTree } from "@codemirror/language";
-import { type EditorState, type Extension, type Range, RangeSet, StateField } from "@codemirror/state";
+import {
+    EditorSelection,
+    type EditorState,
+    type Extension,
+    type Line,
+    type Range,
+    RangeSet,
+    StateField
+} from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { decodeEmbed, safeUrl, widthTail } from "@note/editor-model";
 import type { SyntaxNodeRef } from "@lezer/common";
@@ -118,7 +126,7 @@ export function livePreview(options: LivePreviewOptions = {}): Extension {
         }
     );
 
-    return [blocks, inline, caretOnBlock(blocks)];
+    return [blocks, inline, caretOnBlock(blocks), pictureSelection()];
 }
 
 /**
@@ -140,6 +148,114 @@ function caretOnBlock(blocks: StateField<DecorationSet>): Extension {
         });
         const attributes: Record<string, string> = onBlock ? { class: "cm-note-block-caret" } : {};
         return attributes;
+    });
+}
+
+/** What an `Image` node draws as, and how far the decoration that replaces it reaches. */
+interface Picture {
+    src: string;
+    alt: string;
+    width: number | undefined;
+    /** Past the closing paren, and past the `{width=…}` when there is one. */
+    to: number;
+}
+
+/**
+ * The picture at an `Image` node, or null when it is markup that renders as text.
+ *
+ * One function because two callers have to agree about the range to the character: the decoration
+ * that replaces it, and the press beside it that selects it. They disagreed once, over the
+ * `{width=…}` tail — markdown has no node for it, so it is not in `node.to` — and the visible half of
+ * that is a picture with an option list printed as prose beside it.
+ */
+function pictureAt(state: EditorState, from: number, to: number): Picture | null {
+    const match = /^!\[([^\]]*)\]\(([^)\s]+)/.exec(state.doc.sliceString(from, to));
+    const src = match ? safeUrl(match[2]) : null;
+    if (!match || !src) {
+        return null;
+    }
+    const tail = widthTail(state.doc.sliceString(to, Math.min(state.doc.length, to + 300)), 0);
+    return { src, alt: match[1], width: tail?.width, to: to + (tail?.to ?? 0) };
+}
+
+/** Whether some non-empty selection range contains the whole of `[from, to]`. */
+function wholeOf(state: EditorState, from: number, to: number): boolean {
+    return state.selection.ranges.some((range) => !range.empty && range.from <= from && range.to >= to);
+}
+
+/**
+ * The picture a line **consists of**, or null when the line is anything else.
+ *
+ * An illustration in the middle of a sentence is part of the sentence, and clicking after it means
+ * putting the caret after it. A picture alone on a line is an object, and reads as one: it is the
+ * same shape on the page as a card, drawn by the same kind of widget, and the only difference is that
+ * markdown gives it an inline node instead of a block one.
+ */
+function lonePicture(state: EditorState, line: Line): { from: number; to: number } | null {
+    let found: { from: number; to: number } | null = null;
+    syntaxTree(state).iterate({
+        from: line.from,
+        to: line.to,
+        enter(node) {
+            if (found || node.name !== "Image") {
+                return undefined;
+            }
+            const picture = pictureAt(state, node.from, node.to);
+            if (picture) {
+                found = { from: node.from, to: picture.to };
+            }
+            return false;
+        }
+    });
+    if (!found) {
+        return null;
+    }
+    const picture: { from: number; to: number } = found;
+    const before = state.doc.sliceString(line.from, picture.from).trim();
+    const after = state.doc.sliceString(picture.to, line.to).trim();
+    return before === "" && after === "" ? picture : null;
+}
+
+/**
+ * Clicking beside a picture selects it (§7.1), which is what a caret is for a picture.
+ *
+ * A caret cannot go *inside* an object, so for the things this editor draws as objects "selected" is
+ * what "the cursor is here" means — `embed-select.ts` says the same about cards at length. A picture
+ * had no such state: clicking level with one put the caret on its line, live preview did what it is
+ * supposed to do and showed `![alt](url){width=200}`, and the answer to reaching for a picture was
+ * the picture disappearing.
+ *
+ * The selection is the picture's own range, so nothing new has to know about it — Backspace deletes
+ * it, typing replaces it, an arrow key collapses off it and reveals the source, which is right,
+ * because that is somebody moving into the text. The one piece that does know is the branch in
+ * `decorate` that keeps the picture drawn while it is covered.
+ *
+ * Presses **on** the picture are left alone: that gesture already means "open this" (`ImageWidget`),
+ * and the resize handle inside the same box means "drag me".
+ */
+function pictureSelection(): Extension {
+    return EditorView.domEventHandlers({
+        mousedown(event, view) {
+            const target = event.target;
+            if (
+                event.button !== 0 ||
+                (target instanceof Element && target.closest(".cm-note-image, .cm-note-image-box"))
+            ) {
+                return false;
+            }
+            const at = view.posAtCoords({ x: event.clientX, y: event.clientY });
+            if (at === null) {
+                return false;
+            }
+            const picture = lonePicture(view.state, view.state.doc.lineAt(at));
+            if (!picture) {
+                return false;
+            }
+            event.preventDefault();
+            view.dispatch({ selection: EditorSelection.range(picture.from, picture.to) });
+            view.focus();
+            return true;
+        }
     });
 }
 
@@ -349,20 +465,19 @@ function decorate(node: SyntaxNodeRef, state: EditorState, out: Sink, options: L
     }
 
     if (name === "Image") {
-        if (!lineIsActive(state, node.from)) {
-            const source = state.doc.sliceString(node.from, node.to);
-            const match = /^!\[([^\]]*)\]\(([^)\s]+)/.exec(source);
-            const src = match ? safeUrl(match[2]) : null;
-            if (match && src) {
-                // The `{width=…}` after a picture is part of the picture, and the replacement covers
-                // it: markdown has no node for the tail, so leaving it out of the range would draw
-                // the image with the option list printed as prose beside it.
-                const tail = widthTail(state.doc.sliceString(node.to, Math.min(state.doc.length, node.to + 300)), 0);
+        const picture = pictureAt(state, node.from, node.to);
+        if (picture) {
+            // A picture that is **selected** stays a picture. Standing on an object is what a caret is
+            // for something the caret cannot sit inside — it is how a card behaves two branches above
+            // — and revealing the source under a selected picture would answer "select this" by taking
+            // the picture away. Any other reason for the line to be active still shows the markup:
+            // that is somebody editing the line, which is what the source is for.
+            const selected = wholeOf(state, node.from, picture.to);
+            if (selected || !lineIsActive(state, node.from)) {
                 out.solid(
-                    Decoration.replace({ widget: new ImageWidget(src, match[1], tail?.width) }).range(
-                        node.from,
-                        node.to + (tail?.to ?? 0)
-                    )
+                    Decoration.replace({
+                        widget: new ImageWidget(picture.src, picture.alt, picture.width, selected)
+                    }).range(node.from, picture.to)
                 );
                 return false;
             }

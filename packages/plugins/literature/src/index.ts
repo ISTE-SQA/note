@@ -3,6 +3,8 @@ import LibraryView from "./views/LibraryView.vue";
 import LiteratureExport from "./views/LiteratureExport.vue";
 import LiteratureView from "./views/LiteratureView.vue";
 import { describeRow, sortRows } from "./lib/library.js";
+import { isSourceLocator, searchLibrary } from "./lib/find.js";
+import { shelfFor } from "./lib/shelves.js";
 import { formatCitation, parseSources, readSource, sourceConfig, sourceToText, toBibtex } from "./lib/model.js";
 import "./style.css";
 import { bibtexArgs, manifest } from "../manifest.js";
@@ -131,6 +133,28 @@ const library: ContainerTypeImpl = {
 
     render(): Component {
         return LibraryView;
+    },
+
+    /**
+     * `Ctrl+F` on a shelf: the library's own filter, answering the panel (ADR 0059).
+     *
+     * The index would find these rows — they are containers — by the words in their abstracts, ranked
+     * for prose. A bibliography is not searched that way: it is searched by author and year, by the
+     * key somebody types into a citation, and by DOI. `lib/find.ts` has the reasoning; this is the
+     * same `matches` the box above the list uses, so the two agree by construction.
+     */
+    search(ctx, request) {
+        return searchLibrary(request, () => shelf(ctx));
+    },
+
+    /**
+     * Selects the source in the list beside the panel, rather than opening it in a tab.
+     *
+     * The view is asked rather than told, because the row may be filtered out of the list by the
+     * shelf's own search box and only the view knows that.
+     */
+    reveal(ctx, hit) {
+        return isSourceLocator(hit.locator) ? (shelfFor(ctx)?.show(hit.locator.sourceId) ?? false) : false;
     },
 
     /**

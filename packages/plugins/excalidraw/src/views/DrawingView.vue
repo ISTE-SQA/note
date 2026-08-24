@@ -12,6 +12,7 @@ import type { ContainerContext } from "@note/plugin-api";
 import type { AppState, ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
 import type { OrderedExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import { CONTAINER_DRAG_TYPE, decodeContainerDrag, permissionAtLeast } from "@note/protocol";
+import { registerCanvas } from "../lib/canvases";
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 
 /**
@@ -348,6 +349,32 @@ onBeforeUnmount(() => {
     watchingChrome = undefined;
     editor?.destroy();
 });
+
+/**
+ * Showing an element somebody found with `Ctrl+F` (ADR 0059).
+ *
+ * Two moves, and both are needed: the canvas scrolls so the element is on screen, and the element is
+ * **selected** so it can be told apart from everything else that is now also on screen. A drawing is
+ * two-dimensional and a viewport is a window onto it — arriving at the right coordinates with nothing
+ * highlighted leaves a reader looking at a canvas and wondering which shape they were sent to.
+ *
+ * `fitToContent` rather than a zoom of its own: it frames the element at whatever magnification shows
+ * it whole, which for a sticky note is closer than the reader was and for a frame is further away.
+ */
+onBeforeUnmount(
+    registerCanvas(props.ctx, {
+        select(elementId) {
+            const element = api?.getSceneElements().find((entry) => entry.id === elementId);
+            if (!api || !element) {
+                // Deleted between the search and the click, or a rendering with no editor in it.
+                return false;
+            }
+            api.scrollToContent(element, { fitToContent: true, animate: true });
+            api.updateScene({ appState: { selectedElementIds: { [elementId]: true } } });
+            return true;
+        }
+    })
+);
 
 /**
  * A container dropped onto the canvas — from the sidebar, from a tab, from a block in a document

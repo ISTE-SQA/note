@@ -1,6 +1,8 @@
 import DrawingPreview from "./views/DrawingPreview.vue";
 import DrawingView from "./views/DrawingView.vue";
 import { readElements, sceneToText } from "./lib/scene.js";
+import { canvasFor } from "./lib/canvases.js";
+import { isElementLocator, searchDrawing } from "./lib/find.js";
 import "./style.css";
 import { manifest } from "../manifest.js";
 import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
@@ -39,6 +41,31 @@ const drawing: ContainerTypeImpl = {
      * reference if shift was held or if embedding it would close a loop.
      */
     acceptsEmbeds: true,
+
+    /**
+     * `Ctrl+F` on a canvas: which element, not the fact that the drawing matched (ADR 0059).
+     *
+     * The type where the index's one row per container helps least — the words are somewhere in two
+     * dimensions, and quite possibly outside the viewport. `lib/find.ts` names each hit by the thing
+     * it is on, and `reveal` takes the canvas there.
+     */
+    search(ctx, request) {
+        return searchDrawing(ctx, request, async () => {
+            const handle = await ctx.document(ctx.containerId);
+            await handle.ready;
+            return readElements(handle.doc);
+        });
+    },
+
+    /**
+     * Scrolls to that element and selects it.
+     *
+     * `false` for a hit this type did not write, and for a drawing with no editor in this view — an
+     * embedded drawing is a picture, so there is nothing to scroll and the shell opens a tab instead.
+     */
+    reveal(ctx, hit) {
+        return isElementLocator(hit.locator) ? (canvasFor(ctx)?.select(hit.locator.elementId) ?? false) : false;
+    },
 
     /** The text projection (§5): everything written on the canvas, in z-order. */
     async toText(ctx) {

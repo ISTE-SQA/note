@@ -129,3 +129,40 @@
         transition: none;
     }
 }
+
+/*
+ * The entry somebody was sent to by a search (ADR 0059).
+ *
+ * A ring rather than a colour change: a chip's colour already means something here — which calendar
+ * it is from, whether it is all day, whether it is in the past — and overriding it would say the
+ * wrong thing about the appointment in order to say something about the search. The ring sits outside
+ * the chip, so nothing inside it moves.
+ *
+ * It fades out by itself. This is "you were sent here", not a state the entry is in, and a mark that
+ * stayed would make the next reveal ambiguous — two ringed chips and no way to tell which is the new
+ * one.
+ */
+
+[data-entry][data-found] {
+    animation: note-calendar-found 2s ease-out forwards;
+    border-radius: inherit;
+}
+
+@keyframes note-calendar-found {
+    0%,
+    60% {
+        box-shadow: 0 0 0 2px var(--ring);
+    }
+
+    100% {
+        box-shadow: 0 0 0 2px transparent;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    /* The mark, held still and then gone — the fade is the part that is movement. */
+    [data-entry][data-found] {
+        animation: none;
+        box-shadow: 0 0 0 2px var(--ring);
+    }
+}

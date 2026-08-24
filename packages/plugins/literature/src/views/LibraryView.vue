@@ -7,6 +7,7 @@ import { Input } from "@note/ui/input";
 import { ScrollArea } from "@note/ui/scroll-area";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
+import { registerShelf } from "../lib/shelves";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 
 /**
@@ -145,6 +146,44 @@ function open(row: LibraryRow): void {
     }
     props.ctx.ui.open(row.container.id);
 }
+
+/**
+ * Showing a source somebody found with `Ctrl+F` (ADR 0059).
+ *
+ * The one thing the container type cannot do from outside: **the list is already filtered**, by the
+ * box above it and by the type facet beside it, so a source that matched the panel's search may not
+ * be on screen at all. Clearing the filter is right only when it is what is hiding the row — a shelf
+ * narrowed to `article` and a search that found the article in it should stay narrowed.
+ *
+ * `false` for a source that is not on this shelf, which sends the shell off to open it in a tab.
+ */
+onBeforeUnmount(
+    registerShelf(props.ctx, {
+        show(sourceId) {
+            if (!sources.value.some((source) => source.id === sourceId)) {
+                return false;
+            }
+            // Too narrow to hold the list *and* the source beside it — the panel takes 320px of the
+            // pane, so this is the ordinary case rather than the exotic one. Refusing sends the shell
+            // off to open it in a tab, which is exactly what clicking the row in the list does at this
+            // width; selecting something that cannot be drawn would be a click that did nothing.
+            if (!canSplit.value) {
+                return false;
+            }
+            if (!shown.value.some((row) => row.container.id === sourceId)) {
+                query.value = "";
+                onlyType.value = undefined;
+            }
+            selected.value = sourceId;
+            void nextTick(() => {
+                paneEl.value
+                    ?.querySelector<HTMLElement>(`[data-source="${sourceId}"]`)
+                    ?.scrollIntoView({ block: "nearest" });
+            });
+            return true;
+        }
+    })
+);
 
 /**
  * Mounting and unmounting the source beside the list.
@@ -405,6 +444,7 @@ const chip =
                         <button
                             class="flex w-full cursor-pointer flex-col gap-[0.1rem] rounded-md border-0 px-[0.6rem] py-2 text-start hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[selected]:bg-accent"
                             type="button"
+                            :data-source="row.container.id"
                             :data-selected="row.container.id === reading || undefined"
                             :aria-current="row.container.id === reading ? 'true' : undefined"
                             @click="open(row)"

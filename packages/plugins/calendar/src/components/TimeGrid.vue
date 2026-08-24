@@ -350,6 +350,7 @@ onMounted(() => {
                 <button
                     v-for="entry in allDayOn(day)"
                     :key="entry.container.id"
+                    :data-entry="entry.container.id"
                     :class="chipClass({ filled: true })"
                     type="button"
                     :title="blockLabel(entry)"
@@ -404,6 +405,7 @@ onMounted(() => {
                     <button
                         v-for="entry in timedOn(day)"
                         :key="entry.container.id"
+                        :data-entry="entry.container.id"
                         :class="blockClass"
                         type="button"
                         :style="blockStyle(entry, day)"

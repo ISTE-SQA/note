@@ -421,6 +421,7 @@ function openDayMenu(day: Date, event: MouseEvent): void {
                         <button
                             v-for="segment in visible(layouts[weekIndex])"
                             :key="segment.entry.id"
+                            :data-entry="segment.entry.id"
                             class="group/chip"
                             :class="
                                 chipClass({

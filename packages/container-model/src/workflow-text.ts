@@ -21,7 +21,15 @@ import { defaultLabel, templateKeyOf, type NodeContext } from "./workflow-nodes.
 const str = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /** Anything worth quoting from a node's configuration, as one short clause. */
-function detailOf(node: WorkflowNode): string {
+/**
+ * The one line a node carries that somebody wrote — the prompt, the task, the condition, the
+ * expression, the question.
+ *
+ * Exported because it is also what `Ctrl+F` inside a workflow searches (ADR 0059). A graph's words are
+ * spread across `config` under a different key per kind, and the alternative to naming them once here
+ * is a second switch in the plugin that drifts from this one the first time a kind gains a field.
+ */
+export function nodeDetail(node: WorkflowNode): string {
     switch (node.kind) {
         case "trigger":
             return str(node.config.trigger);
@@ -59,7 +67,7 @@ export function graphToText(graph: WorkflowGraph, ctx: NodeContext): string {
 
     for (const node of graph.nodes) {
         const label = labels.get(node.id)!;
-        const detail = detailOf(node).replace(/\s+/g, " ").trim();
+        const detail = nodeDetail(node).replace(/\s+/g, " ").trim();
         const sources = graph.edges
             .filter((edge) => edge.to === node.id)
             .map((edge) => labels.get(edge.from))

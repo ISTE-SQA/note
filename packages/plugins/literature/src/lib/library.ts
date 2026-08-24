@@ -39,7 +39,19 @@ export function describeRow(container: Container): LibraryRow {
         venue,
         // The raw author string as well as the formatted one: somebody searching for "Barto" should
         // find the paper whether or not the citation style abbreviated the given name away.
-        haystack: [title, fields.author ?? "", venue, fields.year ?? "", source.citationKey, fields.keywords ?? ""]
+        //
+        // The **DOI** is in here and is not on any row: it is never printed in a citation list, and it
+        // is exactly the sort of thing somebody pastes into a search box having copied it from a
+        // browser tab. Without it, pasting the identifier of a paper you own found nothing.
+        haystack: [
+            title,
+            fields.author ?? "",
+            venue,
+            fields.year ?? "",
+            source.citationKey,
+            fields.keywords ?? "",
+            fields.doi ?? ""
+        ]
             .join(" ")
             .toLowerCase()
     };
@@ -52,6 +64,10 @@ export function describeRow(container: Container): LibraryRow {
  * down, and a single-substring match would find nothing for it. Deliberately not the abstract or the
  * comment — those are what the *platform's* search is for, which reads the body of every container and
  * ranks the answers; this one is a filter on a list that is already in front of you.
+ *
+ * Since ADR 0059 it is also what `Ctrl+F` in a library answers with (`find.ts`), so the box above the
+ * list and the panel beside it agree by construction rather than by two implementations being kept in
+ * step.
  */
 export function matches(row: LibraryRow, query: string): boolean {
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);

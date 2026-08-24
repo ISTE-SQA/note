@@ -21,6 +21,7 @@ import {
     type CellAlign,
     type Grid
 } from "../lib/model";
+import { registerGrid } from "../lib/grids";
 import { bindGrid } from "../lib/useGrid";
 import { embedExitEvent, type ContainerContext, type DocumentHandle } from "@note/plugin-api";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watchEffect, type Directive, type Ref } from "vue";
@@ -117,6 +118,35 @@ void props.ctx.document(props.ctx.containerId).then(async (value) => {
 });
 
 onBeforeUnmount(() => release?.());
+
+/**
+ * Showing a cell somebody found with `Ctrl+F` (ADR 0059).
+ *
+ * The caret goes **into** the cell with the matched words selected, rather than the cell being
+ * outlined: a cell is a `<textarea>` either way — read-only when the table is — so a selection is
+ * something the browser already knows how to draw, and it leaves the person in the place they were
+ * sent to rather than beside it.
+ */
+onBeforeUnmount(
+    registerGrid(props.ctx, {
+        select(range) {
+            const field = root.value?.querySelector<HTMLTextAreaElement>(
+                `[data-cell="${range.row}-${range.column}"] .note-table-field`
+            );
+            if (!field) {
+                // The row was deleted between the search and the click, or this is a rendering with
+                // no grid in it. The shell opens the table in a tab instead.
+                return false;
+            }
+            field.focus({ preventScroll: true });
+            field.setSelectionRange(range.from, range.to);
+            // After the focus, so the browser's own "keep the caret visible" scroll does not fight it
+            // and land the cell against the top edge of the pane.
+            field.scrollIntoView({ block: "center", inline: "nearest" });
+            return true;
+        }
+    })
+);
 
 function doc() {
     return handle.value!.doc;

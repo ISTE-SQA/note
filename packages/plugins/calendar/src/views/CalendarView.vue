@@ -26,6 +26,7 @@ import {
 } from "../lib/model";
 import { fileFor, periodOf, refile } from "../lib/periods";
 import type { ContainerContext } from "@note/plugin-api";
+import { registerCalendar } from "../lib/reveal";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 /**
@@ -70,6 +71,39 @@ const anchor = computed(() => {
 const now = ref(new Date());
 const clock = setInterval(() => (now.value = new Date()), 60_000);
 onBeforeUnmount(() => clearInterval(clock));
+
+/**
+ * Marking the entry somebody was sent to (ADR 0059).
+ *
+ * The day has already moved by the time this runs — `reveal` writes the anchor, and the grid redraws
+ * from it — so this is only the "which one": a week has thirty chips on it and arriving at the right
+ * week with nothing marked is arriving at a wall of appointments.
+ *
+ * Two ticks, not one. The first lets the anchor's watcher redraw the grid; the chip does not exist in
+ * the DOM until it has. `data-entry` is on every chip in every scale for exactly this lookup.
+ */
+onBeforeUnmount(
+    registerCalendar(props.ctx, {
+        flash(containerId) {
+            void nextTick(() => {
+                void nextTick(() => {
+                    const chip = surface.value?.querySelector<HTMLElement>(`[data-entry="${containerId}"]`);
+                    if (!chip) {
+                        return;
+                    }
+                    chip.scrollIntoView({ block: "center", inline: "nearest" });
+                    chip.setAttribute("data-found", "");
+                    // Removed after the animation rather than left on: it is "you were sent here",
+                    // not a state, and a ring that stays makes the next reveal ambiguous.
+                    setTimeout(() => chip.removeAttribute("data-found"), 2000);
+                });
+            });
+            // The day moved whatever the grid drew, which is most of the answer. Saying otherwise
+            // would send the shell off to open a tab on top of a calendar that is already showing it.
+            return true;
+        }
+    })
+);
 
 const days = computed(() => (mode.value === "day" ? [anchor.value] : weekDays(anchor.value, weekStartsOn)));
 
@@ -550,6 +584,7 @@ function agendaDay(entry: CalendarEntry): string {
                         <button
                             class="agenda-button"
                             type="button"
+                            :data-entry="entry.container.id"
                             @click="ctx.ui.open(entry.container.id)"
                             @contextmenu.prevent.stop="openEntryMenu(entry, $event)"
                         >

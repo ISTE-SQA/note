@@ -37,3 +37,59 @@ export function snippetAround(source: string, from: number, to: number, context 
     const tail = end < source.length ? "…" : "";
     return `${head}${flatten(source.slice(start, from))}<mark>${flatten(source.slice(from, to))}</mark>${flatten(source.slice(to, end))}${tail}`;
 }
+
+/**
+ * Every occurrence of any of `words`, marked, in text that is otherwise escaped.
+ *
+ * For the providers whose hit is not a range in a body but a **record that matched** — a library's
+ * author and year, a table of fields — where there is no single offset to quote around and the
+ * evidence is "these words, in this line".
+ *
+ * Escaping and marking are done in one pass over the *source*, segment by segment, rather than
+ * escaping first and searching the escaped text: `&` becomes five characters, so an offset taken
+ * before the escape does not survive it, and an offset taken after it can land inside an entity.
+ * Overlapping matches are merged, so "car" and "cart" do not produce a mark inside a mark.
+ */
+export function markWords(text: string, words: readonly string[]): string {
+    const needles = [...new Set(words.map((word) => word.toLowerCase()).filter(Boolean))];
+    if (needles.length === 0) {
+        return escapeSnippet(text);
+    }
+    const lower = text.toLowerCase();
+    const ranges: { from: number; to: number }[] = [];
+    for (const needle of needles) {
+        let at = lower.indexOf(needle);
+        while (at !== -1) {
+            ranges.push({ from: at, to: at + needle.length });
+            at = lower.indexOf(needle, at + needle.length);
+        }
+    }
+    ranges.sort((left, right) => left.from - right.from || left.to - right.to);
+
+    /**
+     * Overlapping and touching runs become one, before anything is written.
+     *
+     * Merging as it writes is not the same thing and is what this did first: "car" and "cart" over
+     * `carts` emitted `<mark>car</mark><mark>t</mark>s`, which renders as two highlights with a seam
+     * down the middle of one word. `<=` rather than `<`, so two words that happen to be adjacent are
+     * one highlight too — a gap of nothing between two marks is a seam as well.
+     */
+    const merged: { from: number; to: number }[] = [];
+    for (const range of ranges) {
+        const last = merged.at(-1);
+        if (last && range.from <= last.to) {
+            last.to = Math.max(last.to, range.to);
+        } else {
+            merged.push({ ...range });
+        }
+    }
+
+    let out = "";
+    let cursor = 0;
+    for (const range of merged) {
+        out += escapeSnippet(text.slice(cursor, range.from));
+        out += `<mark>${escapeSnippet(text.slice(range.from, range.to))}</mark>`;
+        cursor = range.to;
+    }
+    return out + escapeSnippet(text.slice(cursor));
+}

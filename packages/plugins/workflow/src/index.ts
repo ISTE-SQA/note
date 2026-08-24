@@ -1,4 +1,7 @@
 import WorkflowView from "./views/WorkflowView.vue";
+import { graphFor } from "./lib/graphs.js";
+import { isNodeLocator, searchWorkflow } from "./lib/find.js";
+import { readGraph } from "@note/container-model";
 import { manifest } from "../manifest.js";
 import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
 import type { Component } from "vue";
@@ -32,6 +35,27 @@ const workflow: ContainerTypeImpl = {
      */
     render(): Component {
         return WorkflowView;
+    },
+
+    /**
+     * `Ctrl+F` inside a graph: which step (ADR 0059).
+     *
+     * A workflow's words are one line per step — a prompt, a task, a condition — and a canvas of
+     * thirty steps is something you pan around. The platform's index can only say the workflow
+     * matched, so `lib/find.ts` searches the same fields `graphToText` projects and `reveal` brings
+     * the canvas to the step.
+     */
+    search(ctx, request) {
+        return searchWorkflow(ctx, request, async () => {
+            const handle = await ctx.document(ctx.containerId);
+            await handle.ready;
+            return readGraph(handle.doc);
+        });
+    },
+
+    /** Selects that step and centres on it. `false` for a locator this type did not write. */
+    reveal(ctx, hit) {
+        return isNodeLocator(hit.locator) ? (graphFor(ctx)?.select(hit.locator.nodeId) ?? false) : false;
     }
 
     /**

@@ -1,6 +1,8 @@
 import TableExport from "./views/TableExport.vue";
 import TableView from "./views/TableView.vue";
 import { addColumn, addRow, fillFromCells, gridToText, readGrid } from "./lib/model.js";
+import { gridFor } from "./lib/grids.js";
+import { isCellRange, searchTable } from "./lib/find.js";
 import "./style.css";
 import { manifest } from "../manifest.js";
 import type { ContainerTypeImpl, NotePlugin } from "@note/plugin-api";
@@ -23,6 +25,31 @@ const table: ContainerTypeImpl = {
      */
     render(): Component {
         return TableView;
+    },
+
+    /**
+     * `Ctrl+F` inside a table: which cell, not the fact that the table matched (ADR 0059).
+     *
+     * The type where the platform's one-row-per-container index is least useful — a table can be
+     * forty rows of numbers, and "this table matched" does not say which one. `lib/find.ts` walks the
+     * grid in reading order and names each hit by its cell's own address.
+     */
+    search(ctx, request) {
+        return searchTable(ctx, request, async () => {
+            const handle = await ctx.document(ctx.containerId);
+            await handle.ready;
+            return readGrid(handle.doc);
+        });
+    },
+
+    /**
+     * Puts the caret in that cell with the words selected.
+     *
+     * `false` for the two cases that are not faults: a hit from some other panel whose locator this
+     * type did not write, and a table with no grid mounted in this view. Both open a tab instead.
+     */
+    reveal(ctx, hit) {
+        return isCellRange(hit.locator) ? (gridFor(ctx)?.select(hit.locator) ?? false) : false;
     },
 
     /**

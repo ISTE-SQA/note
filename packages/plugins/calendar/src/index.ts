@@ -4,6 +4,7 @@ import EventEmbed from "./views/EventEmbed.vue";
 import EventExport from "./views/EventExport.vue";
 import EventView from "./views/EventView.vue";
 import { calendarToText, eventType, loadEntries, toEntry } from "./lib/events.js";
+import { revealEntry } from "./lib/reveal.js";
 import {
     allChildren,
     comparePeriods,
@@ -19,6 +20,7 @@ import {
     compareEvents,
     eventConfig,
     eventToText,
+    formatDay,
     formatWhen,
     isDateOnly,
     movedToToday,
@@ -51,6 +53,26 @@ const calendar: ContainerTypeImpl = {
     render(): Component {
         // One component for all three modes; it reads `ctx.mode` and draws an agenda when embedded.
         return CalendarView;
+    },
+
+    /**
+     * Clicking a search result goes **to the day**, in this calendar (ADR 0059).
+     *
+     * There is deliberately no `search` here: a calendar's entries are containers, so the platform's
+     * index already answers "what beneath you matches", with the ACL walk and the ranking for free.
+     * What it could not do is the going: an appointment opened in a tab of its own is a date with no
+     * week around it, and the week is most of what somebody searching a calendar is looking for.
+     *
+     * The anchor is a view ref (ADR 0013), so this writes the same value the toolbar's own arrows do
+     * and the grid redraws from it — there is no second path for "which day is on screen".
+     */
+    async reveal(ctx, hit) {
+        return revealEntry(
+            ctx,
+            hit,
+            { event: eventType },
+            { day: ctx.view.ref<string>("anchor", formatDay(new Date())) }
+        );
     },
 
     async toText(ctx) {

@@ -29,6 +29,7 @@ import SimulateTriggerDialog from "../components/SimulateTriggerDialog.vue";
 import WorkflowEdgeWire from "../components/WorkflowEdgeWire.vue";
 import WorkflowNodeCard from "../components/WorkflowNodeCard.vue";
 import { elkLayout, type MeasuredNode } from "../lib/layout";
+import { registerGraph } from "../lib/graphs";
 import { useWorkflowGraph } from "../lib/useWorkflowGraph";
 import "@vue-flow/core/dist/style.css";
 import "../style.css";
@@ -559,6 +560,28 @@ async function addContainer(containerId: string, at: { x: number; y: number }): 
         props.ctx.ui.toast("That could not be added", { kind: "error", description: describe(error) });
     }
 }
+
+/**
+ * Showing a step somebody found with `Ctrl+F` (ADR 0059).
+ *
+ * Selected **and** centred, for the reason `add` gives about the same pair of moves: a canvas is
+ * panned around and a step brought into view with nothing highlighted leaves a reader looking at
+ * three boxes and guessing which one they were sent to. The offset and the zoom are `add`'s, so
+ * arriving at a step by search and by adding one land the same way.
+ */
+onBeforeUnmount(
+    registerGraph(props.ctx, {
+        select(nodeId) {
+            const node = graph.graph.value.nodes.find((entry) => entry.id === nodeId);
+            if (!node) {
+                return false;
+            }
+            selectedNodeId.value = nodeId;
+            void nextTick(() => setCenter(node.x + 130, node.y + 90, { duration: 200, zoom: 1 }));
+            return true;
+        }
+    })
+);
 
 function add(template: WorkflowNodeTemplate): void {
     const { at, anchor } = placementFor();

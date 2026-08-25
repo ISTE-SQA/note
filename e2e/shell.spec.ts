@@ -1246,6 +1246,75 @@ test.describe("the shell", () => {
     });
 
     /**
+     * An appointment that **crosses a week** is several chips, and all of them are the answer.
+     *
+     * The month draws one bar per week, cut flat where it meets the boundary, because a run has to be
+     * readable in a grid whose rows are weeks. They are separate elements carrying the same
+     * `data-entry`, and the mark used to be put on whichever came first — so a five-day meeting lit
+     * its Thursday-to-Saturday piece and left the Sunday-to-Tuesday one looking like somebody else's
+     * appointment.
+     */
+    test("lights every piece of an entry that crosses a week", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const title = `Diary ${stamp}`;
+        const entry = `Spannerly${stamp}`;
+        const calendar = await createContainer(admin, fixtureParent, "calendar", title);
+
+        // Starts on a Thursday four months out and runs five days, so it is always cut by a Saturday
+        // whatever day this test runs on, and always in a month the calendar does not open on.
+        const start = new Date(Date.now() + 1000 * 60 * 60 * 24 * 120);
+        start.setDate(start.getDate() + ((4 - start.getDay() + 7) % 7));
+        const end = new Date(start);
+        end.setDate(end.getDate() + 5);
+        const day = (date: Date): string =>
+            `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+        const created = await admin.api.post("/api/containers", {
+            headers: { authorization: `Bearer ${admin.token}` },
+            data: {
+                type: "calendar-event",
+                parentId: calendar,
+                title: entry,
+                config: { start: day(start), end: day(end), allDay: true }
+            }
+        });
+        expect(created.status()).toBe(201);
+        await waitUntilFindable(admin, entry, ((await created.json()) as { id: string }).id);
+
+        await signIn(page);
+        await page.keyboard.press("Control+k");
+        await page.getByTestId("search-palette-input").fill(entry);
+        const found = page.getByTestId("search-hit").filter({ hasText: entry });
+        await expect(found).toHaveCount(1, { timeout: 15_000 });
+        await found.click();
+
+        const live = page.locator("[data-testid=layout-instance][data-visible]");
+        await expect(live.getByRole("button", { name: "Today" })).toBeVisible({ timeout: 15_000 });
+
+        // Counted in the page, for the same reason the other calendar test reads its shadow there: the
+        // mark is two seconds long, and two locator assertions in a row is two chances to miss it.
+        const marked = await live
+            .locator("[data-entry]")
+            .first()
+            .evaluate(async (element) => {
+                const surface = element.closest(".calendar-surface") ?? element.getRootNode();
+                for (let attempt = 0; attempt < 80; attempt += 1) {
+                    const all = (surface as ParentNode).querySelectorAll("[data-entry]");
+                    const lit = (surface as ParentNode).querySelectorAll("[data-entry][data-found]");
+                    if (lit.length > 0) {
+                        return { all: all.length, lit: lit.length };
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 50));
+                }
+                return { all: 0, lit: 0 };
+            });
+        // Two pieces of one run, and both of them lit. The first number is the assertion that the
+        // fixture is doing what it says: one chip would make the second one trivially true.
+        expect(marked.all).toBe(2);
+        expect(marked.lit).toBe(2);
+    });
+
+    /**
      * A **library** answers by author and year (ADR 0059, phase 6).
      *
      * The provider that replaces the index's answer with a better-shaped one rather than a different

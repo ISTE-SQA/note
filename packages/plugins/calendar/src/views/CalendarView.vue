@@ -89,9 +89,23 @@ onBeforeUnmount(
             void (async () => {
                 await nextTick();
                 await nextTick();
-                const chipFor = (): HTMLElement | undefined =>
-                    surface.value?.querySelector<HTMLElement>(`[data-entry="${containerId}"]`) ?? undefined;
-                const chip = chipFor();
+                /**
+                 * **Every** chip for this entry, not the first one.
+                 *
+                 * One appointment is often several chips: a run that crosses a week boundary is drawn
+                 * as one bar per week in the month, cut flat at each end to say it continues, and in
+                 * the week view an all-day range is a chip per day. They are separate elements with
+                 * the same `data-entry`, so a `querySelector` marked the first Sunday-to-Saturday
+                 * piece and left the rest of a five-day meeting unlit — the reader is looking at four
+                 * bars and one of them is the answer for reasons nobody can see.
+                 */
+                const chipsFor = (): HTMLElement[] => [
+                    ...(surface.value?.querySelectorAll<HTMLElement>(`[data-entry="${containerId}"]`) ?? [])
+                ];
+                const chips = chipsFor();
+                // The first, for the scroll: bringing the *start* of a run into view is the answer to
+                // "where is it", and centring its last day would open the week after the meeting.
+                const chip = chips[0];
                 if (!chip) {
                     return;
                 }
@@ -107,12 +121,14 @@ onBeforeUnmount(
                  * Removed after the animation rather than left on: it is "you were sent here", not a
                  * state, and a ring that stays makes the next reveal ambiguous.
                  */
-                flash(chip, { ms: 2000 });
+                for (const piece of chips) {
+                    flash(piece, { ms: 2000 });
+                }
                 const viewport = chip.closest<HTMLElement>("[data-slot=scroll-area-viewport]");
                 if (viewport) {
                     // Only this grid's scroller. `scrollIntoView` walked every scroller out to the
                     // shell's panes, so landing on an appointment moved the page under the tab strip.
-                    await revealIn(viewport, chipFor);
+                    await revealIn(viewport, () => chipsFor()[0]);
                 }
             })();
             // The day moved whatever the grid drew, which is most of the answer. Saying otherwise

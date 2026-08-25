@@ -2,7 +2,28 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-25, last: four reports about surfaces — a face, a mark, a scrollbar.**
+**2026-08-25, last: the palette scrolls, and reaching out is a decision somebody makes.**
+
+- **The palette is anchored and it scrolls** (`client`, `ui`). Two reports, one cause each. It could
+  not be scrolled because it had no _scroller_: `max-h-[70vh]` on a shrink-wrapping dialog leaves
+  every height in the chain `auto`, so reka's viewport (`height: 100%`) resolved against nothing
+  definite and took its content's height — 1123px inside a 555px box, the rest clipped away by the
+  dialog's own `overflow-hidden`. `.scroll-area-bounded` (in `@note/ui/base.css`, beside
+  `.scroll-area-fill`) bounds the viewport in `vh`, which is definite where `100%` is not. And it
+  jumped because a dialog is centred: it now grows downwards from `top-[12vh]`, so the input stays
+  where the reader put their hands.
+- **Upstream search is off until an administrator turns it on** (ADR 0065). One row,
+  `instance_settings.upstream_search`, default `false`, under Settings → Admin → This instance. Every
+  other search is answered by this instance; that one puts search terms on a third party's server with
+  credentials we hold. Enforced in `UpstreamSearchService.search`, which is the one method the route
+  and the agent's `search_upstream` both go through, and checked before the ACL is — a refused search
+  never resolves the container. The panel reads the policy rather than inferring it from the 403,
+  because "could not reach the mail server" is false and a reader would act on it.
+  **`instance_settings` is the one row a test suite cannot hide behind its prefix**: exactly one
+  server suite (`accounts.integration`) and one e2e file (`shell.spec`) turn it on, and both put it
+  back. Anything else that needs it must be written knowing they exist.
+
+**2026-08-25, earlier: four reports about surfaces — a face, a mark, a scrollbar.**
 
 - **One sender, one face** (`mail`). A hit the mail server answers with carried a single string for
   its sender, the display name, and the row put it in `from` — the field that means the address. So

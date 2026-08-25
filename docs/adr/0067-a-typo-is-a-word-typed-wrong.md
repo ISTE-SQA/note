@@ -101,7 +101,8 @@ order by word_similarity(...) desc, updated_at desc
 **Both databases, and the same numbers in both.** `@note/search-sql` owns the threshold, the minimum
 length, the eligibility rule, the similarity expression _and_ the index definition — the last because
 a `gin_trgm_ops` index and a `gist_trgm_ops` one answer the same query at very different speeds and
-neither errors. The platform creates the extension in `0002_fuzzy_titles.sql`; the desktop compiles it
+neither errors. The platform creates the extension in the hand-written head of `0000_init.sql`, which
+has to be re-added whenever that baseline is regenerated; the desktop compiles it
 into PGlite at construction, because PGlite takes its extensions there and a database opened without
 one cannot gain it afterwards. The desktop's schema version is bumped, so a checkpoint written before
 this is thrown away and rebuilt rather than raising on the first correction.

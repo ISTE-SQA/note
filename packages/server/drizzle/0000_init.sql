@@ -1,3 +1,14 @@
+-- Hand-written head. `pg_trgm` has to exist before the `gin_trgm_ops` index below can be created,
+-- and drizzle-kit models neither an extension nor an operator class — it will not generate this line
+-- and will not miss it, so it has to be re-added whenever this baseline is regenerated.
+--
+-- The extension is *trusted* from Postgres 13, which means the owner of the database can create it
+-- without being a superuser. An older Postgres, or a role that does not own the database, has to run
+-- this one statement as a superuser before migrating. It is not optional: the search that depends on
+-- it (ADR 0067) is not optional either, and a search that is fuzzy on some deployments and not on
+-- others is worse than one that never is.
+create extension if not exists pg_trgm;
+--> statement-breakpoint
 CREATE TYPE "public"."agent_mode" AS ENUM('auto', 'ask');--> statement-breakpoint
 CREATE TYPE "public"."approval_state" AS ENUM('pending', 'approved', 'declined', 'expired');--> statement-breakpoint
 CREATE TYPE "public"."blob_extraction_status" AS ENUM('pending', 'ready', 'unsupported', 'failed');--> statement-breakpoint
@@ -214,6 +225,14 @@ CREATE TABLE "identity" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "instance_settings" (
+	"id" integer PRIMARY KEY DEFAULT 1 NOT NULL,
+	"upstream_search" boolean DEFAULT false NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_by" uuid,
+	CONSTRAINT "instance_settings_singleton" CHECK ("instance_settings"."id" = 1)
+);
+--> statement-breakpoint
 CREATE TABLE "invite" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"email" text NOT NULL,
@@ -407,6 +426,7 @@ ALTER TABLE "export_job" ADD CONSTRAINT "export_job_requested_by_user_id_fk" FOR
 ALTER TABLE "export_job" ADD CONSTRAINT "export_job_blob_id_blob_id_fk" FOREIGN KEY ("blob_id") REFERENCES "public"."blob"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "idempotency_record" ADD CONSTRAINT "idempotency_record_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "identity" ADD CONSTRAINT "identity_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "instance_settings" ADD CONSTRAINT "instance_settings_updated_by_user_id_fk" FOREIGN KEY ("updated_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "invite" ADD CONSTRAINT "invite_created_by_user_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "invite" ADD CONSTRAINT "invite_redeemed_user_id_user_id_fk" FOREIGN KEY ("redeemed_user_id") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "notification_mute" ADD CONSTRAINT "notification_mute_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -457,6 +477,7 @@ CREATE INDEX "notification_user_unread_idx" ON "notification" USING btree ("user
 CREATE UNIQUE INDEX "plugin_url_unique" ON "plugin" USING btree ("url");--> statement-breakpoint
 CREATE INDEX "plugin_service_token_idx" ON "plugin" USING btree ("service_token_hash");--> statement-breakpoint
 CREATE INDEX "search_document_tsv_idx" ON "search_document" USING gin ("tsv");--> statement-breakpoint
+CREATE INDEX "search_document_title_trgm_idx" ON "search_document" USING gin ("title" gin_trgm_ops);--> statement-breakpoint
 CREATE INDEX "search_document_type_idx" ON "search_document" USING btree ("type");--> statement-breakpoint
 CREATE INDEX "search_document_root_idx" ON "search_document" USING btree ("root_id");--> statement-breakpoint
 CREATE INDEX "search_document_updated_idx" ON "search_document" USING btree ("updated_at");--> statement-breakpoint
@@ -471,7 +492,7 @@ CREATE INDEX "workflow_run_user_idx" ON "workflow_run" USING btree ("user_id","s
 CREATE INDEX "workflow_trigger_delivery_created_idx" ON "workflow_trigger_delivery" USING btree ("created_at");--> statement-breakpoint
 CREATE INDEX "workflow_trigger_id_idx" ON "workflow_trigger" USING btree ("trigger_id");--> statement-breakpoint
 CREATE INDEX "workflow_trigger_due_idx" ON "workflow_trigger" USING btree ("due_at");--> statement-breakpoint
--- Hand-written tail, kept through the collapse of migrations 0000–0022 into this baseline.
+-- Hand-written tail, kept through every collapse of migrations into this baseline.
 --
 -- Fractional sort keys are compared as *strings*, and the two sides of this system do not compare
 -- them the same way unless the column says so. `@note/container-model` generates keys from the

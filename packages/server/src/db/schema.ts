@@ -462,8 +462,10 @@ export const searchDocuments = pgTable(
          * The title only. A trigram index over every body in the instance would be a large index over
          * text nobody is correcting the spelling of. `pg_trgm` is created by the same migration, and
          * is trusted in Postgres 13 and later, so the database owner can create it without being a
-         * superuser — see `0002_fuzzy_titles.sql`, which is hand-written because drizzle-kit models
-         * neither an extension nor an operator class.
+         * superuser — see the hand-written **head** of `drizzle/0000_init.sql`, which creates it,
+         * and which has to be re-added whenever that baseline is regenerated because drizzle-kit
+         * models neither an extension nor an operator class. The tail carrying the two `COLLATE "C"`
+         * statements is there for the same reason.
          */
         index("search_document_title_trgm_idx").using("gin", sql`${table.title} gin_trgm_ops`),
         index("search_document_type_idx").on(table.type),

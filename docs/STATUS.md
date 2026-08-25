@@ -2,7 +2,23 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-25, last: the palette answers what you are typing, and forgives how you typed it.**
+**2026-08-25, last: three migrations become one again.**
+
+- **`packages/server/drizzle` is one file**, as it was on 2026-08-24 before instance settings and the
+  trigram index arrived: `0000_init.sql`, regenerated from `schema.ts`, with **two** hand-written
+  pieces now — the tail carrying the `COLLATE "C"` statements, and a new **head** carrying
+  `create extension if not exists pg_trgm`, which has to come before the `gin_trgm_ops` index and
+  which drizzle-kit will neither generate nor miss. Both have to be re-added if the baseline is
+  regenerated again, and both say so in the file.
+- **Proved the same way as last time, and more of it.** The baseline was applied to an empty database
+  and compared against the live one through `information_schema` rather than `pg_dump` alone, because
+  a dump differs by column order wherever a table once gained a column: **277 columns, 80 indexes and
+  73 constraints, identical**, collation included.
+- **The dev ledger was rewritten again**: `drizzle.__drizzle_migrations` holds one row, the new
+  baseline's hash and its journal `when`. `db:migrate` is a no-op against the live database and the
+  schema is byte-identical afterwards.
+
+**2026-08-25, earlier: the palette answers what you are typing, and forgives how you typed it.**
 
 - **Enter opens the first result** (`client`). It opened the full search page instead: `Search
 everything for “…”` is in the list for every non-empty term, so the first keystroke — which narrows
@@ -18,7 +34,7 @@ everything for “…”` is in the list for every non-empty term, so the first 
   typed, at 0.45, measured against ~8 800 real ones. `documnet` finds the documents, `xylophone`
   finds nothing. Never instead of an exact answer, never under four characters, and never for a query
   holding a phrase, an exclusion or an operator.
-  **`create extension pg_trgm` is in `0002_fuzzy_titles.sql`** — trusted from Postgres 13, so the
+  **`create extension pg_trgm` is in the hand-written head of `0000_init.sql`** — trusted from Postgres 13, so the
   database owner creates it; an older Postgres needs that one statement run as a superuser first. The
   desktop compiles the extension into PGlite at construction and its schema version is bumped, so an
   older checkpoint is rebuilt rather than raising.

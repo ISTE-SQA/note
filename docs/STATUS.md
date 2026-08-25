@@ -2,7 +2,54 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-25, last: the fix that looked applied and did nothing.**
+**2026-08-25, last: a result row says what the reader cannot already see** (ADR 0064).
+
+One shape for every hit in all three lists — the palette, the start page and a container's own panel —
+and it is **two lines: where it is, and what matched**. The first line is optional, and that is the
+whole of the change: the shell computes a `HitLocation` per row (`components/search/location.ts`) by
+subtracting from the hit's ancestry everything at or above the container being searched, and
+everything above the container a click would open (ADR 0060). What is left is handed to the row. A
+plugin cannot do this arithmetic — it has neither the list's scope nor the capture rule — which is why
+`renderHit` now gets `location` beside `hit` and `ctx`.
+
+What that looks like, all from the same hit:
+
+- a chat message reads `Anna · Rocket.Chat / backlog` in the palette, `Anna · backlog` inside the
+  server, and `Anna` with `#backlog` on screen beside it;
+- a document reads `Migration plan · Home / Projects / Platform rewrite` in the palette,
+  `Migration plan · Platform rewrite` under `Projects`, and — for find-in-view — **nothing**: no name,
+  no path, no icon, just the quoted line;
+- `Match 1`, `Match 2`, `Match 3` are gone. A heading whose content is that a list is a list, above
+  the only thing on the row worth reading, in the one container whose name is on the tab. A provider
+  that _can_ name a position still should: the PDF says `Page 4`, the table says `Owner · row 1`.
+
+**The third subtraction is the plugin's.** A chat server is one container holding every room, so the
+shell sees a search of the whole server whether or not a room is open beside the panel. `ctx.view.ref`
+gives a row the same ref the view keeps its selection in, so the chat row drops the open room and the
+mail row drops the open mailbox — one level below where a scope can reach. The two lists that stand
+nowhere have no `view` on their context and skip it.
+
+Two smaller things fell out of it. The chat row no longer types `#` in front of a room: a direct
+message is a `rocketchat-channel` too, so the list read `#Nik`, `#Anna Meier`. And a mail row is two
+lines rather than three — subject and quote share the second, the way every mail list writes them.
+
+Verified on the instance that reported it, both ways round: with `#backlog` open its rows are unnamed
+while the DMs beside them still say `Nik` and `Anna Meier`; switch to `#general` and `backlog` comes
+back. `e2e/shell.spec.ts` → "says where a hit is in the palette, and stops saying it inside the
+container" holds the claim with `probe-nest`, which is the only fixture that captures without needing
+somebody else's server.
+
+**Still open, unchanged:** a channel's `topic` is not searchable — see the entry below.
+
+**A pre-existing flake, not this work:** `e2e/containers.spec.ts` → "walks by typing a path" fails in
+a full-suite run on a loaded machine and passes alone or in a smaller group. Confirmed by stashing
+this change and running the full suite again: it fails identically without it. The test's own comment
+predicts this — typing a path is a search per keystroke, and the second `/` commits nothing while the
+index is behind.
+
+---
+
+**2026-08-25: the fix that looked applied and did nothing.**
 
 `textSummarisesChildren` (above) was reported still broken: searching `test` returned the `backlog`
 channel _and_ every message in it. Both halves of that were true, and neither was the rule being

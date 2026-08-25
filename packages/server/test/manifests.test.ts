@@ -191,3 +191,81 @@ describe("deferrable actions", () => {
         expect(all.sort()).toEqual(["mail.send", "mail.sendInvitation", "rocketchat.send"]);
     });
 });
+
+/**
+ * The types whose text is a **summary of what is inside them** — indexed by title only.
+ *
+ * `toText` answers two questions that want opposite things. The agent asking "what is in this room"
+ * wants the transcript; the index wants nothing of the sort, because every word of that transcript is
+ * already indexed under the message that said it. Indexed both ways, a word spoken once came back as
+ * two hits — the message, and the room, whose snippet was a piece of transcript that did not contain
+ * the search term at all. The second row cost a click and pointed at nothing.
+ *
+ * `textSummarisesChildren` is a type saying which of the two it is, and the indexer then treats it the
+ * way it already treats a plain listing: keep the title, drop the body. Pinned here rather than left
+ * implicit, because it is a judgement about each type's `toText` that nothing in the code can check —
+ * exactly like the `deferrable` list above.
+ */
+describe("text that summarises a subtree", () => {
+    /**
+     * Parsed, not read raw. A manifest is authored as a plain object and the defaults live in the
+     * schema, so an undeclared boolean is `undefined` here and `false` everywhere the server looks at
+     * it — the same reason `manifestOf` parses rather than casts.
+     */
+    const typesOf = (manifest: (typeof manifests)[keyof typeof manifests]) =>
+        manifest.containerTypes.map((type) => containerTypeManifestSchema.parse(type));
+
+    const declared = Object.entries(manifests).flatMap(([name, manifest]) =>
+        typesOf(manifest)
+            .filter((type) => type.textSummarisesChildren)
+            .map((type) => `${name}.${type.type}`)
+    );
+
+    it("is exactly the containers that hold other people's words", () => {
+        expect(declared.sort()).toEqual([
+            // The bibliography: every source on the shelf, each its own container.
+            "literature.literature-library",
+            // The folder list, the subject lines, and then every message in the conversation.
+            "mail.mail-account",
+            "mail.mail-folder",
+            "mail.mail-thread",
+            // The room list, the rooms in a section, and a channel's whole transcript.
+            "rocketchat.rocketchat-channel",
+            "rocketchat.rocketchat-group",
+            "rocketchat.rocketchat-server"
+        ]);
+    });
+
+    it("is never declared by a structural type, which already gets the rule", () => {
+        for (const [name, manifest] of Object.entries(manifests)) {
+            for (const type of typesOf(manifest)) {
+                if (type.structural) {
+                    expect(
+                        type.textSummarisesChildren,
+                        `${name}.${type.type}: a structural type's text is already a listing, which is not indexed`
+                    ).toBe(false);
+                }
+            }
+        }
+    });
+
+    /**
+     * The trap this exists for. A plugin with no backend service never answers the projection door,
+     * so the server never sees its `toText` at all: the body falls back to a listing, which is not
+     * indexed either way, and the flag does exactly nothing. A fixture was given the flag on that
+     * mistaken basis and its test passed with the rule switched off — which is the failure mode of a
+     * declaration that cannot bite.
+     */
+    it("is only declared where a service can actually answer with that text", () => {
+        for (const [name, manifest] of Object.entries(manifests)) {
+            const summarising = typesOf(manifest).filter((type) => type.textSummarisesChildren);
+            if (summarising.length === 0) {
+                continue;
+            }
+            expect(
+                manifest.backend?.baseUrl,
+                `${name} declares textSummarisesChildren but has no service to project text from, so it does nothing`
+            ).toBeTruthy();
+        }
+    });
+});

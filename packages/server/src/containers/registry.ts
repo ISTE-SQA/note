@@ -67,6 +67,14 @@ export interface ContainerTypeDescriptor {
      */
     searchCapture: boolean;
     /**
+     * This type's text projection summarises what is inside it, so **only its title is indexed**.
+     *
+     * A transcript, a conversation, a bibliography: right for the agent, wrong for the index, because
+     * every word of it is already indexed under the container that said it. Declared per type in the
+     * manifest — see `containerTypeManifestSchema.textSummarisesChildren` for the reasoning.
+     */
+    textSummarisesChildren: boolean;
+    /**
      * Context-menu items the owning plugin adds to this type (ADR 0023). Empty for the built-in
      * floor: the platform's own types have no service to forward an action to.
      */
@@ -116,6 +124,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         secrets: [],
         structural: true,
         searchCapture: false,
+        textSummarisesChildren: false,
         actions: [],
         capabilities: []
     },
@@ -142,6 +151,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         secrets: [],
         structural: false,
         searchCapture: false,
+        textSummarisesChildren: false,
         actions: [],
         capabilities: []
     },
@@ -172,6 +182,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         // heading — so clicking one opens it rather than merely expanding it.
         structural: false,
         searchCapture: false,
+        textSummarisesChildren: false,
         actions: [],
         capabilities: []
     },
@@ -204,6 +215,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         secrets: [],
         structural: false,
         searchCapture: false,
+        textSummarisesChildren: false,
         actions: [],
         capabilities: []
     },
@@ -224,6 +236,7 @@ const builtIn: ContainerTypeDescriptor[] = [
         secrets: [],
         structural: false,
         searchCapture: false,
+        textSummarisesChildren: false,
         actions: [],
         capabilities: []
     }
@@ -304,6 +317,7 @@ export class ContainerTypeRegistry {
                     copyable: declared.copyable,
                     requiresConfiguration: declared.requiresConfiguration,
                     structural: declared.structural,
+                    textSummarisesChildren: declared.textSummarisesChildren,
                     searchCapture: declared.searchCapture,
                     crdtSchema: declared.crdt?.schema,
                     configSchema: declared.configSchema,

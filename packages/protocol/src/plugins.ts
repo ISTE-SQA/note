@@ -233,6 +233,28 @@ export const containerTypeManifestSchema = z.object({
      * `packages/server/test/manifests.test.ts` fails a declaration that does not.
      */
     searchCapture: z.boolean().default(false),
+    /**
+     * This type's text projection is a **summary of what is inside it**, so only its title is indexed.
+     *
+     * A RocketChat channel's `toText` is its whole transcript; a mail thread's is the conversation; a
+     * library's is its bibliography. Each of those is the right answer for the agent — "what is in
+     * this room" is a question about the room — and the wrong thing to put in a search index, because
+     * every word in it is already indexed under the container that actually said it. A word spoken
+     * once in one message returned **two** hits: the message, and the room, whose snippet was a piece
+     * of transcript that did not contain the search term at all. Clicking the second one opened the
+     * room with no indication of where the match was, which is a row that costs a reader a click and
+     * tells them nothing.
+     *
+     * The same rule the platform already applies to a listing (`projectForIndex`'s `children`
+     * source), said by a type whose text is not a listing but is still derived from its children. It
+     * changes **only indexing**: the projection is unchanged, so the agent, `read_container` and
+     * export all still get the transcript.
+     *
+     * Not the same as {@link structural}, which says there is no view to open. These types have very
+     * good views — that is why the container is worth finding **by name**, which is what the title
+     * row still does.
+     */
+    textSummarisesChildren: z.boolean().default(false),
     /** Identifies the CRDT layout, e.g. `document@1`. The platform stores bytes; the plugin reads them. */
     crdt: z.object({ schema: z.string().min(1).max(120) }).optional(),
     /** JSON Schemas the AI agent uses to create and edit containers of this type (§5.4). */

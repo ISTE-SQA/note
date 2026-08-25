@@ -100,6 +100,9 @@ export const manifest = {
     containerTypes: [
         {
             type: "rocketchat-server",
+            // Its text is the room list, and every room's name — each already indexed under the container it belongs to,
+            // so indexing it here too returns this container for words it never said itself.
+            textSummarisesChildren: true,
             name: "RocketChat server",
             icon: "message-circle",
             creatableIn: ["directory"],
@@ -229,6 +232,9 @@ export const manifest = {
              * is grouped, and a group is a thing you can collapse and look at on its own.
              */
             type: "rocketchat-group",
+            // Its text is the names of the rooms in this section — each already indexed under the container it belongs to,
+            // so indexing it here too returns this container for words it never said itself.
+            textSummarisesChildren: true,
             name: "Room group",
             icon: "messages-square",
             creatableIn: ["rocketchat-server"],
@@ -240,6 +246,9 @@ export const manifest = {
         },
         {
             type: "rocketchat-channel",
+            // Its text is the whole transcript — each already indexed under the container it belongs to,
+            // so indexing it here too returns this container for words it never said itself.
+            textSummarisesChildren: true,
             name: "Channel",
             icon: "hash",
             creatableIn: ["rocketchat-group"],

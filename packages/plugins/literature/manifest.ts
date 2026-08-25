@@ -61,6 +61,9 @@ export const manifest = {
              * misplacement (§2.3).
              */
             type: "literature-library",
+            // Its text is the bibliography — every source on the shelf — each already indexed under the container it belongs to,
+            // so indexing it here too returns this container for words it never said itself.
+            textSummarisesChildren: true,
             name: "Library",
             icon: "library",
             creatableIn: ["directory"],

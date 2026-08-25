@@ -80,6 +80,9 @@ export const manifest = {
     containerTypes: [
         {
             type: "mail-account",
+            // Its text is the folder list — each already indexed under the container it belongs to,
+            // so indexing it here too returns this container for words it never said itself.
+            textSummarisesChildren: true,
             name: "Mail account",
             icon: "mail",
             creatableIn: ["directory"],
@@ -202,6 +205,9 @@ export const manifest = {
         },
         {
             type: "mail-folder",
+            // Its text is the subject line of every conversation in it — each already indexed under the container it belongs to,
+            // so indexing it here too returns this container for words it never said itself.
+            textSummarisesChildren: true,
             name: "Mail folder",
             icon: "folder",
             // Real containment — a folder belongs to an account or to another folder — with `offered`
@@ -226,6 +232,9 @@ export const manifest = {
         },
         {
             type: "mail-thread",
+            // Its text is every message in the conversation — each already indexed under the container it belongs to,
+            // so indexing it here too returns this container for words it never said itself.
+            textSummarisesChildren: true,
             name: "Mail thread",
             icon: "messages-square",
             creatableIn: ["mail-folder"],

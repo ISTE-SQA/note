@@ -2,7 +2,7 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-25, last: the palette answers what you are typing.**
+**2026-08-25, last: the palette answers what you are typing, and forgives how you typed it.**
 
 - **Enter opens the first result** (`client`). It opened the full search page instead: `Search
 everything for “…”` is in the list for every non-empty term, so the first keystroke — which narrows
@@ -10,15 +10,22 @@ everything for “…”` is in the list for every non-empty term, so the first 
   above a highlight that had no reason to move. The first row wins on every change now.
 - **The word the caret is in matches as a prefix** (ADR 0066, `@note/search-sql`). `simple` matches
   whole tokens, so `quok` found no quokka. The rest of the query is still websearch's, so phrases,
-  `or` and `-` are untouched, and a trailing space means the reader finished that word. When a query
-  matches nothing at all it is tried once more with **every** word prefixed — `mail arch` finds
-  `Mailbox architecture` — and never for a query holding a phrase, an exclusion or an operator.
-  Shared with the desktop's PGlite index, which ADR 0061 had deliberately made stricter for parity.
+  `or` and `-` are untouched. Shared with the desktop's PGlite index, which ADR 0061 had deliberately
+  made stricter for parity.
+- **A typo is corrected, and the query is never loosened** (ADR 0067). The all-words-prefix second
+  attempt lasted a day and is gone — it read as the box ignoring what you typed. `pg_trgm` replaces
+  it: when the text query answers nothing at all, one pass asks which **titles** resemble what was
+  typed, at 0.45, measured against ~8 800 real ones. `documnet` finds the documents, `xylophone`
+  finds nothing. Never instead of an exact answer, never under four characters, and never for a query
+  holding a phrase, an exclusion or an operator.
+  **`create extension pg_trgm` is in `0002_fuzzy_titles.sql`** — trusted from Postgres 13, so the
+  database owner creates it; an older Postgres needs that one statement run as a superuser first. The
+  desktop compiles the extension into PGlite at construction and its schema version is bumped, so an
+  older checkpoint is rebuilt rather than raising.
 
-**Found and not done: typos.** `documnet` finds nothing. `pg_trgm` is the answer and both PGlite and
-the server's Postgres have it available, but it needs an extension in a migration, a trigram index and
-a matching `CREATE EXTENSION` in the desktop's bootstrap — which cannot be exercised from a test run
-here. ADR 0066 records the shape.
+**Still not forgiven: a transposition in the middle of a long word.** `attnetion` scores 0.43 against
+`Attention Is All You Need` — four trigrams destroyed at once — and the threshold that would catch it
+makes every other query worse. Measured, written down in ADR 0067, not tuned away.
 
 **2026-08-25, earlier: the palette scrolls, and reaching out is a decision somebody makes.**
 

@@ -1,14 +1,23 @@
 <script setup lang="ts">
 import { RelativeTime } from "@note/ui/time";
 import SearchSnippet from "@/components/search/SearchSnippet.vue";
+import { hitLocation } from "@/components/search/location";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { describeContainerType } from "@/state/search";
 import { computed, onMounted } from "vue";
 
 /**
- * One hit, as the palette and the full view both draw it: icon, title, the path from the root and the
- * matching text. Presentational on purpose — whoever renders it owns the click target, because in the
- * palette that is a listbox option and in the full view it is a link-shaped button.
+ * One hit, as all three result lists draw it when the type has nothing better (ADR 0059).
+ *
+ * **Two lines, and the first one is optional** (ADR 0064). The top line is *where this is* — the
+ * container's own name, then the path to it, muted and trimmed — and the bottom line is *what
+ * matched*. The top line is computed relative to whatever is being searched, so it says less the more
+ * the reader can already see, and when there is nothing left to say it is not drawn: a find-in-view
+ * hit in an open document is a snippet and nothing else, because the document's name is in the tab
+ * strip and the path to it is the panel it is sitting in.
+ *
+ * Presentational on purpose — whoever renders it owns the click target, because in the palette that
+ * is a listbox option and in the full view it is a link-shaped button.
  */
 const props = defineProps<{
     /**
@@ -19,6 +28,7 @@ const props = defineProps<{
      * to quote.
      */
     hit: {
+        containerId: string;
         type: string;
         title: string;
         icon?: string | null;
@@ -29,21 +39,13 @@ const props = defineProps<{
     showSnippet?: boolean;
     showDate?: boolean;
     /**
-     * Put the path on its own line instead of beside the title.
+     * The container being searched, where there is one.
      *
-     * For a narrow column. Side by side, two `truncate`d spans share whatever width there is, and in a
-     * 340px panel that is how a row ends up reading "T… — Home / Projects / The container model": the
-     * path, which is context, eats the title, which is the answer.
+     * Everything at or above it is dropped from the location — a panel scoped to one subtree repeats
+     * that subtree on every row, in the one place the reader is certain of it — and a hit *on* it is a
+     * place inside it, which is a row with no location at all.
      */
-    stacked?: boolean;
-    /**
-     * Drop the leading path entries up to and including this container.
-     *
-     * The container search panel is scoped to one subtree, so every hit in it repeats that subtree's
-     * path — "Home / Projects" on all ten rows, in the one place the reader already knows it. What is
-     * worth showing is the part *below* the thing being searched.
-     */
-    relativeTo?: string;
+    scope?: string;
 }>();
 
 onMounted(ensureIcons);
@@ -52,38 +54,61 @@ onMounted(ensureIcons);
 // the container-type catalogue knows and the search index has no business duplicating.
 const icon = computed(() => resolveIcon(props.hit.icon ?? describeContainerType(props.hit.type)?.icon));
 
-/** Root first, the container itself excluded: the path is context, not a repeat of the title. */
-const path = computed(() => {
-    const entries = props.hit.path ?? [];
-    // `findIndex`, not a fixed depth: a hit reached through a link, or one whose ancestry the ACL
-    // trimmed, does not have the scope where the caller would have counted it to be.
-    const from = props.relativeTo ? entries.findIndex((entry) => entry.id === props.relativeTo) + 1 : 0;
-    return entries
-        .slice(from)
-        .map((entry) => entry.title)
-        .join(" / ");
-});
+const location = computed(() => hitLocation(props.hit, props.scope));
+
+/**
+ * What the row calls this, which is a name for a container elsewhere and a *position* for a hit inside
+ * the container being searched — "Page 4", or nothing at all where the provider had nothing useful to
+ * call it. "Untitled" belongs only to the first case: a document's fourth match is not an untitled
+ * anything.
+ */
+const name = computed(() => (location.value.here ? props.hit.title : props.hit.title || "Untitled"));
+
+/** Nothing to say about where this is, and no line to say it on. */
+const located = computed(() => name.value !== "" || location.value.text !== "");
+
+/**
+ * The type's icon, which is worth drawing exactly when the rows are not all the same thing.
+ *
+ * A mixed list is scanned by it — a mail, a drawing and a document down one column. A find-in-view
+ * list is twenty-one hits in the container the reader is looking at, so the icon is the same glyph
+ * repeated twenty-one times down the left edge, taking the width the quoted line needs.
+ */
+const showIcon = computed(() => !location.value.here);
 </script>
 
 <template>
     <div class="flex min-w-0 flex-1 items-start gap-2">
-        <component :is="icon" class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <component :is="icon" v-if="showIcon" class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         <div class="flex min-w-0 flex-1 flex-col">
-            <div class="flex min-w-0 items-baseline gap-2" :class="stacked ? 'flex-wrap' : ''">
-                <span class="truncate text-sm font-medium">{{ hit.title || "Untitled" }}</span>
-                <span v-if="path && !stacked" class="truncate text-xs text-muted-foreground">{{ path }}</span>
+            <div v-if="located" class="flex min-w-0 items-baseline gap-2">
+                <span v-if="name" class="truncate text-sm font-medium">{{ name }}</span>
+                <!--
+                    Yields its width first. Side by side, two `truncate`d spans share what there is
+                    evenly, and in a 340px panel that is how a row ends up reading "T… — Home /
+                    Projects / The container model": the path, which is context, eats the title, which
+                    is the answer.
+                -->
+                <span v-if="location.text" class="min-w-0 shrink-[9] truncate text-xs text-muted-foreground">
+                    {{ location.text }}
+                </span>
                 <RelativeTime
                     v-if="showDate && hit.updatedAt"
                     :value="hit.updatedAt!"
                     class="ml-auto shrink-0 text-xs text-muted-foreground"
                 />
             </div>
-            <span v-if="path && stacked" class="truncate text-xs text-muted-foreground">{{ path }}</span>
             <SearchSnippet
                 v-if="showSnippet && hit.snippet"
                 :text="hit.snippet"
                 class="line-clamp-2 text-xs text-muted-foreground"
             />
+            <!--
+                A hit with nothing to quote and nowhere to be would be an empty row. That is a hit on
+                the container being searched whose provider named no position — the title is the only
+                thing left, and it is what the row is.
+            -->
+            <span v-else-if="!located" class="truncate text-sm">{{ hit.title || "Untitled" }}</span>
         </div>
     </div>
 </template>

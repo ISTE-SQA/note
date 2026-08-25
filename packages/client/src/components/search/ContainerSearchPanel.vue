@@ -318,13 +318,6 @@ function onKeydown(event: KeyboardEvent): void {
 
                 <ul v-else class="flex flex-col gap-1" data-testid="container-search-results">
                     <template v-for="(hit, index) in hits" :key="hit.id">
-                        <!--
-                            Where this instance's answer ends and the server's begins (ADR 0062).
-                            Said out loud, because the same mail can honestly appear on both sides —
-                            once because it has been copied here and once because it is still up
-                            there — and two identical rows with no heading between them read as a
-                            duplicate rather than as two true statements.
-                        -->
                         <li>
                             <button
                                 type="button"
@@ -333,9 +326,20 @@ function onKeydown(event: KeyboardEvent): void {
                                 :data-active="index === panel.cursor.value"
                                 @click="activate(index)"
                             >
-                                <!-- Drawn by whoever declared this hit's type, in a shadow root of its own. -->
-                                <PluginHitRow v-if="rowContext(hit)" :hit="hit" :ctx="rowContext(hit)!" />
-                                <SearchHitRow v-else :hit="hit" show-snippet stacked :relative-to="containerId" />
+                                <!--
+                                    Drawn by whoever declared this hit's type, in a shadow root of its
+                                    own. `scope` is what makes a row say less here than it says in the
+                                    palette (ADR 0064): this panel is standing in a container, so
+                                    everything at or above that container is already known and is not
+                                    a row's to repeat.
+                                -->
+                                <PluginHitRow
+                                    v-if="rowContext(hit)"
+                                    :hit="hit"
+                                    :ctx="rowContext(hit)!"
+                                    :scope="containerId"
+                                />
+                                <SearchHitRow v-else :hit="hit" show-snippet :scope="containerId" />
                             </button>
                         </li>
                     </template>

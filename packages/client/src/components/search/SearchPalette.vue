@@ -197,6 +197,11 @@ async function openFullSearch(): Promise<void> {
                                 class="items-start py-2"
                                 @select="openHit(hit)"
                             >
+                                <!--
+                                    No `scope`: the palette searches everything and stands in nothing,
+                                    so a row here says where a hit is in full (ADR 0064) — which is the
+                                    same row that says almost nothing inside the container it names.
+                                -->
                                 <PluginHitRow
                                     v-if="rowContextFor(hit)"
                                     :hit="fromIndex(hit)"

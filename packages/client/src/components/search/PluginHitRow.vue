@@ -3,10 +3,11 @@ import { logger } from "@/lib/logger";
 import { pluginBaseSheet } from "@/lib/plugin-shadow";
 import { theme } from "@/lib/theme";
 import { uiSheet } from "@/lib/ui-stylesheet";
+import { hitLocation } from "@/components/search/location";
 import { containerTypeFor, stylesheetsFor } from "@/state/plugins";
 import type { ContainerSearchHit, HitRowContext } from "@note/plugin-api";
 import { ConfigProvider } from "reka-ui";
-import { createApp, h, onBeforeUnmount, onMounted, useTemplateRef, watch, type App } from "vue";
+import { computed, createApp, h, onBeforeUnmount, onMounted, useTemplateRef, watch, type App } from "vue";
 
 /**
  * One hit drawn by the plugin that declared its type (ADR 0059).
@@ -36,9 +37,26 @@ const props = defineProps<{
      * it is not there.
      */
     ctx: HitRowContext;
+    /**
+     * The container being searched, where there is one — the panel's, and nothing in the two lists
+     * that search everything. What the hit's {@link HitLocation} is worked out relative to.
+     */
+    scope?: string;
 }>();
 
 const host = useTemplateRef<HTMLElement>("host");
+
+/**
+ * Where the hit is, relative to where the reader is standing (ADR 0064).
+ *
+ * Worked out **here** rather than in the plugin's row, because it takes two things a plugin does not
+ * have: what this list is scoped to, and which container types capture a subtree. A row that built a
+ * breadcrumb out of `hit.path` on its own would name the searched container on every one of twenty
+ * rows, and would name wherever this instance happens to file its RocketChat account besides.
+ */
+const location = computed(() => hitLocation(props.hit, props.scope));
+// Read inside the plugin application's own render below rather than pushed into it: reactivity is not
+// scoped to an application, so a row re-renders with a new location without being remounted for it.
 
 let shadow: ShadowRoot | undefined;
 let app: App | undefined;
@@ -83,7 +101,10 @@ function mount(): void {
     // popover in a row would otherwise portal into `body`, outside the sheet adopted above.
     const instance = createApp({
         name: "SearchHitBoundary",
-        render: () => h(ConfigProvider, { teleportTo: point }, () => h(component, { hit: props.hit, ctx: props.ctx }))
+        render: () =>
+            h(ConfigProvider, { teleportTo: point }, () =>
+                h(component, { hit: props.hit, ctx: props.ctx, location: location.value })
+            )
     });
     // A row that throws must not take the result list with it. There is no retry card here — the row
     // is one line in a list, and an empty line the reader can scroll past beats a broken panel.

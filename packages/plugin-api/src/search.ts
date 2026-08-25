@@ -42,6 +42,18 @@ export interface ContainerSearchHit {
     containerId: string;
     /** The container type of {@link containerId} — what decides which plugin draws the row. */
     type: string;
+    /**
+     * What to call this, which is not the same question for the two shapes of hit.
+     *
+     * A hit that **names another container** is called by that container's title, and the row draws it
+     * as the answer. A hit that names a place **inside the container being searched** is called by
+     * where that place is — "Page 4" — because the container's own name is in the tab strip, on
+     * screen, already.
+     *
+     * An in-view provider with no useful name for a position leaves this **empty**, and the row then
+     * has no first line at all (ADR 0064). A document's find-in-view is exactly that case: it used to
+     * number its hits "Match 1", "Match 2", which tells the reader only that a list is a list.
+     */
     title: string;
     /** The container's own icon as a lucide name, or null for whatever the type uses. */
     icon?: string | null;
@@ -69,6 +81,49 @@ export interface ContainerSearchHit {
      * what "a place inside a container" means for eleven different types.
      */
     locator?: unknown;
+}
+
+/**
+ * **Where a hit is, said only as far as the reader does not already know it** (ADR 0064).
+ *
+ * Every row in every result list is two lines: this one, which is where the thing is, and the
+ * matching text underneath. The shell computes this — it is the only party that knows both what is
+ * being searched and which types capture a subtree — and hands it to whoever draws the row.
+ *
+ * Two subtractions have already been applied, and both of them are why a row must not build a
+ * breadcrumb out of {@link ContainerSearchHit.path} itself:
+ *
+ * - **Everything the reader is standing in.** A panel searching one channel repeats that channel on
+ *   every row, in the one place on the screen where it is already beyond doubt. So the ancestry is
+ *   cut below the searched container, and a search inside the thing that was found leaves nothing at
+ *   all — which is a line that is not drawn rather than a line that is blank.
+ * - **Everything above the container a click would open** (ADR 0060). A chat message's location is
+ *   the chat application and the room; that the application happens to be filed under "Integrations"
+ *   is where the *mirror* lives, not where the message was said.
+ *
+ * A row that knows its own tree should read {@link entries} and name the two or three that mean
+ * something — the server and the room, the account and the mailbox — rather than printing every
+ * level of a hierarchy the plugin invented for itself. {@link text} is for everyone else.
+ */
+export interface HitLocation {
+    /**
+     * The ancestors still worth naming, root first, after both subtractions. Possibly empty.
+     *
+     * Not always containers: a hit from upstream (ADR 0062) carries a synthetic entry for the room it
+     * was found in, because the row wants a *name* and that is still the true one.
+     */
+    entries: readonly { id: string; title: string; type: string }[];
+    /**
+     * {@link entries} as one breadcrumb, trimmed at the front to the nearest few with a leading
+     * ellipsis, or `""` when there is nothing left to say. What a row draws unless it knows better.
+     */
+    text: string;
+    /**
+     * This hit is a place **inside the container being searched** — a find-in-view hit, where the
+     * "where" is a position rather than an ancestry and {@link ContainerSearchHit.title} is what the
+     * provider chose to call it.
+     */
+    here: boolean;
 }
 
 /**
@@ -191,8 +246,14 @@ export interface ContainerSearchProvider {
      * returns documents, mails and drawings at once, so the plugin that knows how to draw a mail is
      * the one that declared mail — never the one whose container the panel is attached to.
      *
-     * Handed `{ hit, ctx }`, and mounted in a shadow root of its own with this plugin's stylesheets
-     * adopted, exactly as a container instance is.
+     * Handed `{ hit, ctx, location }`, and mounted in a shadow root of its own with this plugin's
+     * stylesheets adopted, exactly as a container instance is.
+     *
+     * **`location` is where the hit is, already relative to where the reader is standing**
+     * ({@link HitLocation}, ADR 0064). Draw it as the row's first line and draw nothing when it is
+     * empty: that is what makes the same row read as "Rocket.Chat / #backlog" in the palette, as
+     * "#backlog" inside the server, and as neither inside the room itself. A row that reads
+     * `hit.path` instead is a row that repeats the panel's own title twenty times.
      *
      * **`ctx` is a {@link HitRowContext}, which is not always a container's.** In a container's search
      * panel it is the *searched* container's — never the hit's — so a row can reach `ui`, `containers`

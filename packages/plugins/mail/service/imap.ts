@@ -6,8 +6,10 @@ import MailComposer from "nodemailer/lib/mail-composer/index.js";
 import { randomUUID } from "node:crypto";
 import TurndownService from "turndown";
 import type {
+    FlagRead,
     FolderCursor,
     FolderRead,
+    FolderUids,
     MailAccountSettings,
     MailAddress,
     MailAttachment,
@@ -248,6 +250,101 @@ export class ImapMailProvider implements MailProvider {
                 messages: messages.sort((left, right) => left.uid - right.uid).slice(-limit),
                 uidValidity
             };
+        } finally {
+            lock.release();
+        }
+    }
+
+    /**
+     * Every uid the mailbox holds (ADR 0070).
+     *
+     * `SEARCH ALL`, which is the only IMAP command that answers "what is in here" without fetching
+     * any of it. A hundred thousand mails is a list of a hundred thousand numbers, asked for **once**
+     * at the start of an import and then walked from the end — the alternative, a search per page,
+     * asks the same expensive question two thousand times.
+     */
+    async listUids(path: string): Promise<FolderUids> {
+        const client = await this.connected();
+        const lock = await client.getMailboxLock(path);
+        try {
+            const mailbox = client.mailbox;
+            const uidValidity = Number(mailbox ? (mailbox.uidValidity ?? 0) : 0);
+            if (!mailbox || mailbox.exists === 0) {
+                return { uids: [], uidValidity };
+            }
+            // `false` is what imapflow answers with when the mailbox went away underneath the lock.
+            const found = await client.search({ all: true }, { uid: true });
+            const uids = Array.isArray(found) ? [...found] : [];
+            return { uids: uids.sort((left, right) => left - right), uidValidity };
+        } finally {
+            lock.release();
+        }
+    }
+
+    /**
+     * One page of a backwards walk: exactly these uids, oldest first.
+     *
+     * A uid the server no longer has is simply missing from the answer — mail is deleted between the
+     * listing and the page that reaches it, and that is a page of nineteen rather than an error.
+     */
+    async fetchUids(path: string, uids: number[]): Promise<MailMessage[]> {
+        if (uids.length === 0) {
+            return [];
+        }
+        const client = await this.connected();
+        const lock = await client.getMailboxLock(path);
+        try {
+            const messages: MailMessage[] = [];
+            for await (const message of client.fetch(uids, { source: true, uid: true, flags: true }, { uid: true })) {
+                if (!message.source) {
+                    continue;
+                }
+                messages.push(
+                    toMessage(await simpleParser(message.source), message.uid, path, message.flags?.has("\\Seen"))
+                );
+            }
+            return messages.sort((left, right) => left.uid - right.uid);
+        } finally {
+            lock.release();
+        }
+    }
+
+    /**
+     * What the server now says about the read state of mail this mirror already holds (ADR 0070).
+     *
+     * Two shapes, and which one runs is the server's choice rather than ours:
+     *
+     * - **With `CONDSTORE`** — RFC 7162, which every server worth mirroring has had for a decade —
+     *   `changedSince` answers with only the messages whose flags have moved since the last pass.
+     *   On a quiet mailbox that is an empty answer in one round trip, whatever the mailbox's size.
+     * - **Without it**, the uids given are asked about directly, which is why the caller bounds that
+     *   list to a window rather than handing over an entire imported history.
+     *
+     * `FLAGS` and nothing else: this must never fetch a body. It runs on every folder on every pass.
+     */
+    async fetchFlags(path: string, uids: number[], sinceModseq?: string): Promise<FlagRead> {
+        const client = await this.connected();
+        const lock = await client.getMailboxLock(path);
+        try {
+            const mailbox = client.mailbox;
+            const uidValidity = Number(mailbox ? (mailbox.uidValidity ?? 0) : 0);
+            const highest = mailbox ? mailbox.highestModseq : undefined;
+            const modseq = highest === undefined || highest === null ? undefined : String(highest);
+            const seen = new Map<number, boolean>();
+            if (!mailbox || uids.length === 0) {
+                return { seen, uidValidity, ...(modseq ? { modseq } : {}) };
+            }
+
+            // Only when the mark was taken under the same validity — a rebuilt mailbox is one whose
+            // modseq means nothing, and whose uids mean nothing either.
+            const incremental = modseq !== undefined && sinceModseq !== undefined;
+            const options = incremental
+                ? { uid: true, changedSince: BigInt(sinceModseq) }
+                : ({ uid: true } as { uid: true });
+            for await (const message of client.fetch(uids, { flags: true, uid: true }, options)) {
+                seen.set(message.uid, message.flags?.has("\\Seen") ?? false);
+            }
+            return { seen, uidValidity, ...(modseq ? { modseq } : {}) };
         } finally {
             lock.release();
         }

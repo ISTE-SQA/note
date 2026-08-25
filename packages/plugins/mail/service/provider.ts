@@ -141,6 +141,38 @@ export interface FolderRead {
     uidValidity: number;
 }
 
+/**
+ * Everything a mailbox holds, as numbers.
+ *
+ * One `SEARCH ALL` — a few hundred kilobytes for a mailbox of a hundred thousand, and the only way to
+ * page *backwards* through one exactly. Asked once at the start of a whole-history import and then
+ * walked from the end, so the import costs one of these and a paced fetch per page rather than a
+ * search per page (ADR 0070).
+ */
+export interface FolderUids {
+    /** Ascending. Sparse: a uid is not an index, and mail is deleted. */
+    uids: number[];
+    uidValidity: number;
+}
+
+/**
+ * What the server says about the `\Seen` flag of the mail this mirror already holds.
+ *
+ * The inbound half of read state (ADR 0070). `seen` carries only what was asked about — or, where the
+ * server has `CONDSTORE`, only what has changed since `modseq`, which is the difference between one
+ * cheap request per folder per pass and one that grows with the mailbox.
+ */
+export interface FlagRead {
+    /** uid → whether the server calls it read. */
+    seen: Map<number, boolean>;
+    uidValidity: number;
+    /**
+     * The mailbox's `HIGHESTMODSEQ`, as a decimal string — it is a 63-bit counter and arrives as a
+     * BigInt. Absent when the server has no `CONDSTORE`, which is the signal to ask by uid instead.
+     */
+    modseq?: string;
+}
+
 export interface MailProvider {
     listFolders(): Promise<MailFolder[]>;
     /**
@@ -153,6 +185,32 @@ export interface MailProvider {
      * upstream server, and the reason this takes a limit at all rather than a date range.
      */
     fetchRecent(path: string, limit: number, cursor?: FolderCursor): Promise<FolderRead>;
+    /**
+     * Every uid in a mailbox, for walking it backwards (ADR 0070).
+     *
+     * The one call in this interface that is deliberately unbounded, and it is bounded in what it
+     * *costs*: uids are numbers, so the answer for a mailbox nobody could read in a lifetime is a few
+     * hundred kilobytes, once, at the start of an import that will then take hours. Everything that
+     * fetches actual mail below this line still takes a limit.
+     */
+    listUids(path: string): Promise<FolderUids>;
+    /**
+     * Exactly these messages, oldest first — one page of a backwards walk.
+     *
+     * By uid rather than by range because a uid is not an index: mail is deleted, so a range of a
+     * hundred uids is somewhere between nothing and a hundred messages, and a paced import has to
+     * know what a page costs.
+     */
+    fetchUids(path: string, uids: number[]): Promise<MailMessage[]>;
+    /**
+     * The `\Seen` flags of mail this mirror already has (ADR 0070).
+     *
+     * `sinceModseq` is the mailbox's `HIGHESTMODSEQ` at the last pass. Where the server has
+     * `CONDSTORE` the answer is only what has changed since — usually nothing, in one round trip that
+     * does not grow with the mailbox. Where it has not, the uids given are asked about directly, which
+     * is why the caller bounds that list.
+     */
+    fetchFlags(path: string, uids: number[], sinceModseq?: string): Promise<FlagRead>;
     /**
      * Flags messages `\Seen` in a folder — what opening a mail does in every other client.
      *

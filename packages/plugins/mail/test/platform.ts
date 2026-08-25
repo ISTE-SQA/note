@@ -15,6 +15,8 @@ let nextId = 0;
 export function fakePlatform() {
     const containers = new Map<string, Container>();
     const content = new Map<string, string>();
+    /** Every listing this platform was asked for, so a test can assert a pass costs none. */
+    const listings: string[] = [];
     const blobs: { containerId: string; bytes: number }[] = [];
 
     const make = (input: Record<string, unknown>): Container => {
@@ -50,6 +52,7 @@ export function fakePlatform() {
             }
         },
         async *iterateChildren(parentId: string) {
+            listings.push(parentId);
             for (const container of containers.values()) {
                 if (container.parentId === parentId) {
                     yield container;
@@ -90,7 +93,7 @@ export function fakePlatform() {
         }
     } as unknown as PluginServiceClient;
 
-    return { client, containers, content, blobs, make };
+    return { client, containers, content, blobs, make, listings };
 }
 
 export const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };

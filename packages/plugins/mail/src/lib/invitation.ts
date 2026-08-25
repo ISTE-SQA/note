@@ -105,9 +105,11 @@ export async function detectEvent(
 }
 
 /**
- * Which calendar an invitation goes into, asked once per browser session.
+ * Which calendar an invitation goes into — the account's setting, or a question asked once.
  *
- * The account's own choice first, then a question, then that answer for the rest of the session.
+ * The account's own choice first, then a question, and **the answer is written back to the account**
+ * so that it is asked once and not once per browser session (ADR 0070). The session variable below
+ * survives only as the fallback for somebody who may read an account and not configure it.
  *
  * There used to be no default at all, and the reasoning was sound while it held: a plugin's settings
  * are instance-wide (§2.3), so one calendar would have to serve every account in the deployment, and
@@ -132,10 +134,24 @@ export async function chooseCalendar(ctx: ContainerContext, account?: Container)
         return chosenCalendar;
     }
     const picked = await ctx.ui.pickContainer({ title: "Which calendar?", types: ["calendar"] });
-    if (picked) {
-        chosenCalendar = picked;
+    if (!picked) {
+        return undefined;
     }
-    return picked ?? undefined;
+    chosenCalendar = picked;
+    if (account) {
+        try {
+            // Remembered where the setting lives, so the dialog is a question and not a habit. It is
+            // the same field the account dialog offers, so answering here and answering there are the
+            // same act — and a reader with only `view` on the account simply keeps the session's
+            // answer, which is what the variable above was always for.
+            await ctx.containers.update(account.id, {
+                config: { ...((account.config as Record<string, unknown> | null) ?? {}), calendarId: picked }
+            });
+        } catch (error) {
+            ctx.log.debug("could not remember the calendar on the account", { error: String(error) });
+        }
+    }
+    return picked;
 }
 
 /**

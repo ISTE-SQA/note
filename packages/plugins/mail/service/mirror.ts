@@ -1,5 +1,5 @@
 import type { Container } from "@note/protocol";
-import type { Logger, PluginServiceClient } from "@note/plugin-sdk-server";
+import type { JobControl, Logger, PluginServiceClient } from "@note/plugin-sdk-server";
 import { DraftIndex } from "./drafts.js";
 import { ImapMailProvider } from "./imap.js";
 // Shared with the browser half deliberately: the mirror computes a preview when a mail arrives, and
@@ -91,6 +91,28 @@ export interface MailMessageConfig {
     htmlBlobId?: string;
 }
 
+/**
+ * How many uids one flag check asks about on a server with no `CONDSTORE` (ADR 0070).
+ *
+ * Not "how much mail is watched": with `CONDSTORE` — which is what nearly every server answers with —
+ * the whole mailbox is watched for the cost of one empty response. This is the fallback's bound, and
+ * two hundred is about four screens of a mailbox: what somebody might plausibly go and read on their
+ * phone between two passes. Mail older than that has settled.
+ */
+const flagWindow = 200;
+
+/**
+ * How many mails one page of a history import fetches.
+ *
+ * Bodies, with attachments — an order of magnitude heavier than a page of chat — so this is smaller
+ * than the chat mirror's fifty and paced further apart. At the default pace it is about seven hundred
+ * mails a minute, which is slower than a person scrolling and is the point (ADR 0070).
+ */
+const importPage = 25;
+
+/** The backstop on an import: pages, not mails. A quarter of a million of them at the size above. */
+const MAX_IMPORT_PAGES = 10_000;
+
 function configOf(container: Container): Record<string, unknown> {
     return (container.config as Record<string, unknown> | null) ?? {};
 }
@@ -132,6 +154,15 @@ export interface MirrorDeps {
  * — a mail that starts a conversation in `INBOX` is the conversation the reply lands in ten lines
  * later, and re-reading the folder to discover that would be a listing per message.
  */
+/** What one whole-history import did, for the line the service logs when it ends (ADR 0070). */
+export interface ImportReport {
+    stored: number;
+    folders: number;
+    /** Whether every folder reached its first message. False when one refused, or it was stopped. */
+    complete: boolean;
+    cancelled: boolean;
+}
+
 interface AccountIndex {
     /** Conversations by thread key, wherever in the account they live. */
     threads: Map<string, Container>;
@@ -139,6 +170,40 @@ interface AccountIndex {
     singles: Map<string, Container>;
     /** Per folder, what it already links to — so a re-read window does not stack up second links. */
     links: Map<string, Set<string>>;
+    /**
+     * Every mirrored message by the mailbox and uid it came *from*, `path:uid` (ADR 0070).
+     *
+     * The key is the upstream identity rather than the container's parent, because a conversation is
+     * account-wide: the reply filed by the server in `Sent` sits here inside the thread in `INBOX`.
+     * Read by the flag pass, which has a uid from a mailbox and needs the container that mirrors it.
+     */
+    messages: Map<string, Container>;
+}
+
+/**
+ * A fingerprint of one window of read state.
+ *
+ * FNV-1a over `uid:0|1` pairs in uid order — not cryptography, and it does not need to be: what it
+ * guards is whether to spend a listing, and the cost of a collision is one pass that fails to notice
+ * a flag until the next thing changes. Empty for an empty answer, which is what a `CONDSTORE` server
+ * gives and which must not be confused with "everything is unread".
+ */
+function digestOf(seen: Map<number, boolean>): string {
+    if (seen.size === 0) {
+        return "";
+    }
+    let hash = 0x811c9dc5;
+    for (const uid of [...seen.keys()].sort((left, right) => left - right)) {
+        for (const code of `${uid}:${seen.get(uid) ? 1 : 0},`) {
+            hash = Math.imul(hash ^ code.charCodeAt(0), 0x01000193) >>> 0;
+        }
+    }
+    return `${seen.size}:${hash.toString(16)}`;
+}
+
+/** The upstream identity of one mirrored mail, as the index keys it. */
+function uidKey(path: string, uid: number): string {
+    return `${path}:${uid}`;
 }
 
 export class MailMirror {
@@ -243,14 +308,127 @@ export class MailMirror {
                 this.deps.logger.warn(`could not index the existing drafts of ${account.title}`, error);
             });
 
-            // One index for the whole account, because a conversation is account-wide: the reply in
-            // `Sent` belongs to the thread in `INBOX`, and neither folder can answer that on its own.
-            const index = await this.indexAccount(mirrored);
+            /**
+             * One index for the whole account, because a conversation is account-wide: the reply in
+             * `Sent` belongs to the thread in `INBOX`, and neither folder can answer that on its own.
+             *
+             * **Built on demand, once** (ADR 0070). It used to be built at the top of every pass, and
+             * that was affordable while a mailbox held fifty mails per folder. With the whole history
+             * imported it is tens of thousands of containers listed every minute to discover that
+             * nothing has arrived. Now a pass that finds no new mail and no changed flag lists
+             * nothing at all.
+             */
+            let building: Promise<AccountIndex> | undefined;
+            const index = (): Promise<AccountIndex> => (building ??= this.indexAccount(mirrored));
+
             for (const folder of mirrored) {
                 await this.syncFolder(provider, folder, settings.recent, index, account);
             }
+            await this.syncFlags(provider, mirrored, index);
         } finally {
             await provider.close();
+        }
+    }
+
+    /**
+     * Read state, inbound (ADR 0070).
+     *
+     * `markSeen` pushes ours up; this is the other direction, and without it a mail read in
+     * Thunderbird stayed bold here for ever — the pass never revisits what is below the high-water
+     * mark, so nothing ever asked the question again.
+     *
+     * The answer is one `FETCH ... (FLAGS)` per folder per pass, and how much it costs is the
+     * server's choice rather than ours:
+     *
+     * - **With `CONDSTORE`** (RFC 7162, which every server worth mirroring has), `changedSince` the
+     *   modseq stored on the folder answers with *only* what has moved. On a quiet mailbox that is an
+     *   empty answer whatever the mailbox's size, and no container is listed at all.
+     * - **Without it**, the newest {@link flagWindow} uids are asked about directly. That is the
+     *   bound: an imported history of forty thousand mails is not re-checked every minute, and mail
+     *   old enough to be outside the window is mail whose read state has settled.
+     */
+    private async syncFlags(
+        provider: MailProvider,
+        folders: Container[],
+        index: () => Promise<AccountIndex>
+    ): Promise<void> {
+        for (const folder of folders) {
+            const path = textAt(folder, "path");
+            if (!path) {
+                continue;
+            }
+            const current = await this.deps.client.getContainer(folder.id);
+            const uidValidity = numberAt(current, "uidValidity");
+            const storedModseq = textAt(current, "flagModseq");
+            const lastUid = numberAt(current, "lastUid") ?? 0;
+            if (lastUid === 0) {
+                // Nothing has been mirrored out of this folder, so there is no read state to reconcile.
+                continue;
+            }
+
+            // The window, as numbers: uids at or below the mark, newest first, and no container
+            // listed to build it. A server with CONDSTORE ignores the list beyond using it as a
+            // filter, so this is only really a bound on the servers that need one.
+            const window: number[] = [];
+            for (let uid = lastUid; uid > 0 && window.length < flagWindow; uid -= 1) {
+                window.push(uid);
+            }
+            window.reverse();
+
+            let read;
+            try {
+                read = await provider.fetchFlags(path, window, storedModseq);
+            } catch (error) {
+                // A folder that will not answer about its flags is one folder's worth of stale bold,
+                // not a failed pass.
+                this.deps.logger.warn(`could not read the flags of ${path}`, error);
+                continue;
+            }
+
+            // A mailbox that has been rebuilt has uids and a modseq that mean nothing any more. The
+            // mark is dropped and re-learned; `syncFolder` has already done the same for its own.
+            const usable = uidValidity === undefined || read.uidValidity === uidValidity;
+            /**
+             * What the answer *was* last time, in sixteen characters (ADR 0070).
+             *
+             * The `CONDSTORE` path answers with nothing when nothing has changed, and needs none of
+             * this. A server without it answers with the whole window every pass, and comparing that
+             * against the containers would mean listing them — which is exactly the cost the lazy
+             * index removed. So the window is hashed, and a pass whose hash matches the stored one
+             * knows that nothing has moved without looking at a single container.
+             */
+            const digest = digestOf(read.seen);
+            const changed = digest !== textAt(current, "flagDigest");
+            if (read.seen.size > 0 && usable && changed) {
+                const known = await index();
+                for (const [uid, seen] of read.seen) {
+                    const message = known.messages.get(uidKey(path, uid));
+                    if (!message) {
+                        continue;
+                    }
+                    const config = configOf(message);
+                    if (config.seen === seen) {
+                        continue;
+                    }
+                    // Both directions. A mail marked unread again in another client is unread here,
+                    // which is the half a "mark it read here too" implementation quietly leaves out.
+                    await this.deps.client.updateContainer(message.id, { config: { ...config, seen } });
+                }
+            }
+
+            if (!usable) {
+                continue;
+            }
+            const marks = {
+                ...(read.modseq ? { flagModseq: read.modseq } : {}),
+                ...(digest ? { flagDigest: digest } : {})
+            };
+            const stale = Object.entries(marks).some(([key, value]) => configOf(current)[key] !== value);
+            if (stale) {
+                // One write for both marks, and only when one of them has moved: this is a container
+                // the service listens to, and a write per pass is a mirror triggering itself.
+                await this.deps.client.updateContainer(current.id, { config: { ...configOf(current), ...marks } });
+            }
         }
     }
 
@@ -261,7 +439,12 @@ export class MailMirror {
      * point; being able to answer "where is this conversation" across folders is.
      */
     private async indexAccount(folders: Container[]): Promise<AccountIndex> {
-        const index: AccountIndex = { threads: new Map(), singles: new Map(), links: new Map() };
+        const index: AccountIndex = {
+            threads: new Map(),
+            singles: new Map(),
+            links: new Map(),
+            messages: new Map()
+        };
         for (const folder of folders) {
             const linked = new Set<string>();
             for await (const child of this.deps.client.iterateChildren(folder.id)) {
@@ -277,8 +460,16 @@ export class MailMirror {
                 }
                 if (child.type === "mail-thread") {
                     index.threads.set(key, child);
+                    // Into the conversation as well, because that is where most mail ends up and the
+                    // flag pass needs the container behind a uid wherever it was filed. One listing
+                    // per thread, and only while the index is being built at all — which since
+                    // ADR 0070 is only when a folder has actually produced something new.
+                    for await (const message of this.deps.client.iterateChildren(child.id)) {
+                        this.rememberUid(index, message);
+                    }
                 } else if (child.type === "mail-message") {
                     index.singles.set(key, child);
+                    this.rememberUid(index, child);
                 }
             }
             index.links.set(folder.id, linked);
@@ -286,11 +477,20 @@ export class MailMirror {
         return index;
     }
 
+    /** Files one mirrored message under the mailbox and uid it was read from, when it has both. */
+    private rememberUid(index: AccountIndex, message: Container): void {
+        const path = textAt(message, "path");
+        const uid = numberAt(message, "uid");
+        if (path && typeof uid === "number" && uid > 0) {
+            index.messages.set(uidKey(path, uid), message);
+        }
+    }
+
     private async syncFolder(
         provider: MailProvider,
         folder: Container,
         recent: number,
-        index: AccountIndex,
+        index: () => Promise<AccountIndex>,
         account: Container
     ): Promise<void> {
         const path = textAt(folder, "path");
@@ -313,8 +513,17 @@ export class MailMirror {
         // config that now carries the new validity, rather than over the top of it.
         let current = folder;
         if (read.uidValidity !== uidValidity) {
+            // A rebuilt mailbox invalidates every uid-shaped fact this folder carries, not only the
+            // high-water mark: the import's floor points into a numbering that no longer exists, the
+            // "nothing older here" mark was a statement about different mail, and the flag modseq
+            // belongs to a mailbox that has gone. All three are dropped here, in the one place that
+            // detects a rebuild, so nothing downstream has to detect it a second time.
+            const kept = { ...configOf(folder) };
+            for (const key of ["oldestUid", "historyComplete", "flagModseq", "flagDigest"]) {
+                delete kept[key];
+            }
             await this.deps.client.updateContainer(folder.id, {
-                config: { ...configOf(folder), uidValidity: read.uidValidity }
+                config: { ...kept, uidValidity: read.uidValidity }
             });
             current = await this.deps.client.getContainer(folder.id);
         }
@@ -329,9 +538,13 @@ export class MailMirror {
         // whole window on every pass for ever and never advance.
         const baseline = read.uidValidity === uidValidity ? (lastUid ?? 0) : 0;
         let highest = baseline;
+        // The one place the account's index is needed, and the reason it is a thunk: a folder with
+        // nothing new asks for nothing, which on an imported mailbox is the difference between
+        // listing forty thousand containers a minute and listing none.
+        const known = await index();
         for (const message of messages) {
             try {
-                await this.storeMessage(folder, message, path, account, index);
+                await this.storeMessage(folder, message, path, account, known);
                 highest = Math.max(highest, message.uid);
             } catch (error) {
                 // A message that cannot be stored — a body the platform refuses, an attachment over
@@ -400,6 +613,177 @@ export class MailMirror {
         const stored = await this.createMessage(promoted, message, path, account);
         await this.fileHere(folder, promoted, stored, index);
         return stored;
+    }
+
+    /**
+     * The whole of an account's past, oldest-ward, paced (ADR 0070).
+     *
+     * The deliberate exception to "nothing bulk-loads", and the shape of the exception is what keeps
+     * the risk register's line honest: it walks **backwards** from what is already here, a page every
+     * couple of seconds, it can be stopped between pages, and it resumes from a cursor on the folder
+     * rather than starting over. Nothing about the ordinary pass changes — that still takes a window
+     * of what is new and no more.
+     *
+     * Every folder, because "import my mail" is not a question about `INBOX`. A folder that has
+     * reached its first message is marked and skipped from then on, so a finished account costs one
+     * listing of the tree and no upstream request at all.
+     */
+    async importHistory(accountId: string, job: JobControl): Promise<ImportReport> {
+        const account = await this.deps.client.getContainer(accountId);
+        const secrets = await this.deps.client.getSecrets(accountId);
+        const settings = readSettings(configOf(account), secrets);
+        if (!settings.host || !settings.username) {
+            return { stored: 0, folders: 0, complete: false, cancelled: false };
+        }
+
+        const folders: Container[] = [];
+        for await (const child of this.deps.client.iterateChildren(accountId)) {
+            if (child.type === "mail-folder" && textAt(child, "path") && configOf(child).historyComplete !== true) {
+                folders.push(child);
+            }
+        }
+        if (folders.length === 0) {
+            return { stored: 0, folders: 0, complete: true, cancelled: false };
+        }
+
+        const provider = this.deps.connect?.(settings) ?? new ImapMailProvider(settings);
+        let stored = 0;
+        let complete = true;
+        try {
+            for (const folder of folders) {
+                if (job.cancelled) {
+                    return { stored, folders: folders.length, complete: false, cancelled: true };
+                }
+                try {
+                    const done = await this.importFolder(provider, account, folder, job);
+                    stored += done.stored;
+                    complete &&= done.complete;
+                } catch (error) {
+                    // One mailbox that refuses — a permission, a folder deleted since it was listed —
+                    // is not a reason to abandon the rest of somebody's mail.
+                    this.deps.logger.warn(`could not import the history of ${folder.title}`, error);
+                    complete = false;
+                }
+            }
+        } finally {
+            await provider.close();
+        }
+        return { stored, folders: folders.length, complete, cancelled: job.cancelled };
+    }
+
+    /**
+     * One folder, from its oldest mirrored mail back to its first (ADR 0070).
+     *
+     * The listing is asked for **once** and walked from the end. `SEARCH ALL` answers with uids —
+     * numbers, so even an enormous mailbox is a few hundred kilobytes — and every page after that is
+     * an exact `UID FETCH` of the twenty-five below the cursor. The alternative, a search per page,
+     * asks the expensive question a thousand times to answer the cheap one.
+     *
+     * `oldestUid` is the cursor and it is **the lowest uid asked for**, not the lowest one that came
+     * back: mail is deleted, so a page can yield nothing at all, and a cursor taken from what arrived
+     * would ask for the same empty window until somebody noticed the traffic.
+     */
+    private async importFolder(
+        provider: MailProvider,
+        account: Container,
+        folder: Container,
+        job: JobControl
+    ): Promise<{ stored: number; complete: boolean }> {
+        const path = textAt(folder, "path");
+        if (!path) {
+            return { stored: 0, complete: true };
+        }
+        await job.pace();
+        const listing = await provider.listUids(path);
+        if (listing.uids.length === 0) {
+            await this.markComplete(folder);
+            return { stored: 0, complete: true };
+        }
+
+        let current = await this.deps.client.getContainer(folder.id);
+        const uidValidity = numberAt(current, "uidValidity");
+        // A rebuilt mailbox has uids that mean nothing. The cursor goes with them.
+        const rebuilt = uidValidity !== undefined && listing.uidValidity !== uidValidity;
+        let cursor: number = rebuilt ? Number.NaN : (numberAt(current, "oldestUid") ?? Number.NaN);
+
+        // The index is the account's, not the folder's — a mail being filed here may belong to a
+        // conversation that started somewhere else — and it is built once for the whole import
+        // rather than per page.
+        const index = await this.accountIndex(account.id);
+        if (Number.isNaN(cursor)) {
+            // Where the import starts: below the oldest mail this folder already holds. Derived from
+            // the tree rather than stored, because a folder mirrored before this existed has no
+            // cursor and its window is exactly the thing not to fetch again.
+            const mirrored = [...index.messages.keys()]
+                .filter((key) => key.startsWith(`${path}:`))
+                .map((key) => Number(key.slice(path.length + 1)))
+                .filter((uid) => Number.isFinite(uid));
+            cursor = mirrored.length > 0 ? Math.min(...mirrored) : Number.POSITIVE_INFINITY;
+        }
+
+        let stored = 0;
+        for (let page = 0; page < MAX_IMPORT_PAGES; page += 1) {
+            if (job.cancelled) {
+                return { stored, complete: false };
+            }
+            const below = listing.uids.filter((uid) => uid < cursor);
+            if (below.length === 0) {
+                await this.markComplete(current);
+                return { stored, complete: true };
+            }
+            await job.pace();
+            const wanted = below.slice(-importPage);
+            const messages = await provider.fetchUids(path, wanted);
+            for (const message of messages) {
+                try {
+                    await this.storeMessage(current, message, path, account, index);
+                    stored += 1;
+                } catch (error) {
+                    // Unlike the forward pass there is no mark to hold back: a mail that will not
+                    // store is skipped, and the cursor moves past it, because the alternative is an
+                    // import that stops for ever on one malformed message from 2014.
+                    this.deps.logger.warn(`could not store ${path}:${message.uid}`, error);
+                }
+            }
+            job.progress(messages.length);
+            cursor = wanted[0]!;
+            current = await this.deps.client.updateContainer(current.id, {
+                config: {
+                    ...configOf(current),
+                    oldestUid: cursor,
+                    ...(rebuilt ? { uidValidity: listing.uidValidity } : {})
+                }
+            });
+        }
+        this.deps.logger.warn(`${path}: stopping after ${MAX_IMPORT_PAGES} pages of history`);
+        return { stored, complete: false };
+    }
+
+    /** The whole account's index, for a caller that has no pass around it. */
+    private async accountIndex(accountId: string): Promise<AccountIndex> {
+        const folders: Container[] = [];
+        for await (const child of this.deps.client.iterateChildren(accountId)) {
+            if (child.type === "mail-folder") {
+                folders.push(child);
+            }
+        }
+        return this.indexAccount(folders);
+    }
+
+    /**
+     * "There is nothing older here."
+     *
+     * Written on the folder so a finished import costs nothing to repeat. It is dropped by the same
+     * check that drops the cursor — a mailbox whose `UIDVALIDITY` has changed is one whose history
+     * has to be walked again.
+     */
+    private async markComplete(folder: Container): Promise<void> {
+        if (configOf(folder).historyComplete === true) {
+            return;
+        }
+        await this.deps.client.updateContainer(folder.id, {
+            config: { ...configOf(folder), historyComplete: true }
+        });
     }
 
     /**

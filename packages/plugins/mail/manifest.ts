@@ -153,6 +153,28 @@ export const manifest = {
                      * With no calendar plugin installed the picker simply has nothing to offer, and
                      * an unset value means invitations are filed nowhere.
                      */
+                    /**
+                     * Whether this account's whole past belongs here (ADR 0070).
+                     *
+                     * **On by default**, which is the one place mail departs from "nothing
+                     * bulk-loads" (§7.6). The distinction that makes it safe is between the *poll*
+                     * and the *import*: the poll still takes a window of what is new and no more,
+                     * while the import is a separate walk backwards from what is already here, a page
+                     * of twenty-five every two seconds, resumable from a cursor on each folder and
+                     * stoppable from the account's own menu. A mailbox arrives over hours and the
+                     * server never sees a burst it would be right to throttle.
+                     *
+                     * Off leaves the mirror exactly as it was: the most recent `recent` per folder,
+                     * and everything older reachable through upstream search (ADR 0062).
+                     */
+                    importHistory: {
+                        type: "boolean",
+                        title: "Import the whole history",
+                        description:
+                            "Fetches every mail this account has, oldest-ward, a page at a time in " +
+                            "the background. Off keeps only the recent window above.",
+                        default: true
+                    },
                     calendarId: {
                         type: "string",
                         title: "File invitations in",
@@ -162,6 +184,42 @@ export const manifest = {
                 }
             },
             secrets: ["password"],
+            /**
+             * The account's own actions (ADR 0070).
+             *
+             * Both are about the history import, and they are here rather than on a folder because
+             * "import my mail" is not a question about `INBOX`: the walk covers every mailbox the
+             * account has, and stopping it stops the account's job.
+             */
+            actions: [
+                {
+                    id: "importHistory",
+                    /**
+                     * Reads the account back to its first mail. Always asks, in either mode: it is a
+                     * sustained load on somebody else's server, and the sentence to ask with is here.
+                     */
+                    risk: "confirm",
+                    name: "Import the whole history",
+                    icon: "history",
+                    description: "Fetches every mail this account has, oldest-ward, a page at a time.",
+                    confirm:
+                        "This reads every mail in every folder from the server, twenty-five every " +
+                        "couple of seconds. A large mailbox takes hours; it runs in the background " +
+                        "and you can stop it."
+                },
+                {
+                    id: "stopImport",
+                    /**
+                     * Only ever does less than is already happening, so it is safe by construction.
+                     * `permission: "view"` says who may ask for it, which is a different question.
+                     */
+                    risk: "write",
+                    name: "Stop importing",
+                    icon: "circle-stop",
+                    description: "Ends the import after the page in flight. What is here stays here.",
+                    permission: "view"
+                }
+            ],
             /**
              * The mail half of the platform's contacts (§7.9). Both are declared here, on the
              * account, because that is what a mailbox *is* to the rest of the product: the people it

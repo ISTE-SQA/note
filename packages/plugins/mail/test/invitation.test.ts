@@ -28,6 +28,8 @@ function container(overrides: Partial<Container>): Container {
     } as Container;
 }
 
+const log = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
+
 describe("choosing a calendar for an invitation", () => {
     beforeEach(() => forgetCalendar());
 
@@ -40,10 +42,26 @@ describe("choosing a calendar for an invitation", () => {
         expect(pickContainer).not.toHaveBeenCalled();
     });
 
-    it("asks when the account has none, and remembers the answer for the session", async () => {
+    it("asks when the account has none, and writes the answer onto the account", async () => {
+        // The question is asked once *ever*, not once per browser session: the answer goes into the
+        // same field the account dialog offers (ADR 0070).
         const pickContainer = vi.fn().mockResolvedValue("cal-picked");
+        const update = vi.fn().mockResolvedValue(undefined);
         const account = container({ id: "acc", type: "mail-account", config: {} });
-        const ctx = { ui: { pickContainer } } as never;
+        const ctx = { ui: { pickContainer }, containers: { update }, log } as never;
+
+        expect(await chooseCalendar(ctx, account)).toBe("cal-picked");
+        expect(await chooseCalendar(ctx, account)).toBe("cal-picked");
+        expect(pickContainer).toHaveBeenCalledTimes(1);
+        expect(update).toHaveBeenCalledWith("acc", { config: { calendarId: "cal-picked" } });
+    });
+
+    it("keeps the session's answer when the account will not take it", async () => {
+        // A reader with `view` on somebody else's account may still file an invitation of their own.
+        const pickContainer = vi.fn().mockResolvedValue("cal-picked");
+        const update = vi.fn().mockRejectedValue(new Error("forbidden"));
+        const account = container({ id: "acc", type: "mail-account", config: {} });
+        const ctx = { ui: { pickContainer }, containers: { update }, log } as never;
 
         expect(await chooseCalendar(ctx, account)).toBe("cal-picked");
         expect(await chooseCalendar(ctx, account)).toBe("cal-picked");
@@ -52,7 +70,7 @@ describe("choosing a calendar for an invitation", () => {
 
     it("prefers a second account's own setting over what was remembered for the first", async () => {
         const pickContainer = vi.fn().mockResolvedValue("cal-picked");
-        const ctx = { ui: { pickContainer } } as never;
+        const ctx = { ui: { pickContainer }, containers: { update: vi.fn() }, log } as never;
         await chooseCalendar(ctx, container({ id: "a", type: "mail-account", config: {} }));
 
         const personal = container({ id: "b", type: "mail-account", config: { calendarId: "cal-personal" } });

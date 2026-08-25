@@ -138,6 +138,8 @@ describe("the first-party manifests", () => {
             "literature:literature.fromBibtex": "write",
             "mail:contacts.search": "read",
             "mail:contacts.sendInvitation": "never",
+            "mail:mail-account.importHistory": "confirm",
+            "mail:mail-account.stopImport": "write",
             "mediawiki:mediawiki-site.fetchAllPages": "confirm",
             "mediawiki:mediawiki-site.fetchEverything": "confirm",
             "mediawiki:mediawiki-site.refresh": "write",

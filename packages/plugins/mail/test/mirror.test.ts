@@ -41,7 +41,10 @@ function fakeProvider(messages: MailMessage[], uidValidity = 1) {
     const asked: (number | undefined)[] = [];
     /** Which uids were flagged `\Seen`, so a test can check what a reading actually told the server. */
     const flagged: number[] = [];
-    const state = { messages, uidValidity };
+    /** Every page of a backwards walk this fake was asked for, in order. */
+    const pages: number[][] = [];
+    // Bumped by a test that changes a flag, exactly as a CONDSTORE server bumps it.
+    const state = { messages, uidValidity, modseq: 1 };
     const provider: MailProvider = {
         listFolders: async () => [{ path: "INBOX", name: "INBOX", noSelect: false }],
         fetchRecent: async (_path, limit, cursor) => {
@@ -76,9 +79,28 @@ function fakeProvider(messages: MailMessage[], uidValidity = 1) {
                     date: entry.date
                 })),
         fetchOne: async (_path, uid) => state.messages.find((entry) => entry.uid === uid),
+        listUids: async () => ({ uids: state.messages.map((entry) => entry.uid), uidValidity: state.uidValidity }),
+        fetchUids: async (_path, uids) => {
+            pages.push([...uids]);
+            return state.messages.filter((entry) => uids.includes(entry.uid));
+        },
+        fetchFlags: async (_path, uids, sinceModseq) => ({
+            // A `CONDSTORE` server, which is what nearly every server is: asked what has changed
+            // since a modseq it has not passed, it answers with nothing at all.
+            seen:
+                sinceModseq === String(state.modseq)
+                    ? new Map<number, boolean>()
+                    : new Map(
+                          state.messages
+                              .filter((entry) => uids.includes(entry.uid))
+                              .map((entry) => [entry.uid, entry.seen])
+                      ),
+            uidValidity: state.uidValidity,
+            modseq: String(state.modseq)
+        }),
         close: async () => undefined
     };
-    return { provider, asked, flagged, state };
+    return { provider, asked, flagged, pages, state };
 }
 
 /**
@@ -123,6 +145,14 @@ function fakeMailbox(folders: { path: string; name?: string; specialUse?: MailFo
          * a search reaches folders no poll has opened, and `fetchOne` has to work there.
          */
         fetchOne: async (path, uid) => (state.get(path) ?? []).find((entry) => entry.uid === uid),
+        listUids: async (path) => ({ uids: (state.get(path) ?? []).map((entry) => entry.uid), uidValidity: 1 }),
+        fetchUids: async (path, uids) => (state.get(path) ?? []).filter((entry) => uids.includes(entry.uid)),
+        fetchFlags: async (path, uids) => ({
+            seen: new Map(
+                (state.get(path) ?? []).filter((entry) => uids.includes(entry.uid)).map((e) => [e.uid, e.seen])
+            ),
+            uidValidity: 1
+        }),
         close: async () => undefined
     };
     return { provider, state };
@@ -139,6 +169,22 @@ function accountIn(platform: ReturnType<typeof fakePlatform>): Container {
         title: "Alice",
         config: { address: "alice@note.test", host: "imap.test", username: "alice", recent: 20 }
     });
+}
+
+/** A job that never paces, so an import in a test is not a wall-clock exercise. */
+function fakeJob(stopAfter = Number.POSITIVE_INFINITY) {
+    const job = {
+        cancelled: false,
+        done: 0,
+        pace: async () => undefined,
+        progress(count: number) {
+            job.done += count;
+            if (job.done >= stopAfter) {
+                job.cancelled = true;
+            }
+        }
+    };
+    return job;
 }
 
 describe("mirroring a mailbox", () => {
@@ -560,5 +606,134 @@ describe("storing one message on demand", () => {
 
         // Deleted upstream between the search and the click, which is the case this exists for.
         expect(await mirrorFor(platform, provider).storeOne(account.id, "INBOX", 999)).toBeUndefined();
+    });
+
+    it("reads back a mail somebody marked read in another client", async () => {
+        // The gap this closes: `seen` used to be written once, when the mail arrived, and the pass
+        // never revisits what is below the high-water mark — so a mail read in Thunderbird stayed
+        // bold here for ever.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const mail = message(1, "Quokka sighting");
+        const { provider, state } = fakeProvider([mail]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        expect((ofType(platform, "mail-message")[0]!.config as { seen: boolean }).seen).toBe(false);
+
+        state.messages[0]!.seen = true;
+        state.modseq += 1;
+        await mirror.syncAccount(account.id);
+
+        expect((ofType(platform, "mail-message")[0]!.config as { seen: boolean }).seen).toBe(true);
+    });
+
+    it("reads back a mail somebody marked *unread* again", async () => {
+        // Both directions, which is the half a "mark it read here too" implementation leaves out.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = fakeProvider([message(1, "Quokka sighting", { seen: true })]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        state.messages[0]!.seen = false;
+        state.modseq += 1;
+        await mirror.syncAccount(account.id);
+
+        expect((ofType(platform, "mail-message")[0]!.config as { seen: boolean }).seen).toBe(false);
+    });
+
+    it("lists no containers at all on a pass with nothing new and nothing changed", async () => {
+        // What makes the whole history affordable: the account index used to be built at the top of
+        // every pass, which on an imported mailbox is tens of thousands of containers a minute to
+        // discover that nothing arrived.
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider } = fakeProvider([message(1, "Quokka sighting")]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        const folder = ofType(platform, "mail-folder")[0]!;
+        const before = platform.listings.length;
+        await mirror.syncAccount(account.id);
+        const during = platform.listings.slice(before);
+
+        // The account's own children are listed — that is how folders are found — and the mail
+        // inside them is not touched at all.
+        // The account's own children are listed — that is how folders are found — and the mail
+        // inside them is not touched at all.
+        expect(during).not.toContain(folder.id);
+    });
+
+    it("imports a folder's whole past, backwards, a page at a time", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const mails = Array.from({ length: 60 }, (_unused, index) => message(index + 1, `Mail ${index + 1}`));
+        const { provider, pages } = fakeProvider(mails);
+        const mirror = mirrorFor(platform, provider);
+        // The ordinary pass first, which takes the recent window and no more — the import walks below
+        // whatever that left.
+        await mirror.syncAccount(account.id);
+        expect(ofType(platform, "mail-message")).toHaveLength(20);
+
+        const report = await mirror.importHistory(account.id, fakeJob());
+
+        expect(report).toMatchObject({ stored: 40, complete: true, cancelled: false });
+        expect(ofType(platform, "mail-message")).toHaveLength(60);
+        // Backwards from the window, in pages, and never one big request: that is the rate limit.
+        expect(pages.every((page) => page.length <= 25)).toBe(true);
+        expect(pages[0]!.at(-1)).toBe(40);
+        const folder = ofType(platform, "mail-folder")[0]!;
+        expect((folder.config as { historyComplete?: boolean }).historyComplete).toBe(true);
+    });
+
+    it("costs nothing to run again once a folder has reached its first mail", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, pages } = fakeProvider([message(1, "One"), message(2, "Two")]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        await mirror.importHistory(account.id, fakeJob());
+        const asked = pages.length;
+
+        const again = await mirror.importHistory(account.id, fakeJob());
+
+        expect(again).toMatchObject({ stored: 0, folders: 0, complete: true });
+        expect(pages.length).toBe(asked);
+    });
+
+    it("stops between pages, and carries on from where it stopped", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const mails = Array.from({ length: 60 }, (_unused, index) => message(index + 1, `Mail ${index + 1}`));
+        const { provider } = fakeProvider(mails);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+
+        const stopped = await mirror.importHistory(account.id, fakeJob(25));
+        expect(stopped).toMatchObject({ cancelled: true, complete: false });
+        expect(ofType(platform, "mail-message")).toHaveLength(45);
+
+        const resumed = await mirror.importHistory(account.id, fakeJob());
+        expect(resumed).toMatchObject({ stored: 15, complete: true });
+        expect(ofType(platform, "mail-message")).toHaveLength(60);
+    });
+
+    it("walks the history again when the mailbox has been rebuilt underneath it", async () => {
+        const platform = fakePlatform();
+        const account = accountIn(platform);
+        const { provider, state } = fakeProvider([message(1, "One"), message(2, "Two")]);
+        const mirror = mirrorFor(platform, provider);
+        await mirror.syncAccount(account.id);
+        await mirror.importHistory(account.id, fakeJob());
+
+        // A restored backup: new validity, uids counting from 1 again, different mail behind them.
+        state.uidValidity = 2;
+        state.messages = [message(1, "Something else"), message(2, "And another")];
+        await mirror.syncAccount(account.id);
+        const report = await mirror.importHistory(account.id, fakeJob());
+
+        // The cursor and the "nothing older" mark both went with the old uids, so the folder is
+        // walked again rather than being trusted from a mailbox that no longer exists.
+        expect(report.folders).toBe(1);
     });
 });

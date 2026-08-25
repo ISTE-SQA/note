@@ -1,4 +1,5 @@
 import {
+    BulkJobs,
     definePluginService,
     escapeSnippet,
     mirrorAction,
@@ -48,6 +49,15 @@ const token = process.env.MAIL_SERVICE_TOKEN ?? process.env.NOTE_SERVICE_TOKEN ?
 const port = Number(process.env.MAIL_SERVICE_PORT ?? 4311);
 /** How often every account is re-read. IMAP IDLE would be better and is carried forward. */
 const pollMs = Number(process.env.MAIL_POLL_MS ?? 60_000);
+/**
+ * The gap between pages of a whole-history import (ADR 0070).
+ *
+ * A page is twenty-five mails *with their bodies and attachments*, which is an order of magnitude
+ * heavier than a page of chat, so this is longer than the chat mirror's second and a half. Two
+ * seconds is about seven hundred mails a minute — slower than a person scrolling, which is the pace
+ * this is meant to keep, and the reason "import everything" can be offered at all.
+ */
+const importPaceMs = Number(process.env.MAIL_IMPORT_PACE_MS ?? 2_000);
 
 /** Bounds on fetching a message's remote images, so one click cannot become an unbounded crawl. */
 const MAX_IMAGES = 40;
@@ -66,6 +76,9 @@ if (!token) {
 
 /** One mirror for the process: it holds the per-account lock that keeps two passes from overlapping. */
 let mirror: MailMirror | undefined;
+
+/** Whole-history imports in flight, one per account, paced and cancellable (ADR 0070). */
+const imports = new BulkJobs({ paceMs: importPaceMs });
 
 /**
  * The account behind whatever the search was called on, and the mailbox to narrow to when there is one.
@@ -850,6 +863,45 @@ const rpc = serveRpc({
             return { read: upstream.length };
         },
 
+        /**
+         * "Import everything", on an account or on one of its folders (ADR 0070).
+         *
+         * Answered straight away: the import outlives the request, and what the person watches is
+         * their mail arriving. It walks backwards from what is already here, a page every couple of
+         * seconds, and it can be stopped — see `stopImport`.
+         *
+         * There is no notification at the end of it (ADR 0053): the folders filling in are container
+         * updates the browser is already subscribed to, and "your mail finished importing" is exactly
+         * the sort of unasked-for line that decision is about.
+         */
+        importHistory: async (envelope: PluginRpcEnvelope) => {
+            const container = await service.client.getContainer(envelope.containerId);
+            const accountId = container.type === "mail-account" ? container.id : (container.parentId ?? "");
+            if (!accountId) {
+                throw new Error("That container is not inside a mail account");
+            }
+            const account = await service.client.getContainer(accountId);
+            if (imports.isRunning(accountId)) {
+                return { message: `${account.title} is already being imported` };
+            }
+            startImport(account);
+            return { message: `Importing ${account.title} — this runs in the background` };
+        },
+
+        /**
+         * "Stop" — at the next pause, not mid-page.
+         *
+         * Nothing in an import is a transaction, so between pages is the only harmless place to give
+         * up. What arrived stays, and starting again carries on from the cursor rather than from the
+         * beginning.
+         */
+        stopImport: async (envelope: PluginRpcEnvelope) => {
+            const container = await service.client.getContainer(envelope.containerId);
+            const accountId = container.type === "mail-account" ? container.id : (container.parentId ?? "");
+            const stopped = accountId ? imports.cancel(accountId) : false;
+            return { stopped, message: stopped ? "Stopping after the page in flight" : "Nothing is being imported" };
+        },
+
         /** "Check for new mail now", from the folder view's refresh button. */
         refresh: async (envelope: PluginRpcEnvelope) => {
             const container = await service.client.getContainer(envelope.containerId);
@@ -868,9 +920,65 @@ const rpc = serveRpc({
 await rpc.listening;
 logger.info(`listening for platform calls on ${port}`);
 
+/**
+ * Starts the whole-history import for one account, unless one is already running (ADR 0070).
+ *
+ * The same function behind the menu item and behind the automatic pass, so an account with the
+ * setting on and an account somebody asked about are doing exactly the same thing — and asking for
+ * one that is already running is a no-op rather than a second walk of the same mailbox.
+ */
+function startImport(account: Container): void {
+    const running = (mirror ??= new MailMirror({ client: service.client, logger }));
+    void imports
+        .start(account.id, (job) => running.importHistory(account.id, job))
+        .then((report) => {
+            // Silent when there was nothing to do. This runs every tick, and an account whose import
+            // has finished — or whose one broken folder keeps `complete` false — must not write a
+            // line a minute for the rest of the service's life.
+            if (report.stored === 0 && !report.cancelled) {
+                return;
+            }
+            logger.info(
+                `${report.cancelled ? "stopped importing" : "imported"} ${account.title}: ${report.stored} mails` +
+                    (report.complete ? ", back to the first message in every folder" : "")
+            );
+        })
+        .catch((error: unknown) => {
+            logger.warn(`could not import the history of ${account.title}`, error);
+        });
+}
+
+/**
+ * Whether this account wants its whole history here (ADR 0070).
+ *
+ * On by default, which is the one place this plugin departs from "nothing bulk-loads": the mirror
+ * still *polls* a window and no more, and the import is a separate, paced, resumable walk that a
+ * person can turn off per account. Absent means on, so an account added before the setting existed
+ * gets its mail too.
+ */
+function wantsImport(account: Container): boolean {
+    return ((account.config as Record<string, unknown> | null) ?? {}).importHistory !== false;
+}
+
+/**
+ * The tick: the ordinary pass, then whatever import is owed.
+ *
+ * The import is started *after* the pass rather than beside it so that a folder's window is mirrored
+ * before anything walks below it — the import's cursor is derived from the oldest mail already here,
+ * and starting both at once on a brand new account would derive it from an empty folder.
+ */
+async function tick(): Promise<void> {
+    const running = (mirror ??= new MailMirror({ client: service.client, logger }));
+    await running.syncAll();
+    for await (const account of service.client.iterateByType("mail-account")) {
+        if (wantsImport(account) && !imports.isRunning(account.id)) {
+            startImport(account);
+        }
+    }
+}
+
 const timer = setInterval(() => {
-    mirror ??= new MailMirror({ client: service.client, logger });
-    void mirror.syncAll().catch((error: unknown) => {
+    void tick().catch((error: unknown) => {
         logger.warn("a scheduled mirror pass failed", error);
     });
 }, pollMs);
@@ -878,6 +986,9 @@ const timer = setInterval(() => {
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, () => {
         clearInterval(timer);
+        // An import outlives the request that started it; without this the process waits for one that
+        // may have an hour left. What it stored stays stored, and it resumes from its cursor.
+        imports.cancelAll();
         void rpc.close();
         service.stop();
     });

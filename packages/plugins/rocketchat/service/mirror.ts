@@ -259,14 +259,91 @@ export class ChatMirror {
         return next;
     }
 
-    async syncAll(): Promise<void> {
+    /**
+     * Every server, unless the caller says otherwise.
+     *
+     * `skip` is how realtime pays for itself (ADR 0069): a server whose socket is open has already
+     * been told about everything that happened, so the scheduled pass over it is a listing request
+     * and a request per room for nothing. The service still runs a full pass over it now and then —
+     * the socket can be open and behind, and only a listing notices a room renamed while it was down.
+     */
+    async syncAll(skip?: (server: Container) => boolean): Promise<void> {
         for await (const server of this.deps.client.iterateByType("rocketchat-server")) {
+            if (skip?.(server)) {
+                continue;
+            }
             try {
                 await this.syncServer(server.id);
             } catch (error) {
                 this.deps.logger.warn(`could not mirror ${server.title}`, error);
             }
         }
+    }
+
+    /**
+     * One room, because the server said something happened in it (ADR 0069).
+     *
+     * The realtime counterpart of {@link syncServer}, and the reason a socket is worth having: a pass
+     * is a listing plus a request per room, and this is one request against the mark that room
+     * already carries. Everything it stores goes through the same writer, in the same queue, as a
+     * polled message — the socket decides *when* to look, never *what* to write.
+     *
+     * A room with no container is the one event that costs a whole pass. Which section it belongs
+     * under, what it is called and whether it is a discussion are things only a listing knows.
+     */
+    async syncOneRoom(serverId: string, roomId: string, hints: { unread?: number } = {}): Promise<void> {
+        return this.serialize(serverId, () => this.readOneRoom(serverId, roomId, hints));
+    }
+
+    private async readOneRoom(serverId: string, roomId: string, hints: { unread?: number }): Promise<void> {
+        const server = await this.deps.client.getContainer(serverId);
+        const secrets = await this.deps.client.getSecrets(serverId);
+        const settings = readSettings(configOf(server), secrets);
+        if (missingCredential(settings)) {
+            return;
+        }
+        const { room } = await this.findRoom(serverId, roomId);
+        if (!room) {
+            await this.readServer(serverId);
+            return;
+        }
+
+        const container = await this.applyUnread(room, hints.unread);
+        if (!textAt(container, "lastSync")) {
+            // Nobody has opened this room, so there is no window to extend — §7.7's rule, and it holds
+            // however the news arrived. The unread count above is the whole of what a room like this
+            // learns from an event, and it is what the sidebar badge is drawn from.
+            return;
+        }
+
+        const source = this.deps.connect?.(settings) ?? new RocketChatSource(settings);
+        try {
+            const speakers = new Set<string>();
+            await this.syncRoom(source, roomOf(container), container, settings.recent, speakers, server);
+            const self = await source.whoami().catch(() => settings.username);
+            const avatars = await this.syncAvatars(source, server, speakers);
+            // Only people who are not here yet. A pass refreshes everybody's status, and doing that on
+            // every incoming message would be a request per participant per message — the one way a
+            // socket could cost more traffic than the poll it replaced.
+            await this.syncPeople(source, server, speakers, avatars, self, { onlyNew: true });
+        } finally {
+            await source.close();
+        }
+    }
+
+    /**
+     * The unread count an event carried, written straight through.
+     *
+     * The only fact realtime writes without asking upstream first, and it is free: the count is in the
+     * frame. Guarded, because this is a container the service also listens to — an update per event
+     * for a number that has not moved is the self-triggering loop the wiki mirror was caught in.
+     */
+    private async applyUnread(room: Container, unread: number | undefined): Promise<Container> {
+        const config = configOf(room);
+        if (unread === undefined || config.unread === unread) {
+            return room;
+        }
+        return this.deps.client.updateContainer(room.id, { config: { ...config, unread } });
     }
 
     async syncServer(serverId: string): Promise<void> {
@@ -1019,7 +1096,8 @@ export class ChatMirror {
         server: Container,
         speakers: Set<string>,
         avatars: Record<string, string>,
-        self: string
+        self: string,
+        options: { onlyNew?: boolean } = {}
     ): Promise<void> {
         const wanted = new Set(speakers);
         if (self) {
@@ -1044,9 +1122,17 @@ export class ChatMirror {
             }
         }
 
+        // `users.info` is one request per person, so a caller that runs on every incoming message
+        // asks only about the ones it has never seen; a scheduled pass asks about everybody, which is
+        // what keeps a status from going stale.
+        const asking = options.onlyNew ? [...wanted].filter((username) => !existing.has(username)) : [...wanted];
+        if (asking.length === 0) {
+            return;
+        }
+
         let users: ChatUser[];
         try {
-            users = await source.fetchUsers([...wanted]);
+            users = await source.fetchUsers(asking);
         } catch (error) {
             // A server that will not answer about its people is still a server whose rooms mirrored.
             this.deps.logger.warn("could not read the people on this server", error);

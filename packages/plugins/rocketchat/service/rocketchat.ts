@@ -32,10 +32,9 @@ const allowedHosts = (process.env.ROCKETCHAT_ALLOWED_HOSTS ?? "")
  * headers, because a server administrator who sees this traffic should recognise it as a client
  * rather than as something scraping them.
  *
- * **Not implemented here: realtime DDP.** §7.7 asks for it and this polls instead. The difference a
- * user sees is latency, and the difference the *server* sees is a request per room per interval
- * rather than an idle socket — which is the wrong side of the trade for a busy instance and is
- * recorded as owed work rather than pretended away.
+ * **Realtime lives next door, in `ddp.ts`** (ADR 0069). This class is the half that asks questions;
+ * the socket is the half that is told when to ask one. The two share a session — {@link session} —
+ * so the account signs in once however new a message arrives.
  */
 
 interface LoginResult {
@@ -600,6 +599,18 @@ export class RocketChatSource implements ChatSource {
      */
     async whoami(): Promise<string> {
         return (await this.login()).username;
+    }
+
+    /**
+     * The signed-in session, for the realtime socket to resume (`ddp.ts`).
+     *
+     * DDP's `login` takes the same `authToken` `/api/v1/login` hands back, so the socket costs no
+     * second authentication and the stored credential — a password, or a personal access token —
+     * never leaves this class. Shares the session every REST call uses, which is also what keeps a
+     * reconnect from being a second login on a server that rate-limits them.
+     */
+    async session(): Promise<{ userId: string; token: string; username: string }> {
+        return this.login();
     }
 
     async close(): Promise<void> {

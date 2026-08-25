@@ -145,8 +145,14 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
     const searched: { room: string; text: string }[] = [];
     let deleted: string[] = [];
 
+    /** How many listings this pass made — what a targeted realtime read must not need. */
+    let listings = 0;
+
     const source: ChatSource = {
-        listRooms: async () => rooms,
+        listRooms: async () => {
+            listings += 1;
+            return rooms;
+        },
         fetchSince: async (_room, limit, since): Promise<ChatHistory> => {
             asked.push(since);
             const selected = (since ? messages.filter((entry) => entry.updatedAt > since) : messages).slice(-limit);
@@ -206,7 +212,16 @@ function fakeSource(messages: ChatMessage[], rooms: ChatRoom[] = [GENERAL]) {
         },
         close: async () => undefined
     };
-    return { source, asked, before, avatars, read, searched, remove: (ids: string[]) => (deleted = ids) };
+    return {
+        source,
+        asked,
+        before,
+        avatars,
+        read,
+        searched,
+        listings: () => listings,
+        remove: (ids: string[]) => (deleted = ids)
+    };
 }
 
 function serverIn(platform: ReturnType<typeof fakePlatform>): Container {
@@ -987,5 +1002,89 @@ describe("fetching a whole room", () => {
         // Bounded, and small: it walked up through the notices and stopped when a page taught it
         // nothing new, rather than repeating one request until somebody looked at the logs.
         expect(before.length).toBeLessThan(6);
+    });
+    it("reads one room on a realtime event, and does not list the server to do it", async () => {
+        // What ADR 0069 buys, measured: a pass is a listing plus a request per room, and being told
+        // which room changed makes it one request against the mark that room already carries.
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source, asked, listings } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+        const before = listings();
+
+        await mirror.syncOneRoom(server.id, "GENERAL");
+
+        expect(listings()).toBe(before);
+        // The mark it came in with is the one the room already had, not "everything".
+        expect(asked.at(-1)).toBeTruthy();
+    });
+
+    it("stores a message that arrived over the socket exactly as a polled one", async () => {
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const messages = [message("m1", "2026-08-01T10:00:00.000Z", "Morning")];
+        const { source } = fakeSource(messages);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        await open(platform, mirror, server);
+
+        messages.push(message("m2", "2026-08-01T10:05:00.000Z", "Just said this"));
+        await mirror.syncOneRoom(server.id, "GENERAL");
+
+        expect(ofType(platform, "rocketchat-message").map((entry) => entry.title)).toEqual([
+            "Morning",
+            "Just said this"
+        ]);
+        expect([...platform.content.values()]).toContain("Just said this");
+    });
+
+    it("writes the unread count an event carried, for a room nobody has opened", async () => {
+        // The one fact realtime writes without asking upstream, and the one kind of room that has
+        // nothing else to learn: §7.7's rule is that an unopened room is not fetched, however the
+        // news arrives.
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source, asked } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+
+        await mirror.syncOneRoom(server.id, "GENERAL", { unread: 3 });
+
+        const room = ofType(platform, "rocketchat-channel")[0]!;
+        expect((room.config as { unread?: number }).unread).toBe(3);
+        expect(asked).toEqual([]);
+    });
+
+    it("leaves the unread count alone when the event repeats it", async () => {
+        // This is a container the service listens to. An update per event for a number that has not
+        // moved is a mirror triggering itself, which is the loop the wiki mirror was caught in.
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+
+        await mirror.syncOneRoom(server.id, "GENERAL", { unread: 2 });
+        const after = platform.written.length;
+        await mirror.syncOneRoom(server.id, "GENERAL", { unread: 2 });
+
+        expect(platform.written.length).toBe(after);
+    });
+
+    it("falls back to a whole pass for a room it has no container for", async () => {
+        // Which section it belongs under, what it is called and whether it is a discussion are things
+        // only a listing knows — so the one event that costs a pass is a room arriving.
+        const platform = fakePlatform();
+        const server = serverIn(platform);
+        const { source, listings } = fakeSource([message("m1", "2026-08-01T10:00:00.000Z", "Morning")]);
+        const mirror = mirrorFor(platform, source);
+        await mirror.syncServer(server.id);
+        const before = listings();
+
+        await mirror.syncOneRoom(server.id, "SOMEWHERE-ELSE");
+
+        expect(listings()).toBe(before + 1);
     });
 });

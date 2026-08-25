@@ -12,6 +12,7 @@ import {
 } from "@note/plugin-sdk-server";
 import type { Container, PluginRpcEnvelope } from "@note/protocol";
 import { ChatMirror, roomsToSearch, titleOf } from "./mirror.js";
+import { ChatRealtime } from "./realtime.js";
 import { RocketChatSource } from "./rocketchat.js";
 import { readSettings, type ChatMessage, type ChatRoom } from "./source.js";
 
@@ -37,8 +38,25 @@ const baseUrl = process.env.NOTE_URL ?? "http://127.0.0.1:8080";
 /** Per-service rather than shared; see the same line in the mail service for why. */
 const token = process.env.ROCKETCHAT_SERVICE_TOKEN ?? process.env.NOTE_SERVICE_TOKEN ?? "";
 const port = Number(process.env.ROCKETCHAT_SERVICE_PORT ?? 4312);
-/** How often every server is re-read. Realtime DDP would replace this; see `rocketchat.ts`. */
+/**
+ * How often the tick runs: reconnect what needs reconnecting, and poll whatever realtime is not
+ * carrying (ADR 0069).
+ *
+ * It is no longer how quickly a message arrives — a connected server's messages arrive in the time a
+ * round trip takes — which is why this can stay at half a minute without anybody noticing it.
+ */
 const pollMs = Number(process.env.ROCKETCHAT_POLL_MS ?? 30_000);
+/**
+ * How often a **connected** server is nonetheless read in full.
+ *
+ * The socket carries messages, unread counts and new rooms, and there are still facts only a listing
+ * has: a room renamed while the socket was down and never spoken in since, a topic edited, a picture
+ * changed, somebody's status. Fifteen minutes is the compromise — two listings an hour on an account
+ * that would otherwise cost a hundred and twenty.
+ */
+const fullPassMs = Number(process.env.ROCKETCHAT_FULL_PASS_MS ?? 900_000);
+/** `ROCKETCHAT_REALTIME=off` falls back to polling alone: the behaviour before ADR 0069. */
+const realtimeEnabled = (process.env.ROCKETCHAT_REALTIME ?? "on").toLowerCase() !== "off";
 /**
  * The gap a whole-room fetch leaves between pages of history.
  *
@@ -58,8 +76,11 @@ if (!token) {
 }
 
 let mirror: ChatMirror | undefined;
+let realtime: ChatRealtime | undefined;
 /** Whole-room fetches in flight, one per room, paced and cancellable. */
 const jobs = new BulkJobs({ paceMs: bulkPaceMs });
+/** When each server was last read in full, so a connected one still gets one now and then. */
+const lastFullPass = new Map<string, number>();
 
 const service = definePluginService({
     baseUrl,
@@ -68,8 +89,14 @@ const service = definePluginService({
     logger,
     onReady: async (identity, client) => {
         logger.info(`connected to the platform as ${identity.pluginId}`);
-        mirror ??= new ChatMirror({ client, logger });
-        await mirror.syncAll();
+        const running = (mirror ??= new ChatMirror({ client, logger }));
+        // Before the sockets, not after: each connection reconciles its own server as it comes up
+        // (ADR 0069), and a pass here as well would be the same listing twice on every start.
+        if (realtimeEnabled) {
+            await ensureRealtime(client).reconcile();
+        } else {
+            await running.syncAll();
+        }
     },
     onContainerChanged: async (event, client) => {
         if (event.change !== "created" && event.change !== "updated") {
@@ -79,12 +106,42 @@ const service = definePluginService({
         if (container?.type === "rocketchat-server") {
             mirror ??= new ChatMirror({ client, logger });
             await mirror.syncServer(container.id);
+            lastFullPass.set(container.id, Date.now());
+            // An address or a credential that has just changed is a socket that has to be rebuilt.
+            if (realtimeEnabled) {
+                await ensureRealtime(client).reconcile();
+            }
         }
     }
 });
 
 const identity = await service.start();
 logger.info(`mirroring ${identity.containerTypes.join(", ")}`);
+
+/**
+ * The realtime supervisor, built the first time anything needs it (ADR 0069).
+ *
+ * An event names a room; what happens then is a targeted read through the same mirror and the same
+ * per-server queue as a polled one, so a message that arrives over the socket and a message found by
+ * a pass are stored by identical code.
+ */
+function ensureRealtime(client: typeof service.client): ChatRealtime {
+    return (realtime ??= new ChatRealtime({
+        client,
+        logger,
+        onRoom: async (serverId, roomId, hints) => {
+            const running = (mirror ??= new ChatMirror({ client, logger }));
+            await running.syncOneRoom(serverId, roomId, hints);
+        },
+        onResumed: async (serverId) => {
+            // Everything that happened while the socket was down is gone — DDP has no replay — so a
+            // connection begins with the pass it replaces.
+            const running = (mirror ??= new ChatMirror({ client, logger }));
+            await running.syncServer(serverId);
+            lastFullPass.set(serverId, Date.now());
+        }
+    }));
+}
 
 /**
  * The account a container belongs to, found by walking up.
@@ -585,9 +642,34 @@ const rpc = serveRpc({
 await rpc.listening;
 logger.info(`listening for platform calls on ${port}`);
 
+/**
+ * The tick: reconnect what is disconnected, then poll whatever the sockets are not carrying.
+ *
+ * A server with a live socket is skipped — it has already been told — except every `fullPassMs`,
+ * because a listing knows things a message stream does not (see `fullPassMs`). A server without one,
+ * for any reason at all, is polled exactly as it was before realtime existed, which is what makes
+ * this safe to have: the socket is an optimisation, never the only way news arrives.
+ */
+async function tick(): Promise<void> {
+    const running = (mirror ??= new ChatMirror({ client: service.client, logger }));
+    if (!realtimeEnabled) {
+        await running.syncAll();
+        return;
+    }
+    const sockets = ensureRealtime(service.client);
+    await sockets.reconcile();
+    await running.syncAll((server) => {
+        const due = (lastFullPass.get(server.id) ?? 0) + fullPassMs <= Date.now();
+        if (!sockets.isLive(server.id) || due) {
+            lastFullPass.set(server.id, Date.now());
+            return false;
+        }
+        return true;
+    });
+}
+
 const timer = setInterval(() => {
-    mirror ??= new ChatMirror({ client: service.client, logger });
-    void mirror.syncAll().catch((error: unknown) => {
+    void tick().catch((error: unknown) => {
         logger.warn("a scheduled mirror pass failed", error);
     });
 }, pollMs);
@@ -595,6 +677,7 @@ const timer = setInterval(() => {
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, () => {
         clearInterval(timer);
+        realtime?.stop();
         // A whole-room fetch outlives the request that started it; without this the process waits
         // for one that may have an hour left. What it stored stays stored, and the same menu item
         // picks it up where it stopped.

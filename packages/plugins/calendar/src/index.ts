@@ -1,4 +1,5 @@
 import CalendarExport from "./views/CalendarExport.vue";
+import CalendarHitRow from "./components/CalendarHitRow.vue";
 import CalendarView from "./views/CalendarView.vue";
 import EventEmbed from "./views/EventEmbed.vue";
 import EventExport from "./views/EventExport.vue";
@@ -62,6 +63,9 @@ const calendar: ContainerTypeImpl = {
      * index already answers "what beneath you matches", with the ACL walk and the ranking for free.
      * What it could not do is the going: an appointment opened in a tab of its own is a date with no
      * week around it, and the week is most of what somebody searching a calendar is looking for.
+     *
+     * Reached from a hit anywhere in the instance, because the manifest declares `searchCapture` on
+     * this type (ADR 0060) — the palette, the start page, a folder's own panel.
      *
      * The anchor is a view ref (ADR 0013), so this writes the same value the toolbar's own arrows do
      * and the grid redraws from it — there is no second path for "which day is on screen".
@@ -341,6 +345,20 @@ const event: ContainerTypeImpl = {
     render(mode: RenderMode): Component {
         return mode === "embed" ? EventEmbed : EventView;
     },
+
+    /**
+     * A search result for an appointment says **when it is** (ADR 0064).
+     *
+     * The shell's own row is right for anything whose hit is a container with a name, and an event is
+     * the case that is not: its name is half the answer, and the half that decides whether the reader
+     * cares is a field the index never sees. Drawn like the embed, because that is already how this
+     * product draws an appointment inside something else.
+     *
+     * Declared on the *event* rather than on the calendar, because a row is drawn by whoever declared
+     * the hit's own type: an event found from a folder's panel, from the palette or from the start
+     * page is drawn by this, wherever the search was run.
+     */
+    renderHit: CalendarHitRow,
 
     /**
      * An appointment is the size of an appointment.

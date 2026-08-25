@@ -73,13 +73,26 @@ describe("the location of a search hit", () => {
             { id: "a", title: "One", type: "directory" },
             { id: "b", title: "Two", type: "directory" },
             { id: "c", title: "Three", type: "directory" },
-            { id: "d", title: "Four", type: "directory" }
+            { id: "d", title: "Four", type: "directory" },
+            { id: "e", title: "Five", type: "directory" }
         ];
-        // The nearest, not the first: "… / Two / Three / Four" says where something is, and
+        // The nearest, not the first: "… / Three / Four / Five" says where something is, and
         // "One / Two / Three / …" says where everything is.
-        expect(hitLocation({ containerId: "hit", path: deep }).text).toBe("… / Two / Three / Four");
+        expect(hitLocation({ containerId: "hit", path: deep }).text).toBe("… / Three / Four / Five");
         // `entries` is not trimmed — a row that knows its own tree picks from all of it.
-        expect(hitLocation({ containerId: "hit", path: deep }).entries).toHaveLength(4);
+        expect(hitLocation({ containerId: "hit", path: deep }).entries).toHaveLength(5);
+    });
+
+    it("draws a fourth level rather than spending an ellipsis to hide one", () => {
+        // What "… / Work calendar / 2026 / August" was: dots standing for the single folder above a
+        // calendar that sits at the top of the tree, in the same width the folder's own name needed.
+        const four = [
+            { id: "a", title: "Home", type: "directory" },
+            { id: "b", title: "Work calendar", type: "calendar" },
+            { id: "c", title: "2026", type: "calendar-period" },
+            { id: "d", title: "August", type: "calendar-period" }
+        ];
+        expect(hitLocation({ containerId: "hit", path: four }).text).toBe("Home / Work calendar / 2026 / August");
     });
 
     it("leaves the ancestry alone when the scope is not in it", () => {

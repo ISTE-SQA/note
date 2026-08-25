@@ -6,12 +6,17 @@ import type { ContainerContext, ContainerSearchHit } from "@note/plugin-api";
  *
  * A calendar is the one type here whose search needs no provider of its own: its entries **are**
  * containers, so the platform's index already answers "what beneath you matches" better than
- * anything this plugin could write. What it cannot do is the second half — clicking a result opened
- * the appointment in a tab of its own, beside the calendar, which is the same failure `searchCapture`
- * exists to prevent one level up: an appointment on its own is a date with no week around it.
+ * anything this plugin could write. What it cannot do is the second half — an appointment opened in a
+ * tab of its own is a date with no week around it.
  *
  * So this is `reveal` and nothing else: the calendar **goes to the day**, and the entry that matched
  * is flashed where it sits.
+ *
+ * **And the manifest declares `searchCapture`, which is what lets this be reached at all from
+ * outside** (ADR 0060). This file used to name that flag as the thing preventing the same failure
+ * "one level up" — in chat and in mail — without noticing that a calendar is the same shape: without
+ * it, `reveal` only ever ran for a `Ctrl+F` inside the calendar, and every hit from the palette went
+ * on opening the appointment alone.
  */
 
 /** The calendar view mounted for one context, so `reveal` can reach the chips it drew. */

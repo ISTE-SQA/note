@@ -113,6 +113,24 @@ export const manifest = {
             // Not structural: it has a view of its own — the month, week and day grids are the whole
             // point — and its children are also listed under it in the tree.
             structural: false,
+            /**
+             * **This calendar handles search for everything under it** (ADR 0060).
+             *
+             * An appointment found from anywhere — the palette, the start page, a folder's panel —
+             * opens *this*, moved to the day it is on and with the entry lit where it sits. `reveal`
+             * in `src/index.ts` has done that half since ADR 0059 and could only ever be reached from
+             * inside the calendar; without this flag, a hit from the palette opened the event alone
+             * in a tab, which is a date with no week around it. The comment in `lib/reveal.ts` named
+             * this exact failure and stopped one line short of declaring the fix.
+             *
+             * The periods below deliberately do **not** declare it. The outermost capturing ancestor
+             * wins, so it would change nothing — and that it would change nothing is the reason it is
+             * right: August is not a smaller calendar, it is a shelf in this one.
+             *
+             * It says nothing about what a search *covers*: `Ctrl+F` in a calendar still searches
+             * that calendar, through the platform's index, exactly as before.
+             */
+            searchCapture: true,
             referencable: true,
             // A copy of a calendar is a second calendar with the same appointments in it, which is a
             // thing nobody wants and a mirror of an obligation that only exists once.

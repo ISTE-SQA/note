@@ -22,6 +22,17 @@ import type { HitLocation } from "@note/plugin-api";
 const KEEP = 3;
 
 /**
+ * …but the ellipsis has to earn its place, so a fourth level is drawn rather than hidden.
+ *
+ * "… / " is a segment wide, and what it buys is the knowledge that there is more above. Spending it
+ * to hide **one** level buys nothing and costs the truth: `… / Work calendar / 2026 / August` was a
+ * calendar sitting at the top of somebody's tree, with dots standing for the one folder above it that
+ * everything is in. The reader's reasonable conclusion — that this thing is buried somewhere — was
+ * wrong, and the honest four-segment breadcrumb is no longer than the dishonest one.
+ */
+const KEEP_RATHER_THAN_ELIDE = KEEP + 1;
+
+/**
  * The location of one hit, relative to the container being searched.
  *
  * `scope` is the searched container's id where there is one — a container's `Ctrl+F` panel — and
@@ -58,7 +69,7 @@ export function hitLocation(
     const from = Math.max(below, captured === -1 ? 0 : captured);
 
     const trail = entries.slice(from);
-    const kept = trail.slice(-KEEP);
+    const kept = trail.length <= KEEP_RATHER_THAN_ELIDE ? trail : trail.slice(-KEEP);
     const text = kept.map((entry) => entry.title).join(" / ");
     return {
         entries: trail,

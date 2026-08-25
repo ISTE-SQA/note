@@ -44,6 +44,7 @@ const loadingMore = computed(() => panel.value.loadingMore.value);
 const upstreamTruncated = computed(() => panel.value.upstreamTruncated.value);
 const upstreamFailed = computed(() => panel.value.upstreamFailed.value);
 const upstreamSkipped = computed(() => panel.value.upstreamSkipped.value);
+const upstreamForbidden = computed(() => panel.value.upstreamForbidden.value);
 
 /**
  * What to call the system this container mirrors, in the notes about what it could not answer.
@@ -370,6 +371,14 @@ function onKeydown(event: KeyboardEvent): void {
                     data-testid="container-search-upstream-skipped"
                 >
                     A date filter is about what is already in Note, so {{ upstreamName }} was not asked.
+                </p>
+                <p
+                    v-else-if="upstreamForbidden"
+                    class="px-2 py-1 text-xs text-muted-foreground"
+                    data-testid="container-search-upstream-forbidden"
+                >
+                    Searching the system behind this mirror is off for this Note, so these are only what has already
+                    been copied in.
                 </p>
 
                 <!-- The next page, asked for by arriving at it. `StartPage` explains the sentinel. -->

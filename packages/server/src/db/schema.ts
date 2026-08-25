@@ -6,6 +6,7 @@ import {
     bigint,
     bigserial,
     boolean,
+    check,
     customType,
     index,
     integer,
@@ -1205,3 +1206,38 @@ export const workflowTriggerDeliveries = pgTable(
         index("workflow_trigger_delivery_created_idx").on(table.createdAt)
     ]
 );
+
+/**
+ * What this instance has decided for everybody on it — one row, and the check constraint says so.
+ *
+ * A **policy** rather than a preference: `user.settings` is what a person chose for themselves and
+ * `plugin_user_settings` is what they chose for a plugin, while this binds every account including
+ * the administrator who set it. It is a table rather than an environment variable because it is meant
+ * to be changed from the settings dialog by somebody who is not holding a shell prompt, and because
+ * an instance is a database — a switch that lives in a process's environment is a switch that two
+ * instances of the same deployment can disagree about.
+ *
+ * Columns rather than a `jsonb` blob: there will not be many of these, each one is a decision worth
+ * naming in a migration, and a typo in a key is a silent default rather than an error.
+ */
+export const instanceSettings = pgTable(
+    "instance_settings",
+    {
+        /** Always 1. There is one instance and it has one set of settings. */
+        id: integer("id").primaryKey().default(1),
+        /**
+         * Whether a mirror may be asked what it has not fetched (ADR 0062, ADR 0065).
+         *
+         * `false` by default, in the column, so an instance that has never opened the settings dialog
+         * reaches nobody. The row need not exist for that to hold — the service reads a missing row as
+         * the defaults, which is the same answer.
+         */
+        upstreamSearch: boolean("upstream_search").notNull().default(false),
+        updatedAt,
+        /** Who last changed it. Kept for the audit trail; `set null` because accounts outlive settings. */
+        updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" })
+    },
+    (table) => [check("instance_settings_singleton", sql`${table.id} = 1`)]
+);
+
+export type InstanceSettingsRow = typeof instanceSettings.$inferSelect;

@@ -103,3 +103,4 @@ Nothing outstanding.
 | [0062](0062-a-mirror-can-be-asked-what-it-has-not-fetched.md)              | A mirror can be asked what it has not fetched                                       | accepted   |
 | [0063](0063-an-outbound-read-is-a-pull.md)                                 | An outbound read is a pull                                                          | accepted   |
 | [0064](0064-a-hit-row-says-what-the-reader-cannot-see.md)                  | A hit row says what the reader cannot already see                                   | accepted   |
+| [0065](0065-reaching-out-is-off-until-somebody-says-so.md)                 | Reaching out is off until somebody says so                                          | accepted   |

@@ -1,5 +1,5 @@
 import { upstreamHitSchema, type UpstreamHit } from "@note/protocol";
-import { badRequest, notFound } from "../http/errors.js";
+import { badRequest, forbidden, notFound } from "../http/errors.js";
 import type { AclService } from "./acl.js";
 import type { ContainerService } from "./service.js";
 import type { PluginRegistry } from "../plugins/registry.js";
@@ -53,6 +53,13 @@ export interface UpstreamSearchDeps {
     acl: AclService;
     containers: ContainerService;
     plugins: PluginRegistry;
+    /**
+     * Whether this instance permits reaching out at all (ADR 0065). Asked on every call, not held.
+     *
+     * A function rather than a boolean so the switch can be turned off and *be* off, without a
+     * restart and without this file knowing where the answer is stored.
+     */
+    allowed: () => Promise<boolean>;
     log: Logger;
 }
 
@@ -71,6 +78,22 @@ export class UpstreamSearchService {
         containerId: string,
         query: { q: string; limit: number }
     ): Promise<{ hits: UpstreamHit[]; truncated: boolean }> {
+        /**
+         * **The instance's own answer, before anybody's permission** (ADR 0065).
+         *
+         * Deliberately ahead of `reachable`: whether this deployment talks to other people's servers
+         * is not a fact about this container or this caller, and a refusal that depended on either
+         * would be a slower way of saying the same thing on some containers and a different thing on
+         * others. It is also the honest order — there is no point resolving a permission for a call
+         * that is not going to be made.
+         *
+         * Here rather than in the route because the route is not the only door: the agent's
+         * `search_upstream` calls this method directly, and a switch enforced in the HTTP layer would
+         * be a switch the agent walks past. This is the one place both go through.
+         */
+        if (!(await this.deps.allowed())) {
+            throw forbidden("This instance does not search the systems its mirrors stand for");
+        }
         const { container, pluginId } = await this.reachable(userId, containerId, "view");
 
         const answer = await this.deps.plugins.callBackend(pluginId, {

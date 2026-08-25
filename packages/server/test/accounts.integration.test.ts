@@ -32,6 +32,8 @@ let origin: Server;
 let originUrl: string;
 let backend: Server;
 let backendUrl: string;
+/** What the instance permitted before this suite turned upstream search on. Restored in `afterAll`. */
+let upstreamWas: boolean | undefined;
 
 /** What the fake plugin service saw: the envelope, and the credential it was presented with. */
 let lastCall: { body: unknown; authorization: string | undefined } | undefined;
@@ -223,9 +225,26 @@ beforeAll(async () => {
         payload: { url: originUrl }
     });
     expect(installed.statusCode).toBe(201);
+
+    /**
+     * The upstream doors below are off on a fresh instance (ADR 0065), so this suite has to turn them
+     * on to have anything to test — which is itself worth knowing about the feature.
+     *
+     * **Written back in `afterAll`, and this is the only suite that writes it.** `instance_settings`
+     * is one row for the whole deployment and therefore the one thing here that cannot hide behind
+     * this file's `prefix` (see `vitest.config.ts` on why the suites can share a Postgres). Two
+     * suites moving it would be a coin toss, and a run against a development database would leave
+     * that instance permitting something its administrator had switched off. The gate itself is
+     * proved in `instance-settings.test.ts`, which touches no database at all.
+     */
+    upstreamWas = (await app.server.instanceSettings.read()).upstreamSearch;
+    await app.server.instanceSettings.update(owner.id, { upstreamSearch: true });
 });
 
 afterAll(async () => {
+    if (app?.server && upstreamWas !== undefined) {
+        await app.server.instanceSettings.update(owner.id, { upstreamSearch: upstreamWas });
+    }
     if (db) {
         const ids = sql`(select id from "user" where email like ${`${prefix}%`})`;
         await db.execute(

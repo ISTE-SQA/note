@@ -6,8 +6,10 @@ import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { Skeleton } from "@note/ui/skeleton";
+import { Switch } from "@note/ui/switch";
 import { logger } from "@/lib/logger";
 import { api, currentUser } from "@/state/auth";
+import { ensureInstanceSettings, instanceSettings, rememberInstanceSettings } from "@/state/instance";
 import type { AdminUser, Invite, UserRole } from "@note/protocol";
 import { computed, onMounted, ref } from "vue";
 import { toast } from "vue-sonner";
@@ -34,10 +36,37 @@ const creating = ref(false);
 /** The redeem link of the invite just created. Shown once: the token is never stored in plaintext. */
 const issued = ref<{ email: string; link: string } | undefined>(undefined);
 
+/** The instance's own policies (ADR 0065). Loaded with everything else; saved one field at a time. */
+const savingSetting = ref<string | undefined>(undefined);
+const upstreamSearch = computed(() => instanceSettings.value.upstreamSearch);
+
 onMounted(load);
+
+/**
+ * Turning a policy on or off.
+ *
+ * Optimism would be wrong here: this is a switch about what the whole instance is allowed to do, and
+ * a control that shows the new position before the server has agreed is a control that can lie about
+ * whether an outbound door is open. So it waits, and the answer it draws is the server's.
+ */
+async function setUpstreamSearch(next: boolean): Promise<void> {
+    savingSetting.value = "upstreamSearch";
+    try {
+        rememberInstanceSettings(await api.updateInstanceSettings({ upstreamSearch: next }));
+        toast.success(next ? "Mirrors may be searched upstream" : "Mirrors are searched here only");
+    } catch (caught) {
+        logger.warn("could not change the instance settings", caught);
+        toast.error("Could not change that setting", {
+            description: caught instanceof Error ? caught.message : String(caught)
+        });
+    } finally {
+        savingSetting.value = undefined;
+    }
+}
 
 async function load(): Promise<void> {
     loading.value = true;
+    void ensureInstanceSettings();
     try {
         const [invited, existing] = await Promise.all([api.listInvites(), api.listAccounts()]);
         invites.value = invited;
@@ -261,6 +290,33 @@ function status(invite: Invite): string {
             </ul>
         </section>
 
-        <ComingLater :milestone="5">Instance-wide settings</ComingLater>
+        <section class="flex flex-col gap-2">
+            <h3 class="text-sm font-medium">This instance</h3>
+            <!--
+                What the deployment permits, as opposed to what a person prefers (ADR 0065). It sits
+                under Admin rather than General for that reason: everybody on the instance lives with
+                it, and only an administrator may move it.
+            -->
+            <div class="flex items-start gap-3 rounded-md border p-3">
+                <div class="min-w-0 flex-1">
+                    <p class="text-sm">Search the systems mirrors stand for</p>
+                    <p class="mt-1 text-xs text-muted-foreground">
+                        A mirror keeps a recent slice of a mail account, a chat server or a wiki. With this on,
+                        searching one from its own panel also asks that system directly, so mail older than the slice
+                        can be found and opened. It puts the search terms on somebody else's server, using the
+                        credentials this instance holds — which is why it is off until you say otherwise.
+                    </p>
+                </div>
+                <Switch
+                    :model-value="upstreamSearch"
+                    :disabled="savingSetting === 'upstreamSearch'"
+                    aria-label="Search the systems mirrors stand for"
+                    data-testid="instance-upstream-search"
+                    @update:model-value="setUpstreamSearch($event)"
+                />
+            </div>
+        </section>
+
+        <ComingLater :milestone="5">More instance-wide settings</ComingLater>
     </div>
 </template>

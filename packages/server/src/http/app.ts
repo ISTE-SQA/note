@@ -48,6 +48,8 @@ import { SearchService } from "../search/service.js";
 import { NotificationService } from "../shell/notifications.js";
 import { WorkflowAuthoring } from "../workflows/authoring.js";
 import { registerWorkflowRoutes, Workflows } from "../workflows/index.js";
+import { registerInstanceRoutes } from "../instance/routes.js";
+import { InstanceSettingsService } from "../instance/settings.js";
 import { registerShellRoutes } from "../shell/routes.js";
 import { ViewGroupService } from "../shell/view-groups.js";
 import { AgentHub } from "../ws/agent.js";
@@ -154,10 +156,14 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
      * plugin holding its credentials — and folding them together would mean every search waiting for
      * the slowest participant.
      */
+    const instanceSettingsService = new InstanceSettingsService(db);
     const upstreamSearch = new UpstreamSearchService({
         acl,
         containers: containerService,
         plugins: pluginRegistry,
+        // The instance's own switch, read on every call rather than at construction: an administrator
+        // turning it off means "stop", not "stop after the next restart" (ADR 0065).
+        allowed: () => instanceSettingsService.read().then((settings) => settings.upstreamSearch),
         log: server.log
     });
     const exportService = new ExportService(db, acl, blobService, jobs, config, server.log);
@@ -188,6 +194,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("blobService", blobService);
     server.decorate("searchService", searchService);
     server.decorate("upstreamSearch", upstreamSearch);
+    server.decorate("instanceSettings", instanceSettingsService);
     server.decorate("exportService", exportService);
     server.decorate("viewGroups", viewGroupService);
     server.decorate("notifications", notificationService);
@@ -544,6 +551,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     await registerSearchRoutes(server);
     await registerExportRoutes(server);
     await registerShellRoutes(server);
+    await registerInstanceRoutes(server);
     await registerPluginRoutes(server);
     await registerAgentRoutes(server);
     await registerWorkflowRoutes(server);

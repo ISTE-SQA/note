@@ -15,9 +15,10 @@ import {
     searchPanelWidth,
     toggleContainerSearch
 } from "@/state/container-search";
+import { rememberInstanceSettings } from "@/state/instance";
 import type { ContainerContext, ContainerSearchHit, ContainerTypeImpl } from "@note/plugin-api";
 import type { SearchHit, SearchQuery } from "@note/protocol";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The state behind `Ctrl+F` (ADR 0059): which of the two sources answers, what belongs to one view,
@@ -29,6 +30,15 @@ const alpha = "01912f00-0000-7000-8000-0000000000a1";
 const beta = "01912f00-0000-7000-8000-0000000000b2";
 
 const releases: (() => void)[] = [];
+
+/**
+ * The instance's policy is module state, so it is set before every test rather than by whichever one
+ * ran last. The refusing default is the honest starting point (ADR 0065), and saying it out loud also
+ * means `ensureInstanceSettings` never reaches for a network that is not there.
+ */
+beforeEach(() => {
+    rememberInstanceSettings({ upstreamSearch: false, updatedAt: null });
+});
 
 afterEach(() => {
     releases.splice(0).forEach((release) => release());
@@ -110,12 +120,36 @@ describe("a panel belongs to a view", () => {
  */
 describe("narrowing a panel's search", () => {
     function upstreamInstance(hits: ContainerSearchHit[]): void {
+        /**
+         * Upstream search is off on an instance nobody has configured (ADR 0065), and the panel
+         * believes the refusing default until it has been told otherwise — so a test about *what the
+         * upstream answered* has to say that this instance permits asking. It also sidesteps the
+         * fetch, which is the other half of why it is here rather than in a mock.
+         */
+        rememberInstanceSettings({ upstreamSearch: true, updatedAt: null });
         mountInstance("tab:1", alpha, {
             async searchUpstream(): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean }> {
                 return { hits, truncated: true };
             }
         });
     }
+
+    it("does not ask the upstream at all on an instance that does not allow it", async () => {
+        vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
+        const asked = vi.fn(async () => ({ hits: [], truncated: false }));
+        rememberInstanceSettings({ upstreamSearch: false, updatedAt: null });
+        mountInstance("tab:1", alpha, { searchUpstream: asked });
+
+        const panel = containerSearchPanel("tab:1", alpha);
+        panel.term.value = "invoice";
+        await panel.runNow();
+
+        expect(asked).not.toHaveBeenCalled();
+        // Said, rather than swallowed: a mirror whose upstream is never asked answers a strict subset
+        // of what it holds, and the panel's other two notes are about exactly that kind of gap.
+        expect(panel.upstreamForbidden.value).toBe(true);
+        expect(panel.upstreamFailed.value).toBe(false);
+    });
 
     it("passes the type and the dates to the index, with the container's scope untouched", async () => {
         const search = vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
@@ -152,6 +186,9 @@ describe("narrowing a panel's search", () => {
 
     it("does not ask the server at all when the filter is a date", async () => {
         vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
+        // On, so that the reason under test is the date and not the policy: both would stop the call,
+        // and the policy is checked first because it is the more fundamental of the two.
+        rememberInstanceSettings({ upstreamSearch: true, updatedAt: null });
         let asked = 0;
         mountInstance("tab:1", alpha, {
             async searchUpstream(): Promise<{ hits: ContainerSearchHit[] }> {

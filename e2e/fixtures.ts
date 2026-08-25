@@ -153,6 +153,26 @@ export async function waitUntilFindable({ api, token }: Admin, query: string, co
  * signs in to whatever tabs the previous test — or the previous run — left open, and a second mounted
  * instance of the same plugin makes its markers ambiguous rather than wrong.
  */
+/**
+ * Turns this instance's upstream search on or off, and answers with what it was (ADR 0065).
+ *
+ * A **singleton**: unlike everything else a spec makes, this cannot hide behind a per-worker account,
+ * so a file that changes it changes it for every worker and for whatever development instance the
+ * suite is attached to. Only `shell.spec.ts` uses it, it puts the old value back in its `afterAll`,
+ * and any second caller has to be written knowing the first one exists.
+ */
+export async function setUpstreamSearch({ api, token }: Admin, allowed: boolean): Promise<boolean> {
+    const before = await api.get("/api/instance/settings", { headers: authorized(token) });
+    expect(before.ok(), "the instance settings must be readable").toBeTruthy();
+    const was = ((await before.json()) as { upstreamSearch: boolean }).upstreamSearch;
+    const changed = await api.patch("/api/instance/settings", {
+        headers: authorized(token),
+        data: { upstreamSearch: allowed }
+    });
+    expect(changed.ok(), "an administrator must be able to change the instance settings").toBeTruthy();
+    return was;
+}
+
 export async function resetLayout({ api, token }: Admin): Promise<void> {
     const listed = await api.get("/api/view-groups", { headers: authorized(token) });
     for (const group of (await listed.json()) as { id: string }[]) {

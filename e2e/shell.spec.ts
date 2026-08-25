@@ -6,6 +6,7 @@ import {
     createContainer,
     expandRow,
     resetLayout,
+    setUpstreamSearch,
     waitUntilFindable,
     testsRoot,
     testsRootId,
@@ -100,15 +101,24 @@ async function openFixtures(page: Page, expected: string): Promise<void> {
  */
 let admin: Admin & { userId: string };
 let fixtureParent: string;
+/** What this instance permitted before the file turned upstream search on — see `setUpstreamSearch`. */
+let upstreamWas = false;
 
 test.beforeAll(async () => {
     const context = await adminApi();
     const me = await context.api.get("/api/auth/me", { headers: { authorization: `Bearer ${context.token}` } });
     admin = { ...context, userId: ((await me.json()) as { id: string }).id };
     fixtureParent = await testsRootId(admin);
+    /**
+     * Asking a mirror what it has not fetched is off on an instance nobody has configured (ADR 0065),
+     * and this file has two tests about it. Turned on here and put back below, because it is instance
+     * state rather than this worker's — see the helper.
+     */
+    upstreamWas = await setUpstreamSearch(admin, true);
 });
 
 test.afterAll(async () => {
+    await setUpstreamSearch(admin, upstreamWas);
     await admin.api.dispose();
 });
 
@@ -631,6 +641,61 @@ test.describe("the shell", () => {
         // palette shut — otherwise every capital letter in the app is half of a shortcut.
         await page.keyboard.press("Shift+KeyA");
         await page.keyboard.press("Shift");
+        await expect(input).toBeHidden();
+    });
+
+    /**
+     * **The palette scrolls, and it does not move under the reader** — the two things that were wrong
+     * with it, and both of them geometry a unit test cannot see.
+     *
+     * The scroll half was not a missing scrollbar but a missing *scroller*: `max-h-[70vh]` leaves
+     * every height in the chain indefinite, so reka's viewport (`height: 100%`) resolved to its
+     * content's height instead. It was then a scroll container exactly as tall as the thing it was
+     * meant to scroll — `scrollHeight === clientHeight` — with the overflow clipped away above it, so
+     * there was nothing to grab and nothing to grab it with. Asserting `scrollTop` moved is the only
+     * honest way to say "it scrolls"; a visible bar would have been drawn by a `.scroll-area-bounded`
+     * that did nothing.
+     *
+     * The other half is that a centred dialog grows in both directions, so the input and every row
+     * already on screen slid upwards as answers arrived — while somebody was typing into them.
+     */
+    test("scrolls its results, and keeps its top edge still while they arrive", async ({ page }) => {
+        await signIn(page);
+
+        await page.keyboard.press("Shift");
+        await page.keyboard.press("Shift");
+        const input = page.getByTestId("search-palette-input");
+        await expect(input).toBeVisible();
+
+        const dialog = page.locator("[data-slot=command-palette]");
+        // After its own opening animation, not during: `zoom-in-95` scales the box about its centre,
+        // so a shorter box measured mid-flight sits several pixels low and the comparison below would
+        // be against a number that was never true.
+        await dialog.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
+        const topWhenEmpty = (await dialog.boundingBox())!.y;
+
+        // A term the seeded tree answers with more rows than fit, so the box reaches its ceiling.
+        await input.fill("test");
+        await expect(page.getByTestId("search-hit").first()).toBeVisible();
+
+        // The box grew downwards only. A pixel of slack for sub-pixel layout, not for a 130px jump.
+        await expect
+            .poll(async () => Math.abs((await dialog.boundingBox())!.y - topWhenEmpty), {
+                message: "the palette moved when its answers arrived"
+            })
+            .toBeLessThan(2);
+
+        const viewport = dialog.locator("[data-slot=scroll-area-viewport]");
+        await expect
+            .poll(async () => viewport.evaluate((el) => el.scrollHeight - el.clientHeight), {
+                message: "the palette's viewport never overflowed, so there was nothing to scroll"
+            })
+            .toBeGreaterThan(0);
+
+        await viewport.evaluate((el) => el.scrollBy(0, 400));
+        await expect.poll(async () => viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+        await page.keyboard.press("Escape");
         await expect(input).toBeHidden();
     });
 
@@ -1456,6 +1521,62 @@ test.describe("the shell", () => {
         await expect(hits.filter({ hasText: "again, from upstream" })).toHaveCount(0);
         await expect(panel.getByTestId("container-search-upstream-heading")).toHaveCount(0);
         await expect(panel.getByTestId("container-search-local-heading")).toHaveCount(0);
+    });
+
+    /**
+     * **An instance that does not reach out** (ADR 0065), from the panel's side.
+     *
+     * The switch is enforced on the server and the server's refusal is proved without a browser
+     * (`instance-settings.test.ts`). What needs one is the half that only exists here: a 403 arriving
+     * in the panel is indistinguishable from a mail server that is down, and "could not reach the mail
+     * server" is a sentence a reader would act on — they would go and check a server that is fine. So
+     * the shell has to know the policy rather than infer it from an error, and this is the assertion
+     * that it does.
+     *
+     * Turned off and back on inside one test because it is instance-wide state; the file's `beforeAll`
+     * owns the value everything else here runs under.
+     */
+    test("says so, rather than blaming the server, when this instance does not search upstream", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const nestTitle = `Policy nest ${stamp}`;
+        const shared = `Zibblepolicy${stamp}`;
+
+        const nest = await createContainer(admin, fixtureParent, "probe-nest", nestTitle);
+        const probeId = await createContainer(admin, nest, "probe", `${shared} probe`);
+        await waitUntilFindable(admin, shared, probeId);
+
+        await setUpstreamSearch(admin, false);
+        try {
+            await signIn(page);
+            await openFixtures(page, nestTitle);
+            await row(page, nestTitle).dblclick();
+
+            const live = page.locator("[data-testid=layout-instance][data-visible]");
+            await page.keyboard.press("Control+f");
+            const panel = live.getByTestId("container-search");
+            await panel.getByTestId("container-search-input").fill(shared);
+
+            // The index still answers, and it is the *only* thing that answers: one row, not two.
+            await expect(panel.getByTestId("container-search-hit")).toHaveCount(1, { timeout: 15_000 });
+            await expect(panel.getByTestId("container-search-upstream-forbidden")).toBeVisible();
+            await expect(panel.getByTestId("container-search-upstream-failed")).toHaveCount(0);
+        } finally {
+            await setUpstreamSearch(admin, true);
+        }
+
+        // And back: the same query, the same panel, the upstream row returned and no note about it.
+        // A reload rather than a re-search, because the shell reads the policy once per tab.
+        await page.reload();
+        await expect(page.getByTestId("container-tree")).toBeVisible();
+        const live = page.locator("[data-testid=layout-instance][data-visible]");
+        await expect(live).toBeVisible();
+        await page.keyboard.press("Control+f");
+        const panel = live.getByTestId("container-search");
+        await expect(panel.getByTestId("container-search-input")).toBeVisible();
+        await panel.getByTestId("container-search-input").fill(shared);
+        await expect(panel.getByTestId("container-search-hit")).toHaveCount(2, { timeout: 15_000 });
+        await expect(panel.getByTestId("container-search-upstream-forbidden")).toHaveCount(0);
     });
 
     /**

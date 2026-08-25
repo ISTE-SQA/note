@@ -25,6 +25,8 @@ import type {
     ExportJob,
     ForkChatRequest,
     InstallPluginRequest,
+    InstanceSettings,
+    InstanceSettingsUpdate,
     Invite,
     InviteCreateRequest,
     MoveContainerRequest,
@@ -311,6 +313,18 @@ export class ApiClient {
             method: "PATCH",
             body: patch
         });
+    }
+
+    // --- the instance's own settings (ADR 0065) -----------------------------------------------------
+
+    /** Readable by anyone signed in: the shell has to know what this deployment permits. */
+    async getInstanceSettings(): Promise<InstanceSettings> {
+        return this.request<InstanceSettings>("/api/instance/settings");
+    }
+
+    /** Writable by an administrator only — 403 otherwise, which the settings dialog never provokes. */
+    async updateInstanceSettings(patch: InstanceSettingsUpdate): Promise<InstanceSettings> {
+        return this.request<InstanceSettings>("/api/instance/settings", { method: "PATCH", body: patch });
     }
 
     /**

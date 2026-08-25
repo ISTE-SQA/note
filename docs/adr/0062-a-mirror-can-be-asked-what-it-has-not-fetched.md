@@ -6,6 +6,8 @@
 - **Constrained by:** [ADR 0035](0035-what-the-agent-may-do.md) — this is a pull, and stays one
 - **Corrected by:** [ADR 0063](0063-an-outbound-read-is-a-pull.md) — one sentence below classifies the
   assistant's upstream search as 🟢 `read`; it is a bounded pull, 🔵, and spends from the turn's budget
+- **Constrained by:** [ADR 0065](0065-reaching-out-is-off-until-somebody-says-so.md) — the second door
+  below is shut on a fresh instance, and an administrator is the one who opens it
 
 ## Context
 

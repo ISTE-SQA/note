@@ -189,6 +189,14 @@ upstream's own syntax works. It is narrowed by what it is called on: a folder se
 room that room, an account or a server everything it can reach. **The results are not containers** —
 they have no id here and cannot be read — and each carries an opaque `locator` for the next call.
 
+> **It may not be available at all.** An instance decides whether anything here searches the systems
+> its mirrors stand for, and the answer is **no** until an administrator says otherwise
+> ([ADR 0065](../adr/0065-reaching-out-is-off-until-somebody-says-so.md)). Where it is off this
+> operation fails with a refusal rather than an empty answer, for every caller including the
+> assistant — the switch is enforced in the one method both the API and this operation go through, so
+> there is no door around it. `mirror_upstream` is unaffected: it is reached by clicking a result,
+> and where there are no results there is nothing to click.
+
 **`mirror_upstream`** — takes one of those locators back and files the thing behind it in the tree, so
 it can be read, quoted and linked like anything else. Answers with a container id, which may be one
 that already existed: something already here is not copied twice.

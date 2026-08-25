@@ -8,6 +8,13 @@
       "when": 1787590317601,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1787644480292,
+      "tag": "0001_instance_settings",
+      "breakpoints": true
     }
   ]
 }

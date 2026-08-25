@@ -13,6 +13,7 @@ import type { AgentTurns } from "./agent/turns.js";
 import type { MemoryStore } from "./agent/memory.js";
 import type { TextProjectionService } from "./containers/text.js";
 import type { UpstreamSearchService } from "./containers/upstream.js";
+import type { InstanceSettingsService } from "./instance/settings.js";
 import type { ContainerTypeRegistry } from "./containers/registry.js";
 import type { ContentWriter } from "./containers/content.js";
 import type { SecretStore } from "./containers/secrets.js";
@@ -60,6 +61,7 @@ declare module "fastify" {
         searchService: SearchService;
         /** The other search door: what a mirror has and this instance has not fetched (ADR 0062). */
         upstreamSearch: UpstreamSearchService;
+        instanceSettings: InstanceSettingsService;
         exportService: ExportService;
         /** Per-user view groups and their pane layouts (§6.1, §6.3). */
         viewGroups: ViewGroupService;

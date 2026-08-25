@@ -2,6 +2,7 @@ import { ApiRequestError } from "@/lib/api";
 import { logger } from "@/lib/logger";
 import { api } from "@/state/auth";
 import { containerInstance } from "@/state/container-instances";
+import { ensureInstanceSettings, instanceSettings } from "@/state/instance";
 import { toSearchQuery } from "@/state/search";
 import type { SearchHit } from "@note/protocol";
 import type { ContainerSearchHit } from "@note/plugin-api";
@@ -132,6 +133,16 @@ export interface ContainerSearchPanel {
      */
     readonly upstreamSkipped: Ref<boolean>;
     /**
+     * Whether the upstream was not asked because **this instance does not do that** (ADR 0065).
+     *
+     * A third reason distinct from the other two, and the only one that is nobody's fault: the server
+     * is fine, the query travels perfectly well, and an administrator has decided that searches stay
+     * on this machine. Said rather than swallowed because a mirror whose upstream is never searched
+     * answers a strict subset of what it holds, and a reader who has not been told that reads the
+     * short list as the whole list — the same argument as `upstreamTruncated`, one level up.
+     */
+    readonly upstreamForbidden: Ref<boolean>;
+    /**
      * What the upstream half of the list is called — "Rocket.Chat", "the mail server".
      *
      * Empty when the provider did not say, and the panel then falls back to naming it by what it is
@@ -191,6 +202,8 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
     /** The upstream could not be reached. The local answer stands; the panel says the rest is missing. */
     const upstreamFailed = ref(false);
     const upstreamSkipped = ref(false);
+    /** The instance forbids reaching out at all — see `fromUpstream`. */
+    const upstreamForbidden = ref(false);
     /** The upstream's own name, for the notes about what it could not answer — see `fromUpstream`. */
     const upstreamSource = ref("");
     const cursor = ref(-1);
@@ -303,6 +316,24 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
             return;
         }
         /**
+         * **This instance may not reach out at all** (ADR 0065).
+         *
+         * Checked before the type filter and before the date one because it is a different kind of
+         * answer: those are about this query, this is about the deployment. The platform refuses the
+         * call regardless — the gate is `UpstreamSearchService`, not this — but a client that asks
+         * anyway gets a 403, and a 403 arrives here as `upstreamFailed`, which says "could not reach
+         * the mail server". That sentence is false and the reader would act on it, so the shell has to
+         * know the policy rather than infer it from an error.
+         */
+        await ensureInstanceSettings();
+        if (mine !== ticket || request.signal.aborted) {
+            return;
+        }
+        if (!instanceSettings.value.upstreamSearch) {
+            upstreamForbidden.value = true;
+            return;
+        }
+        /**
          * A **date** filter is a statement about this instance, and the upstream cannot answer it.
          *
          * `from`/`to` narrow by a container's `updatedAt` — when the copy here last changed — and a
@@ -357,10 +388,11 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         if (!more) {
             abandon();
             hits.value = [];
-            // All three are statements about the answer being replaced, so they go with it.
+            // All of them are statements about the answer being replaced, so they go with it.
             upstreamTruncated.value = false;
             upstreamFailed.value = false;
             upstreamSkipped.value = false;
+            upstreamForbidden.value = false;
             upstreamSource.value = "";
         }
 
@@ -461,6 +493,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         upstreamTruncated,
         upstreamFailed,
         upstreamSkipped,
+        upstreamForbidden,
         upstreamSource,
         cursor,
         focusRequest,

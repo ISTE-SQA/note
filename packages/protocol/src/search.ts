@@ -107,6 +107,20 @@ export const upstreamHitSchema = z.object({
     snippet: z.string().max(4000).default(""),
     /** Who wrote or sent it, where the upstream says. A sender, a speaker, an author. */
     by: z.string().max(400).optional(),
+    /**
+     * The **identity** behind that name, where the upstream has one: a mail address, a handle.
+     *
+     * Never shown. It is what makes a person the same person on both sides of the mirror, and the two
+     * things that need it are both about *recognition*. A drawn avatar is a pure function of the
+     * identity (`mail/src/lib/avatar.ts`), so without this a mail found on the server and the same
+     * mail once it is mirrored are two different colours with two different sets of initials, side by
+     * side in one list — which is what a reader reports as "wtf, these are the same person". And two
+     * people can share a display name, where an address never lies about which of them wrote this.
+     *
+     * Optional because not every upstream has one to give, and a row that has only a name is still a
+     * row worth drawing.
+     */
+    byId: z.string().max(400).optional(),
     /** When, where the upstream says. */
     at: z.iso.datetime().optional(),
     /**

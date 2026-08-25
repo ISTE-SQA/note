@@ -438,6 +438,9 @@ const rpc = serveRpc({
                         title: hit.subject,
                         snippet: markSubject(hit.subject, input.q),
                         by: hit.from,
+                        // The address, so the row draws the same face the mailbox draws. See
+                        // `upstreamHitSchema.byId`.
+                        ...(hit.fromAddress ? { byId: hit.fromAddress } : {}),
                         at: hit.date,
                         /**
                          * The `Message-ID` rides along so the client can tell that one of these is a

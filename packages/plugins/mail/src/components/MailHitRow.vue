@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import MailAvatar from "./MailAvatar.vue";
 import { containerLoader, placeOfHit } from "../lib/hits";
-import { isUpstream } from "../lib/upstream";
+import { isUpstream, senderOf } from "../lib/upstream";
 import { readMessage, type MessageInfo } from "../lib/config";
 import { MarkedText } from "@note/ui/snippet";
 import { RelativeTime } from "@note/ui/time";
@@ -59,21 +59,11 @@ const upstream = computed(() => (isUpstream(props.hit.locator) ? props.hit.locat
 const stored = computed(() => (container.value ? readMessage(container.value) : undefined));
 
 /**
- * What the avatar and the name are drawn from.
- *
- * An upstream hit is given the same shape with the two fields it has, rather than a second appearance
- * for the same thing: the circle's colour is a pure function of the address, so a mail found on the
- * server and the same mail once it is mirrored are the same colour.
+ * What the avatar and the name are drawn from: the container when it is here, the hit's own fields
+ * when the mail has never been mirrored. `senderOf` is what makes those two the same shape — see it
+ * for what went wrong when they were not.
  */
-const info = computed<MessageInfo | undefined>(() => {
-    if (stored.value) {
-        return stored.value;
-    }
-    const from = upstream.value?.by;
-    return from
-        ? ({ from, fromName: "", to: [], cc: [], date: upstream.value?.at ?? "" } as unknown as MessageInfo)
-        : undefined;
-});
+const info = computed<MessageInfo | undefined>(() => stored.value ?? senderOf(upstream.value));
 
 const sender = computed(() => info.value?.fromName || info.value?.from || "");
 const when = computed(() => stored.value?.date || upstream.value?.at || "");

@@ -335,6 +335,7 @@ export class ImapMailProvider implements MailProvider {
                         messageId: envelope?.messageId ?? `${path}:${message.uid}`,
                         subject: envelope?.subject ?? "(no subject)",
                         from: sender?.name || sender?.address || "",
+                        fromAddress: sender?.address ?? "",
                         date: (envelope?.date ?? new Date(0)).toISOString()
                     });
                 }

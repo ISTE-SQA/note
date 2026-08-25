@@ -1,7 +1,7 @@
 import type { ContainerContext, ContainerSearchHit, ContainerSearchRequest } from "@note/plugin-api";
 import { targetOf, type MailTarget } from "./navigators";
 import type { Container } from "@note/protocol";
-import { readMessage } from "./config";
+import { readMessage, type MessageInfo } from "./config";
 
 /**
  * Searching the mail server itself, past what has been mirrored (ADR 0062).
@@ -39,6 +39,15 @@ export interface UpstreamLocator {
          * that had both — the same search, two shapes, for a reason nobody looking at it could see.
          */
         by?: string;
+        /**
+         * The sender's **address**, where the server gave one, and never shown.
+         *
+         * The face is a pure function of it (`lib/avatar.ts`), so a row that had only a name drew a
+         * different colour and different initials from the ones the same mail wears in the mailbox —
+         * `B` on pink beside `BF` on green, for one person, in one list. With the address the two
+         * agree by construction rather than by luck.
+         */
+        byId?: string;
         at?: string;
     };
 }
@@ -47,15 +56,49 @@ export function isUpstream(locator: unknown): locator is UpstreamLocator {
     return typeof locator === "object" && locator !== null && "upstream" in locator;
 }
 
+/**
+ * The sender of an upstream hit, in the **same shape a mirrored mail has** — which is the whole of
+ * what makes a search result and the mailbox draw one person the same way.
+ *
+ * They did not. The hit carried a single string, the display name where the server had one, and it
+ * went into `from`, the field that means *the address*: `initialsOf` then read "Bob Fischer" as an
+ * address and took `B` off its local part, and `avatarColours` hashed the name rather than the
+ * address and landed on another hue. One person, two circles, side by side in one list.
+ *
+ * Here rather than in the row because it is a pure function of two fields and the row is not
+ * testable: this is the seam the test in `test/upstream.test.ts` holds.
+ */
+export function senderOf(upstream: UpstreamLocator["upstream"] | undefined): MessageInfo | undefined {
+    const name = upstream?.by ?? "";
+    const address = upstream?.byId ?? "";
+    if (!name && !address) {
+        return undefined;
+    }
+    return {
+        from: address || name,
+        // Not the address twice: `initialsOf` prefers the name, and a name that is really an address
+        // gives it the first letter of a mailbox instead of the first letter of a person — which is
+        // what a mirrored mail with no display name looks like, and so is what this must look like.
+        fromName: name === address ? "" : name,
+        to: [],
+        cc: [],
+        date: upstream?.at ?? ""
+    } as unknown as MessageInfo;
+}
+
 /** One upstream answer, as a row the shell can draw. */
-function toHit(hit: {
-    id: string;
-    title: string;
-    snippet: string;
-    by?: string;
-    at?: string;
-    locator?: unknown;
-}, containerId: string): ContainerSearchHit {
+function toHit(
+    hit: {
+        id: string;
+        title: string;
+        snippet: string;
+        by?: string;
+        byId?: string;
+        at?: string;
+        locator?: unknown;
+    },
+    containerId: string
+): ContainerSearchHit {
     const mailbox = String(hit.id).split(":")[0] ?? "";
     return {
         // Prefixed, because this list also holds hits from the index and the two id spaces are
@@ -86,6 +129,7 @@ function toHit(hit: {
                 upstreamId: hit.id,
                 mailbox,
                 ...(hit.by ? { by: hit.by } : {}),
+                ...(hit.byId ? { byId: hit.byId } : {}),
                 ...(hit.at ? { at: hit.at } : {})
             }
         } satisfies UpstreamLocator

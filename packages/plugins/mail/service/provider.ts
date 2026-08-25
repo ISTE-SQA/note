@@ -219,6 +219,15 @@ export interface MailSearchHit {
     subject: string;
     /** The sender, as a display name where there is one and an address where there is not. */
     from: string;
+    /**
+     * The sender's address on its own, where the envelope had one.
+     *
+     * Carried beside the display name rather than folded into it, because the two are read by
+     * different things: `from` is what a row prints, and this is what a face is drawn from — the
+     * avatar's colour and initials are a function of the address, so a hit that offered only a name
+     * drew a different person from the one the mailbox draws for the same mail.
+     */
+    fromAddress: string;
     /** ISO instant, from the envelope's own `Date`. */
     date: string;
 }

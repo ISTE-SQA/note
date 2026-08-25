@@ -17,6 +17,7 @@ import {
     type MessageInfo
 } from "../lib/config";
 import { readSiteUrl } from "../lib/config";
+import { restartAnimations, revealIn } from "@note/ui/lib/reveal";
 import { Button } from "@note/ui/button";
 import { containerFromDrag, isContainerDrag, openMenu, type MenuItem } from "@note/editor-document";
 import type { ContainerContext } from "@note/plugin-api";
@@ -367,6 +368,49 @@ async function quote(container: Container, where: "room" | "thread"): Promise<vo
 const landedOn = ref("");
 let landingLight: ReturnType<typeof setTimeout> | undefined;
 
+/** The row for a message, wherever it is drawn — the transcript, or the thread panel beside it. */
+function rowFor(containerId: string): HTMLElement | undefined {
+    return view.value?.querySelector<HTMLElement>(`[data-container-id="${CSS.escape(containerId)}"]`) ?? undefined;
+}
+
+/**
+ * The scroller a row is actually in.
+ *
+ * Asked of the row rather than decided in advance, because there are two of them: the transcript and
+ * the thread panel are separate `ScrollArea`s, and a threaded reply is only ever in the second. The
+ * alternative is for every caller to work out which case it is in, and the caller that got that wrong
+ * is the reason threads did not open from a search at all.
+ */
+function scrollerFor(row: HTMLElement): HTMLElement | undefined {
+    return row.closest<HTMLElement>("[data-slot=scroll-area-viewport]") ?? undefined;
+}
+
+/**
+ * Lighting the message somebody was sent to — **re-lighting it, if it is already lit**.
+ *
+ * The mark is a CSS animation on an attribute this component binds, so writing the same id again
+ * changes nothing in the DOM and nothing animates: clicking the same quote, or the same search
+ * result, twice in a row looked like the second click had been swallowed. `restartAnimations` rewinds
+ * it instead, mid-fade and as often as anybody cares to click.
+ *
+ * The timer is reset at the same time, so the second mark lasts as long as the first did rather than
+ * inheriting what was left of it.
+ */
+async function land(containerId: string): Promise<void> {
+    landedOn.value = containerId;
+    clearTimeout(landingLight);
+    // The row may not carry the attribute yet — this is the first landing on it — so the binding has
+    // to be flushed before there is an animation to rewind.
+    await nextTick();
+    const row = rowFor(containerId);
+    if (row) {
+        restartAnimations(row);
+    }
+    landingLight = setTimeout(() => {
+        landedOn.value = "";
+    }, 1600);
+}
+
 /**
  * Going to the message a quote quotes — what clicking the quote card does (`MessageBody`).
  *
@@ -379,20 +423,26 @@ let landingLight: ReturnType<typeof setTimeout> | undefined;
  * When it is not there, the shell's one door: the message opens as its own tab, which is what a link
  * to something out of reach has always done here.
  */
-function jumpTo(containerId: string): void {
-    const row = view.value?.querySelector<HTMLElement>(`[data-container-id="${CSS.escape(containerId)}"]`);
-    if (!row) {
+async function jumpTo(containerId: string): Promise<void> {
+    const row = rowFor(containerId);
+    const viewport = row ? scrollerFor(row) : undefined;
+    if (!row || !viewport) {
         props.ctx.ui.open(containerId);
         return;
     }
-    // Centred, not merely "into view": a quoted message scrolled to the very bottom edge of the pane
-    // arrives with nothing above it and reads as the end of the room rather than as an answer.
-    row.scrollIntoView({ block: "center", behavior: "smooth" });
-    landedOn.value = containerId;
-    clearTimeout(landingLight);
-    landingLight = setTimeout(() => {
-        landedOn.value = "";
-    }, 1600);
+    // Lit before the scroll rather than after it. `revealIn` keeps correcting for as long as the rows
+    // above are still growing, and a reader who has to wait for that to finish before anything is
+    // marked is a reader watching an unmarked screenful slide past.
+    void land(containerId);
+    /**
+     * Centred, not merely "into view": a quoted message scrolled to the very bottom edge of the pane
+     * arrives with nothing above it and reads as the end of the room rather than as an answer.
+     *
+     * And through `revealIn`, which moves this one viewport and nothing else. `scrollIntoView` walks
+     * every scroller between the row and the document — out of the shadow root and into the shell's
+     * panes — so jumping to a quote used to move the page under the tab strip as well.
+     */
+    await revealIn(viewport, () => rowFor(containerId));
 }
 
 onBeforeUnmount(() => clearTimeout(landingLight));
@@ -432,7 +482,29 @@ async function revealMessage(containerId: string): Promise<boolean> {
     }
 
     if (entry.info.threadId) {
-        threadOf.value = entry.info.threadId;
+        /**
+         * **A reply's thread is opened by its parent's container id, not by the id in `threadId`.**
+         *
+         * `threadId` is RocketChat's — the *message* id of the message that started the thread — and
+         * `threadOf` holds a **container** id, because that is what `openThread` writes and what
+         * `threadParent` looks rows up by. Writing one into the other left `threadParent` undefined,
+         * so the panel never opened, so the reply was never drawn, so every search hit on a threaded
+         * message fell through to opening it in a tab: one line of chat with no thread around it,
+         * which is the exact failure the capture rule exists to prevent (ADR 0060).
+         */
+        const parent = messages.value.find((row) => row.info.messageId === entry.info.threadId);
+        if (!parent) {
+            // The reply is mirrored but the message it answers is not — history fetched from the
+            // middle. There is no thread to open, and the shell's tab is the honest answer.
+            return false;
+        }
+        threadOf.value = parent.container.id;
+        /**
+         * The panel's rows, like the transcript's, draw nothing until their text is in hand — and
+         * `visible` only counts a thread's replies once `threadOf` names it, which is why this is
+         * after the assignment rather than beside it.
+         */
+        await loadBodies(visible(messages.value, shown.value));
     } else {
         const at = channel.value.findIndex((row) => row.container.id === containerId);
         if (at === -1) {
@@ -466,26 +538,24 @@ async function revealMessage(containerId: string): Promise<boolean> {
     pinned.value = false;
 
     await nextTick();
-    const row = await settles(
-        () => view.value?.querySelector<HTMLElement>(`[data-container-id="${CSS.escape(containerId)}"]`) ?? undefined
-    );
-    if (!row) {
+    const row = await settles(() => rowFor(containerId));
+    const viewport = row ? scrollerFor(row) : undefined;
+    if (!row || !viewport) {
         return false;
     }
-    // Centred rather than merely in view: a hit at the very bottom edge arrives with nothing above it
-    // and reads as the end of the room rather than as an answer. Same reasoning as `jumpTo`.
-    // Centred rather than merely in view: a hit at the very bottom edge arrives with nothing above it
-    // and reads as the end of the room rather than as an answer. Same reasoning as `jumpTo`.
-    row.scrollIntoView({ block: "center" });
-    // Re-asserted on the next frame, because a face or a picture finishing loading above the target
-    // moves it after the fact. Cheap, and the alternative is a jump that lands a screen out.
-    requestAnimationFrame(() => row.scrollIntoView({ block: "center" }));
-
-    landedOn.value = containerId;
-    clearTimeout(landingLight);
-    landingLight = setTimeout(() => {
-        landedOn.value = "";
-    }, 1600);
+    void land(containerId);
+    /**
+     * Centred rather than merely in view: a hit at the very bottom edge arrives with nothing above it
+     * and reads as the end of the room rather than as an answer. Same reasoning as `jumpTo`.
+     *
+     * This used to scroll once and re-assert on the next frame, which covered a face loading and
+     * nothing slower than that. A room is full of things that arrive later and change height — the
+     * pictures in it, and every embedded container somebody has dropped into a message — and each one
+     * above the target pushes it further down after the scroll has happened. Jumping years back, where
+     * a whole screen of them mount at once, reliably landed nowhere near the message. `revealIn` holds
+     * the target in the middle until it stops moving, and gives up the moment the reader scrolls.
+     */
+    await revealIn(viewport, () => rowFor(containerId));
     return true;
 }
 

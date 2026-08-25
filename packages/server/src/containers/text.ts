@@ -126,6 +126,13 @@ interface Walk {
      * would undo both.
      */
     fresh: boolean;
+    /**
+     * This walk is producing an **index row**, not something a person or the agent will read.
+     *
+     * Separate from {@link Walk.fresh}, which is about caching. What this decides is whether a type
+     * that has said its text summarises its subtree is asked for that text at all — see `derive`.
+     */
+    forIndex: boolean;
 }
 
 interface Budget {
@@ -201,7 +208,7 @@ export class TextProjectionService {
         const row = await this.deps.containers.row(containerId);
         // Derived, never remembered. The row this produces outlives the process that wrote it and is
         // what every search answers from, so it is the one caller that must pay for the truth.
-        return this.start(row.ownerId, containerId, true);
+        return this.start(row.ownerId, containerId, { fresh: true, forIndex: true });
     }
 
     /**
@@ -215,14 +222,19 @@ export class TextProjectionService {
         return this.start(row.ownerId, containerId);
     }
 
-    private start(userId: string, containerId: string, fresh = false): Promise<Projection> {
+    private start(
+        userId: string,
+        containerId: string,
+        options: { fresh?: boolean; forIndex?: boolean } = {}
+    ): Promise<Projection> {
         return this.walk(containerId, {
             userId,
             depth: maxDepth,
             seen: new Set([containerId]),
             budget: { left: maxProjectionChars, truncated: false },
             expiresAt: Date.now() + ticketLifetimeMs,
-            fresh
+            fresh: options.fresh ?? false,
+            forIndex: options.forIndex ?? false
         });
     }
 
@@ -386,21 +398,31 @@ export class TextProjectionService {
             return { text: await this.listing(containerId, walk.userId), source: "children", truncated: false };
         }
 
+        /**
+         * A type whose text is a **summary of what is inside it** is not asked for it when indexing.
+         *
+         * A channel's transcript, a thread's conversation, a library's bibliography: the right answer
+         * to "what is in here", and every word of it already indexed under the container that said
+         * it. Indexed anyway, a word spoken once in one message returned two hits — the message, and
+         * the room, whose snippet was a piece of transcript that did not contain the search term.
+         *
+         * **Asked and then discarded is not good enough**, which is how this was written first. The
+         * chat service answers this by walking two hundred children and fetching each one's text
+         * through the API, so re-indexing thirty rooms was thousands of requests for an answer that
+         * was thrown away — it tripped the rate limiter and then timed the service out, and the rows
+         * stayed exactly as stale as they were. Nothing is asked now: the title is the row, which is
+         * what a container of other people's words should be findable by.
+         *
+         * The **read** path is untouched. The agent, `read_container` and export all still get the
+         * transcript, because that is a different question and this only fires for the indexer.
+         */
+        if (walk.forIndex && descriptor?.textSummarisesChildren) {
+            return { text: title, source: "title", truncated: false };
+        }
+
         const text = await this.fromService(containerId, type, descriptor?.pluginId, walk);
         if (text !== undefined && text.trim() !== "") {
-            /**
-             * A type may say its text is a **summary of what is inside it**, and then it is reported
-             * as a listing — which the indexer already knows not to index (see `SearchService.body`).
-             *
-             * A channel's transcript, a thread's conversation, a library's bibliography: the right
-             * answer to "what is in here", and every word of it already indexed under the container
-             * that said it. Left as `plugin` it made a word spoken once in one message return two
-             * hits — the message, and the room, whose snippet was a piece of transcript that did not
-             * contain the search term. The text itself is unchanged, so the agent and `read_container`
-             * still get the transcript; only the index row loses a body it should never have had.
-             */
-            const source = descriptor?.textSummarisesChildren ? "children" : "plugin";
-            return { text, source, truncated: false };
+            return { text, source: "plugin", truncated: false };
         }
 
         // Nobody to ask, or nothing said. A container that *holds* things still has content — what is

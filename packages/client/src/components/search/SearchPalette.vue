@@ -139,8 +139,21 @@ async function openFullSearch(): Promise<void> {
     <Dialog v-model:open="paletteOpen">
         <!-- No close button: it would sit on top of the first row of the list, and a palette is closed
              with Escape by everyone who opens one with a shortcut. -->
+        <!--
+            **Anchored near the top, not centred.** A dialog is centred by default, so a palette that
+            grows as its answers arrive grows in both directions at once: the box, the input and every
+            row already on screen slide upwards while the reader is still typing into them. Pinning
+            `top` and dropping the translate makes it grow downwards only, so the box has one fixed
+            edge and the input never moves — which is what IntelliJ's Search Everywhere does, and the
+            reason it can be typed into without looking.
+
+            `--scroll-area-bound` is what makes the list scroll rather than being clipped: `max-h`
+            alone leaves the height chain indefinite and reka's viewport takes its content's height.
+            See `.scroll-area-bounded` in `@note/ui/base.css`. The length is this box's own — 70vh less
+            its chrome, which is the 2.75rem filter row, the ~1.8rem footer and two borders.
+        -->
         <DialogContent
-            class="flex max-h-[70vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+            class="top-[12vh] flex max-h-[70vh] translate-y-0 flex-col gap-0 overflow-hidden p-0 [--scroll-area-bound:calc(70vh-4.75rem)] sm:max-w-2xl"
             data-slot="command-palette"
             :show-close-button="false"
         >
@@ -166,8 +179,11 @@ async function openFullSearch(): Promise<void> {
                 <!-- The list scrolls in a ScrollArea rather than in `CommandList`'s own overflow, which
                      is switched off here: the house rule is one scrollbar implementation everywhere,
                      and the listbox scrolls its highlighted row into the nearest scrollable ancestor
-                     either way. -->
-                <ScrollArea class="min-h-0 flex-1">
+                     either way.
+
+                     `scroll-area-bounded` is not decoration: without it this scrolled nowhere at all,
+                     because `flex-1` inside a `max-h` box is a used height and not a definite one. -->
+                <ScrollArea class="scroll-area-bounded min-h-0 flex-1">
                     <CommandList class="max-h-none overflow-visible" data-testid="search-palette-list">
                         <CommandGroup v-if="matchingCommands.length > 0" heading="Commands">
                             <CommandItem

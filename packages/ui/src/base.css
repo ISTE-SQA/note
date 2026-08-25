@@ -199,6 +199,32 @@
 }
 
 /**
+ * A `ScrollArea` in a box that has a **maximum** height rather than a height.
+ *
+ * reka's viewport is `height: 100%`, and a percentage height only resolves against an ancestor whose
+ * own height is definite. A `max-height` does not make one: `max-h-[70vh]` on a shrink-wrapping box
+ * leaves every height in the chain `auto`, the percentage falls back to `auto` too, and the viewport
+ * takes the height of its content. It is then a scroll container that is exactly as tall as the thing
+ * it was supposed to scroll, so it never scrolls — and whatever `overflow-hidden` sits above it clips
+ * the rest away, which is why there is no scrollbar to notice either.
+ *
+ * Measured in the command palette on 2026-08-25: a 555px box holding a 1123px viewport, `scrollHeight
+ * === clientHeight === 1123`, the wheel doing nothing and half the results simply gone. Forcing
+ * `height: 100%` on the viewport by hand changed nothing, which is the tell that this is percentage
+ * resolution rather than a missing utility.
+ *
+ * Bounding the viewport *itself* is the fix, because a length in `vh` is definite where `100%` is not.
+ * The length has to be the consumer's: only the box knows what else is in it.
+ *
+ * Here, and keyed on `data-slot`, for the reason `.scroll-area-fill` above is: `components/ui` is the
+ * shadcn CLI's output and is never hand-edited, and a plugin inside a shadow root needs to be able to
+ * ask for this too.
+ */
+.scroll-area-bounded > [data-slot="scroll-area-viewport"] {
+    max-height: var(--scroll-area-bound);
+}
+
+/**
  * The fallback scrollbar, for the scrollers reka's `ScrollArea` does not own.
  *
  * `ScrollArea` is the rule (CLAUDE.md §3) and it draws its own bar, but it cannot be the rule

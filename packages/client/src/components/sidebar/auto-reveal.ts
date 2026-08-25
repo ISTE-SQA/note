@@ -30,7 +30,7 @@ export function useAutoReveal(tree: () => HTMLElement | null | undefined): void 
         const token = ++pass;
         // A blank tab, the start page, the agent: nothing in the tree corresponds, so the tree keeps
         // showing where the user was. Clearing the selection would lose it for no gain.
-        if (!id || alreadyThere(id)) {
+        if (!id || standingOnALinkTo(id)) {
             return;
         }
         try {
@@ -51,15 +51,24 @@ export function useAutoReveal(tree: () => HTMLElement | null | undefined): void 
     }
 
     /**
-     * Whether the selection already points at what is showing. It means the user got here *from* the
-     * tree a moment ago, and moving the highlight would undo their click — most visibly for a link
-     * (§2.3), where the row that was clicked and the container that opened are deliberately two
-     * different rows and the highlight belongs to the one they can see.
+     * The one case where following the panes would undo the user's own click: the highlight is on a
+     * **link** (§2.3) and what opened is its target. Those are deliberately two different rows, and
+     * the one the user can see — the one they clicked — is where they are in the tree.
+     *
+     * It used to also skip when the selection *was* the container, on the reasoning that the user had
+     * just clicked it in the tree. That is true of a click in the tree and of nothing else:
+     * `openContainer` (`components/search/navigate.ts`) selects before it opens, so every other door
+     * — a search hit, a hit in the palette, an embed's caption, a plugin's `ui.open` — arrived here
+     * already looking like a tree click and was dropped. The ancestors stayed shut and the row was
+     * never scrolled to, which is "it does not reveal what I open" for everything except the tab
+     * strip. Revealing a row that really was clicked in the tree costs nothing: its ancestors are open
+     * because the row was visible, and `block: "nearest"` does not move a row that is already on
+     * screen.
      */
-    function alreadyThere(id: string): boolean {
+    function standingOnALinkTo(id: string): boolean {
         const selected = selectedContainerId.value;
         const container = selected ? containersById.get(selected) : undefined;
-        return container !== undefined && (container.id === id || container.linkTo === id);
+        return container !== undefined && container.linkTo === id;
     }
 
     /**

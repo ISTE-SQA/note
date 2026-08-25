@@ -29,7 +29,7 @@ import {
 } from "@/state/layout";
 import { tabViewKey } from "@/state/view-state";
 import type { LayoutNode } from "@note/protocol";
-import { computed, ref, watch } from "vue";
+import { computed, ref, useTemplateRef, watch } from "vue";
 
 /**
  * One pane: a tab strip, and the containers its tabs name (Note.md §6.3).
@@ -71,6 +71,9 @@ function searchOpen(tabId: string): boolean {
  */
 const liveInstanceLimit = 6;
 
+/** The pane's body — everything below the tab strip, which is where the tab instances live. */
+const body = useTemplateRef<HTMLElement>("body");
+
 /** Tab ids by how recently this pane showed them, most recent first. */
 const recent = ref<string[]>([]);
 
@@ -83,6 +86,52 @@ watch(
     },
     { immediate: true }
 );
+
+/**
+ * The focus does not go inert with the tab it is in.
+ *
+ * A tab switched away from is hidden, `inert` and `aria-hidden` (see the template), and none of that
+ * moves a caret that is already inside it — so clicking a control that opens a *new* tab left the
+ * focus on the control, inside a subtree that had just been declared hidden from assistive technology.
+ * Chrome says so out loud ("Blocked aria-hidden on an element because its descendant retained focus"),
+ * and it is a real complaint rather than a pedantic one: a screen reader is being told to ignore the
+ * one element it is meant to be reading. An embed's caption is how it shows up, because opening from
+ * inside a container is the ordinary way to leave a tab from a control rather than from the tab strip.
+ *
+ * Blurring rather than moving the focus somewhere: what should have it next belongs to whatever is
+ * arriving — the start page takes its search box, an editor its document — and the pane has no opinion
+ * worth imposing over those.
+ *
+ * `flush: "pre"` is the whole of the timing: this has to run before the render that sets the
+ * attributes, not after it.
+ */
+watch(
+    () => props.pane.activeTabId,
+    (_active, previous) => {
+        if (!previous) {
+            return;
+        }
+        const leaving = body.value?.querySelector(
+            `[data-testid=layout-instance][data-tab-id="${CSS.escape(previous)}"]`
+        );
+        // `document.activeElement` stops at a shadow host, and every container view is inside one, so
+        // the host is what `contains` sees and the element to blur is further down. Both halves matter:
+        // the test would miss nothing, and blurring the host alone leaves the caret where it was.
+        if (leaving?.contains(document.activeElement)) {
+            deepestActive()?.blur();
+        }
+    },
+    { flush: "pre" }
+);
+
+/** The focused element for real, through however many shadow roots stand between it and the document. */
+function deepestActive(): HTMLElement | null {
+    let node: Element | null = document.activeElement;
+    while (node?.shadowRoot?.activeElement) {
+        node = node.shadowRoot.activeElement;
+    }
+    return node instanceof HTMLElement ? node : null;
+}
 
 /** The tabs whose instances are mounted: the most recently shown, and always the active one. */
 const liveTabs = computed(() => {
@@ -390,6 +439,7 @@ function viewIdOf(kind: string): string | undefined {
         <TabStrip v-if="pane.tabs.length > 0" :pane="pane" :focused="focused" />
 
         <div
+            ref="body"
             class="relative min-h-0 flex-1"
             @dragover.capture="onDragOver"
             @dragover="onDragOverBubble"

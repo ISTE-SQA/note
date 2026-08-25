@@ -19,7 +19,8 @@ const totpCode = ref("");
 const needsTotp = ref(false);
 const error = ref("");
 const busy = ref(false);
-const totpInput = useTemplateRef<HTMLInputElement>("totpInput");
+/** Reached through `$el`: a `ref` on `Input` is the component, which has no `focus` — see `StartPage`. */
+const totpInput = useTemplateRef<InstanceType<typeof Input>>("totpInput");
 
 async function submit(): Promise<void> {
     if (busy.value) {
@@ -35,7 +36,7 @@ async function submit(): Promise<void> {
         if (caught instanceof ApiRequestError && caught.code === "totp_required") {
             needsTotp.value = true;
             await nextTick();
-            totpInput.value?.focus();
+            (totpInput.value?.$el as HTMLInputElement | undefined)?.focus();
         } else if (caught instanceof ApiRequestError) {
             error.value = caught.message;
         } else {

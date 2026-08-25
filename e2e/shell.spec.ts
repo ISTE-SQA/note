@@ -232,6 +232,54 @@ test.describe("the shell", () => {
     });
 
     /**
+     * **The sidebar follows every door, not only the tab strip** (`components/sidebar/auto-reveal.ts`).
+     *
+     * The test above switches tabs, which is the one way in that never went through `openContainer` —
+     * and `openContainer` selects the container before it opens it, which made auto-reveal's "the user
+     * got here from the tree, leave the highlight alone" check true for a search hit, a hit in the
+     * palette, an embed's caption and a plugin's `ui.open` alike. All of them landed on a tree that had
+     * not moved: the folder still shut, the row still absent, nothing highlighted. So this opens from
+     * the start page's search, which shares that door with the rest of them.
+     *
+     * The caret is asserted on the way past for a reason of its own. `Input` is a component and a `ref`
+     * on it is not the `<input>`, so the start page's `focus()` threw on arrival — every new tab opened
+     * with an error in the console and no caret in the box it exists to offer.
+     */
+    test("reveals what a search hit opens, and takes the caret on the way in", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const top = `Hit top ${stamp}`;
+        const folder = `Hit folder ${stamp}`;
+        const buried = `Hit buried ${stamp}`;
+        await seed("document", top);
+        const folderId = await createContainer(admin, fixtureParent, "directory", folder);
+        const buriedId = await createContainer(admin, folderId, "document", buried);
+        await waitUntilFindable(admin, buried, buriedId);
+
+        await signIn(page);
+        await openFixtures(page, top);
+        await row(page, top).dblclick();
+        await expect(item(page, top)).toHaveAttribute("aria-selected", "true");
+
+        // Never opened, so the tree has never listed it: the folder is shut and the row is not there.
+        await expect(row(page, buried)).toBeHidden();
+
+        await page.getByTestId("layout-tab-new").click();
+        const box = page.getByTestId("start-search-input");
+        await expect(box).toBeFocused();
+
+        await box.fill(buried);
+        const hit = page.getByTestId("search-hit").filter({ hasText: buried }).first();
+        await expect(hit).toBeVisible({ timeout: 15_000 });
+        await hit.click();
+
+        await expect(item(page, folder)).toHaveAttribute("aria-expanded", "true");
+        await expect(item(page, buried)).toHaveAttribute("aria-selected", "true");
+        await expect(row(page, buried)).toBeInViewport();
+        await expect(item(page, top)).toHaveAttribute("aria-selected", "false");
+    });
+
+    /**
      * **View state survives the layout changing shape around it** (`state/view-state.ts`).
      *
      * Splitting a pane rebuilds the components at that position: the layout tree gains a node where a

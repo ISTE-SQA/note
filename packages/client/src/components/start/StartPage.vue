@@ -78,7 +78,21 @@ watch(term, (value) => {
     kept.value = value;
 });
 
-const searchBox = useTemplateRef<HTMLInputElement>("searchBox");
+/**
+ * The box, reached through `$el`.
+ *
+ * `Input` is a shadcn-vue component (CLI-owned, `packages/ui/src/components/ui/`), so a `ref` on it
+ * names the *component* and not the `<input>` inside it — and the component has no `focus`. Typed as
+ * an element, `searchBox.value?.focus()` compiled, read like the line it replaced when this was a bare
+ * `<input>`, and threw `focus is not a function` at every arrival on the page: no caret in the search
+ * box, and a stack trace in the console pointing at whatever had opened the tab. Same idiom as
+ * `ContainerSearchPanel` and `ConfigureContainerDialog`, which is where it should have come from.
+ */
+const searchBox = useTemplateRef<InstanceType<typeof Input>>("searchBox");
+
+function focusBox(): void {
+    (searchBox.value?.$el as HTMLInputElement | undefined)?.focus();
+}
 
 onMounted(() => {
     void ensureContainerTypes();
@@ -91,7 +105,7 @@ onMounted(() => {
         }
     }
     if (props.autofocus) {
-        void nextTick(() => searchBox.value?.focus());
+        void nextTick(() => focusBox());
     }
 });
 
@@ -114,7 +128,7 @@ watch(
         if (seed.term !== undefined) {
             term.value = seed.term;
         }
-        void nextTick(() => searchBox.value?.focus());
+        void nextTick(() => focusBox());
     },
     { immediate: true }
 );

@@ -174,16 +174,40 @@ describe("searching with no server", () => {
     });
 
     /**
-     * The behaviour ADR 0061 deliberately **gave up**.
+     * Prefixes, and the fact that they are the **platform's** prefixes.
      *
-     * FTS5 was handed a trailing `*`, so "migra" found "migration" — offline was quietly the more
-     * forgiving of the two indexes, and the same query gave different answers depending on the
-     * network. The platform's `simple` configuration matches whole tokens; agreeing with it is worth
-     * more than the leniency, and this is the test that says so on purpose rather than by omission.
+     * ADR 0061 gave this up once: FTS5 had a trailing `*`, `simple` matches whole tokens, and offline
+     * being quietly the more forgiving of the two was worse than losing the leniency. The platform has
+     * since put prefixing back on purpose — for the word the caret is in — and this test is the half of
+     * that decision that keeps the two indexes saying the same thing.
+     *
+     * `parseSearchWords` is what makes it the same: it is the shared decision about which word is
+     * still being typed, and the tests for the rules themselves are in `@note/search-sql`.
      */
-    it("matches whole words, exactly as the server does", async () => {
+    it("matches the word still being typed as a prefix, exactly as the server does", async () => {
         expect((await find("q=migration")).body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
-        expect((await find("q=migra")).body.hits).toHaveLength(0);
+        expect((await find("q=migra")).body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
+        /**
+         * The trailing space is not a way to force an exact-only answer, and it was never meant to be.
+         * It governs the **strict** pass, where a finished word is a whole word — and when that pass
+         * comes back empty the fallback prefixes everything anyway, because an empty list is a worse
+         * answer than a loose one. `migra ` therefore finds the same thing, by the longer road.
+         */
+        expect((await find("q=migra%20")).body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
+    });
+
+    /**
+     * The second attempt, which only happens when the first found nothing.
+     *
+     * `migration meet` is two words: strictly, `migration` has to match a whole token and `meet` is a
+     * prefix — and the container is called something else entirely, so the strict query is empty.
+     * Prefixing both finds it. The order matters and is the reason this is a separate test: where the
+     * strict query has anything at all, it is the whole answer.
+     */
+    it("falls back to prefixing every word, but only when the strict answer is empty", async () => {
+        const strict = await find("q=migration");
+        expect(strict.body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
+        expect((await find("q=migrat%20meet")).body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
     });
 
     /**

@@ -1,4 +1,11 @@
-import { escapeHtmlSql, rankSql, searchTextConfig, snippetSql } from "@note/search-sql";
+import {
+    escapeHtmlSql,
+    parseSearchWords,
+    rankSql,
+    searchTextConfig,
+    snippetSql,
+    type SearchWords
+} from "@note/search-sql";
 import type { SearchHit, SearchResponse } from "@note/protocol";
 import type { LocalDatabase } from "./database.js";
 
@@ -21,10 +28,12 @@ import type { LocalDatabase } from "./database.js";
  *   container search panel (ADR 0059) asks and what it had to refuse offline.
  * - **The ranking is the platform's**, not an approximation of it. A result list does not reorder
  *   itself when the network comes back.
- * - **Prefixes no longer match.** FTS5 was given a trailing `*`, so "migra" found "migration"; the
- *   platform's `simple` configuration matches whole tokens and never did. Offline was quietly the
- *   *more* forgiving of the two, which meant the same query gave different answers depending on the
- *   network. Agreeing is worth more than the leniency.
+ * - **Prefixes match again, and now they match on both sides.** FTS5 was given a trailing `*`, so
+ *   "migra" found "migration", and the move to `simple` — whole tokens, no stemming — took that away
+ *   to stop offline being quietly the more forgiving of the two. The platform has since put it back
+ *   deliberately, for the word the caret is in, and `parseSearchWords` is the shared decision about
+ *   which word that is. The leniency is the same leniency in both places, which is the part that
+ *   matters.
  *
  * ### What is still not the server
  *
@@ -80,63 +89,78 @@ export class LocalSearch {
             return { hits: [], hasMore: false };
         }
 
-        const params: unknown[] = [words];
-        const conditions: string[] = [
-            // A container in the trash is not findable, exactly as on the server. The copy keeps it
-            // because a stored response mentioned it, which is not the same as offering it.
-            "c.deleted_at is null"
-        ];
-        let prelude = `with recursive query as (select websearch_to_tsquery('${searchTextConfig}'::regconfig, $1) as tsq)`;
+        const parsed = parseSearchWords(words);
 
-        if (query.container !== undefined) {
-            params.push(query.container);
-            const scope = `$${params.length}`;
-            /**
-             * The subtree, walked down `parent_id`.
-             *
-             * The server has a `root_id` column and takes a shortcut when the scope *is* a root;
-             * there is no such column here, because `rootId` is not on the wire. The walk answers the
-             * same question and is the only shape available — and it is bounded by what this machine
-             * holds, which is a smaller tree than the server's by definition.
-             */
-            prelude =
-                `with recursive subtree as (` +
-                `select c.id from container c where c.id = ${scope}::uuid ` +
-                `union all ` +
-                `select child.id from container child join subtree on child.parent_id = subtree.id` +
-                `), ` +
-                `query as (select websearch_to_tsquery('${searchTextConfig}'::regconfig, $1) as tsq)`;
-            conditions.push("sd.container_id in (select id from subtree)");
-        }
-        if (query.type.length > 0) {
-            params.push(query.type);
-            conditions.push(`sd.type = any($${params.length}::text[])`);
-        }
-        if (query.from) {
-            params.push(query.from);
-            conditions.push(`sd.updated_at >= $${params.length}::timestamptz`);
-        }
-        if (query.to) {
-            params.push(query.to);
-            conditions.push(`sd.updated_at <= $${params.length}::timestamptz`);
-        }
+        /**
+         * One attempt: build the SQL, bind its own parameters, run it.
+         *
+         * A closure rather than a single query because the search is allowed **two** attempts — the
+         * strict one, and, only if that answers nothing at all, the one where every word is a prefix
+         * (`SearchWords.relaxed`). The server does exactly this and for exactly this reason, and the
+         * two answering differently is what `@note/search-sql` exists to prevent.
+         */
+        const attempt = async (tsq: (bind: (value: unknown) => string) => string): Promise<HitRow[]> => {
+            const params: unknown[] = [];
+            const bind = (value: unknown): string => {
+                params.push(value);
+                return `$${params.length}`;
+            };
+            const conditions: string[] = [
+                // A container in the trash is not findable, exactly as on the server. The copy keeps
+                // it because a stored response mentioned it, which is not the same as offering it.
+                "c.deleted_at is null"
+            ];
+            // Bound first, so the `query` CTE's placeholders come before the filters' — the SQL below
+            // is assembled in a different order from the one the parameters are read in.
+            const tsqSql = tsq(bind);
+            let prelude = `with recursive query as (select ${tsqSql} as tsq)`;
 
-        const matches = words === "" ? "true" : "sd.tsv @@ query.tsq";
-        // With no words there is nothing to rank by, so the only order that means anything is the
-        // most recently changed first — the server's rule, for the server's reason.
-        const ranking =
-            words === ""
-                ? "sd.updated_at desc, sd.container_id desc"
-                : `${rankSql("sd.tsv", "query.tsq")} desc, sd.updated_at desc, sd.container_id desc`;
-        const rank = words === "" ? "0" : rankSql("sd.tsv", "query.tsq");
-        const snippet = snippetSql(escapeHtmlSql("sd.body"), "query.tsq", words !== "");
+            if (query.container !== undefined) {
+                const scope = bind(query.container);
+                /**
+                 * The subtree, walked down `parent_id`.
+                 *
+                 * The server has a `root_id` column and takes a shortcut when the scope *is* a root;
+                 * there is no such column here, because `rootId` is not on the wire. The walk answers
+                 * the same question and is the only shape available — and it is bounded by what this
+                 * machine holds, which is a smaller tree than the server's by definition.
+                 */
+                prelude =
+                    `with recursive subtree as (` +
+                    `select c.id from container c where c.id = ${scope}::uuid ` +
+                    `union all ` +
+                    `select child.id from container child join subtree on child.parent_id = subtree.id` +
+                    `), ` +
+                    `query as (select ${tsqSql} as tsq)`;
+                conditions.push("sd.container_id in (select id from subtree)");
+            }
+            if (query.type.length > 0) {
+                conditions.push(`sd.type = any(${bind(query.type)}::text[])`);
+            }
+            if (query.from) {
+                conditions.push(`sd.updated_at >= ${bind(query.from)}::timestamptz`);
+            }
+            if (query.to) {
+                conditions.push(`sd.updated_at <= ${bind(query.to)}::timestamptz`);
+            }
 
-        // One row past the page, which is the whole of how `hasMore` is answered. There is no
-        // over-fetching to do: the server scans in rounds because its ACL filter removes rows after
-        // ranking, and here there is no filter and nothing to remove.
-        params.push(query.limit + 1, query.offset);
-        const rows = await this.db.query<HitRow>(
-            `${prelude}
+            const matches = words === "" ? "true" : "sd.tsv @@ query.tsq";
+            // With no words there is nothing to rank by, so the only order that means anything is the
+            // most recently changed first — the server's rule, for the server's reason.
+            const ranking =
+                words === ""
+                    ? "sd.updated_at desc, sd.container_id desc"
+                    : `${rankSql("sd.tsv", "query.tsq")} desc, sd.updated_at desc, sd.container_id desc`;
+            const rank = words === "" ? "0" : rankSql("sd.tsv", "query.tsq");
+            const snippet = snippetSql(escapeHtmlSql("sd.body"), "query.tsq", words !== "");
+
+            // One row past the page, which is the whole of how `hasMore` is answered. There is no
+            // over-fetching to do: the server scans in rounds because its ACL filter removes rows
+            // after ranking, and here there is no filter and nothing to remove.
+            const pageSize = bind(query.limit + 1);
+            const skip = bind(query.offset);
+            return this.db.query<HitRow>(
+                `${prelude}
              select sd.container_id as container_id,
                     sd.type as type,
                     -- The container's own title rather than the indexed copy, so a rename shows up in
@@ -151,9 +175,38 @@ export class LocalSearch {
              cross join query
              where ${matches} and ${conditions.join(" and ")}
              order by ${ranking}
-             limit $${params.length - 1} offset $${params.length}`,
-            params
-        );
+             limit ${pageSize} offset ${skip}`,
+                params
+            );
+        };
+
+        const config = `'${searchTextConfig}'::regconfig`;
+        /**
+         * The strict query, with the word the caret is in matched as a prefix.
+         *
+         * Written a second time here rather than shared with the server's: the two bind parameters
+         * differently, and `@note/search-sql`'s rule is that the **decision** is shared and the SQL
+         * around it is each side's. Keep the shape identical — a divergence here shows up as the
+         * wrong rows, which is the kind that gets noticed.
+         */
+        const strict = (parts: SearchWords) => (bind: (value: unknown) => string) => {
+            const prefixed = (): string => `to_tsquery(${config}, quote_literal(${bind(parts.prefix)}) || ':*')`;
+            if (parts.prefix === "") {
+                return `websearch_to_tsquery(${config}, ${bind(parts.head)})`;
+            }
+            if (parts.head === "") {
+                return prefixed();
+            }
+            const head = `websearch_to_tsquery(${config}, ${bind(parts.head)})`;
+            return parts.combine === "or" ? `(${head} || ${prefixed()})` : `(${head} && ${prefixed()})`;
+        };
+
+        let rows = await attempt(strict(parsed));
+        if (rows.length === 0 && parsed.relaxed.length > 0) {
+            rows = await attempt((bind) =>
+                parsed.relaxed.map((term) => `to_tsquery(${config}, quote_literal(${bind(term)}) || ':*')`).join(" && ")
+            );
+        }
 
         const hasMore = rows.length > query.limit;
         const page = rows.slice(0, query.limit);

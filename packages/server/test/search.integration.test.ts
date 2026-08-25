@@ -341,6 +341,50 @@ describe("querying", () => {
         expect(idsOf(hits)).toEqual([fox]);
     });
 
+    /**
+     * **The word the caret is in matches as a prefix**, which is what makes a search box usable while
+     * somebody is still typing into it. The configuration is `simple` — no stemming, whole tokens — so
+     * without this the answer to the first six keystrokes of a seven-letter word is nothing at all.
+     *
+     * The rules for *which* word are `@note/search-sql`'s and are unit-tested there; what is worth a
+     * database is that the SQL built from them matches the same rows, and that the older promises the
+     * search panel makes about phrases and exclusions still hold (the tests above and below).
+     */
+    it("matches the word still being typed as a prefix", async () => {
+        const whole = await search(owner.token, `q=${nonce}`);
+        const partial = await search(owner.token, `q=${nonce.slice(0, nonce.length - 3)}`);
+        expect(idsOf(partial.hits).sort()).toEqual(idsOf(whole.hits).sort());
+    });
+
+    it("does not prefix a word the reader finished", async () => {
+        // Two words, and the first has to match whole: `deeply` is only in the nested document, so a
+        // strict answer exists and the fallback below never runs.
+        const { hits } = await search(owner.token, `q=${encodeURIComponent(`deeply nest`)}`);
+        expect(idsOf(hits)).toEqual([nested]);
+    });
+
+    /**
+     * The **second attempt**: every word as a prefix, and only where the strict answer was empty.
+     *
+     * `deepl nest` is nothing strictly — `deepl` has to match a whole token and no document contains
+     * one. Prefixing both finds the nested document. The order is the decision, not an optimisation:
+     * a word somebody finished typing is a word they meant, so this runs when the alternative is an
+     * empty list rather than instead of the exact answer.
+     */
+    it("falls back to prefixing every word when nothing matches strictly", async () => {
+        const { hits } = await search(owner.token, `q=${encodeURIComponent("deepl nest")}`);
+        expect(idsOf(hits)).toEqual([nested]);
+    });
+
+    it("does not let the fallback quietly undo an exclusion", async () => {
+        // A `-` anywhere disqualifies the relaxed attempt: dropping an exclusion to turn an empty
+        // answer into a full one is answering a different question, at the moment nobody would check.
+        // A query that contradicts itself, so the strict answer is empty and the fallback is tempted.
+        // Dropped `-`, it would be the nonce twice over — every document in this fixture.
+        const { hits } = await search(owner.token, `q=${encodeURIComponent(`${nonce} -${nonce}`)}`);
+        expect(idsOf(hits)).toEqual([]);
+    });
+
     it("filters by container type", async () => {
         const { hits } = await search(owner.token, `q=${nonce}&type=directory`);
         expect(idsOf(hits)).not.toContain(fox);

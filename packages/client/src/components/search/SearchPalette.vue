@@ -62,16 +62,28 @@ const values = computed(() => [
 ]);
 
 /**
- * Keeps the highlight on something that exists. The listbox highlights whatever its model names when
- * that model changes, so writing the first option's value here is how a list that has just been
- * replaced by a slower answer ends up with a row Enter can act on. A highlight the user has moved is
- * left alone as long as the option it points at survived the new results.
+ * Puts the highlight back on the first row every time the answer changes.
+ *
+ * The listbox highlights whatever its model names, so this is what makes Enter open the top result
+ * rather than nothing. It used to be gentler — keep a highlight the user had moved, as long as the
+ * option it pointed at survived — and that reasoning had a hole exactly the width of the last row.
+ * `all` (“Search everything for …”) is in the list for **every** non-empty term, so once the highlight
+ * landed there it never left. And it landed there immediately: the first keystroke narrows the command
+ * list to nothing, `all` is briefly the only option, and the hits that arrive 200ms later all appear
+ * *above* a highlight that had every right to stay where it was. Typing `test` and pressing Enter went
+ * to the full search, past twenty results, every time.
+ *
+ * So the first row wins, and the cost is that arrowing down and then typing starts again from the top
+ * — which is what starting a new search means. The key rather than the array because `values` is a
+ * computed that rebuilds on every recompute: watching it directly would re-point the highlight at
+ * moments when nothing about the list had actually changed.
  */
-watch(values, (options) => {
-    if (!options.includes(highlighted.value)) {
-        highlighted.value = options[0] ?? "";
+watch(
+    () => values.value.join("\u0000"),
+    () => {
+        highlighted.value = values.value[0] ?? "";
     }
-});
+);
 
 watch(paletteOpen, (open) => {
     if (open) {

@@ -699,6 +699,68 @@ test.describe("the shell", () => {
         await expect(input).toBeHidden();
     });
 
+    /**
+     * **Enter opens the top result**, which is the whole of what a quick-open box is for.
+     *
+     * It did not. `Search everything for “…”` is in the list for every non-empty term, so the moment
+     * the first keystroke narrowed the commands to nothing it was briefly the *only* option and the
+     * highlight moved there — and every result that arrived 200ms later appeared above a highlight
+     * that had no reason to move again. Typing a word and pressing Enter went to the full search page,
+     * past twenty results, every time.
+     *
+     * Asserted through the ranked list rather than by reading an attribute: what matters is not which
+     * row is marked, it is which one Enter opens.
+     */
+    test("opens the first result when a term is typed and Enter is pressed", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const shared = `Zibbleenter${stamp}`;
+        const first = await createContainer(admin, fixtureParent, "document", `${shared} one`);
+        await waitUntilFindable(admin, shared, first);
+
+        await signIn(page);
+        await page.keyboard.press("Shift");
+        await page.keyboard.press("Shift");
+        const input = page.getByTestId("search-palette-input");
+        await expect(input).toBeVisible();
+        await input.fill(shared);
+
+        const hits = page.getByTestId("search-hit");
+        await expect(hits.first()).toBeVisible({ timeout: 15_000 });
+        await page.keyboard.press("Enter");
+
+        // The container, not `/search`: the highlight was on the row rather than on the way out.
+        await expect(page).toHaveURL(new RegExp(`/c/${first}`));
+        await expect(input).toBeHidden();
+    });
+
+    /**
+     * **The word being typed matches as a prefix** (`@note/search-sql`), which is what the palette
+     * needs to answer anything at all before the last letter. The configuration is `simple` — whole
+     * tokens, no stemming — so this is the difference between a box that fills in as you type and one
+     * that stays empty until you finish.
+     */
+    test("answers before the word is finished", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const shared = `Zibbleprefix${stamp}`;
+        const doc = await createContainer(admin, fixtureParent, "document", `${shared} one`);
+        await waitUntilFindable(admin, shared, doc);
+
+        await signIn(page);
+        await page.keyboard.press("Shift");
+        await page.keyboard.press("Shift");
+        const input = page.getByTestId("search-palette-input");
+        await expect(input).toBeVisible();
+
+        // Three letters short of the whole word, and the nonce makes it unambiguous which row it is.
+        await input.fill(shared.slice(0, shared.length - 3));
+        await expect(page.getByTestId("search-hit").filter({ hasText: `${shared} one` })).toHaveCount(1, {
+            timeout: 15_000
+        });
+        await page.keyboard.press("Escape");
+    });
+
     test("opens the agent on Alt+A, and puts the cursor in it", async ({ page }) => {
         await signIn(page);
 

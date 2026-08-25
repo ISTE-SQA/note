@@ -2,6 +2,8 @@
 
 - **Status:** accepted
 - **Date:** 2026-08-24
+- **Amended by:** [ADR 0066](0066-the-word-you-are-still-typing.md) — the offline index gave up
+  prefix matching here so the two would agree; both have it now
 - **Supersedes:** [ADR 0044](0044-offline-search-is-over-what-you-have.md)
 - **Amends:** [ADR 0041](0041-the-local-copy.md) — the encryption decision, and the shape of the store
 - **Follows:** [ADR 0042](0042-the-peer-in-the-middle.md), [ADR 0045](0045-a-copy-you-can-live-on.md)

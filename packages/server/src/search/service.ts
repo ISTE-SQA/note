@@ -6,7 +6,7 @@ import type { TextProjectionService } from "../containers/text.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
 import { containers, searchDocuments } from "../db/schema.js";
-import { escapeHtmlSql, searchTextConfig, snippetSql } from "@note/search-sql";
+import { escapeHtmlSql, parseSearchWords, searchTextConfig, snippetSql, type SearchWords } from "@note/search-sql";
 import type { Jobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
 
@@ -61,6 +61,38 @@ const maxScanBatch = 512;
 
 /** The text search configuration, cast because `websearch_to_tsquery(text, text)` does not exist. */
 const textConfig = sql`${searchTextConfig}::regconfig`;
+
+/**
+ * The `tsquery` a set of words asks for, with the word still being typed matched as a prefix.
+ *
+ * `parseSearchWords` decides *which* word that is and the reasoning is all there; this is the SQL, and
+ * it is written a second time in the desktop's `store/search.ts` because the two sides bind parameters
+ * differently. Keep them the same shape: a divergence here is visible — the wrong things come back —
+ * where a divergence in the split would not be.
+ *
+ * `quote_literal` rather than string building. The lexeme has already had `to_tsquery`'s operators
+ * stripped out of it, so this is the second of two answers to the same question, and the cheaper one
+ * to be certain about.
+ */
+function tsQueryFor(words: SearchWords): SQL {
+    const prefixed = sql`to_tsquery(${textConfig}, quote_literal(${words.prefix}) || ':*')`;
+    if (words.prefix === "") {
+        return sql`websearch_to_tsquery(${textConfig}, ${words.head})`;
+    }
+    if (words.head === "") {
+        return prefixed;
+    }
+    const head = sql`websearch_to_tsquery(${textConfig}, ${words.head})`;
+    return words.combine === "or" ? sql`(${head} || ${prefixed})` : sql`(${head} && ${prefixed})`;
+}
+
+/** Every word as a prefix, `&&`ed — the second attempt. See `SearchWords.relaxed`. */
+function relaxedQueryFor(terms: readonly string[]): SQL {
+    return sql.join(
+        terms.map((term) => sql`to_tsquery(${textConfig}, quote_literal(${term}) || ':*')`),
+        sql` && `
+    );
+}
 
 type CandidateRow = {
     container_id: string;
@@ -195,10 +227,8 @@ export class SearchService {
             filters.push(subtree.filter);
         }
 
-        // `recursive` is a property of the WITH list, not of any one CTE, so the keyword is harmless
-        // when the subtree walk is absent — which it is for a root scope and for no scope at all.
-        const tsquery = sql`query as (select websearch_to_tsquery(${textConfig}, ${words}) as tsq)`;
-        const prelude = sql`with recursive ${subtree?.cte ? sql`${subtree.cte}, ${tsquery}` : tsquery}`;
+        // Which word is still being typed, and what to fall back to if the strict answer is empty.
+        const parsed = parseSearchWords(words);
 
         // Without words there is nothing to match and nothing to rank by, so the filters stand alone
         // and the order is the only one that means anything: most recently changed first.
@@ -212,40 +242,72 @@ export class SearchService {
         // page that survives, and the ACL filter needs nothing but the ids.
         const needed = offset + limit + 1;
         const batch = Math.min(Math.max(needed * 2, 64), maxScanBatch);
-        const readableIds: string[] = [];
-        let scanned = 0;
-        let exhausted = false;
 
-        for (let round = 0; round < maxScanRounds && readableIds.length < needed && !exhausted; round += 1) {
-            const candidates = await this.db.execute<CandidateRow>(sql`
-                ${prelude}
-                select sd.container_id as container_id
-                from ${searchDocuments} sd
-                join ${containers} c on c.id = sd.container_id
-                cross join query
-                where ${matches}
-                    -- A container in the trash keeps its row until a sweep notices; hiding it here as
-                    -- well means the trash never leaks into a result set even for that window.
-                    and c.deleted_at is null
-                    ${sql.join(filters, sql` `)}
-                order by ${ranking}
-                limit ${batch} offset ${scanned}
-            `);
-            scanned += candidates.length;
-            exhausted = candidates.length < batch;
+        const scan = async (tsq: SQL): Promise<{ readableIds: string[]; exhausted: boolean }> => {
+            // `recursive` is a property of the WITH list, not of any one CTE, so the keyword is
+            // harmless when the subtree walk is absent — which it is for a root scope and for none.
+            const tsquery = sql`query as (select ${tsq} as tsq)`;
+            const prelude = sql`with recursive ${subtree?.cte ? sql`${subtree.cte}, ${tsquery}` : tsquery}`;
+            const readableIds: string[] = [];
+            let scanned = 0;
+            let exhausted = false;
 
-            // One ACL query per round, never one per hit: `filterReadable` resolves the whole batch
-            // in a single recursive walk, and the guard it applies is the guard every read applies.
-            const readable = await this.acl.filterReadable(
-                userId,
-                candidates.map((row) => row.container_id)
-            );
-            for (const row of candidates) {
-                if (readable.has(row.container_id)) {
-                    readableIds.push(row.container_id);
+            for (let round = 0; round < maxScanRounds && readableIds.length < needed && !exhausted; round += 1) {
+                const candidates = await this.db.execute<CandidateRow>(sql`
+                    ${prelude}
+                    select sd.container_id as container_id
+                    from ${searchDocuments} sd
+                    join ${containers} c on c.id = sd.container_id
+                    cross join query
+                    where ${matches}
+                        -- A container in the trash keeps its row until a sweep notices; hiding it here
+                        -- as well means the trash never leaks into a result set even for that window.
+                        and c.deleted_at is null
+                        ${sql.join(filters, sql` `)}
+                    order by ${ranking}
+                    limit ${batch} offset ${scanned}
+                `);
+                scanned += candidates.length;
+                exhausted = candidates.length < batch;
+
+                // One ACL query per round, never one per hit: `filterReadable` resolves the whole
+                // batch in a single recursive walk, with the guard every read applies.
+                const readable = await this.acl.filterReadable(
+                    userId,
+                    candidates.map((row) => row.container_id)
+                );
+                for (const row of candidates) {
+                    if (readable.has(row.container_id)) {
+                        readableIds.push(row.container_id);
+                    }
                 }
             }
+            return { readableIds, exhausted };
+        };
+
+        /**
+         * Strict first, and relaxed **only when strict found nothing at all**.
+         *
+         * The order is the decision. A word somebody finished typing is a word they meant, so
+         * answering `test` with `testament` above `test` would be a worse box than the strict one —
+         * but answering `mail arch` with nothing, when `Mailbox architecture` is sitting there, is
+         * worse than both. Falling back on empty gets the second without paying for it in the first:
+         * where the strict query has hits it is the whole answer, and the second query is not run.
+         *
+         * The tsquery that *matched* is what the snippet and the rank are then built from, or the
+         * highlight would mark words the reader cannot see and the ranking would be of another query.
+         */
+        let tsq = tsQueryFor(parsed);
+        let result = await scan(tsq);
+        if (result.readableIds.length === 0 && parsed.relaxed.length > 0) {
+            const relaxed = relaxedQueryFor(parsed.relaxed);
+            const second = await scan(relaxed);
+            if (second.readableIds.length > 0) {
+                tsq = relaxed;
+                result = second;
+            }
         }
+        const { readableIds, exhausted } = result;
 
         const page = readableIds.slice(offset, offset + limit + 1);
         const pageIds = page.slice(0, limit);
@@ -257,7 +319,10 @@ export class SearchService {
             return { hits: [], hasMore };
         }
 
-        const [rows, paths] = await Promise.all([this.hitRows(words, pageIds), this.paths(userId, pageIds)]);
+        const [rows, paths] = await Promise.all([
+            this.hitRows(tsq, words !== "", pageIds),
+            this.paths(userId, pageIds)
+        ]);
         const byId = new Map(rows.map((row) => [row.container_id, row]));
 
         // Rebuilt in the scan's order: the detail query has no reason to preserve the ranking, and
@@ -483,20 +548,26 @@ export class SearchService {
         };
     }
 
-    /** Title, icon, rank and snippet for one page of hits — one query, and the only `ts_headline`. */
-    private async hitRows(q: string, ids: readonly string[]): Promise<HitRow[]> {
+    /**
+     * Title, icon, rank and snippet for one page of hits — one query, and the only `ts_headline`.
+     *
+     * Takes the **tsquery that matched** rather than the words, because the two are no longer the same
+     * thing: a page found by the relaxed second attempt has to be highlighted and ranked by that
+     * query, or the marks land on words the reader never typed and the order is another query's.
+     */
+    private async hitRows(tsq: SQL, hasWords: boolean, ids: readonly string[]): Promise<HitRow[]> {
         // With no words, `ts_headline` has nothing to highlight and would hand back the head of the
         // body dressed as a match. The opening of the text is still the most useful thing to show, so
         // it is taken plainly — escaped exactly as the highlighted one is, since the client renders a
         // snippet as markup either way.
-        const snippet = sql.raw(snippetSql(escapeHtmlSql("sd.body"), "query.tsq", q !== ""));
-        const rank = q === "" ? sql`0` : sql`ts_rank_cd(sd.tsv, query.tsq)`;
+        const snippet = sql.raw(snippetSql(escapeHtmlSql("sd.body"), "query.tsq", hasWords));
+        const rank = hasWords ? sql`ts_rank_cd(sd.tsv, query.tsq)` : sql`0`;
         const idList = sql.join(
             ids.map((id) => sql`${id}::uuid`),
             sql`, `
         );
         const rows = await this.db.execute<HitRow>(sql`
-            with query as (select websearch_to_tsquery(${textConfig}, ${q}) as tsq)
+            with query as (select ${tsq} as tsq)
             select
                 sd.container_id as container_id,
                 sd.type as type,

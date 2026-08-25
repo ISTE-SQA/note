@@ -35,8 +35,26 @@ let backendUrl: string;
 /** What the instance permitted before this suite turned upstream search on. Restored in `afterAll`. */
 let upstreamWas: boolean | undefined;
 
-/** What the fake plugin service saw: the envelope, and the credential it was presented with. */
-let lastCall: { body: unknown; authorization: string | undefined } | undefined;
+type Forwarded = { body: unknown; authorization: string | undefined };
+
+/** What the fake plugin service saw last, whatever it was. See {@link forwarded} before using it. */
+let lastCall: Forwarded | undefined;
+
+/**
+ * The last call **for one action**, which is almost always what an assertion here means.
+ *
+ * `lastCall` is a single slot and this plugin subscribes to `container.changed`, so every container
+ * any test in this file creates eventually knocks on the same fake server — and the background
+ * indexer then asks it for `container.toText`. One of those landing between a call and the assertion
+ * about it fails the suite about *permissions*, or about *sending*, for a reason that has nothing to
+ * do with either; it did on 2026-08-25, about one run in three. It is the same hazard
+ * {@link neverForwarded} was written for, on the positive side.
+ */
+const callsByAction = new Map<string, Forwarded>();
+
+function forwarded(action: string): Forwarded | undefined {
+    return callsByAction.get(action);
+}
 
 /**
  * That no RPC for `action` reached the plugin's service.
@@ -121,6 +139,7 @@ beforeAll(async () => {
                 body: JSON.parse((await readBody(request)) || "{}"),
                 authorization: request.headers.authorization
             };
+            callsByAction.set((lastCall.body as { action?: string }).action ?? "", lastCall);
             if (backendFails) {
                 response.writeHead(500, { "content-type": "application/json" });
                 response.end(JSON.stringify({ error: "nope" }));
@@ -667,6 +686,7 @@ describe("calling a plugin service", () => {
         const { accountId } = await makeAccount();
         const token = await serviceToken();
         lastCall = undefined;
+        callsByAction.clear();
 
         const called = await app.server.inject({
             method: "POST",
@@ -677,9 +697,9 @@ describe("calling a plugin service", () => {
         expect(called.statusCode).toBe(200);
         expect(called.json()).toEqual({ result: { sent: true } });
 
-        expect(lastCall?.authorization).toBe(`Bearer ${token}`);
+        expect(forwarded("send")?.authorization).toBe(`Bearer ${token}`);
         // The envelope names the user, so the service never has to take that from the payload.
-        expect(lastCall?.body).toMatchObject({
+        expect(forwarded("send")?.body).toMatchObject({
             containerId: accountId,
             action: "send",
             userId: owner.id,
@@ -709,6 +729,7 @@ describe("calling a plugin service", () => {
         const first = await send();
         expect(first.statusCode).toBe(200);
         lastCall = undefined;
+        callsByAction.clear();
 
         const second = await send();
         expect(second.statusCode).toBe(200);
@@ -729,6 +750,7 @@ describe("calling a plugin service", () => {
             payload
         });
         lastCall = undefined;
+        callsByAction.clear();
         await app.server.inject({
             method: "POST",
             url: `/api/plugins/${pluginId}/rpc`,
@@ -742,6 +764,7 @@ describe("calling a plugin service", () => {
         const { accountId } = await makeAccount();
         await serviceToken();
         lastCall = undefined;
+        callsByAction.clear();
 
         const refused = await app.server.inject({
             method: "POST",
@@ -763,6 +786,7 @@ describe("calling a plugin service", () => {
             payload: { grants: [{ subjectType: "user", subjectId: stranger.id, level: "view" }] }
         });
         lastCall = undefined;
+        callsByAction.clear();
 
         // `send` is declared `edit`. Asking for a cheaper check does not make it a cheaper action:
         // the platform is the only thing between a reader and the plugin's own service token.
@@ -783,10 +807,11 @@ describe("calling a plugin service", () => {
             payload: { containerId: accountId, action: "folder.refresh", permission: "view" }
         });
         expect(allowed.statusCode).toBe(200);
-        expect(lastCall?.body).toMatchObject({ action: "folder.refresh" });
+        expect(forwarded("folder.refresh")?.body).toMatchObject({ action: "folder.refresh" });
 
         // An action nobody declared is not assumed to be cheap.
         lastCall = undefined;
+        callsByAction.clear();
         const undeclared = await app.server.inject({
             method: "POST",
             url: `/api/plugins/${pluginId}/rpc`,
@@ -858,7 +883,7 @@ describe("searching what a mirror has not fetched", () => {
         expect(response.json().hits.map((row: { id: string }) => row.id)).toEqual(["uid-1", "uid-2"]);
         // The envelope names the user, the container and its type — a service reads at the *user's*
         // authority, never its own.
-        expect(lastCall?.body).toMatchObject({
+        expect(forwarded("container.search")?.body).toMatchObject({
             containerId: accountId,
             containerType: "acct-account",
             userId: owner.id,
@@ -892,7 +917,7 @@ describe("searching what a mirror has not fetched", () => {
         });
         expect(mirrored.statusCode).toBe(200);
         expect(mirrored.json()).toEqual({ containerId: accountId });
-        expect(lastCall?.body).toMatchObject({
+        expect(forwarded("container.mirror")?.body).toMatchObject({
             action: "container.mirror",
             permission: "edit",
             payload: { locator, upstreamId: "uid-9" }
@@ -939,6 +964,7 @@ describe("searching what a mirror has not fetched", () => {
         const { accountId } = await makeAccount();
         await serviceToken();
         lastCall = undefined;
+        callsByAction.clear();
 
         const response = await app.server.inject({
             method: "POST",
@@ -977,6 +1003,7 @@ describe("searching what a mirror has not fetched", () => {
         expect(searched.statusCode).toBe(200);
 
         lastCall = undefined;
+        callsByAction.clear();
         const mirrored = await app.server.inject({
             method: "POST",
             url: `/api/containers/${accountId}/mirror`,

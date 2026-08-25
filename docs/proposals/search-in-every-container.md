@@ -139,6 +139,10 @@ Table, excalidraw, workflow and calendar providers; the library's field-aware se
 DOI); custom rows for mail and RocketChat; filters in the panel reusing `SearchFilters.vue`; panel
 width in preferences; an e2e case per container type.
 
+(Built. Two gaps, both in `docs/STATUS.md`: the drawing and the workflow have unit tests and a browser
+check rather than an e2e, and a `structural` type — a wiki site, a calendar period — still has no pane
+to press `Ctrl+F` in.)
+
 ## The risks worth naming now
 
 - **Per-row shadow roots cost a Vue application per row.** Bounded — the list pages at twenty, and the

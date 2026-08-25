@@ -2,6 +2,97 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-25, later: every container type that has something to say answers its own `Ctrl+F`** —
+phase 6 of `docs/proposals/search-in-every-container.md`, which finishes the feature the proposal
+describes. Five more providers, two custom rows, filters in the panel, and an e2e case per type.
+
+### The providers
+
+Each of these is a place the index could only say "this container matched", because it holds one
+`search_document` row per container.
+
+- A **table** answers with the cell — “Owner · row 4”, named out of the grid's own header row where
+  there is one — and clicking a hit puts the caret in that cell with the words selected. A cell is a
+  `<textarea>` whether or not the table is editable, so the selection is something the browser
+  already knows how to draw.
+- A **drawing** answers with the element, and the reveal scrolls **and** selects: a canvas is two
+  dimensions, and arriving at the right coordinates with nothing highlighted leaves you looking at
+  shapes and guessing which one you were sent to.
+- A **workflow** answers with the step. Its words are one line per node under a different `config`
+  key per kind, so `nodeDetail` moved out of `graphToText` and is exported: the fields the agent reads
+  a graph by are now the fields `Ctrl+F` searches, by construction rather than by two lists agreeing.
+- A **calendar** gets **no provider**, deliberately — its entries are containers, so the index
+  answers "what matches" better than this plugin could. What it could not do is the going, so the
+  calendar now moves to the day and flashes the entry. A hit on the _notes under_ an appointment
+  (ADR 0024) resolves to the appointment.
+- A **library** replaces the index's answer with a better-shaped one. A bibliography is searched by
+  author and year together, by the key somebody types into a citation, and by DOI.
+
+**The DOI was not searchable at all.** It is not on any citation line and was not in a row's
+haystack, so pasting the identifier of a paper you own found nothing — in the panel _and_ in the
+shelf's own filter box, which share one `matches` now.
+
+### Rows that look like what they are
+
+`renderHit` for `mail-message` and `rocketchat-message`, which is the half of the original request
+about results in RocketChat not being rendered the way results in a document are. A chat message's
+title _is_ its own first line, so the shell's row printed it twice and left out who said it; a mail's
+row left out the sender, which is very often the thing being searched for.
+
+Three things had to exist first, and each is worth knowing about:
+
+- **`GET /api/containers/batch`**, the same shape and the same argument as the batched body read that
+  already existed for transcripts. A hit carries no author — the index has no idea what one is — so a
+  row reads its container, and twenty rows would be twenty round trips. `batchLoader` in `@note/ui`
+  collects a tick's worth and asks once, on a **microtask**: everything mounted in one tick has queued
+  by the time it runs, and a longer window makes a list flash its rows in twice.
+- **The snippet renderer, shared.** `parseSnippet` and the component that rebuilds `<mark>` as
+  elements are `@note/ui`'s now and the shell re-exports them. The rule about never handing a snippet
+  to `v-html` has to hold inside a plugin bundle too, and a rule that exists twice holds in one place.
+- **The highlight, in `base.css`.** The marks came out **browser yellow** in plugin rows: the Tailwind
+  utilities were compiled into the shell's stylesheet and into no plugin's, so the same word had two
+  colours depending on which plugin drew the row.
+
+Upstream hits carry their sender and time in the locator now (ADR 0062), because the message they
+name has no container here to read one from — without it they drew an empty circle beside local rows
+that had a face.
+
+### Filters, and where they mean nothing
+
+Type and date, drawn by the palette's own `SearchFilters`. No "Inside" pill: the panel _is_ the
+inside. No pills at all where the container answers its own search — a document's find-in-view is
+handed a query and a limit, and three controls that quietly do nothing are worse than none, because a
+filter that is ignored makes a result list look like a smaller answer rather than a different
+question.
+
+The one that needed a decision: **the same filter has to mean the same thing on both halves of the
+list.** A mirror's panel appends what the server has, and that half never goes through the index. The
+type filter is applied to it client-side, where a hit's own type is known exactly. The date filter
+cannot be — `from`/`to` narrow by when the copy _here_ last changed, and a mail on somebody's server
+has no copy here — so the server is not asked at all and the panel says so.
+
+The panel's width was already remembered across sessions in localStorage, beside the sidebar's
+arrangement, which is where this project keeps that kind of thing.
+
+### What is not covered
+
+**The drawing and the workflow have no e2e.** Both have unit tests over the finding and both were
+verified in a browser; their fixtures are a canvas and a node graph, and a flaky test about dragging
+is worse than an honest gap. They are the two rows missing from "a case per container type".
+
+**A `mediawiki-site` still has no panel.** It is `structural` — a click expands it and there is no
+pane to press `Ctrl+F` in — so the wiki's upstream search lives on a _page_ instead (phase 5). Every
+structural type is in the same position; it is the one place where "search in every container" is
+still a claim about every container you can _open_.
+
+### Verified
+
+In a browser, all of it: "berlin" selects the word inside the cell, "reconcile" centres and selects
+the element on the canvas, "urgent" rings the step, "semesterbeginn" moves August to September, "crdt"
+opens the paper whose _keywords_ matched, and a chat search shows faces and names on both sides of the
+"on the server" divider. Four new e2e cases pass, `73 passed / 9 skipped / 1 failed` for the suite —
+the one failure being the PDF export whose render service fetches the dead client on 4242.
+
 **2026-08-25: a mirror can be asked what it has not fetched** (ADR 0062, ADR 0063) — phase 5 of
 `docs/proposals/search-in-every-container.md`, and the half of requirement 1 that the index could
 never answer. `Ctrl+F` in a mail account, a chat server or a wiki page now asks the platform's index

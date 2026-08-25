@@ -2,6 +2,72 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-25, later still: arriving somewhere is a thing that takes time.** Four reports about the
+search panel, three of which turned out to be the same fault seen from different containers: every
+view had written its own version of "go there and mark it", and none of them survived a page that was
+still loading.
+
+`@note/ui/lib/reveal.ts` is now the one version, and it is three functions.
+
+- **`centreIn`** — the arithmetic. Mail worked this out first and the comment above it says why:
+  `element.scrollIntoView()` scrolls _every_ scroller between the element and the document, through
+  the shadow root and out into the shell's panes, so bringing a chat message into view slid the whole
+  page under the tab strip. Chat, the calendar and the PDF viewer were all still calling it. They move
+  one viewport now — their own.
+- **`revealIn`** — the same, repeated until the target stops moving. It re-asks for the element each
+  frame (a row that has not been drawn yet is simply not found, so waiting and finding are one thing),
+  re-centres whenever it drifts, and gives up the instant the reader wheels, touches or drags. A newer
+  reveal retires the older one, because two loops on one scroller each undo the other every frame —
+  which is what spam-clicking a result list does.
+- **`restartAnimations` / `flash`** — a mark that can be re-lit. A CSS animation runs when the
+  attribute driving it appears, so clicking the same result twice changed nothing in the DOM and read
+  as a dropped click. These rewind the animation instead, mid-fade, as often as anybody clicks.
+
+### The waiting is the hard part, and stillness is not the signal
+
+The first version watched for the target to hold still for 400ms and called that arrival. On a
+throttled link a document of sixteen embedded drawings landed **centred**, ran out of patience at
+430ms while the embeds' data was still in flight, and then drifted **248px** as they all mounted 70ms
+later. Stillness cannot tell "everything has finished" from "nothing has started yet".
+
+So there is a floor — `atLeast`, 1.5s — before quiet is allowed to mean anything, a growing
+`scrollHeight` counts as movement wherever in the page it happens, and the hard cap is 10s rather than
+a target. Measured on the same document afterwards: dead centre, held while the content grew from
+2611px to 3313px, for the full ten seconds. Without the loop at all it was 355px out.
+
+### A thread was opened with the wrong id
+
+RocketChat keeps a thread's replies out of the channel entirely, so revealing one means opening the
+thread panel on the message that started it. `revealMessage` wrote `entry.info.threadId` into
+`threadOf` — but that is RocketChat's _message_ id, and `threadOf` holds a **container** id, which is
+what `openThread` writes and what `threadParent` looks rows up by. So the panel never opened, the
+reply was never drawn, and every search hit on a threaded message fell through to opening it alone in
+a tab: one line of chat with no thread around it, which is the exact failure capture exists to prevent
+(ADR 0060).
+
+### "On the server" was a question, not a label
+
+The heading over the upstream half of a mirrored container's results (ADR 0062) said "On the server",
+and the first person to meet it asked what it meant — fairly: Note has a server, everything above the
+heading came from it, and nothing said otherwise. `searchUpstream` may now return a `source`, and the
+heading names the system: **"Only on Rocket.Chat"**, "the mail server", "the wiki". The local half got
+a heading too — **"In Note"** — so the pair reads as a comparison rather than an announcement, and it
+appears only when there is a second section to contrast with. The three notes underneath say the name
+as well.
+
+`probe-nest` fabricates an upstream answer now, without a service. The two types that answer this in
+earnest both need somebody else's server to exist before they say anything, so that section of the
+panel had no browser test at all — not the headings, not the notes.
+
+Covered by `packages/ui/test/reveal.test.ts` (18 cases: the arithmetic, the clamp, the settling, the
+floor, the hand-over, the re-light) and two new e2e cases in `e2e/shell.spec.ts` — "separates what is
+already in Note from what is only on the server it mirrors" and "opens a chat thread on the reply a
+search found in it". Both e2e cases were checked by putting each bug back and watching them fail; the
+re-light assertion had to be tightened first, because a _finished_ animation drops out of
+`getAnimations()` and "there is no animation" was passing as "it went backwards".
+
+---
+
 **2026-08-25, later: every container type that has something to say answers its own `Ctrl+F`** —
 phase 6 of `docs/proposals/search-in-every-container.md`, which finishes the feature the proposal
 describes. Five more providers, two custom rows, filters in the panel, and an e2e case per type.

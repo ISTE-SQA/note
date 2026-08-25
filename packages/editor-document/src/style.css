@@ -52,6 +52,56 @@
 }
 
 /*
+ * **The pane's editor does not scroll itself: its host does** (`note-outer-scroll`).
+ *
+ * CodeMirror scrolls in `.cm-scroller`, and that scroller draws the platform's bar. The bar is
+ * dressed to look like ours (`@note/ui/base.css`), but dressing it is not the same as being it: it
+ * sits at a different inset, it does not fade with the pane, and a browser that will not style a
+ * scrollbar at all gets a seam down the side of the one surface people spend all day in. The rule
+ * everywhere else in this product is the reka `ScrollArea` (CLAUDE.md §3), and the reason CodeMirror
+ * was exempt was that it was believed it could not be.
+ *
+ * It can. `DocumentView` mounts it inside a `ScrollArea`, and these three declarations **pin** what
+ * that arrangement already does: in a column with no definite height the editor is as tall as its
+ * text whether or not this rule exists, which is precisely why it is written down — the day anything
+ * above it grows an `h-full`, the scroller inside would start scrolling again and the pane would have
+ * two bars, one of them invisible. Stated here, that cannot happen quietly.
+ *
+ * What is **not** given up, measured on a 1500-line document in a 460px pane:
+ *
+ *  - **Virtualisation.** 39 line elements were rendered, not 1500. CodeMirror measures its viewport
+ *    against the nearest scrollable ancestor and listens to that element's scrolling, so finding the
+ *    ScrollArea's viewport is enough; nothing here has to tell it which element that is.
+ *  - **The caret staying in view.** `scrollIntoView` walks up to the same ancestor. Typing at the end
+ *    of the document left the viewport at 37304 of 37963.
+ *  - **`reveal`** (ADR 0059). A search hit near the end scrolled the pane to it and marked it.
+ *
+ * The **composer** keeps its own scroller and must: it is sized by a drag between a floor and a
+ * ceiling (`.note-composer` below), which is a thing a box does to itself, and there is no outer
+ * scroller for it to hand anything to — the conversation above it is the scroller, and a composer
+ * that grew into it would push the conversation off the screen.
+ */
+.cm-note-host.note-outer-scroll {
+    /*
+     * As tall as the document, and never shorter than the pane: the empty space under the last line
+     * is part of the editor, and clicking it puts the caret at the end. A host that shrink-wrapped
+     * would leave that space belonging to nothing, which is the one thing a writing surface may not
+     * do.
+     */
+    block-size: auto;
+    min-block-size: 100%;
+}
+
+.cm-note-host.note-outer-scroll .cm-editor {
+    height: auto;
+    min-height: 100%;
+}
+
+.cm-note-host.note-outer-scroll .cm-scroller {
+    overflow: visible;
+}
+
+/*
  * The measure: how wide a line of this document is allowed to get before it stops being readable.
  *
  * It is declared once, here, for both surfaces — the editor's `.cm-content` and the rendered

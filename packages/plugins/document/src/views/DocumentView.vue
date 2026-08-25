@@ -4,6 +4,7 @@ import { registerEditor } from "../lib/editors";
 import { MarkdownView, NoteEditor, documentText } from "@note/editor-document";
 import type { ContainerContext, DocumentHandle } from "@note/plugin-api";
 import type { RenderMode } from "@note/protocol";
+import { ScrollArea, ScrollBar } from "@note/ui/scroll-area";
 import { onBeforeUnmount, ref, shallowRef, useTemplateRef, watch, watchEffect } from "vue";
 
 /**
@@ -26,34 +27,32 @@ let release: (() => void) | undefined;
 const editable = props.ctx.mode === "full" && props.ctx.permission.value !== "view";
 
 /**
+ * Whether this rendering owns a viewport, or is a box inside somebody else's.
+ *
+ * A tab is the first; an embed and a sidebar entry are the second — they are sized by their host and
+ * must never claim a viewport's height or scroll inside one, because the container they are drawn in
+ * is already scrolling.
+ */
+const paned = props.ctx.mode !== "embed" && props.ctx.mode !== "sidebar";
+
+/**
  * The pane's own box, which is entirely about *height and horizontal room* — everything that styles
  * markdown itself belongs to `@note/editor-document`, so that a document quoted in a mail looks like
  * one in its own tab.
  *
- * Three cases, and the branch is here rather than in the class list because they contradict each
- * other: two padding utilities on one element are settled by the order Tailwind emits them in, not by
- * the order they are written in, which is not a thing to leave to chance.
+ * **The horizontal padding is inside the scroller, never on it.** Padding on the scrolling element
+ * pushes its bar inwards, and the result reads backwards: a strip of empty pane to the right of the
+ * bar, and the text ending flush against the bar's left edge as though the bar belonged to the
+ * content. The inset the prose needs comes from `editor-document`'s own
+ * `max-width: min(--note-measure, 100% - 3rem)` with `margin-inline: auto`; the rendered view, which
+ * has no such measure of its own, gets it here on the content rather than on the frame.
  *
- * **While the editor is mounted the pane keeps no horizontal padding at all.** CodeMirror scrolls
- * itself — `.cm-scroller` is the element it virtualises the viewport against — so padding on the pane
- * pushes the whole scroller inwards and the scrollbar with it. The result reads backwards: a strip of
- * empty pane to the right of the bar, and the text ending flush against the bar's left edge, as
- * though the bar belonged to the content. The inset the prose still needs comes from
- * `editor-document`'s own `max-width: min(--note-measure, 100% - 3rem)` with `margin-inline: auto`.
- * It used to be re-added as padding on `.cm-content`, which is a place CodeMirror cannot see:
- * `rectanglesForRange` builds the selection's full-width band from `contentRect.left` plus **the
- * `.cm-line`'s** padding, which this editor resets to zero — so every selection spanning more than
- * one line was drawn 1.5rem to the left of the text it was selecting. Horizontal room for prose
- * belongs to the box's width in this editor, never to its padding.
- *
- * Embedded and sidebar renderings are sized by their host and must not claim a viewport's height.
+ * It must not be re-added as padding on `.cm-content` either — that is a place CodeMirror cannot
+ * see. `rectanglesForRange` builds a selection's full-width band from `contentRect.left` plus **the
+ * `.cm-line`'s** padding, which this editor resets to zero, so every selection spanning more than one
+ * line was drawn 1.5rem to the left of the text it was selecting.
  */
-const box =
-    props.ctx.mode === "embed" || props.ctx.mode === "sidebar"
-        ? "h-auto px-4 py-3"
-        : editable
-          ? "h-full"
-          : "h-full px-6";
+const box = paned ? "h-full" : "h-auto px-4 py-3";
 
 /** The shell mounts embedded containers; this plugin only says where they go. */
 const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
@@ -104,17 +103,35 @@ onBeforeUnmount(() => {
     <div class="flex min-h-0 flex-col" :class="box" :data-mode="ctx.mode" data-testid="document-view">
         <p v-if="failure" class="py-4 text-[0.9rem] text-muted-foreground">{{ failure }}</p>
         <template v-else-if="handle">
-            <NoteEditor
-                v-if="editable"
-                ref="editor"
-                :doc="handle.doc"
-                :presence="handle.presence"
-                :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
-                :embed="embed"
-                :commands="embedCommands(ctx)"
-                :extensions="[containerDrop(ctx), blockSource(ctx), tableImport(ctx)]"
-                placeholder="Write something, or press / for commands"
-            />
+            <!--
+                One scroller for a document, and it is the same one the rest of the product uses
+                (CLAUDE.md §3). CodeMirror is mounted with `note-outer-scroll`, which makes it as tall
+                as its text and leaves the scrolling here — see `editor-document/src/style.css` for
+                what that does and does not cost. `scroll-area-fill` is what makes the space under the
+                last line still part of the editor.
+
+                Horizontally as well, because a document can hold a table that will not shrink; it is
+                a bar nobody should ever see, and a document whose table is drawn off the edge of the
+                pane with no way to reach it is the alternative.
+            -->
+            <ScrollArea v-if="paned" class="scroll-area-fill min-h-0 flex-1">
+                <div class="flex min-h-0 flex-1 flex-col" :class="editable ? undefined : 'px-6'">
+                    <NoteEditor
+                        v-if="editable"
+                        ref="editor"
+                        class="note-outer-scroll"
+                        :doc="handle.doc"
+                        :presence="handle.presence"
+                        :user="{ id: ctx.platform.user.id, name: ctx.platform.user.displayName }"
+                        :embed="embed"
+                        :commands="embedCommands(ctx)"
+                        :extensions="[containerDrop(ctx), blockSource(ctx), tableImport(ctx)]"
+                        placeholder="Write something, or press / for commands"
+                    />
+                    <MarkdownView v-else :source="source" :embed="embed" />
+                </div>
+                <ScrollBar orientation="horizontal" />
+            </ScrollArea>
             <MarkdownView v-else :source="source" :embed="embed" />
         </template>
         <p v-else class="py-4 text-[0.9rem] text-muted-foreground">Loading…</p>

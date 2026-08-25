@@ -202,11 +202,18 @@
  * The fallback scrollbar, for the scrollers reka's `ScrollArea` does not own.
  *
  * `ScrollArea` is the rule (CLAUDE.md §3) and it draws its own bar, but it cannot be the rule
- * everywhere: the page itself scrolls, a `<textarea>` scrolls, and a component that owns its own
- * scrolling — CodeMirror most of all, and pdf.js after it — has to keep owning it. Those all fall
- * back to the platform bar, which is a different width and a different colour and reads as a seam
- * between our chrome and everyone else's. This dresses them as the component instead: 10px, no
- * track, a rounded `--border` thumb.
+ * everywhere: the page itself scrolls, a `<textarea>` scrolls, pdf.js scrolls its own viewer, and a
+ * composer is a box that sizes itself between a floor and a ceiling. Those all fall back to the
+ * platform bar, which is a different width and a different colour and reads as a seam between our
+ * chrome and everyone else's. This dresses them as the component instead: 10px, no track, a rounded
+ * `--border` thumb.
+ *
+ * **CodeMirror used to be the headline exception here and is not one any more.** A document's editor
+ * is mounted with `note-outer-scroll` (`@note/editor-document`), which makes it as tall as its text
+ * and leaves the scrolling to the `ScrollArea` around it — virtualisation, the caret staying in view
+ * and `reveal` all measured intact against a 1500-line document. Dressing a bar to look like the
+ * component is not the same as being it, and the surface people spend all day in is the last place
+ * to settle for the resemblance.
  *
  * **It lives here so there is one of it.** This used to be in the shell's `index.css`, where it
  * stopped at the shadow boundary — so the file, literature, mail, rocketchat and table plugins each

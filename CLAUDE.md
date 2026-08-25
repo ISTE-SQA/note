@@ -61,7 +61,10 @@ New shared code goes in a package the moment it is needed twice. See `PLAN.md` g
   the shell, `@note/ui/scroll-area` in a plugin — the shadow root is not an exception, and five plugins
   once restated the scrollbar in CSS on the belief that it was. The utilities the component needs are
   compiled into the sheet the shell adopts into every root. What genuinely cannot be the component is a
-  `<textarea>`, CodeMirror and pdf.js; those fall back to the bar in `@note/ui/base.css`.
+  `<textarea>`, pdf.js and a CodeMirror **composer** — a box sized by a drag, with the conversation
+  above it as the only other scroller; those fall back to the bar in `@note/ui/base.css`. A document's
+  editor is not among them: it is mounted with `note-outer-scroll` and scrolls in a `ScrollArea` like
+  everything else, keeping its virtualisation, its caret-follow and `reveal`.
 - **Reach for `@note/ui` before hand-rolling a popup.** `Popover`, `DropdownMenu`, `Dialog` and the
   rest work inside a plugin's shadow root: `ContainerHost` wraps every plugin in reka's
   `ConfigProvider` with `teleportTo` pointed at the mount element (ADR 0026), so a portalled menu

@@ -778,6 +778,51 @@ test.describe("the document editor", () => {
         await page.keyboard.type("!");
         await expect(content(page)).toContainText("one two and a half! three");
     });
+
+    /**
+     * **A document scrolls in a `ScrollArea`, and still virtualises** (CLAUDE.md §3).
+     *
+     * CodeMirror scrolls in `.cm-scroller` by default and draws the platform's bar there. The editor
+     * is mounted with `note-outer-scroll` instead, which makes it as tall as its text and hands the
+     * scrolling to the component every other surface uses — so the bar in the one place people spend
+     * all day is the same bar as everywhere else, rather than a dressed-up native one.
+     *
+     * The cost of getting that wrong is not visual, which is why this test is not either. If
+     * CodeMirror cannot find the scroller above it, it renders **every line of the document**, and a
+     * long page becomes slow in a way that no screenshot shows and no unit test can reach. So the
+     * assertions are: the outer viewport moved, `.cm-scroller` did not, and the number of lines in
+     * the DOM is a small fraction of the number of lines in the document.
+     */
+    test("scrolls a long document in the shell's own scroller, without giving up virtualisation", async ({ page }) => {
+        await signIn(page);
+        await createDocument(page, `Scroller ${Date.now()}`);
+        await focusEditor(page);
+
+        // `insertText` rather than `type`: 800 lines through the keyboard is a minute of test.
+        const total = 800;
+        await page.keyboard.insertText(
+            Array.from({ length: total }, (_, index) => `Line ${index} lorem ipsum dolor sit amet.`).join("\n")
+        );
+        await expect(content(page)).toContainText("Line 799");
+
+        const measured = await content(page).evaluate((element) => {
+            const viewport = element.closest("[data-slot=scroll-area-viewport]");
+            const scroller = element.closest(".cm-scroller");
+            return {
+                rendered: element.children.length,
+                outer: viewport ? { top: viewport.scrollTop, height: viewport.scrollHeight } : null,
+                // A scroller that does not scroll: its content is exactly as tall as it is.
+                inner: scroller ? scroller.scrollHeight - scroller.clientHeight : null
+            };
+        });
+
+        // Typing at the end of a long document leaves the caret in view, which is the outer scroller
+        // having been scrolled by CodeMirror rather than the inner one.
+        expect(measured.outer).not.toBeNull();
+        expect(measured.outer!.top).toBeGreaterThan(0);
+        expect(measured.inner).toBe(0);
+        expect(measured.rendered).toBeLessThan(total / 4);
+    });
 });
 
 /**

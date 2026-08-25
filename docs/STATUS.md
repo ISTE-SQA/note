@@ -2,6 +2,78 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-25, later still: four reports about the search panel, and the premise was wrong.**
+
+The panel had grown a second section headed "Only on Rocket.Chat", and a reader asked what it meant.
+Fair question — Note has a server, everything above the heading came from it — but the answer that
+mattered was not the wording. **The rows under that heading were mostly already in Note.**
+
+A mirror's upstream is asked a question about _its_ world and answers about all of it: `chat.search`
+has no idea which of the messages it returns Note holds a copy of, and nothing ever checked. The
+upstream half is sorted newest-first, and the newest messages are precisely the ones the mirror
+already has — so the top of "Only on Rocket.Chat" was systematically rows that were here, and clicking
+one opened it instantly. It stayed listed as an import after being imported, too, because importing a
+message changes nothing the next `chat.search` can see. The protocol has had a field for this since
+ADR 0062 — `upstreamHitSchema.containerId`, "present means the hit opens like any other" — and no
+service ever filled it in.
+
+`ContainerSearchRequest.already` now hands the upstream what the index has already answered, and each
+plugin drops what it recognises by its own notion of identity: a RocketChat message id, a
+`Message-ID`, a MediaWiki page id. Mail's `Message-ID` rides along in the locator, free — the IMAP
+envelope the hit was built from already carried it — and it is the only identifier both sides have, a
+mirrored mail's container knowing it and not knowing which mailbox it was found in.
+
+**And then the sections went.** They existed to explain the duplication; with the duplication gone
+they labelled a distinction nobody can act on, since clicking either kind opens the thing. One list.
+The notes about what the server could not answer stay, and name it.
+
+### A container is not a hit for words it never said
+
+The same reader: "it does not make sense to search containers like a chat directly, clicking on a
+result is not helpful at all". Measured — a word spoken **once**, in **one** message, returned two
+hits: the message, and the room, whose snippet was a piece of transcript that did not contain the
+search term at all.
+
+`toText` answers two questions that want opposite things. The agent asking "what is in this room"
+wants the transcript. The index wants nothing of the sort, because every word of it is already indexed
+under the message that said it. The platform already knew this about _listings_ — `projectForIndex`'s
+`children` source is deliberately not indexed, and the comment there says why — and had no way for a
+type whose text is not a listing to say the same thing.
+
+`textSummarisesChildren` in the manifest is that. Seven types declare it: a chat server, a section, a
+channel; a mail account, a folder, a thread; a library. **Indexing only** — the projection is
+unchanged, so the agent, `read_container` and export still get the transcript, and the container is
+still findable by its own name, which is the title row and was never in question. One word, one hit,
+verified against the running stack.
+
+### The same message, drawn the same way, everywhere
+
+Third report: chat results "look way worse" in the global search. They did. `renderHit` (ADR 0059) was
+honoured in a container's search panel and nowhere else, because a plugin row is handed a `ctx` and
+only the panel had one — the mounted instance of the container being searched. The palette and the
+start page search everything and stand in no container.
+
+`HitRowContext` is a container's context **or** the declaring plugin's own. Both carry what a row
+actually uses; a row wanting the _searched_ container narrows with `"container" in ctx` and has an
+answer for when it is not there. The chat row's answer is initials, which is what it already drew
+whenever the panel was on a room rather than on the server.
+
+### What was checked, and one test that was not
+
+Every new assertion was verified by putting the bug back. Two of them only became real that way:
+
+- the deduplication fixture built its duplicate _out of_ `already`, so removing `already` removed the
+  duplicate and the test passed against its own bug;
+- an index test was written against `probe-nest`, which has no backend service — so the server never
+  asks it for text at all, the body already falls back to a listing, and the flag under test did
+  nothing. It passed with the rule switched off. The manifest test now refuses that declaration on a
+  plugin with no service, which is the general form of the mistake.
+
+`packages/server/test/manifests.test.ts` pins the seven types; `e2e/shell.spec.ts` covers the
+deduplication and the palette's plugin row. Suite: 76 passed, 9 skipped.
+
+---
+
 **2026-08-25, later still: arriving somewhere is a thing that takes time.** Four reports about the
 search panel, three of which turned out to be the same fault seen from different containers: every
 view had written its own version of "go there and mark it", and none of them survived a page that was

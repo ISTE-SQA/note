@@ -139,7 +139,25 @@ export interface ContainerSearchProvider {
     searchUpstream?(
         ctx: ContainerContext,
         request: ContainerSearchRequest
-    ): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean }>;
+    ): Promise<{
+        hits: ContainerSearchHit[];
+        truncated?: boolean;
+        /**
+         * What to call the system these came from, in the reader's words.
+         *
+         * The panel puts the upstream's hits under a heading of their own, because the same mail can
+         * honestly appear in both halves of the list. That heading used to read "On the server", and
+         * the first person to see it asked what it meant — reasonably, since Note has a server too,
+         * and everything in the list above is also "on the server" in that sense. Naming the system
+         * is what makes the distinction legible: "Only on Rocket.Chat" says both that these are not
+         * here yet and where "there" is.
+         *
+         * A plain product name — "Rocket.Chat", "the mail server", "the wiki" — not a hostname. The
+         * reader is already inside this account and does not need to be told its address; they need
+         * to be told that these results are somewhere else.
+         */
+        source?: string;
+    }>;
     /**
      * Draws one hit **on a container of this type**, wherever it was found.
      *

@@ -12,7 +12,7 @@ import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import type { ContainerSearchHit } from "@note/plugin-api";
 import { useIntersectionObserver } from "@vueuse/core";
-import { Cloud, CloudOff, Loader2, Search, X } from "@lucide/vue";
+import { Check, Cloud, CloudOff, Loader2, Search, X } from "@lucide/vue";
 import { computed, nextTick, useTemplateRef, watch, type ComponentPublicInstance } from "vue";
 
 /**
@@ -45,6 +45,16 @@ const upstreamFrom = computed(() => panel.value.upstreamFrom.value);
 const upstreamTruncated = computed(() => panel.value.upstreamTruncated.value);
 const upstreamFailed = computed(() => panel.value.upstreamFailed.value);
 const upstreamSkipped = computed(() => panel.value.upstreamSkipped.value);
+
+/**
+ * What the two halves of the list are called, when there are two.
+ *
+ * The upstream heading used to read "On the server", full stop, and it was read as a question rather
+ * than as a label — Note has a server, everything above the heading came from it, so what is this?
+ * Naming the *other* system answers it, and heading the local half as well is what makes it a
+ * comparison rather than an announcement: these are here, those are not here yet.
+ */
+const upstreamName = computed(() => panel.value.upstreamSource.value || "the server this mirrors");
 
 const box = useTemplateRef<ComponentPublicInstance>("box");
 const resultsArea = useTemplateRef<ComponentPublicInstance>("resultsArea");
@@ -295,12 +305,22 @@ function onKeydown(event: KeyboardEvent): void {
                             duplicate rather than as two true statements.
                         -->
                         <li
+                            v-if="upstreamFrom > 0 && index === 0"
+                            class="flex items-center gap-2 px-2 pb-1 text-[0.6875rem] tracking-wide text-muted-foreground uppercase"
+                            data-testid="container-search-local-heading"
+                        >
+                            <Check class="size-3" />
+                            <span>In Note</span>
+                            <span class="h-px flex-1 bg-border"></span>
+                        </li>
+                        <li
                             v-if="index === upstreamFrom"
                             class="mt-2 flex items-center gap-2 px-2 pt-2 text-[0.6875rem] tracking-wide text-muted-foreground uppercase"
                             data-testid="container-search-upstream-heading"
+                            :title="`These have not been copied into Note. Opening one copies it in from ${upstreamName}.`"
                         >
                             <Cloud class="size-3" />
-                            <span>On the server</span>
+                            <span>Only on {{ upstreamName }}</span>
                             <span class="h-px flex-1 bg-border"></span>
                         </li>
                         <li>
@@ -329,21 +349,21 @@ function onKeydown(event: KeyboardEvent): void {
                     class="rounded-md border border-border px-2 py-2 text-xs text-muted-foreground"
                     data-testid="container-search-upstream-failed"
                 >
-                    The server this mirrors could not be reached, so these are only what has been copied here.
+                    Could not reach {{ upstreamName }}, so these are only what has already been copied into Note.
                 </p>
                 <p
                     v-else-if="upstreamTruncated"
                     class="px-2 py-1 text-xs text-muted-foreground"
                     data-testid="container-search-upstream-more"
                 >
-                    There is more on the server than fits here — narrow the search to see it.
+                    There is more on {{ upstreamName }} than fits here — narrow the search to see it.
                 </p>
                 <p
                     v-else-if="upstreamSkipped"
                     class="px-2 py-1 text-xs text-muted-foreground"
                     data-testid="container-search-upstream-skipped"
                 >
-                    A date filter is about what is here, so the server was not asked.
+                    A date filter is about what is already in Note, so {{ upstreamName }} was not asked.
                 </p>
 
                 <!-- The next page, asked for by arriving at it. `StartPage` explains the sentinel. -->

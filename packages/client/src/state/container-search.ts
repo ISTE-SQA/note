@@ -133,6 +133,13 @@ export interface ContainerSearchPanel {
      * sentence: nothing went wrong, the question simply does not travel.
      */
     readonly upstreamSkipped: Ref<boolean>;
+    /**
+     * What the upstream half of the list is called — "Rocket.Chat", "the mail server".
+     *
+     * Empty when the provider did not say, and the panel then falls back to naming it by what it is
+     * rather than by what it is called.
+     */
+    readonly upstreamSource: Ref<string>;
     /** Which hit the keyboard is on; `-1` for none. Reset whenever the results are replaced. */
     readonly cursor: Ref<number>;
     /**
@@ -187,6 +194,8 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
     /** The upstream could not be reached. The local answer stands; the panel says the rest is missing. */
     const upstreamFailed = ref(false);
     const upstreamSkipped = ref(false);
+    /** The upstream's own name, for the heading over its hits — see `fromUpstream`. */
+    const upstreamSource = ref("");
     const cursor = ref(-1);
     const focusRequest = ref(0);
 
@@ -334,6 +343,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
             }
             hits.value = [...hits.value, ...kept];
             upstreamTruncated.value = answer.truncated === true && kept.length > 0;
+            upstreamSource.value = answer.source ?? "";
         } catch (thrown) {
             if (mine !== ticket || request.signal.aborted) {
                 return;
@@ -353,6 +363,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
             upstreamTruncated.value = false;
             upstreamFailed.value = false;
             upstreamSkipped.value = false;
+            upstreamSource.value = "";
         }
 
         const trimmed = term.value.trim();
@@ -453,6 +464,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         upstreamTruncated,
         upstreamFailed,
         upstreamSkipped,
+        upstreamSource,
         cursor,
         focusRequest,
         runNow(): Promise<void> {

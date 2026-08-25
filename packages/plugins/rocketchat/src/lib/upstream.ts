@@ -98,14 +98,18 @@ function toHit(
 export async function searchUpstream(
     ctx: ContainerContext,
     request: ContainerSearchRequest
-): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean }> {
+): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean; source?: string }> {
     const answer = await ctx.containers.searchUpstream(ctx.containerId, request.query, {
         limit: request.limit,
         signal: request.signal
     });
     return {
         hits: answer.hits.map((hit) => toHit(hit, ctx.containerId)),
-        truncated: answer.truncated
+        truncated: answer.truncated,
+        // What the panel heads this half of the list with. The system's name rather than the host:
+        // the reader is inside this account already and needs to know these results are somewhere
+        // else, not what that somewhere is called in DNS.
+        source: "Rocket.Chat"
     };
 }
 

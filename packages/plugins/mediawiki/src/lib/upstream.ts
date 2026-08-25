@@ -35,7 +35,7 @@ export function isUpstream(locator: unknown): locator is UpstreamLocator {
 export async function searchUpstream(
     ctx: ContainerContext,
     request: ContainerSearchRequest
-): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean }> {
+): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean; source?: string }> {
     const answer = await ctx.containers.searchUpstream(ctx.containerId, request.query, {
         limit: request.limit,
         signal: request.signal
@@ -58,7 +58,11 @@ export async function searchUpstream(
             snippet: hit.snippet,
             locator: { upstream: { locator: hit.locator, upstreamId: hit.id } } satisfies UpstreamLocator
         })),
-        truncated: answer.truncated
+        truncated: answer.truncated,
+        // What the panel heads this half of the list with. The system's name rather than the host:
+        // the reader is inside this wiki already and needs to know these results are somewhere else,
+        // not what that somewhere is called in DNS.
+        source: "the wiki"
     };
 }
 

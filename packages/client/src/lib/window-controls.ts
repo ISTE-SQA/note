@@ -34,6 +34,17 @@ export const controlsInset: Ref<ControlsInset> = ref(none);
 /** Whether the shell is running inside the desktop app at all. Read by the drag regions. */
 export const isDesktop: Ref<boolean> = ref(false);
 
+/**
+ * The same question, answered without waiting for {@link startWindowControls}.
+ *
+ * The login view runs before the shell boots, and the passkey button on it has to know which of the
+ * two clients it is being drawn in (ADR 0068). Reading the bridge is cheap and is true from the first
+ * frame, where the ref is only true from whenever the shell got round to asking.
+ */
+export function runningInDesktop(): boolean {
+    return (globalThis as { note?: NativeBridge }).note?.desktop === true;
+}
+
 interface NativeBridge {
     desktop?: boolean;
     controlsRect?: () => Promise<{ side: "left" | "right"; width: number; height: number }>;

@@ -19,6 +19,7 @@ import { AgentRuntime } from "../agent/runtime.js";
 import { AgentTurns } from "../agent/turns.js";
 import { authPlugin } from "../auth/plugin.js";
 import { registerAuthRoutes } from "../auth/routes.js";
+import { PasskeyService } from "../auth/passkeys.js";
 import { AuthService } from "../auth/service.js";
 import { registerBlobRoutes } from "../blobs/routes.js";
 import { BlobService } from "../blobs/service.js";
@@ -170,6 +171,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     const viewGroupService = new ViewGroupService(db);
     const notificationService = new NotificationService(db, acl, server.log);
     const authService = new AuthService(db, config, server.log);
+    const passkeyService = new PasskeyService(db, config, server.log);
     const chatService = new ChatService(db, acl, containerService, authService, server.log);
     // Stopping a turn on a person (ADR 0035). Keyed by user rather than by chat, because ADR 0037's
     // workflows have no conversation to ask in and this is the half of that decision that would have
@@ -181,6 +183,7 @@ export async function buildApp(config: Config, options: BuildOptions = {}): Prom
     server.decorate("config", config);
     server.decorate("db", db);
     server.decorate("authService", authService);
+    server.decorate("passkeys", passkeyService);
     server.decorate("aclService", acl);
     server.decorate("crdtService", crdt);
     server.decorate("containerService", containerService);

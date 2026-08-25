@@ -8,6 +8,18 @@ import {
     inviteRedeemRequestSchema,
     inviteSchema,
     loginRequestSchema,
+    passkeyChallengeSchema,
+    passkeyLoginRequestSchema,
+    passkeyRegisterRequestSchema,
+    passkeyRenameRequestSchema,
+    passkeySchema,
+    passkeySupportSchema,
+    passwordChangeRequestSchema,
+    sessionSummarySchema,
+    totpBeginRequestSchema,
+    totpConfirmRequestSchema,
+    totpDisableRequestSchema,
+    totpEnrolmentSchema,
     userSchema,
     userSettingsUpdateSchema
 } from "@note/protocol";
@@ -269,6 +281,250 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         async (request, reply) => {
             await app.authService.revokeInvite(request.principal!.userId, request.params.id);
             return reply.status(204).send(null);
+        }
+    );
+
+    // --- your own credentials (M13) ------------------------------------------------------------------
+
+    routes.post(
+        "/api/auth/me/password",
+        {
+            preHandler: app.requireUser,
+            config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+            schema: {
+                tags: ["auth"],
+                body: passwordChangeRequestSchema,
+                response: { 204: z.null(), 400: apiErrorSchema, 401: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            await app.authService.changePassword(
+                request.principal!.userId,
+                request.principal!.familyId,
+                request.body.currentPassword,
+                request.body.newPassword
+            );
+            return reply.status(204).send(null);
+        }
+    );
+
+    routes.post(
+        "/api/auth/me/totp",
+        {
+            preHandler: app.requireUser,
+            config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+            schema: {
+                tags: ["auth"],
+                body: totpBeginRequestSchema,
+                response: { 200: totpEnrolmentSchema, 401: apiErrorSchema, 409: apiErrorSchema }
+            }
+        },
+        async (request) => app.authService.beginTotp(request.principal!.userId, request.body.password)
+    );
+
+    routes.post(
+        "/api/auth/me/totp/confirm",
+        {
+            preHandler: app.requireUser,
+            config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+            schema: {
+                tags: ["auth"],
+                body: totpConfirmRequestSchema,
+                response: { 200: userSchema, 400: apiErrorSchema, 401: apiErrorSchema, 409: apiErrorSchema }
+            }
+        },
+        async (request) => app.authService.confirmTotp(request.principal!.userId, request.body.code)
+    );
+
+    routes.delete(
+        "/api/auth/me/totp",
+        {
+            preHandler: app.requireUser,
+            config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+            // A body on DELETE, because what is being sent is a password and a query string is
+            // written down by every proxy between here and the browser.
+            schema: {
+                tags: ["auth"],
+                body: totpDisableRequestSchema,
+                response: { 200: userSchema, 401: apiErrorSchema }
+            }
+        },
+        async (request) => app.authService.disableTotp(request.principal!.userId, request.body.password)
+    );
+
+    // --- the devices you are signed in on ------------------------------------------------------------
+
+    routes.get(
+        "/api/auth/sessions",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["auth"],
+                response: { 200: z.array(sessionSummarySchema), 401: apiErrorSchema }
+            }
+        },
+        async (request) => app.authService.listSessions(request.principal!.userId, request.principal!.familyId)
+    );
+
+    routes.delete(
+        "/api/auth/sessions/:familyId",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["auth"],
+                params: z.object({ familyId: idSchema }),
+                response: { 204: z.null(), 400: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            await app.authService.revokeSession(
+                request.principal!.userId,
+                request.principal!.familyId,
+                request.params.familyId
+            );
+            return reply.status(204).send(null);
+        }
+    );
+
+    routes.post(
+        "/api/auth/sessions/revoke-others",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["auth"],
+                response: { 200: z.object({ revoked: z.number().int().nonnegative() }), 401: apiErrorSchema }
+            }
+        },
+        async (request) => ({
+            revoked: await app.authService.revokeOtherSessions(request.principal!.userId, request.principal!.familyId)
+        })
+    );
+
+    // --- passkeys (ADR 0068) --------------------------------------------------------------------------
+
+    /**
+     * Public, and deliberately so: the login page has to know whether to draw the button before
+     * anybody has signed in. It says nothing about any account — only what this deployment's origin
+     * can support.
+     */
+    routes.get(
+        "/api/auth/passkeys/support",
+        {
+            schema: {
+                tags: ["auth"],
+                response: { 200: passkeySupportSchema }
+            }
+        },
+        async () => app.passkeys.supported()
+    );
+
+    routes.get(
+        "/api/auth/passkeys",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["auth"],
+                response: { 200: z.array(passkeySchema), 401: apiErrorSchema }
+            }
+        },
+        async (request) => app.passkeys.list(request.principal!.userId)
+    );
+
+    routes.post(
+        "/api/auth/passkeys/challenge",
+        {
+            preHandler: app.requireUser,
+            config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
+            schema: {
+                tags: ["auth"],
+                response: { 200: passkeyChallengeSchema, 400: apiErrorSchema, 401: apiErrorSchema }
+            }
+        },
+        async (request) => app.passkeys.registrationChallenge(request.principal!.userId)
+    );
+
+    routes.post(
+        "/api/auth/passkeys",
+        {
+            preHandler: app.requireUser,
+            config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
+            schema: {
+                tags: ["auth"],
+                body: passkeyRegisterRequestSchema,
+                response: { 201: passkeySchema, 400: apiErrorSchema, 401: apiErrorSchema, 409: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            const passkey = await app.passkeys.register(
+                request.principal!.userId,
+                request.body.challengeId,
+                request.body.response,
+                request.body.label
+            );
+            return reply.status(201).send(passkey);
+        }
+    );
+
+    routes.patch(
+        "/api/auth/passkeys/:id",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["auth"],
+                params: z.object({ id: idSchema }),
+                body: passkeyRenameRequestSchema,
+                response: { 200: passkeySchema, 401: apiErrorSchema, 404: apiErrorSchema }
+            }
+        },
+        async (request) => app.passkeys.rename(request.principal!.userId, request.params.id, request.body.label)
+    );
+
+    routes.delete(
+        "/api/auth/passkeys/:id",
+        {
+            preHandler: app.requireUser,
+            schema: {
+                tags: ["auth"],
+                params: z.object({ id: idSchema }),
+                response: { 204: z.null(), 401: apiErrorSchema, 404: apiErrorSchema, 409: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            await app.passkeys.remove(request.principal!.userId, request.params.id);
+            return reply.status(204).send(null);
+        }
+    );
+
+    /**
+     * The two public halves of signing in with one. Rate-limited by address alone — unlike the
+     * password route there is no account name to key on, because not naming one is the point.
+     */
+    routes.post(
+        "/api/auth/passkeys/login/challenge",
+        {
+            config: { rateLimit: { max: app.config.LOGIN_RATE_LIMIT, timeWindow: "1 minute" } },
+            schema: {
+                tags: ["auth"],
+                response: { 200: passkeyChallengeSchema, 400: apiErrorSchema }
+            }
+        },
+        async () => app.passkeys.loginChallenge()
+    );
+
+    routes.post(
+        "/api/auth/passkeys/login",
+        {
+            config: { rateLimit: { max: app.config.LOGIN_RATE_LIMIT, timeWindow: "1 minute" } },
+            schema: {
+                tags: ["auth"],
+                body: passkeyLoginRequestSchema,
+                response: { 200: authResultSchema, 400: apiErrorSchema, 401: apiErrorSchema, 403: apiErrorSchema }
+            }
+        },
+        async (request, reply) => {
+            const { userId } = await app.passkeys.verifyLogin(request.body.challengeId, request.body.response);
+            const issued = await app.authService.loginWithPasskey(userId, sessionMeta(request));
+            return sendSession(app, reply, issued);
         }
     );
 }

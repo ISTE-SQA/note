@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import ComingLater from "@/components/settings/ComingLater.vue";
+import PasskeyCard from "@/components/settings/account/PasskeyCard.vue";
+import PasswordCard from "@/components/settings/account/PasswordCard.vue";
+import SessionsCard from "@/components/settings/account/SessionsCard.vue";
+import TwoFactorCard from "@/components/settings/account/TwoFactorCard.vue";
 import { Button } from "@note/ui/button";
 import { Label } from "@note/ui/label";
 import { connection } from "@/lib/connection";
@@ -9,7 +12,13 @@ import { computed } from "vue";
 import { useRouter } from "vue-router";
 
 /**
- * Who you are signed in as, and the way out (Note.md §6.4).
+ * Who you are signed in as, what you sign in *with*, and the way out (Note.md §6.4).
+ *
+ * The four cards below were "Milestone 5" stubs for long enough that the label had stopped being
+ * true; they are the credentials half of this dialog, closed in M13. The facts stay at the top —
+ * they are read far more often than any of the controls are used — and each way in gets a card of
+ * its own, because they are independent: an account can have a password and no second factor, a
+ * passkey and a password, or in time a passkey and nothing else.
  *
  * The account used to be its own tile in the rail with a menu hanging off it. It is here now, because
  * everything that menu offered was a setting: what your account says, how the session is doing, and
@@ -60,8 +69,10 @@ async function signOut(): Promise<void> {
 
 <template>
     <div v-if="currentUser" class="flex flex-col gap-6">
-        <!-- Read-only on purpose: changing a display name or an email is an account operation with a
-             re-verification story attached, and that story is Milestone 5's. -->
+        <!-- Read-only on purpose. A password, a passkey and a second factor are all things a person
+             can prove they hold; a display name and an email address are not, and changing an address
+             without re-verifying it is how an account is taken over politely. That needs mail on the
+             signup path, which an invite-only instance does not have yet. -->
         <section class="grid gap-4 sm:grid-cols-[8rem_1fr] sm:items-center">
             <Label>Name</Label>
             <p class="text-sm" data-testid="shell-user">{{ currentUser.displayName }}</p>
@@ -72,9 +83,6 @@ async function signOut(): Promise<void> {
             <Label>Role</Label>
             <p class="text-sm capitalize">{{ currentUser.role }}</p>
 
-            <Label>Two-factor</Label>
-            <p class="text-sm">{{ currentUser.totpEnabled ? "Enabled" : "Not enrolled" }}</p>
-
             <!-- A fact about this session rather than about the account, and this is the only place
                  that is about the session at all. -->
             <Label>Connection</Label>
@@ -84,6 +92,11 @@ async function signOut(): Promise<void> {
             </p>
         </section>
 
+        <PasswordCard />
+        <PasskeyCard />
+        <TwoFactorCard />
+        <SessionsCard />
+
         <section class="flex items-center justify-between gap-4 rounded-lg border p-4">
             <div>
                 <p class="text-sm font-medium">Sign out</p>
@@ -91,9 +104,5 @@ async function signOut(): Promise<void> {
             </div>
             <Button variant="outline" data-testid="shell-sign-out" @click="signOut">Sign out</Button>
         </section>
-
-        <ComingLater :milestone="5">
-            Changing your password, enrolling in TOTP and signing other sessions out
-        </ComingLater>
     </div>
 </template>

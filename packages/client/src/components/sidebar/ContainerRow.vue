@@ -54,6 +54,7 @@ import {
 } from "@/state/containers";
 import { openContainer } from "@/components/search/navigate";
 import { hasView } from "@/state/plugins";
+import { isFavourite, toggleFavourite } from "@/state/favourites";
 import { wouldCreateCycle } from "@note/container-model";
 import { permissionAtLeast, type Container, type ContainerAction } from "@note/protocol";
 import {
@@ -67,6 +68,8 @@ import {
     Scissors,
     Palette,
     Settings2,
+    Star,
+    StarOff,
     Trash2
 } from "@lucide/vue";
 import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vue";
@@ -111,6 +114,8 @@ const subject = computed(() => target.value ?? props.container);
  * another somewhere else on screen.
  */
 const treeId = computed(() => linkTo.value ?? props.container.id);
+/** A link favourites its target: what is being pinned is the thing, not this second name for it. */
+const favourited = computed(() => isFavourite(treeId.value));
 
 // A link arrives with nothing but an id to point at; the row is drawn from what it points at.
 watch(
@@ -1010,6 +1015,12 @@ async function onChildrenDrop(event: DragEvent): Promise<void> {
                 <ContextMenuItem :disabled="!canEdit || linkTo !== null" @select="appearanceOpen = true">
                     <Palette class="size-4 text-muted-foreground" />
                     Appearance…
+                </ContextMenuItem>
+                <!-- Offered on every row, including one somebody else shared: a favourite is this
+                     person's shortcut and needs no permission over what it points at. -->
+                <ContextMenuItem @select="toggleFavourite(treeId)">
+                    <component :is="favourited ? StarOff : Star" class="size-4 text-muted-foreground" />
+                    {{ favourited ? "Remove from favourites" : "Add to favourites" }}
                 </ContextMenuItem>
                 <ContextMenuItem variant="destructive" :disabled="!canEdit" @select="deleteSelf">
                     <Trash2 class="size-4" />

@@ -5,6 +5,7 @@ import {
     adminPassword,
     createContainer,
     resetLayout,
+    expandRow,
     testsRoot,
     testsRootId,
     waitUntilFindable
@@ -19,7 +20,7 @@ async function signIn(page: Page): Promise<void> {
     await page.goto("/login");
     await page.getByLabel("Email").fill(adminEmail);
     await page.getByLabel("Password").fill(adminPassword);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     // The shell, not a URL: a restored view group rewrites the address to `/c/<id>` for whatever tab
     // it puts in front of you, so waiting for the rail is what "we are in the shell" means now.
     await expect(page.getByTestId("side-rail")).toBeVisible();
@@ -144,6 +145,34 @@ test.describe("the container tree", () => {
 
         await expand(page, branch, leaf);
         await expect.poll(() => childRequests.filter((url) => url.includes(branchId))).not.toEqual([]);
+    });
+
+    test("pins a container to the favourites and takes it off again", async ({ page }) => {
+        const admin = await adminApi();
+        const parent = await testsRootId(admin);
+        const title = `Pinned ${Date.now()}`;
+        await createContainer(admin, parent, "directory", title);
+        await resetLayout(admin);
+
+        await signIn(page);
+        await expandRow(page, testsRoot);
+        await row(page, title).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Add to favourites" }).click();
+
+        // Above the tree, and a flat row rather than a second place the container lives: a favourite
+        // is a shortcut, so it has no chevron of its own to disagree with the row further down.
+        const favourites = page.getByTestId("favourites");
+        await expect(favourites.getByText(title)).toBeVisible();
+
+        // It is a *setting*, so it is still there in a browser that has just started.
+        await page.reload();
+        await expect(page.getByTestId("favourites").getByText(title)).toBeVisible();
+
+        await page.getByTestId("favourites").getByText(title).click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Remove from favourites" }).click();
+        await expect(page.getByTestId("favourites")).toBeHidden();
+
+        await admin.api.dispose();
     });
 
     test("creates, renames and deletes a directory from the sidebar", async ({ page }) => {

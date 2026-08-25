@@ -5,8 +5,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@note
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
 import { ApiRequestError } from "@/lib/api";
-import { login } from "@/state/auth";
-import { nextTick, ref, useTemplateRef } from "vue";
+import { passkeyAvailability, passkeyErrorMessage, signInWithPasskey } from "@/lib/passkeys";
+import { adoptPasskeySession, login } from "@/state/auth";
+import { logger } from "@/lib/logger";
+import { KeyRound } from "@lucide/vue";
+import { nextTick, onMounted, ref, useTemplateRef } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 const router = useRouter();
@@ -21,6 +24,51 @@ const error = ref("");
 const busy = ref(false);
 /** Reached through `$el`: a `ref` on `Input` is the component, which has no `focus` — see `StartPage`. */
 const totpInput = useTemplateRef<InstanceType<typeof Input>>("totpInput");
+
+/**
+ * Whether to offer a passkey at all (ADR 0068).
+ *
+ * Asked rather than assumed, and asked of both ends: the server knows whether its origin can carry a
+ * credential, and the client knows whether it can raise a prompt — which the desktop app cannot. The
+ * button is absent rather than disabled when the answer is no, because a sign-in screen is not the
+ * place to explain a limitation of the client somebody is already using.
+ */
+const passkeysOffered = ref(false);
+const passkeyBusy = ref(false);
+
+onMounted(async () => {
+    try {
+        passkeysOffered.value = (await passkeyAvailability()).available;
+    } catch (caught) {
+        logger.warn("could not ask whether passkeys are available", caught);
+    }
+});
+
+/**
+ * Signing in with a passkey. Nothing is typed first: the credential is discoverable, so the
+ * authenticator offers whichever accounts it holds for this address and the person picks one.
+ */
+async function withPasskey(): Promise<void> {
+    if (passkeyBusy.value) {
+        return;
+    }
+    passkeyBusy.value = true;
+    error.value = "";
+    try {
+        adoptPasskeySession(await signInWithPasskey());
+        const redirect = route.query.redirect;
+        await router.replace(typeof redirect === "string" ? redirect : "/");
+    } catch (caught) {
+        // A cancelled prompt reports the same error as a timeout and carries no message of its own.
+        // Saying nothing is right: the person closed it, and they know they did.
+        const message = passkeyErrorMessage(caught);
+        if (message) {
+            error.value = caught instanceof ApiRequestError ? caught.message : message;
+        }
+    } finally {
+        passkeyBusy.value = false;
+    }
+}
 
 async function submit(): Promise<void> {
     if (busy.value) {
@@ -122,6 +170,26 @@ async function submit(): Promise<void> {
                             {{ busy ? "Signing in…" : "Sign in" }}
                         </Button>
                     </form>
+
+                    <!-- Outside the form, deliberately: it submits nothing, and a second button
+                         inside a form is one the Enter key can reach by accident. -->
+                    <div v-if="passkeysOffered && !needsTotp" class="mt-4 flex flex-col gap-3">
+                        <div class="flex items-center gap-3">
+                            <span class="h-px flex-1 bg-border" />
+                            <span class="text-xs text-muted-foreground">or</span>
+                            <span class="h-px flex-1 bg-border" />
+                        </div>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            :disabled="passkeyBusy"
+                            data-testid="passkey-sign-in"
+                            @click="withPasskey"
+                        >
+                            <KeyRound class="size-4" />
+                            {{ passkeyBusy ? "Waiting for your device…" : "Sign in with a passkey" }}
+                        </Button>
+                    </div>
                 </CardContent>
             </Card>
         </div>

@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import ComingLater from "@/components/settings/ComingLater.vue";
+import { Button } from "@note/ui/button";
 import { Label } from "@note/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@note/ui/select";
 import { bindings, formatKeys, shellOwnerId, type Keybinding } from "@/lib/keybindings";
 import { colorMode } from "@/lib/theme";
+import { containerIcon } from "@/components/sidebar/icons";
+import { ensureFavouritesLoaded, favourites, moveFavourite, removeFavourite } from "@/state/favourites";
+import { ChevronDown, ChevronUp, X } from "@lucide/vue";
+import { onMounted } from "vue";
 
 /**
  * General settings. Theme and the keyboard shortcuts, which is everything §6.4 promises here that
@@ -11,7 +15,11 @@ import { colorMode } from "@/lib/theme";
  *
  * The theme is `lib/theme.ts`'s single preference — the same one the rail's toggle flips and the same
  * class the plugin runtime hands out. Two of them, no "match the system": see the note there.
+ *
+ * Favourites are here as well as in the sidebar, because this is where somebody looks for a list they
+ * want to *reorder* or prune — the sidebar is where one is added, from the row it is about.
  */
+onMounted(ensureFavouritesLoaded);
 
 /** The select hands back reka's `AcceptableValue`; only the two modes offered are accepted. */
 function setMode(value: unknown): void {
@@ -70,6 +78,74 @@ function ownerLabel(binding: Keybinding): string {
             </p>
         </section>
 
-        <ComingLater :milestone="5">Language and sidebar favourites</ComingLater>
+        <section class="flex flex-col gap-2">
+            <Label>Sidebar favourites</Label>
+            <ul
+                v-if="favourites.length > 0"
+                class="flex flex-col divide-y rounded-md border"
+                data-testid="favourite-settings"
+            >
+                <li
+                    v-for="(container, index) in favourites"
+                    :key="container.id"
+                    class="flex items-center gap-2 px-3 py-2 text-sm"
+                >
+                    <component :is="containerIcon(container)" class="size-4 shrink-0 text-muted-foreground" />
+                    <span class="truncate">{{ container.title }}</span>
+                    <div class="ml-auto flex shrink-0 items-center gap-1">
+                        <Button
+                            size="icon"
+                            variant="ghost"
+                            class="size-7"
+                            aria-label="Move up"
+                            :disabled="index === 0"
+                            @click="moveFavourite(container.id, -1)"
+                        >
+                            <ChevronUp class="size-4" />
+                        </Button>
+                        <Button
+                            size="icon"
+                            variant="ghost"
+                            class="size-7"
+                            aria-label="Move down"
+                            :disabled="index === favourites.length - 1"
+                            @click="moveFavourite(container.id, 1)"
+                        >
+                            <ChevronDown class="size-4" />
+                        </Button>
+                        <Button
+                            size="icon"
+                            variant="ghost"
+                            class="size-7"
+                            aria-label="Remove from favourites"
+                            @click="removeFavourite(container.id)"
+                        >
+                            <X class="size-4" />
+                        </Button>
+                    </div>
+                </li>
+            </ul>
+            <p v-else class="rounded-md border border-dashed px-3 py-2 text-sm text-muted-foreground">
+                Nothing pinned yet. Right-click a row in the sidebar and choose “Add to favourites”.
+            </p>
+            <p class="text-xs text-muted-foreground">
+                Shown above the tree, on every machine you sign in from. A favourite is a shortcut, not a second place
+                the container lives — removing one changes nothing about it.
+            </p>
+        </section>
+
+        <!--
+            Not a stub with a milestone on it any more, because the milestone was never the reason.
+            There is no i18n in this client at all: every string in the shell and in thirteen plugins
+            is written where it is used. A language *setting* on top of that would be a control that
+            changes nothing, which is worse than not having one.
+        -->
+        <section class="flex flex-col gap-1">
+            <Label>Language</Label>
+            <p class="text-sm text-muted-foreground">
+                English only. Nothing in the shell or its plugins is translated yet, so a language setting would have
+                nothing to choose between.
+            </p>
+        </section>
     </div>
 </template>

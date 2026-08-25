@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { RelativeTime } from "@note/ui/time";
-import ComingLater from "@/components/settings/ComingLater.vue";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { Label } from "@note/ui/label";
@@ -316,7 +315,5 @@ function status(invite: Invite): string {
                 />
             </div>
         </section>
-
-        <ComingLater :milestone="5">More instance-wide settings</ComingLater>
     </div>
 </template>

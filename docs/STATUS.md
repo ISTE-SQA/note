@@ -2,6 +2,89 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-26: the settings dialog stops saying "Milestone 5", and an account can hold a passkey**
+(ADR 0068). PLAN.md §13.2 item 9, and the passkeys the user asked for alongside it.
+
+- **The four stubs are gone**, and `ComingLater.vue` with them — there is nothing left in the product
+  that says "arrives with Milestone 5". What replaced them:
+  - **A password change** that revokes every other session. Not optional and not a setting: the usual
+    reason to change a password is that somebody else has it, and they are holding a refresh family
+    rather than the password.
+  - **TOTP enrolment.** The verification half has worked since Milestone 0; the only thing missing was
+    a way to become an account that has one. Two steps, password re-asked at the front, and the secret
+    stored **unconfirmed** until a code proves it arrived — so an abandoned enrolment changes nothing.
+  - **A device list.** One row per refresh-token _family_, because rotation means a list of tokens
+    would be the same laptop twenty times. This device is named and cannot be revoked from the list;
+    signing yourself out is the button below it.
+  - **Sidebar favourites**, in `state/favourites.ts`. A per-user setting holding container ids, not a
+    container of links: it belongs to a person rather than to a place, so it follows them to another
+    browser and nobody they share a tree with can see it. Added from a row's context menu, reordered
+    and pruned in Settings → General.
+- **Language is not a stub any more, because it was never one.** There is no i18n in this client at
+  all — no library, no extracted strings, thirteen plugins writing English where it is used. A
+  language _setting_ on top of that would change nothing. General now says so in a sentence, and
+  `Note.md` §6.4 and open question 6 say why.
+- **Passkeys** (ADR 0068). `@simplewebauthn/server`, two tables (`webauthn_credential`,
+  `webauthn_challenge`), and a discoverable credential so the login screen asks for nothing before the
+  prompt. A passkey is a **first** factor: an assertion with user verification is already two, and a
+  login through one does not then ask for TOTP. The RP is `PUBLIC_ORIGIN` and nothing else.
+
+### The desktop app cannot have them, and this is the honest version of why
+
+Two independent reasons, and it is worth having both written down because either alone would look
+like something a version bump might fix.
+
+1. **Electron has no WebAuthn.** Chromium's implementation needs an embedder to supply the UI and the
+   platform bridge; both live in `//chrome`, not `//content`. electron/electron#24573 has been open
+   since 2020 and was still being argued over on **14 August 2026** — no platform authenticator, no
+   security keys, nothing for a prompt to come out of. Checked, not assumed.
+2. **The origin is wrong anyway.** ADR 0039 serves the shell from loopback, so the app's RP ID would be
+   `127.0.0.1` and its credentials would be a second set the browser could never see.
+
+The Win32 API would let a native module claim the _server's_ RP ID — it does not check that the caller
+owns the domain, because that check is the browser's job. That is exactly why we do not: an application
+quietly claiming an origin it is not served from is the thing the binding exists to prevent, and doing
+it to ourselves does not make it a different mechanism. So the app draws the card, says it cannot offer
+a prompt, and offers the password. `@electron-webauthn/native` is the way out if the desktop app ever
+becomes somebody's only client.
+
+### How it was tested
+
+- **10 new server integration tests** (`credentials.integration.test.ts`): the password floor and the
+  family revocation, a TOTP round trip with real codes, the device list's rules, and the passkey
+  routes' envelope — challenges are single use, one account's cannot be answered on another's behalf,
+  the last way into an account cannot be removed. It deliberately stops at the rows: forging an
+  attestation to satisfy our own verifier proves nothing about a real authenticator.
+- **`e2e/passkeys.spec.ts`, against Chromium's virtual authenticator** — a real CTAP2 implementation
+  driven over CDP. Registers a resident credential, asserts it is on the authenticator and not merely
+  in our database, signs out, signs back in **with nothing typed**, and removes it.
+- **`e2e/account.spec.ts`**: an account invited for the run changes its password, signs in with the new
+  one, enrols in TOTP (reading the secret out of the panel and generating a real code from it), is
+  asked for a code at the next sign-in, removes it, and prunes its devices. Destructive by nature, so
+  it never touches a worker account.
+- Favourites have an e2e in `containers.spec.ts` — pinned from the menu, still there after a reload,
+  removed again.
+- Full gate: build, lint, format, 1533 unit tests in three groups, and the e2e suite.
+
+### Three things that will catch the next person
+
+- **The passkey button broke every spec's `signIn`.** `getByRole("button", { name: "Sign in" })` now
+  matches "Sign in" _and_ "Sign in with a passkey", so eight spec files needed `exact: true`. Nothing
+  typechecks `e2e/`, so this surfaced as a strict-mode violation in an unrelated test.
+- **The e2e that tests a passkey cannot use the suite's base URL.** `PUBLIC_ORIGIN` is
+  `http://localhost:4242` and the suite reaches the client at `127.0.0.1` — same server, different
+  origin, and a browser refuses an RP ID that is not a suffix of the page's host. The spec asks the
+  server for its RP ID and visits the client on _that_ host, and skips with a sentence if the two
+  cannot be reconciled rather than failing with Chromium's message about registrable domain suffixes.
+- **`shell.spec.ts` → "finds a source on a shelf by author and year" needs a plugin _service_, and
+  the suite does not start one.** `playwright.config.ts`'s `webServer` list is four entries — plugin
+  origin, API, client, render — and none of the seven plugin services. So that spec passes when a
+  full `npm run dev` stack happens to be up and fails on a clean checkout. Found while chasing it as
+  a suspected regression, and confirmed the other way round: with everything else running, killing
+  4314 alone makes it fail and restarting it makes it pass. Nothing to do with the search work it
+  belongs to, and not fixed here — starting one service would be arbitrary and starting all seven is
+  its own piece of work (they need their tokens in `.env`, see [ADR 0010](adr/0010-accounts-secrets-and-plugin-services.md)).
+
 **2026-08-25, last: three migrations become one again.**
 
 - **`packages/server/drizzle` is one file**, as it was on 2026-08-24 before instance settings and the

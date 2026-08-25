@@ -1,0 +1,96 @@
+import { logger } from "@/lib/logger";
+import { updateUserSettings, userSettings } from "@/state/auth";
+import { containersById, ensureContainer } from "@/state/containers";
+import type { Container } from "@note/protocol";
+import { computed, ref, watch, type ComputedRef } from "vue";
+
+/**
+ * Favourites: the containers pinned to the top of the sidebar (§6.4, the last of Milestone 5's
+ * settings stubs).
+ *
+ * They are a **user setting**, not a container of links, and the difference is deliberate. A link is
+ * a second name for something and lives somewhere in a tree; a favourite is a shortcut that belongs
+ * to a person and to no place at all — it follows you to another browser, it is not something a
+ * collaborator can find in your tree, and removing one changes nothing about the container.
+ *
+ * The list is ids. Titles and icons are the container's own, resolved through the store, so a rename
+ * shows up here without anything having to be told.
+ */
+
+const ids: ComputedRef<string[]> = computed(() => userSettings.value.favouriteContainerIds ?? []);
+
+/** Ids that turned out not to resolve. Kept so a broken row is dropped rather than drawn empty. */
+const unresolved = ref(new Set<string>());
+
+export const favouriteIds = ids;
+
+export const favourites: ComputedRef<Container[]> = computed(() =>
+    ids.value
+        .filter((id) => !unresolved.value.has(id))
+        .map((id) => containersById.get(id))
+        .filter((container): container is Container => container !== undefined)
+);
+
+export function isFavourite(id: string): boolean {
+    return ids.value.includes(id);
+}
+
+/**
+ * Loads whichever favourites the store has not seen.
+ *
+ * A container that cannot be read — deleted, or unshared — is remembered as unresolved rather than
+ * retried on every render, and is quietly dropped from the setting so the list does not carry it
+ * forever.
+ */
+export function ensureFavouritesLoaded(): void {
+    for (const id of ids.value) {
+        if (containersById.has(id) || unresolved.value.has(id)) {
+            continue;
+        }
+        void ensureContainer(id).catch(() => {
+            unresolved.value = new Set(unresolved.value).add(id);
+            void prune();
+        });
+    }
+}
+
+/** Watching rather than calling once: the list changes when another tab changes it. */
+watch(ids, ensureFavouritesLoaded, { immediate: false });
+
+export async function toggleFavourite(id: string): Promise<void> {
+    const next = isFavourite(id) ? ids.value.filter((other) => other !== id) : [...ids.value, id];
+    await save(next);
+}
+
+export async function removeFavourite(id: string): Promise<void> {
+    if (isFavourite(id)) {
+        await save(ids.value.filter((other) => other !== id));
+    }
+}
+
+/** Reorders one favourite to a position in the list — the settings panel's up/down. */
+export async function moveFavourite(id: string, delta: number): Promise<void> {
+    const current = [...ids.value];
+    const from = current.indexOf(id);
+    const to = from + delta;
+    if (from < 0 || to < 0 || to >= current.length) {
+        return;
+    }
+    current.splice(to, 0, ...current.splice(from, 1));
+    await save(current);
+}
+
+async function prune(): Promise<void> {
+    const kept = ids.value.filter((id) => !unresolved.value.has(id));
+    if (kept.length !== ids.value.length) {
+        await save(kept);
+    }
+}
+
+async function save(next: string[]): Promise<void> {
+    try {
+        await updateUserSettings({ favouriteContainerIds: next });
+    } catch (error) {
+        logger.warn("could not save the favourites", error);
+    }
+}

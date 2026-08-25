@@ -34,6 +34,9 @@ import type {
     NotificationEmitRequest,
     NotificationListResponse,
     NotificationMute,
+    Passkey,
+    PasskeyChallenge,
+    PasskeySupport,
     PermissionLevel,
     Plugin,
     PluginRuntime,
@@ -42,7 +45,9 @@ import type {
     ReadContentsResponse,
     SearchQuery,
     SearchResponse,
+    SessionSummary,
     SetActiveNodeRequest,
+    TotpEnrolment,
     UpdateChatRequest,
     UpdateContainerRequest,
     UpdatePluginRequest,
@@ -300,6 +305,94 @@ export class ApiClient {
     /** Withdraws an invitation that has not been redeemed. */
     async revokeInvite(inviteId: string): Promise<void> {
         await this.request<void>(`/api/auth/invites/${encodeURIComponent(inviteId)}`, { method: "DELETE" });
+    }
+
+    // --- your own credentials (M13) -----------------------------------------------------------------
+
+    /** Changes the password, which signs every other device out. See `AuthService.changePassword`. */
+    async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+        await this.request<void>("/api/auth/me/password", {
+            method: "POST",
+            body: { currentPassword, newPassword }
+        });
+    }
+
+    /** Generates an unconfirmed TOTP secret. The factor is off until `confirmTotp` succeeds. */
+    async beginTotp(password: string): Promise<TotpEnrolment> {
+        return this.request<TotpEnrolment>("/api/auth/me/totp", { method: "POST", body: { password } });
+    }
+
+    async confirmTotp(code: string): Promise<User> {
+        return this.request<User>("/api/auth/me/totp/confirm", { method: "POST", body: { code } });
+    }
+
+    async disableTotp(password: string): Promise<User> {
+        return this.request<User>("/api/auth/me/totp", { method: "DELETE", body: { password } });
+    }
+
+    /** Every device with a live session; the one this tab is on says so. */
+    async listSessions(): Promise<SessionSummary[]> {
+        return this.request<SessionSummary[]>("/api/auth/sessions");
+    }
+
+    async revokeSession(familyId: string): Promise<void> {
+        await this.request<void>(`/api/auth/sessions/${encodeURIComponent(familyId)}`, { method: "DELETE" });
+    }
+
+    async revokeOtherSessions(): Promise<number> {
+        const result = await this.request<{ revoked: number }>("/api/auth/sessions/revoke-others", { method: "POST" });
+        return result.revoked;
+    }
+
+    // --- passkeys (ADR 0068) -------------------------------------------------------------------------
+
+    /** Whether this deployment's origin can carry passkeys at all. Public: the login page asks it. */
+    async passkeySupport(): Promise<PasskeySupport> {
+        return this.request<PasskeySupport>("/api/auth/passkeys/support", { skipAuth: true });
+    }
+
+    async listPasskeys(): Promise<Passkey[]> {
+        return this.request<Passkey[]>("/api/auth/passkeys");
+    }
+
+    async passkeyRegistrationChallenge(): Promise<PasskeyChallenge> {
+        return this.request<PasskeyChallenge>("/api/auth/passkeys/challenge", { method: "POST" });
+    }
+
+    async registerPasskey(challengeId: string, response: unknown, label?: string): Promise<Passkey> {
+        return this.request<Passkey>("/api/auth/passkeys", {
+            method: "POST",
+            body: { challengeId, response, ...(label ? { label } : {}) }
+        });
+    }
+
+    async renamePasskey(passkeyId: string, label: string): Promise<Passkey> {
+        return this.request<Passkey>(`/api/auth/passkeys/${encodeURIComponent(passkeyId)}`, {
+            method: "PATCH",
+            body: { label }
+        });
+    }
+
+    async removePasskey(passkeyId: string): Promise<void> {
+        await this.request<void>(`/api/auth/passkeys/${encodeURIComponent(passkeyId)}`, { method: "DELETE" });
+    }
+
+    async passkeyLoginChallenge(): Promise<PasskeyChallenge> {
+        return this.request<PasskeyChallenge>("/api/auth/passkeys/login/challenge", {
+            method: "POST",
+            skipAuth: true
+        });
+    }
+
+    /** Signs in with an assertion. Same session shape as `login`, so the caller cannot tell them apart. */
+    async loginWithPasskey(challengeId: string, response: unknown): Promise<AuthResult> {
+        const result = await this.request<AuthResult>("/api/auth/passkeys/login", {
+            method: "POST",
+            body: { challengeId, response },
+            skipAuth: true
+        });
+        this.setSession(result);
+        return result;
     }
 
     // --- administering accounts (D15) ---------------------------------------------------------------

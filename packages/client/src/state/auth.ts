@@ -75,6 +75,23 @@ export async function login(email: string, password: string, totpCode?: string):
     adopt(result);
 }
 
+/**
+ * Signs in with a passkey (ADR 0068). The credential is discoverable, so nothing was typed and there
+ * is no address to pass — the authenticator is what said whose account this is.
+ */
+export function adoptPasskeySession(result: AuthResult): void {
+    adopt(result);
+}
+
+/**
+ * Replaces the local copy of the user after something changed it server-side — enrolling in TOTP,
+ * removing it. The server answers those routes with the whole user for exactly this reason: two
+ * shapes of the same account, one of them stale, is the bug that makes a settings panel lie.
+ */
+export function rememberUser(updated: User): void {
+    user.value = updated;
+}
+
 export async function redeemInvite(token: string, displayName: string, password: string): Promise<void> {
     const result = await api.redeemInvite(token, displayName, password);
     adopt(result);

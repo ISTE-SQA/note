@@ -3,12 +3,13 @@ import type {
     AdminUserUpdate,
     AuthResult,
     Invite,
+    SessionSummary,
     User,
     UserRole,
     UserSettings,
     UserSettingsUpdate
 } from "@note/protocol";
-import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { Config } from "../config.js";
 import type { Database } from "../db/index.js";
@@ -17,7 +18,7 @@ import { badRequest, conflict, forbidden, notFound, unauthorized } from "../http
 import type { Logger } from "../logger.js";
 import { fakeVerify, hashPassword, needsRehash, verifyPassword } from "./passwords.js";
 import { generateOpaqueToken, hashOpaqueToken, signAccessToken } from "./tokens.js";
-import { verifyTotp } from "./totp.js";
+import { generateTotpSecret, totpEnrolmentUri, verifyTotp } from "./totp.js";
 
 export interface SessionMeta {
     userAgent?: string | undefined;
@@ -222,6 +223,198 @@ export class AuthService {
             throw unauthorized("Account no longer exists");
         }
         return toUserDto(row);
+    }
+
+    // --- your own credentials (M13; the settings dialog's stubs) ------------------------------------
+
+    /**
+     * Changes a password, and signs every other device out.
+     *
+     * The second half is the part that matters. A password is changed for two reasons — it was weak,
+     * or somebody else has it — and in the second case leaving the other sessions alive changes
+     * nothing at all: the thief holds a refresh family, not the password. So the families go, all but
+     * the one asking. There is no setting for it, because "change my password but leave the intruder
+     * signed in" is not a thing anybody wants.
+     */
+    async changePassword(
+        userId: string,
+        currentFamilyId: string,
+        currentPassword: string,
+        newPassword: string
+    ): Promise<void> {
+        const [user] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
+        if (!user) {
+            throw unauthorized("Account no longer exists");
+        }
+        if (!user.passwordHash) {
+            throw badRequest("This account has no password to change");
+        }
+        if (!(await verifyPassword(user.passwordHash, currentPassword))) {
+            throw unauthorized("That is not your current password");
+        }
+        if (await verifyPassword(user.passwordHash, newPassword)) {
+            throw badRequest("That is the password you already have");
+        }
+
+        await this.db
+            .update(users)
+            .set({ passwordHash: await hashPassword(newPassword), updatedAt: new Date() })
+            .where(eq(users.id, userId));
+        const revoked = await this.revokeOtherFamilies(userId, currentFamilyId);
+        this.log.info({ userId, revoked }, "a password was changed");
+    }
+
+    /**
+     * Begins TOTP enrolment: a secret is generated and stored **unconfirmed**.
+     *
+     * `totpEnabled` is the gate and stays false until a code proves the secret arrived intact, so an
+     * enrolment abandoned halfway leaves an account that still signs in with its password alone. The
+     * password is re-asked here rather than at the end because this is the step that hands out a
+     * credential; somebody who walks up to an unlocked screen must not be able to take one.
+     */
+    async beginTotp(userId: string, password: string): Promise<{ secret: string; uri: string }> {
+        const user = await this.requirePassword(userId, password);
+        if (user.totpEnabled) {
+            throw conflict("This account already has an authenticator app; remove it first");
+        }
+        const secret = generateTotpSecret();
+        await this.db.update(users).set({ totpSecret: secret, updatedAt: new Date() }).where(eq(users.id, userId));
+        return { secret, uri: totpEnrolmentUri(secret, user.email) };
+    }
+
+    /** Confirms the secret by verifying one code from it, and turns the factor on. */
+    async confirmTotp(userId: string, code: string): Promise<User> {
+        const [user] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
+        if (!user) {
+            throw unauthorized("Account no longer exists");
+        }
+        if (user.totpEnabled) {
+            throw conflict("This account already has an authenticator app");
+        }
+        if (!user.totpSecret) {
+            throw badRequest("Start the enrolment again: there is no secret waiting to be confirmed");
+        }
+        if (!(await verifyTotp(user.totpSecret, code))) {
+            throw badRequest("That code does not match. Check the clock on the device generating it.");
+        }
+        const [row] = await this.db
+            .update(users)
+            .set({ totpEnabled: true, updatedAt: new Date() })
+            .where(eq(users.id, userId))
+            .returning();
+        this.log.info({ userId }, "an authenticator app was enrolled");
+        return toUserDto(row!);
+    }
+
+    /** Turns the factor off and forgets the secret, so re-enrolling generates a new one. */
+    async disableTotp(userId: string, password: string): Promise<User> {
+        await this.requirePassword(userId, password);
+        const [row] = await this.db
+            .update(users)
+            .set({ totpEnabled: false, totpSecret: null, updatedAt: new Date() })
+            .where(eq(users.id, userId))
+            .returning();
+        if (!row) {
+            throw unauthorized("Account no longer exists");
+        }
+        this.log.info({ userId }, "an authenticator app was removed");
+        return toUserDto(row);
+    }
+
+    // --- the devices you are signed in on ------------------------------------------------------------
+
+    /**
+     * Every device with a live session, newest first.
+     *
+     * A *family* is a device: rotation replaces the token on every refresh, so the rows are links in a
+     * chain and the chain is what somebody means by "my laptop". `startedAt` is therefore the oldest
+     * link's, and the description is the newest link's — a family that moved between networks should
+     * say where it is now, not where it began.
+     */
+    async listSessions(userId: string, currentFamilyId: string): Promise<SessionSummary[]> {
+        const rows = await this.db
+            .select()
+            .from(sessions)
+            .where(eq(sessions.userId, userId))
+            .orderBy(sql`${sessions.issuedAt} asc`)
+            .limit(1000);
+
+        const families = new Map<string, SessionSummary & { live: boolean }>();
+        const now = Date.now();
+        for (const row of rows) {
+            const live = !row.revokedAt && row.expiresAt.getTime() > now;
+            const seen = families.get(row.familyId);
+            if (!seen) {
+                families.set(row.familyId, {
+                    familyId: row.familyId,
+                    userAgent: row.userAgent,
+                    ip: row.ip,
+                    startedAt: row.issuedAt.toISOString(),
+                    lastUsedAt: (row.lastUsedAt ?? row.issuedAt).toISOString(),
+                    current: row.familyId === currentFamilyId,
+                    live
+                });
+                continue;
+            }
+            // Rows arrive oldest first, so every later one is a newer link: it describes where the
+            // family is now, and `live` is true if any link of it still is.
+            seen.userAgent = row.userAgent;
+            seen.ip = row.ip;
+            seen.lastUsedAt = (row.lastUsedAt ?? row.issuedAt).toISOString();
+            seen.live ||= live;
+        }
+
+        return [...families.values()]
+            .filter((family) => family.live)
+            .sort((left, right) => right.lastUsedAt!.localeCompare(left.lastUsedAt!))
+            .map(({ live: _live, ...family }) => family);
+    }
+
+    /**
+     * Ends one other device's session. The current one is refused: signing yourself out is what the
+     * sign-out button is, and a list where one row silently means something else is a list that gets
+     * clicked by accident.
+     */
+    async revokeSession(userId: string, currentFamilyId: string, familyId: string): Promise<void> {
+        if (familyId === currentFamilyId) {
+            throw badRequest("That is this device. Use sign out.");
+        }
+        const [row] = await this.db
+            .select({ id: sessions.id })
+            .from(sessions)
+            .where(and(eq(sessions.userId, userId), eq(sessions.familyId, familyId)))
+            .limit(1);
+        if (!row) {
+            throw notFound("No such session");
+        }
+        await this.revokeFamily(familyId);
+        this.log.info({ userId, familyId }, "a session was revoked by its owner");
+    }
+
+    /** Signs every device out but this one, and says how many that was. */
+    async revokeOtherSessions(userId: string, currentFamilyId: string): Promise<number> {
+        const revoked = await this.revokeOtherFamilies(userId, currentFamilyId);
+        this.log.info({ userId, revoked }, "the other sessions were signed out by their owner");
+        return revoked;
+    }
+
+    /**
+     * Issues a session for somebody a passkey has already identified (ADR 0068).
+     *
+     * The credential was verified by `PasskeyService`; what is left is what login does after the
+     * password check and before the token — the disabled-account gate. TOTP is deliberately not
+     * asked for: see the note at the top of `passkeys.ts`.
+     */
+    async loginWithPasskey(userId: string, meta: SessionMeta): Promise<IssuedSession> {
+        const [user] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
+        if (!user) {
+            throw unauthorized("Account no longer exists");
+        }
+        if (user.disabledAt) {
+            throw forbidden("This account is disabled");
+        }
+        const issued = await this.issue(user, uuidv7(), meta);
+        return issued.result;
     }
 
     // --- administration (D15) ----------------------------------------------------------------------
@@ -429,6 +622,28 @@ export class AuthService {
     }
 
     // --- internals --------------------------------------------------------------------------------
+
+    /** Every family of this account except one. Returns how many were still live. */
+    private async revokeOtherFamilies(userId: string, keepFamilyId: string): Promise<number> {
+        const revoked = await this.db
+            .update(sessions)
+            .set({ revokedAt: new Date() })
+            .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt), ne(sessions.familyId, keepFamilyId)))
+            .returning({ familyId: sessions.familyId });
+        return new Set(revoked.map((row) => row.familyId)).size;
+    }
+
+    /** Re-asks for the password before handing out or taking away a second factor. */
+    private async requirePassword(userId: string, password: string): Promise<UserRow> {
+        const [user] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
+        if (!user) {
+            throw unauthorized("Account no longer exists");
+        }
+        if (!user.passwordHash || !(await verifyPassword(user.passwordHash, password))) {
+            throw unauthorized("That is not your password");
+        }
+        return user;
+    }
 
     private async revokeFamily(familyId: string): Promise<void> {
         await this.db

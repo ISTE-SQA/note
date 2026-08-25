@@ -106,3 +106,4 @@ Nothing outstanding.
 | [0065](0065-reaching-out-is-off-until-somebody-says-so.md)                 | Reaching out is off until somebody says so                                          | accepted   |
 | [0066](0066-the-word-you-are-still-typing.md)                              | The word you are still typing                                                       | accepted   |
 | [0067](0067-a-typo-is-a-word-typed-wrong.md)                               | A typo is a word typed wrong                                                        | accepted   |
+| [0068](0068-a-passkey-belongs-to-an-origin.md)                             | A passkey belongs to an origin, and the desktop app is not it                       | accepted   |

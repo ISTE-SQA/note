@@ -27,6 +27,7 @@ import { ClipboardPaste, Link2, Plus } from "@lucide/vue";
 import { permissionAtLeast } from "@note/protocol";
 import { computed, onMounted, ref, useTemplateRef } from "vue";
 import ContainerRow from "./ContainerRow.vue";
+import FavouriteRows from "./FavouriteRows.vue";
 import { useAutoReveal } from "./auto-reveal";
 import { creatableTypes, createInto } from "./create";
 import { ensureIcons, resolveIcon } from "./icons";
@@ -236,6 +237,11 @@ async function onDrop(event: DragEvent): Promise<void> {
 
 <template>
     <div ref="tree" class="flex min-h-0 flex-1 flex-col">
+        <!-- Above the scroller, not inside it: the favourites are a fixed handful and the tree below
+             them is what scrolls. Being outside also keeps them clear of the drop and right-click
+             semantics of the rows' container, where the empty space *is* the top level. -->
+        <FavouriteRows />
+
         <!--
             `scroll-area-fill` (index.css) is load-bearing here: without it the rows' container ends
             where the rows do, and "the space below them is the rest of the top level" is not true —

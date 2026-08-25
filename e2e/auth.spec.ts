@@ -11,7 +11,7 @@ async function signIn(page: Page, email = adminEmail, password = adminPassword):
     await page.goto("/login");
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Password").fill(password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
 /**
@@ -38,7 +38,7 @@ test.describe("authentication", () => {
     test("an anonymous visitor is sent to the login page", async ({ page }) => {
         await page.goto("/");
         await expect(page).toHaveURL(/\/login/);
-        await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
     });
 
     test("a wrong password is reported without leaving the page", async ({ page }) => {

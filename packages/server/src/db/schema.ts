@@ -162,11 +162,77 @@ export const invites = pgTable(
     ]
 );
 
+/**
+ * A registered public-key credential (ADR 0068). One row per authenticator per account: a person has
+ * a laptop, a phone and possibly a security key, and each is a separate credential that can be
+ * removed on its own.
+ *
+ * `credential_id` is the authenticator's own identifier, base64url as the browser hands it over, and
+ * it is unique across the **instance** rather than per user: a credential id names a key pair, and
+ * two accounts claiming the same one means somebody is replaying a registration.
+ */
+export const webauthnCredentials = pgTable(
+    "webauthn_credential",
+    {
+        id: uuid("id").primaryKey(),
+        userId: uuid("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        credentialId: text("credential_id").notNull(),
+        /** COSE-encoded, as the authenticator produced it. Public: it is stored in the clear. */
+        publicKey: bytea("public_key").notNull(),
+        /**
+         * The authenticator's use counter. A value that fails to advance is how a cloned hardware key
+         * is caught; a synced passkey reports zero for ever, which is why this cannot simply be
+         * required to increase. See `PasskeyService.verifyLogin`.
+         */
+        counter: bigint("counter", { mode: "number" }).notNull().default(0),
+        /** `usb`, `internal`, `hybrid` … — the browser's hint about how to reach it next time. */
+        transports: jsonb("transports").$type<string[]>().notNull().default([]),
+        /** The authenticator model, when it declared one. Kept for the label and for support calls. */
+        aaguid: text("aaguid"),
+        label: text("label").notNull(),
+        /** `multiDevice` is a synced passkey, `singleDevice` one that dies with its authenticator. */
+        deviceType: text("device_type").notNull().default("singleDevice"),
+        backedUp: boolean("backed_up").notNull().default(false),
+        createdAt,
+        lastUsedAt: timestamp("last_used_at", { withTimezone: true })
+    },
+    (table) => [
+        uniqueIndex("webauthn_credential_id_unique").on(table.credentialId),
+        index("webauthn_credential_user_idx").on(table.userId)
+    ]
+);
+
+/**
+ * A challenge waiting for an answer. A row rather than a cookie or a Redis key for the reason the
+ * `session` table is one: it is the record of an authentication attempt, and the place to look when
+ * somebody asks why a sign-in failed.
+ *
+ * `user_id` is null for a login challenge — a discoverable credential is what says who is signing in,
+ * so at the moment the challenge is issued nobody has claimed to be anyone yet.
+ */
+export const webauthnChallenges = pgTable(
+    "webauthn_challenge",
+    {
+        id: uuid("id").primaryKey(),
+        userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+        /** `register` or `login`. An answer to one is never accepted as an answer to the other. */
+        purpose: text("purpose").notNull(),
+        challenge: text("challenge").notNull(),
+        createdAt,
+        expiresAt: timestamp("expires_at", { withTimezone: true }).notNull()
+    },
+    (table) => [index("webauthn_challenge_expires_idx").on(table.expiresAt)]
+);
+
 export type UserRow = typeof users.$inferSelect;
 export type NewUserRow = typeof users.$inferInsert;
 export type SessionRow = typeof sessions.$inferSelect;
 export type InviteRow = typeof invites.$inferSelect;
 export type IdentityRow = typeof identities.$inferSelect;
+export type WebauthnCredentialRow = typeof webauthnCredentials.$inferSelect;
+export type WebauthnChallengeRow = typeof webauthnChallenges.$inferSelect;
 
 // --- containers ------------------------------------------------------------------------------------
 

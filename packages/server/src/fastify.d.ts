@@ -2,6 +2,7 @@ import type { preHandlerHookHandler } from "fastify";
 import type { ChatService } from "./agent/chats.js";
 import type { LlmProvider } from "./agent/provider.js";
 import type { AuthPrincipal, ServicePrincipal } from "./auth/principal.js";
+import type { PasskeyService } from "./auth/passkeys.js";
 import type { AuthService } from "./auth/service.js";
 import type { BlobService } from "./blobs/service.js";
 import type { BlobStorage } from "./blobs/storage.js";
@@ -36,6 +37,8 @@ declare module "fastify" {
         config: Config;
         db: Database;
         authService: AuthService;
+        /** Public-key credentials (ADR 0068). Separate from `authService`: a different credential. */
+        passkeys: PasskeyService;
         aclService: AclService;
         crdtService: CrdtService;
         containerService: ContainerService;

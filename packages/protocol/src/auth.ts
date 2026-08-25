@@ -50,7 +50,18 @@ export const userSettingsSchema = z.object({
      * which one it is. Absent until something is remembered; a pointer that no longer resolves is
      * treated as absent and another document is made.
      */
-    memoryContainerId: idSchema.nullable().optional()
+    memoryContainerId: idSchema.nullable().optional(),
+    /**
+     * Containers pinned to the top of the sidebar, in the order they are shown (§6.4).
+     *
+     * A list of ids and nothing else: a favourite is a *shortcut to* a container, not a copy of one,
+     * so it carries no title and no icon — those are the container's, and a favourite that kept its
+     * own would go stale the first time somebody renamed the thing it points at. An id that no longer
+     * resolves is dropped when the list is read, which is also how a deleted favourite disappears.
+     *
+     * Bounded, because this is one jsonb column read on every `/api/auth/me`.
+     */
+    favouriteContainerIds: z.array(idSchema).max(50).optional()
 });
 
 export type UserSettings = z.infer<typeof userSettingsSchema>;
@@ -169,3 +180,131 @@ export const inviteSchema = z.object({
 });
 
 export type Invite = z.infer<typeof inviteSchema>;
+
+// --- changing your own credentials (Milestone 5's settings dialog, finished in M13) ---------------
+
+/**
+ * The minimum a password may be, in one place. Invite redemption and a later change go through the
+ * same floor, because an account whose first password was checked and whose second was not is an
+ * account with the weaker of the two.
+ */
+export const passwordSchema = z.string().min(12).max(1024);
+
+export const passwordChangeRequestSchema = z.object({
+    currentPassword: z.string().min(1),
+    newPassword: passwordSchema
+});
+
+export type PasswordChangeRequest = z.infer<typeof passwordChangeRequestSchema>;
+
+/**
+ * What enrolment hands back: the secret in the two forms an authenticator app accepts. The URI is
+ * what a QR code encodes; the secret is what somebody types when the camera is on the other device.
+ * Neither is stored anywhere on the client, and the server refuses to hand them out again once the
+ * factor is confirmed.
+ */
+export const totpEnrolmentSchema = z.object({
+    secret: z.string(),
+    uri: z.string()
+});
+
+export type TotpEnrolment = z.infer<typeof totpEnrolmentSchema>;
+
+/** Beginning and ending TOTP enrolment both re-ask for the password: see `AuthService.beginTotp`. */
+export const totpBeginRequestSchema = z.object({ password: z.string().min(1) });
+export const totpConfirmRequestSchema = z.object({
+    code: z.string().regex(/^\d{6}$/)
+});
+export const totpDisableRequestSchema = z.object({ password: z.string().min(1) });
+
+/**
+ * One signed-in device, as its owner sees it. A *family* rather than a token: rotation replaces the
+ * token on every refresh, and what a person means by "my laptop" is the chain, not its current link.
+ */
+export const sessionSummarySchema = z.object({
+    familyId: idSchema,
+    /** The browser's own description of itself, truncated. Absent for a client that sent none. */
+    userAgent: z.string().nullable(),
+    ip: z.string().nullable(),
+    /** When this device first signed in — the family's oldest link, not its newest. */
+    startedAt: z.iso.datetime(),
+    lastUsedAt: z.iso.datetime().nullable(),
+    /** The one the request came from. It is offered a sign-out of its own and not a revocation. */
+    current: z.boolean()
+});
+
+export type SessionSummary = z.infer<typeof sessionSummarySchema>;
+
+// --- passkeys (ADR 0068) -------------------------------------------------------------------------
+
+/**
+ * A registered public-key credential, as its owner sees it. The public key and the signature counter
+ * are the server's business and are deliberately not here — nothing a client does needs them, and a
+ * listing is the shape most likely to end up in a log.
+ */
+export const passkeySchema = z.object({
+    id: idSchema,
+    /** What the person called it. Defaulted from the authenticator's own hints at registration. */
+    label: z.string(),
+    createdAt: z.iso.datetime(),
+    lastUsedAt: z.iso.datetime().nullable(),
+    /**
+     * `multiDevice` is a passkey that syncs through iCloud, a Google account or a password manager;
+     * `singleDevice` lives on one authenticator and dies with it. Worth showing, because it is the
+     * difference between losing a laptop and losing an account.
+     */
+    deviceType: z.enum(["singleDevice", "multiDevice"]),
+    backedUp: z.boolean()
+});
+
+export type Passkey = z.infer<typeof passkeySchema>;
+
+/**
+ * The W3C creation/request options and the authenticator's answers travel **verbatim**. They are
+ * `navigator.credentials`' own shapes, they are generated and verified by one library at the other
+ * end, and restating them in zod would be a second description of somebody else's structure to keep
+ * true. What is checked here is the envelope: which challenge this is an answer to, and that the
+ * payload is an object at all.
+ */
+const webauthnPayloadSchema = z.record(z.string(), z.unknown());
+
+export const passkeyChallengeSchema = z.object({
+    /** Single-use, five minutes, and the row is deleted whether the answer verifies or not. */
+    challengeId: idSchema,
+    options: webauthnPayloadSchema
+});
+
+export type PasskeyChallenge = z.infer<typeof passkeyChallengeSchema>;
+
+export const passkeyRegisterRequestSchema = z.object({
+    challengeId: idSchema,
+    label: z.string().min(1).max(120).optional(),
+    response: webauthnPayloadSchema
+});
+
+export type PasskeyRegisterRequest = z.infer<typeof passkeyRegisterRequestSchema>;
+
+export const passkeyLoginRequestSchema = z.object({
+    challengeId: idSchema,
+    response: webauthnPayloadSchema
+});
+
+export type PasskeyLoginRequest = z.infer<typeof passkeyLoginRequestSchema>;
+
+export const passkeyRenameRequestSchema = z.object({ label: z.string().min(1).max(120) });
+
+/**
+ * Whether this deployment can offer passkeys at all, asked before the button is drawn.
+ *
+ * It is a server answer rather than a client guess because the reason it can be `false` is the
+ * server's: WebAuthn binds a credential to an origin, and an origin that is not a secure context has
+ * none to bind to. See ADR 0068 for the other half — the desktop app, where the client is what
+ * cannot offer them.
+ */
+export const passkeySupportSchema = z.object({
+    available: z.boolean(),
+    /** Why not, in a sentence fit to show somebody. Empty when `available`. */
+    reason: z.string()
+});
+
+export type PasskeySupport = z.infer<typeof passkeySupportSchema>;

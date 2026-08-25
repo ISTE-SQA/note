@@ -2,7 +2,25 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-25, last: the palette scrolls, and reaching out is a decision somebody makes.**
+**2026-08-25, last: the palette answers what you are typing.**
+
+- **Enter opens the first result** (`client`). It opened the full search page instead: `Search
+everything for “…”` is in the list for every non-empty term, so the first keystroke — which narrows
+  the commands to nothing — left it the only option, and every hit that arrived afterwards appeared
+  above a highlight that had no reason to move. The first row wins on every change now.
+- **The word the caret is in matches as a prefix** (ADR 0066, `@note/search-sql`). `simple` matches
+  whole tokens, so `quok` found no quokka. The rest of the query is still websearch's, so phrases,
+  `or` and `-` are untouched, and a trailing space means the reader finished that word. When a query
+  matches nothing at all it is tried once more with **every** word prefixed — `mail arch` finds
+  `Mailbox architecture` — and never for a query holding a phrase, an exclusion or an operator.
+  Shared with the desktop's PGlite index, which ADR 0061 had deliberately made stricter for parity.
+
+**Found and not done: typos.** `documnet` finds nothing. `pg_trgm` is the answer and both PGlite and
+the server's Postgres have it available, but it needs an extension in a migration, a trigram index and
+a matching `CREATE EXTENSION` in the desktop's bootstrap — which cannot be exercised from a test run
+here. ADR 0066 records the shape.
+
+**2026-08-25, earlier: the palette scrolls, and reaching out is a decision somebody makes.**
 
 - **The palette is anchored and it scrolls** (`client`, `ui`). Two reports, one cause each. It could
   not be scrolled because it had no _scroller_: `max-h-[70vh]` on a shrink-wrapping dialog leaves

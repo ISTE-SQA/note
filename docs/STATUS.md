@@ -2,7 +2,34 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-25, last: the mark on a found appointment, and a shortcut that costs nothing.**
+**2026-08-25, last: four reports about surfaces — a face, a mark, a scrollbar.**
+
+- **One sender, one face** (`mail`). A hit the mail server answers with carried a single string for
+  its sender, the display name, and the row put it in `from` — the field that means the address. So
+  `initialsOf` read "Bob Fischer" as an address and took `B` off its local part, and `avatarColours`
+  hashed the name rather than the address: `B` on pink beside `BF` on green, for one person, in one
+  list. `upstreamHitSchema.byId` carries the address now and `senderOf` builds the shape a mirrored
+  mail has, so the two agree by construction.
+- **Every piece of an entry that crosses a week is lit** (`calendar`). The month draws a run as one
+  bar per week; the mark went on whichever `querySelector` returned first.
+- **A document scrolls in a `ScrollArea`** (`document`, `editor-document`). CodeMirror was CLAUDE.md
+  §3's headline exception and is not one any more: `note-outer-scroll` makes the editor as tall as
+  its text and hands the scrolling to the component every other surface uses. Measured on 1500 lines
+  in a 460px pane — 39 line elements rendered, caret still followed, `reveal` still centred. The
+  rendered read-only document gets a scroller it never had, and a horizontal bar for a table that
+  will not shrink. Composers keep their own, and the reason is written down.
+
+**Found and not fixed: a mail is not findable by who sent it.** The index body of a `mail-message` is
+its markdown, so "bob" matches only the mails that say "bob" in the text. That is why the search panel
+keeps offering mails from the server that are **already mirrored** — the local half of the query never
+returns them, so ADR 0062's `already` cannot dedupe them, and the row says "the mail server" about a
+mail that is sitting in the folder behind it. The headers are in `container.config`, which nothing
+indexes. The fix is a spec-level decision, because the platform deliberately does not know that mail
+exists: either a `mail-message` declares `toText` and answers from its service (which needs care —
+the service would be asked for text it can only get by asking the platform back), or the index grows a
+third field a plugin can fill.
+
+**2026-08-25: the mark on a found appointment, and a shortcut that costs nothing.**
 
 - **A found entry is lit, not outlined.** The mark was `box-shadow: 0 0 0 2px var(--ring)`, which on
   an appointment _with a duration_ — a filled near-black block in the week — was invisible at the

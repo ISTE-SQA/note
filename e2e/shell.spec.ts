@@ -660,6 +660,18 @@ test.describe("the shell", () => {
      * already on screen slid upwards as answers arrived — while somebody was typing into them.
      */
     test("scrolls its results, and keeps its top edge still while they arrive", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const shared = `Zibblescroll${stamp}`;
+        // Twelve rows of ~60px against a viewport of ~555px: comfortably past the ceiling, and far
+        // enough past it that a row growing or shrinking cannot turn this into a coin toss.
+        const rows = 12;
+        const made: string[] = [];
+        for (let index = 0; index < rows; index += 1) {
+            made.push(await createContainer(admin, fixtureParent, "document", `${shared} ${index}`));
+        }
+        await waitUntilFindable(admin, shared, made.at(-1)!);
+
         await signIn(page);
 
         await page.keyboard.press("Shift");
@@ -674,9 +686,12 @@ test.describe("the shell", () => {
         await dialog.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
         const topWhenEmpty = (await dialog.boundingBox())!.y;
 
-        // A term the seeded tree answers with more rows than fit, so the box reaches its ceiling.
-        await input.fill("test");
-        await expect(page.getByTestId("search-hit").first()).toBeVisible();
+        await input.fill(shared);
+        // Enough rows that the box *must* reach its ceiling. Asserted rather than assumed: this used
+        // to search for `test` and lean on whatever the account happened to hold, which is a different
+        // number depending on which specs have run — so the test passed alone and failed beside
+        // `containers.spec.ts`, reporting that the palette does not scroll.
+        await expect(page.getByTestId("search-hit")).toHaveCount(rows, { timeout: 15_000 });
 
         // The box grew downwards only. A pixel of slack for sub-pixel layout, not for a 130px jump.
         await expect

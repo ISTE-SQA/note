@@ -68,6 +68,11 @@ const probe: ContainerTypeImpl = {
  * The reveal reaches the **mounted component** through a navigator, which is what mail and
  * RocketChat do and is the only version of this that tests anything: see `lib/nests.ts`.
  */
+/** The locator the fabricated upstream hit above carries, so `reveal` can tell it from a real one. */
+function isProbeUpstream(locator: unknown): boolean {
+    return typeof locator === "object" && locator !== null && "probeUpstream" in locator;
+}
+
 const nest: ContainerTypeImpl = {
     type: "probe-nest",
 
@@ -76,7 +81,44 @@ const nest: ContainerTypeImpl = {
     },
 
     reveal(ctx, hit): boolean {
+        // An upstream hit is not a container here and there is nothing to show in place. Saying so
+        // is what makes the shell fall back to opening it, which is the contract being fixtured.
+        if (isProbeUpstream(hit.locator)) {
+            return false;
+        }
         return nestFor(ctx)?.show(hit.containerId) ?? false;
+    },
+
+    /**
+     * The **upstream** half of a search panel (ADR 0062), fabricated.
+     *
+     * The two types that answer this in earnest — a mail account and a RocketChat server — need
+     * somebody else's server to exist before they say anything at all, so the panel's second section
+     * had no browser test: not the heading over it, not the heading it puts over the local half in
+     * response, and not the note underneath. That section is also the one part of the search panel a
+     * reader asked us to explain, which is a good sign it is worth pinning the wording of.
+     *
+     * Fabricated **without a service**, unlike the real ones. A plugin's `searchUpstream` runs in the
+     * client and is free to answer from anywhere; what is under test here is the panel, and a fixture
+     * that needed a mirror running would test the mirror instead.
+     */
+    async searchUpstream(ctx, request) {
+        return {
+            hits: [
+                {
+                    id: `probe-upstream:${request.query}`,
+                    // Nothing else honest to put here: this hit has no container in this instance.
+                    // It is also the right fallback, being what a click that cannot mirror opens.
+                    containerId: ctx.containerId,
+                    type: "probe-nest",
+                    title: `${request.query} upstream`,
+                    snippet: "Not copied here yet.",
+                    locator: { probeUpstream: true }
+                }
+            ],
+            truncated: false,
+            source: "the probe's server"
+        };
     },
 
     /**

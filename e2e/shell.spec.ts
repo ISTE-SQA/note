@@ -54,6 +54,36 @@ async function seed(type: string, title: string): Promise<{ id: string }> {
 }
 
 /**
+ * The same, with a `config` and anywhere in the tree.
+ *
+ * `createContainer` deliberately does not take one — nearly every fixture is a title and a type. A
+ * mirrored container is the exception: a chat room *is* its config, and a message with no `at` and no
+ * `messageId` is not a message the view will draw.
+ */
+async function seedWithConfig(
+    type: string,
+    parentId: string,
+    title: string,
+    config: Record<string, unknown>
+): Promise<string> {
+    const created = await admin.api.post("/api/containers", {
+        headers: { authorization: `Bearer ${admin.token}` },
+        data: { type, parentId, title, config }
+    });
+    expect(created.status(), `creating a ${type} returned ${created.status()}`).toBe(201);
+    return ((await created.json()) as { id: string }).id;
+}
+
+/** A container's body, which for a chat message is what it says. */
+async function writeContent(containerId: string, text: string): Promise<void> {
+    const written = await admin.api.put(`/api/containers/${containerId}/content`, {
+        headers: { authorization: `Bearer ${admin.token}` },
+        data: { text, mode: "replace" }
+    });
+    expect(written.ok(), `writing content returned ${written.status()}`).toBeTruthy();
+}
+
+/**
  * Opens the fixture directory and waits for one of this test's containers to appear in it.
  *
  * Everything the suite makes lives in `Tests` rather than at the top level, so the row a test wants
@@ -1109,5 +1139,177 @@ test.describe("the shell", () => {
         await page.keyboard.press("Control+f");
         await expect(inDocument.getByTestId("container-search")).toBeVisible();
         await expect(inDocument.getByTestId("search-filters")).toHaveCount(0);
+    });
+
+    /**
+     * The two halves of a mirrored container's answer, and what they are called (ADR 0062).
+     *
+     * The heading over the upstream half used to read "On the server", and the first person to meet
+     * it asked what it meant — fairly, because Note has a server, everything above the heading came
+     * from it, and nothing on screen said otherwise. So the heading names the *other* system, and the
+     * local half gets a heading of its own so that the pair reads as a comparison: these are here,
+     * those are not here yet. The wording is asserted rather than described because it is the whole
+     * of the fix.
+     */
+    test("separates what is already in Note from what is only on the server it mirrors", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const nestTitle = `Upstream nest ${stamp}`;
+        const shared = `Zibbleupstream${stamp}`;
+
+        const nest = await createContainer(admin, fixtureParent, "probe-nest", nestTitle);
+        const probeId = await createContainer(admin, nest, "probe", `${shared} probe`);
+        await waitUntilFindable(admin, shared, probeId);
+
+        await signIn(page);
+        await openFixtures(page, nestTitle);
+        await row(page, nestTitle).dblclick();
+
+        const live = page.locator("[data-testid=layout-instance][data-visible]");
+        await page.keyboard.press("Control+f");
+        const panel = live.getByTestId("container-search");
+        await panel.getByTestId("container-search-input").fill(shared);
+
+        // One from the index, one the fixture says is still on its own server.
+        await expect(panel.getByTestId("container-search-hit")).toHaveCount(2, { timeout: 15_000 });
+
+        // Named, both of them. "On the server" said neither which server nor that the rows above it
+        // were the ones that had been copied in.
+        await expect(panel.getByTestId("container-search-local-heading")).toHaveText("In Note");
+        await expect(panel.getByTestId("container-search-upstream-heading")).toHaveText("Only on the probe's server");
+
+        // And the local heading exists only to contrast with the other one: a search that reaches no
+        // upstream is one list, and heading it "In Note" would be answering a question nobody asked.
+        await page.getByTestId("container-search-close").click();
+        await expandRow(page, nestTitle);
+        await row(page, `${shared} probe`).dblclick();
+        const inProbe = page.locator("[data-testid=layout-instance][data-visible]");
+        await page.keyboard.press("Control+f");
+        const probePanel = inProbe.getByTestId("container-search");
+        await probePanel.getByTestId("container-search-input").fill(shared);
+        await expect(probePanel.getByTestId("container-search-local-heading")).toHaveCount(0);
+    });
+
+    /**
+     * A **threaded** reply, revealed into the panel it actually lives in.
+     *
+     * RocketChat keeps a thread's replies out of the channel — they are not in the transcript at all
+     * — so revealing one means opening the thread panel on the message that started it and scrolling
+     * *there*. The code did that with the wrong id: `threadId` is RocketChat's message id and the
+     * thread panel is keyed by the parent's **container** id, so the panel never opened, the reply
+     * was never drawn, and every search hit on a threaded message fell back to opening the message
+     * alone in a tab — one line of chat with no thread around it.
+     *
+     * Seeded as containers rather than mirrored, because the view reads the platform's own copy and
+     * never talks to RocketChat to draw a room: that is what makes this testable without a server.
+     */
+    test("opens a chat thread on the reply a search found in it", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const word = `Zibblethread${stamp}`;
+        const roomTitle = `thread-room-${stamp}`;
+
+        const server = await createContainer(admin, fixtureParent, "rocketchat-server", `Chat ${stamp}`);
+        const group = await seedWithConfig("rocketchat-group", server, "Channels", { group: "channels" });
+        const room = await seedWithConfig("rocketchat-channel", group, roomTitle, {
+            channelId: `rid-${stamp}`,
+            kind: "c",
+            reachedStart: true
+        });
+
+        const said = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
+        // A few lines of room, so the transcript is a transcript. Deliberately few: every one of
+        // these is a container plus a body, and so an indexing job, and the suite shares one indexer
+        // with every other spec running beside it.
+        for (let index = 0; index < 3; index += 1) {
+            const filler = await seedWithConfig("rocketchat-message", room, `Filler ${index}`, {
+                messageId: `fill-${stamp}-${index}`,
+                at: said(400 - index),
+                authorName: "Ada Filler",
+                username: "ada"
+            });
+            await writeContent(filler, `Ordinary chatter number ${index}.`);
+        }
+
+        const parent = await seedWithConfig("rocketchat-message", room, "About the release", {
+            messageId: `parent-${stamp}`,
+            at: said(300),
+            authorName: "Bo Parent",
+            username: "bo",
+            replyCount: 1
+        });
+        await writeContent(parent, "What did we decide about the release?");
+
+        const reply = await seedWithConfig("rocketchat-message", room, `${word} decision`, {
+            messageId: `reply-${stamp}`,
+            at: said(299),
+            authorName: "Cy Reply",
+            username: "cy",
+            // The whole point: this reply is in the thread, and so in no transcript.
+            threadId: `parent-${stamp}`
+        });
+        await writeContent(reply, `${word} we decided to ship it on the Friday.`);
+        await waitUntilFindable(admin, word, reply);
+
+        await signIn(page);
+        await openFixtures(page, `Chat ${stamp}`);
+        await expandRow(page, `Chat ${stamp}`);
+        await expandRow(page, "Channels");
+        await row(page, roomTitle).dblclick();
+
+        const live = page.locator("[data-testid=layout-instance][data-visible]");
+        await expect(live.locator("[data-slot=chat-conversation]")).toBeVisible({ timeout: 20_000 });
+
+        await page.keyboard.press("Control+f");
+        const panel = live.getByTestId("container-search");
+        await panel.getByTestId("container-search-input").fill(word);
+        const hits = panel.getByTestId("container-search-hit");
+        await expect(hits.first()).toBeVisible({ timeout: 20_000 });
+        await hits.first().click();
+
+        /**
+         * The thread panel is open on the parent, and the reply is drawn inside it — neither of which
+         * happened before: the panel stayed shut and the shell opened the message in a tab.
+         *
+         * Scoped to the panel, because the message that *starts* a thread is in both places at once:
+         * it is an ordinary line of the transcript as well as the head of the thread.
+         */
+        const thread = live.locator('aside[aria-label="Thread"]');
+        await expect(thread).toBeVisible({ timeout: 20_000 });
+        const replyRow = thread.locator(`[data-container-id="${reply}"]`);
+        await expect(replyRow).toBeVisible({ timeout: 20_000 });
+        await expect(thread.locator(`[data-container-id="${parent}"]`)).toBeVisible();
+        // Still one tab: revealed in place, not opened beside.
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+
+        /**
+         * And the mark re-lights on a second click, mid-fade.
+         *
+         * A CSS animation runs when the attribute driving it appears, so clicking the same result
+         * again changed nothing and looked like a dropped click. Measured on the animation's own
+         * clock: it has to go *backwards*.
+         */
+        const clock = async (): Promise<number> =>
+            replyRow.evaluate(
+                (element) =>
+                    element
+                        .getAnimations({ subtree: true })
+                        .filter((animation) => "animationName" in animation)
+                        .map((animation) => Number(animation.currentTime ?? 0))[0] ?? -1
+            );
+        await expect(async () => expect(await clock()).toBeGreaterThan(0)).toPass({ timeout: 5_000 });
+        await page.waitForTimeout(600);
+        const midFade = await clock();
+        await hits.first().click();
+        /**
+         * Running **and** rewound. Both halves are load-bearing: an animation that has finished drops
+         * out of `getAnimations` entirely, so "there is no animation" would otherwise read as "it
+         * went backwards" and this passed against the very bug it was written for.
+         */
+        await expect(async () => {
+            const now = await clock();
+            expect(now, "the mark's animation should still be running").toBeGreaterThanOrEqual(0);
+            expect(now, "and should have restarted from the top").toBeLessThan(midFade);
+        }).toPass({ timeout: 3_000 });
     });
 });

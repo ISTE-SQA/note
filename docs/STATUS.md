@@ -2,6 +2,50 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-25, last: the fix that looked applied and did nothing.**
+
+`textSummarisesChildren` (above) was reported still broken: searching `test` returned the `backlog`
+channel _and_ every message in it. Both halves of that were true, and neither was the rule being
+wrong.
+
+**The rows were stale.** The index self-heals in one direction only. `search_document.updated_at` is
+written as the container's own, so a row _older_ than the thing it describes is one left join away —
+a rename the hook missed, a container that predates the index. A row that is a perfectly current
+answer to a question the platform has since stopped asking is invisible to that test, and always will
+be. Every chat room indexed before the rule kept its transcript body for ever, while rooms created
+afterwards were clean: the worst of both, and impossible to see from the code. `npm run -w @note/server
+reindex [types...]` queues the ordinary index job for each container and lets the server do the work
+through the path a rename takes.
+
+**And the rule was written the wrong way round.** It asked the plugin's service for the transcript and
+_then_ discarded it. The chat service answers that by walking two hundred children and fetching each
+one's text through the API — so re-indexing thirty rooms was thousands of requests for an answer
+nobody wanted. It tripped the rate limiter, timed the service out, and `body()` caught the failure and
+left every row exactly as it was. The first reindex changed nothing at all.
+
+A walk now carries whether it is producing an index row, and a summarising type is **not asked**: the
+title is the row. The read path is untouched — the agent, `read_container` and export still get the
+transcript, which is a different question asked by a different caller. Measured afterwards on the
+instance that reported it: `test` returns twenty messages and no channels, and `backlog` and `general`
+are still found by their own names.
+
+### Two fields that were not fields
+
+The container panel's search box used the shared `Input` and then removed its border, its shadow and
+its focus ring, sitting inside the panel's own bordered header — so what was on screen was a bar with
+a caret in it. The start page did the reverse: a bare `<input>` inside a box that hand-rolled `Input`'s
+border, shadow and ring, which is a second answer to what a field looks like and drifts from the first
+the moment either is touched. Both are the component now, at the size each wants, icon inside.
+
+### Still open
+
+A channel's **topic** is no longer searchable. It used to be, incidentally, by being a line of the
+transcript body. Indexing it deliberately means the indexer knowing which `config` fields describe a
+container, which it currently cannot: `SearchService` has no type registry, and the projection that
+does have one feeds the agent as well. It is worth doing and it is not done.
+
+---
+
 **2026-08-25, later still: four reports about the search panel, and the premise was wrong.**
 
 The panel had grown a second section headed "Only on Rocket.Chat", and a reader asked what it meant.

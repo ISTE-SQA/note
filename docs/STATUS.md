@@ -2,7 +2,38 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-25, last: a result row says what the reader cannot already see** (ADR 0064).
+**2026-08-25, last: a result row for an appointment, and three rows that were drawn wrong.**
+
+Four reports against the rows ADR 0064 had just rebuilt, and the calendar was three of them.
+
+- **A calendar now captures its subtree** (`searchCapture: true`, ADR 0060). Its entries are
+  containers, so a hit on one opened the appointment alone in a tab — a date with no week around it —
+  and `reveal`, which moves the calendar to the day, could only ever be reached from a `Ctrl+F`
+  _inside_ the calendar. The comment in `lib/reveal.ts` named this exact failure and stopped one line
+  short of declaring the fix.
+- **An event draws its own row** (`CalendarHitRow.vue`), shaped like `EventEmbed`: the date block, the
+  title, and the when spelled out. The index writes an event's _title_ into `search_document` and
+  nothing else, so the fields are fetched — one batched request per page of rows, the same
+  `batchLoader` mail and chat use.
+- **`… / Work calendar / 2026 / August` is gone twice over.** The periods are this plugin's own
+  shelving and the row filters them out; and `hitLocation` no longer spends an ellipsis to hide a
+  single level, because "… /" is a segment wide and concealing one folder reads as "this is buried
+  somewhere" when it is one below Home.
+- **The mail avatar was an ellipse.** `MailAvatar` is a flex item in the search row and had no
+  `shrink-0`: 18px wide in a 28px box, initials squeezed into it, whenever the subject beside it was
+  long. In the list's grid it never showed, because a grid item is placed rather than flexed.
+- **The chat and mail rows did not fill the row.** `.chat-hit-body` / `.mail-hit-body` were
+  `flex: 0 1 auto`, so a short message left the column hugging the avatar in the left third of a 646px
+  panel and the `margin-left: auto` under the timestamp pushed it to the far edge of _that_. Both
+  statements the head line makes — ellipse the location, park the time on the right — are about the
+  width of the panel, and neither was true until the body had it.
+
+Measured in a browser on the reporting instance: the body is 614 of 646px, the avatar is 28×28, and a
+`Team-Meeting` search reads `10 AUG | Team-Meeting · Work calendar / Mon, Aug 10, 2026, 10:00–11:00 ·
+Raum 1.204` in the palette and drops `Work calendar` inside the calendar. `e2e/shell.spec.ts` →
+"moves a calendar to the day an entry is on" now covers the palette half as well.
+
+**2026-08-25: a result row says what the reader cannot already see** (ADR 0064).
 
 One shape for every hit in all three lists — the palette, the start page and a container's own panel —
 and it is **two lines: where it is, and what matched**. The first line is optional, and that is the

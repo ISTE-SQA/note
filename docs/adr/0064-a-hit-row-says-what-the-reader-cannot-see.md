@@ -67,7 +67,9 @@ already carries:
 
 What survives is handed to the row as `{ entries, text, here }`: `text` is a breadcrumb, trimmed to the
 **nearest** three with a leading ellipsis, and `entries` is the untrimmed list for a row that knows
-better. `here` marks the other shape of hit — one _inside_ the container being searched — where there
+better. The ellipsis has to earn its place — a fourth level is drawn rather than hidden, because "… /"
+is a segment wide and spending it to conceal one folder buys nothing and reads as "this is buried
+somewhere", which is the opposite of the truth. `here` marks the other shape of hit — one _inside_ the container being searched — where there
 is no ancestry and `hit.title` is the provider's own name for a position.
 
 Two rules follow, and they are the whole of the behaviour:
@@ -102,6 +104,15 @@ row the same ref the view keeps it in, because a panel hands its rows the mounte
 context. So the chat row drops the open room and the mail row drops the open mailbox, one level below
 where the shell's scope can reach. The two lists that stand nowhere have no `view` on their context and
 skip it, correctly.
+
+**A type that is an application over its subtree has to say so, or none of this reaches it.** The
+calendar was the case that proved it: its entries are containers filed under folders the plugin makes
+itself, so a hit read `… / Work calendar / 2026 / August` — a leading ellipsis standing for the single
+folder above a calendar at the top of the tree, over two levels of shelving nobody made — and clicking
+it opened the appointment alone in a tab, which is a date with no week around it. `reveal` had existed
+since ADR 0059 and could only ever be reached from _inside_ the calendar. One `searchCapture: true`
+(ADR 0060) fixes the going and the front of the breadcrumb at once, and a `renderHit` on the event
+drops the periods and says the thing no index can know: **when it is**.
 
 **An upstream hit (ADR 0062) has to be comparable.** Its room is not a container here, so it carries a
 synthetic path entry — and inside that room's own panel the entry now carries the _searched

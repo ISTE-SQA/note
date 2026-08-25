@@ -1105,12 +1105,17 @@ test.describe("the shell", () => {
     });
 
     /**
-     * A **calendar** goes to the day (ADR 0059, phase 6).
+     * A **calendar** goes to the day (ADR 0059, phase 6), from inside it and from the palette.
      *
      * The type with no provider of its own: its entries are containers, so the index answers what
      * matches better than the plugin could. What it cannot do is the going — an appointment opened in
      * a tab is a date with no week around it — so this asserts the *reveal*, which is the whole of
-     * what the calendar contributes.
+     * what the calendar contributes, and the `searchCapture` that is what lets a hit from anywhere
+     * else reach it (ADR 0060).
+     *
+     * The row is the third claim (ADR 0064): an appointment's whole point is **when** it is, which is
+     * a field the index never sees, and the year and month it is filed under are this plugin's own
+     * shelving rather than a place anybody would name.
      *
      * Seeded through the API rather than typed, because an event is configuration and not a document
      * (ADR 0021): there is no CRDT here for a UI to be the only writer of.
@@ -1138,9 +1143,27 @@ test.describe("the shell", () => {
         await waitUntilFindable(admin, entry, ((await created.json()) as { id: string }).id);
 
         await signIn(page);
-        await openFixtures(page, title);
-        await row(page, title).dblclick();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(0);
 
+        /**
+         * From the palette, with nothing open: the row says which calendar and what day, and the
+         * click opens the **calendar** rather than the appointment on its own.
+         */
+        await page.keyboard.press("Control+k");
+        await page.getByTestId("search-palette-input").fill(entry);
+        const found = page.getByTestId("search-hit").filter({ hasText: entry });
+        await expect(found).toHaveCount(1, { timeout: 15_000 });
+        // The date block, which is the row's answer before anybody reads a word of it. Not the folders
+        // between: `2026 / August` is where this plugin files an entry, not where it is.
+        await expect(found.getByTestId("calendar-hit-when")).toContainText(String(day.getDate()));
+        await expect(found.getByTestId("calendar-hit-where")).toHaveText(title);
+
+        await found.click();
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+        await expect(tab(page, title)).toBeVisible();
+        await expect(tab(page, entry)).toHaveCount(0);
+
+        // No second door needed: the palette opened it, which is the point of the assertions above.
         const live = page.locator("[data-testid=layout-instance][data-visible]");
         // The calendar's own furniture — there is no `data-slot` on this view, and the toolbar is
         // what says the grid is up.
@@ -1151,6 +1174,11 @@ test.describe("the shell", () => {
         await panel.getByTestId("container-search-input").fill(entry);
         const hits = panel.getByTestId("container-search-hit");
         await expect(hits).toHaveCount(1, { timeout: 15_000 });
+
+        // Inside the calendar the same row stops naming it — the searched container is the one place
+        // on the screen the reader is certain of (ADR 0064) — and still says when.
+        await expect(hits.getByTestId("calendar-hit-where")).toHaveCount(0);
+        await expect(hits.getByTestId("calendar-hit-when")).toContainText(String(day.getDate()));
 
         await hits.first().click();
 

@@ -1,5 +1,5 @@
 import { batchLoader } from "@note/ui/lib/batch";
-import type { ContainerContext } from "@note/plugin-api";
+import type { HitRowContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 
 /**
@@ -13,9 +13,9 @@ import type { Container } from "@note/protocol";
  * One loader per panel, keyed by the context the shell built for that view, so the loader and
  * everything it remembers go when the view does.
  */
-const loaders = new WeakMap<ContainerContext, (id: string) => Promise<Container | undefined>>();
+const loaders = new WeakMap<HitRowContext, (id: string) => Promise<Container | undefined>>();
 
-export function containerLoader(ctx: ContainerContext): (id: string) => Promise<Container | undefined> {
+export function containerLoader(ctx: HitRowContext): (id: string) => Promise<Container | undefined> {
     let load = loaders.get(ctx);
     if (!load) {
         load = batchLoader<Container>((ids) => ctx.containers.many(ids));

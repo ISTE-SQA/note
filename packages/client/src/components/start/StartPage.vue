@@ -3,6 +3,9 @@ import BrandMark from "@/components/BrandMark.vue";
 import { openContainer, openSearchHit } from "@/components/search/navigate";
 import SearchFilters from "@/components/search/SearchFilters.vue";
 import SearchHitRow from "@/components/search/SearchHitRow.vue";
+import PluginHitRow from "@/components/search/PluginHitRow.vue";
+import { rowContextFor } from "@/components/search/rows";
+import { fromIndex } from "@/state/container-search";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { ensureIcons, resolveIcon } from "@/components/sidebar/icons";
 import { containersById, ensureContainer } from "@/state/containers";
@@ -261,7 +264,8 @@ function pathOf(containerId: string): string {
                             data-testid="search-hit"
                             @click="openSearchHit(hit)"
                         >
-                            <SearchHitRow :hit="hit" show-snippet show-date />
+                            <PluginHitRow v-if="rowContextFor(hit)" :hit="fromIndex(hit)" :ctx="rowContextFor(hit)!" />
+                            <SearchHitRow v-else :hit="hit" show-snippet show-date />
                         </button>
                     </li>
                 </ul>

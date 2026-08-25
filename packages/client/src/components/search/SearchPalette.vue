@@ -2,6 +2,9 @@
 import { openSearchHit } from "@/components/search/navigate";
 import type { SearchHit } from "@note/protocol";
 import SearchHitRow from "@/components/search/SearchHitRow.vue";
+import PluginHitRow from "@/components/search/PluginHitRow.vue";
+import { rowContextFor } from "@/components/search/rows";
+import { fromIndex } from "@/state/container-search";
 import { Command, CommandGroup, CommandItem, CommandList } from "@note/ui/command";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@note/ui/dialog";
 import { ScrollArea } from "@note/ui/scroll-area";
@@ -194,7 +197,12 @@ async function openFullSearch(): Promise<void> {
                                 class="items-start py-2"
                                 @select="openHit(hit)"
                             >
-                                <SearchHitRow :hit="hit" show-snippet />
+                                <PluginHitRow
+                                    v-if="rowContextFor(hit)"
+                                    :hit="fromIndex(hit)"
+                                    :ctx="rowContextFor(hit)!"
+                                />
+                                <SearchHitRow v-else :hit="hit" show-snippet />
                             </CommandItem>
                         </CommandGroup>
 

@@ -243,6 +243,8 @@ export async function whenPluginsSettled(): Promise<void> {
 
 async function runRefresh(): Promise<void> {
     settling = true;
+    // A rebuilt plugin must not keep the context built against the version before it.
+    listContexts.clear();
     if (loaded.size === 0) {
         status.value = "loading";
     }
@@ -1279,6 +1281,30 @@ function openDocument(containerId: string, disposers: (() => void)[]): Promise<D
     const lease = documents.open(containerId);
     disposers.push(lease.release);
     return Promise.resolve(lease.handle);
+}
+
+/**
+ * One plugin's context, reused, for search rows drawn where there is no container to stand in.
+ *
+ * The global palette searches everything and is attached to nothing, so a row that its type wants to
+ * draw itself (`renderHit`) has no *searched* container's context to be handed. It still needs
+ * `containers` and `blobs` — a chat row fetches the message to find out who said it — and those live
+ * on the plugin's context, which needs no container at all.
+ *
+ * Memoised per plugin rather than made per row: a palette draws twenty of these and throws them away
+ * on every keystroke, and the context is stateless enough to share. Cleared when the registry
+ * reloads, so a rebuilt plugin does not keep the old one.
+ */
+const listContexts = new Map<string, PluginContext>();
+
+export function pluginContextFor(pluginId: string): PluginContext {
+    const existing = listContexts.get(pluginId);
+    if (existing) {
+        return existing;
+    }
+    const made = createPluginContext(pluginId);
+    listContexts.set(pluginId, made);
+    return made;
 }
 
 export function createPluginContext(

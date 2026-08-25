@@ -5,7 +5,7 @@ import { isUpstream } from "../lib/upstream";
 import { readMessage, type MessageInfo } from "../lib/config";
 import { MarkedText } from "@note/ui/snippet";
 import { RelativeTime } from "@note/ui/time";
-import type { ContainerContext, ContainerSearchHit } from "@note/plugin-api";
+import type { ContainerSearchHit, HitRowContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, shallowRef, watch } from "vue";
 
@@ -21,7 +21,7 @@ import { computed, shallowRef, watch } from "vue";
  * same mail. The container is fetched — the index has no idea what a sender is — and until it arrives
  * the row draws the subject and the snippet, which is what the hit already carries.
  */
-const props = defineProps<{ hit: ContainerSearchHit; ctx: ContainerContext }>();
+const props = defineProps<{ hit: ContainerSearchHit; ctx: HitRowContext }>();
 
 const container = shallowRef<Container>();
 

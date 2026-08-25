@@ -5,7 +5,7 @@ import { isUpstream } from "../lib/upstream";
 import { readMessage } from "../lib/config";
 import { MarkedText } from "@note/ui/snippet";
 import { RelativeTime } from "@note/ui/time";
-import type { ContainerContext, ContainerSearchHit } from "@note/plugin-api";
+import type { ContainerSearchHit, HitRowContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, shallowRef, watch } from "vue";
 
@@ -25,7 +25,7 @@ import { computed, shallowRef, watch } from "vue";
  * author is. `containerLoader` makes that one request for the whole page; until it answers, the row
  * draws what the hit has, which is the message and where it was said.
  */
-const props = defineProps<{ hit: ContainerSearchHit; ctx: ContainerContext }>();
+const props = defineProps<{ hit: ContainerSearchHit; ctx: HitRowContext }>();
 
 const container = shallowRef<Container>();
 
@@ -57,13 +57,22 @@ const name = computed(() => info.value?.authorName || info.value?.username || up
 const when = computed(() => info.value?.at || upstream.value?.at || "");
 const colours = computed(() => avatarColours(info.value?.username ?? name.value, info.value?.authorName ?? ""));
 const avatarUrl = computed(() => {
-    const server = props.ctx.container.value;
+    /**
+     * Only when the row is being drawn *inside* the server's own search panel.
+     *
+     * A panel on a room has the room's config, which has no faces in it; the palette and the start
+     * page have no searched container at all and hand this plugin's own context instead. Fetching the
+     * server per row to find a face would undo the batching this row exists inside, so initials are
+     * the answer in all three — the documented fallback, drawn in the mirror's own colours, and not a
+     * failure.
+     */
+    const server = "container" in props.ctx ? props.ctx.container.value : undefined;
+    if (!server || server.type !== "rocketchat-server") {
+        return "";
+    }
     const avatars = (server.config as { avatars?: Record<string, string> } | null)?.avatars ?? {};
     const blobId = info.value ? avatars[info.value.username] : undefined;
-    // Only when the panel is attached to the server itself. A panel on a room has the room's config,
-    // which has no faces in it, and fetching the server per row to find one would undo the batching
-    // this row exists inside — initials are the documented fallback and are not a failure.
-    return blobId && server.type === "rocketchat-server" ? props.ctx.blobs.contentUrl(blobId, server.id) : "";
+    return blobId ? props.ctx.blobs.contentUrl(blobId, server.id) : "";
 });
 
 const room = computed(() => roomOfHit(props.hit));

@@ -4,7 +4,7 @@ import { pluginBaseSheet } from "@/lib/plugin-shadow";
 import { theme } from "@/lib/theme";
 import { uiSheet } from "@/lib/ui-stylesheet";
 import { containerTypeFor, stylesheetsFor } from "@/state/plugins";
-import type { ContainerContext, ContainerSearchHit } from "@note/plugin-api";
+import type { ContainerSearchHit, HitRowContext } from "@note/plugin-api";
 import { ConfigProvider } from "reka-ui";
 import { createApp, h, onBeforeUnmount, onMounted, useTemplateRef, watch, type App } from "vue";
 
@@ -26,8 +26,16 @@ import { createApp, h, onBeforeUnmount, onMounted, useTemplateRef, watch, type A
  */
 const props = defineProps<{
     hit: ContainerSearchHit;
-    /** The *searched* container's context, so a row can reach `ui` and `containers`. Not the hit's. */
-    ctx: ContainerContext;
+    /**
+     * The *searched* container's context where there is one, so a row can reach `ui` and `containers`.
+     * Never the hit's — see `renderHit`.
+     *
+     * The palette and the start page search everything and stand in no container, and hand the
+     * declaring plugin's own context instead (`rows.ts`). Both carry what a row actually uses; a row
+     * that wants the searched container narrows with `"container" in ctx` and has an answer for when
+     * it is not there.
+     */
+    ctx: HitRowContext;
 }>();
 
 const host = useTemplateRef<HTMLElement>("host");

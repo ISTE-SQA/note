@@ -4,6 +4,7 @@ import {
     adminEmail,
     adminPassword,
     createContainer,
+    expandRow,
     resetLayout,
     waitUntilFindable,
     testsRoot,
@@ -892,5 +893,221 @@ test.describe("the shell", () => {
         await hits.filter({ hasText: loose }).click();
         await expect(page.getByTestId("layout-tab")).toHaveCount(2);
         await expect(tab(page, loose)).toBeVisible();
+    });
+
+    /**
+     * A **table** answers with the cell (ADR 0059, phase 6).
+     *
+     * The claim the index cannot make, one type further on from the document above: a table is forty
+     * rows of short strings, and "this table matched" does not say which one. Typed rather than
+     * seeded, for the same reason the document's test types — a grid's cells live in a CRDT and the
+     * editor is the only writer there is.
+     */
+    test("finds the cell in a table, and puts the caret in it", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const title = `Grid ${stamp}`;
+        // A table is `creatableIn: ["document", ...]` — it is a thing you put in a page — so the
+        // fixture is a page with one in it, opened on its own.
+        const page_ = await createContainer(admin, fixtureParent, "document", `Page ${stamp}`);
+        await createContainer(admin, page_, "table", title);
+
+        await signIn(page);
+        await openFixtures(page, `Page ${stamp}`);
+        await expandRow(page, `Page ${stamp}`);
+        await row(page, title).dblclick();
+
+        const live = page.locator("[data-testid=layout-instance][data-visible]");
+        const cell = (rowIndex: number, column: number) =>
+            live.locator(`[data-cell="${rowIndex}-${column}"] .note-table-field`);
+        await expect(cell(0, 0)).toBeVisible({ timeout: 15_000 });
+
+        // A header row and one data row under it, so the hit can be named by its column's heading.
+        await cell(0, 1).click();
+        await page.keyboard.type("Owner");
+        await cell(1, 1).click();
+        await page.keyboard.type(`zibbleowner${stamp}`);
+        await cell(1, 0).click();
+
+        await page.keyboard.press("Control+f");
+        const panel = live.getByTestId("container-search");
+        await panel.getByTestId("container-search-input").fill(`zibbleowner${stamp}`);
+
+        const hits = panel.getByTestId("container-search-hit");
+        await expect(hits).toHaveCount(1, { timeout: 15_000 });
+        // Named by where it is, out of the table's own header row — not "match 1".
+        await expect(hits.first()).toContainText("Owner · row 1");
+
+        await hits.first().click();
+        // The caret is *in* the cell with the word selected, and no second tab was opened to do it.
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+        await expect(async () => {
+            const selected = await page.evaluate(() => {
+                // Down through the shadow roots: the cell is a `<textarea>` inside the plugin's root,
+                // and `document.activeElement` stops at the host that contains it.
+                let element: Element | null = document.activeElement;
+                while (element?.shadowRoot?.activeElement) {
+                    element = element.shadowRoot.activeElement;
+                }
+                const field = element as HTMLTextAreaElement | null;
+                return field?.value?.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0) ?? "";
+            });
+            expect(selected).toBe(`zibbleowner${stamp}`);
+        }).toPass({ timeout: 5000 });
+    });
+
+    /**
+     * A **calendar** goes to the day (ADR 0059, phase 6).
+     *
+     * The type with no provider of its own: its entries are containers, so the index answers what
+     * matches better than the plugin could. What it cannot do is the going — an appointment opened in
+     * a tab is a date with no week around it — so this asserts the *reveal*, which is the whole of
+     * what the calendar contributes.
+     *
+     * Seeded through the API rather than typed, because an event is configuration and not a document
+     * (ADR 0021): there is no CRDT here for a UI to be the only writer of.
+     */
+    test("moves a calendar to the day an entry is on", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const title = `Diary ${stamp}`;
+        const entry = `Zibbleretro${stamp}`;
+        const calendar = await createContainer(admin, fixtureParent, "calendar", title);
+        // Far enough from today that the month the calendar opens on cannot be the month it must move
+        // to, whenever this runs.
+        const day = new Date(Date.now() + 1000 * 60 * 60 * 24 * 120);
+        const iso = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+        const created = await admin.api.post("/api/containers", {
+            headers: { authorization: `Bearer ${admin.token}` },
+            data: {
+                type: "calendar-event",
+                parentId: calendar,
+                title: entry,
+                config: { start: iso, end: iso, allDay: true }
+            }
+        });
+        expect(created.status()).toBe(201);
+        await waitUntilFindable(admin, entry, ((await created.json()) as { id: string }).id);
+
+        await signIn(page);
+        await openFixtures(page, title);
+        await row(page, title).dblclick();
+
+        const live = page.locator("[data-testid=layout-instance][data-visible]");
+        // The calendar's own furniture — there is no `data-slot` on this view, and the toolbar is
+        // what says the grid is up.
+        await expect(live.getByRole("button", { name: "Today" })).toBeVisible({ timeout: 15_000 });
+
+        await page.keyboard.press("Control+f");
+        const panel = live.getByTestId("container-search");
+        await panel.getByTestId("container-search-input").fill(entry);
+        const hits = panel.getByTestId("container-search-hit");
+        await expect(hits).toHaveCount(1, { timeout: 15_000 });
+
+        await hits.first().click();
+
+        // The chip is on screen, in the calendar that was already open — one tab, not two.
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+        await expect(live.getByText(entry).first()).toBeVisible({ timeout: 10_000 });
+    });
+
+    /**
+     * A **library** answers by author and year (ADR 0059, phase 6).
+     *
+     * The provider that replaces the index's answer with a better-shaped one rather than a different
+     * one: a bibliography is searched by two words that must both match across different fields, and
+     * by identifiers that prose ranking is bad at. The row has to show *why* it matched, which is the
+     * half a field-aware search cannot leave out.
+     */
+    test("finds a source on a shelf by author and year, and says why", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const title = `Shelf ${stamp}`;
+        const library = await createContainer(admin, fixtureParent, "literature-library", title);
+        const created = await admin.api.post("/api/containers", {
+            headers: { authorization: `Bearer ${admin.token}` },
+            data: {
+                type: "literature",
+                parentId: library,
+                title: `Zibblepaper ${stamp}`,
+                config: {
+                    entryType: "article",
+                    citationKey: `zibblekey${stamp}`,
+                    fields: { author: "Barto, Andrew G.", year: "2018", journal: "Zibble Quarterly" }
+                }
+            }
+        });
+        expect(created.status()).toBe(201);
+
+        await signIn(page);
+        await openFixtures(page, title);
+        await row(page, title).dblclick();
+
+        const live = page.locator("[data-testid=layout-instance][data-visible]");
+        await expect(live.getByTestId("container-search")).toHaveCount(0);
+
+        await page.keyboard.press("Control+f");
+        const panel = live.getByTestId("container-search");
+        // Two words, matching two different fields — which a single-substring filter finds nothing for
+        // and which is exactly how somebody narrows a bibliography.
+        await panel.getByTestId("container-search-input").fill("barto 2018");
+
+        const hits = panel.getByTestId("container-search-hit");
+        await expect(hits).toHaveCount(1, { timeout: 15_000 });
+        await expect(hits.first()).toContainText(`Zibblepaper ${stamp}`);
+        // The evidence: the citation line, with both words marked.
+        await expect(hits.first()).toContainText("Barto");
+        await expect(hits.first()).toContainText("2018");
+        await expect(hits.first().locator("mark")).toHaveCount(2);
+    });
+
+    /**
+     * The filters, and where they are **not** offered (ADR 0059, phase 6).
+     *
+     * A filter that is silently ignored makes a result list look like a smaller answer rather than a
+     * different question, so the pills exist exactly where the platform's index is answering and
+     * nowhere else. Both halves of that are asserted here, because only one of them is visible in the
+     * feature that was asked for.
+     */
+    test("narrows a panel by type, and offers no filters where the container answers itself", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const folderTitle = `Narrow ${stamp}`;
+        const shared = `Zibblenarrow${stamp}`;
+        const folder = await createContainer(admin, fixtureParent, "directory", folderTitle);
+        const documentId = await createContainer(admin, folder, "document", `${shared} document`);
+        const drawingId = await createContainer(admin, folder, "excalidraw", `${shared} drawing`);
+        await waitUntilFindable(admin, shared, documentId);
+        await waitUntilFindable(admin, shared, drawingId);
+
+        await signIn(page);
+        await openFixtures(page, folderTitle);
+        await row(page, folderTitle).dblclick();
+
+        const live = page.locator("[data-testid=layout-instance][data-visible]");
+        await page.keyboard.press("Control+f");
+        const panel = live.getByTestId("container-search");
+        await expect(panel.getByTestId("search-filters")).toBeVisible();
+        await panel.getByTestId("container-search-input").fill(shared);
+
+        const hits = panel.getByTestId("container-search-hit");
+        await expect(hits).toHaveCount(2, { timeout: 15_000 });
+
+        await panel.getByTestId("filter-type").click();
+        await page.getByTestId("search-type-excalidraw").click();
+        await page.keyboard.press("Escape");
+
+        await expect(hits).toHaveCount(1, { timeout: 15_000 });
+        await expect(hits.first()).toContainText(`${shared} drawing`);
+
+        // And in a document, where the *document* answers `Ctrl+F`, there are no pills at all: it is
+        // handed a query and a limit, and a type filter there would do nothing.
+        await expandRow(page, folderTitle);
+        await row(page, `${shared} document`).dblclick();
+        const inDocument = page.locator("[data-testid=layout-instance][data-visible]");
+        await expect(inDocument.locator("[data-slot=note-editor]")).toBeVisible({ timeout: 15_000 });
+        await page.keyboard.press("Control+f");
+        await expect(inDocument.getByTestId("container-search")).toBeVisible();
+        await expect(inDocument.getByTestId("search-filters")).toHaveCount(0);
     });
 });

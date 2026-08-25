@@ -2,7 +2,30 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-25, last: a result row for an appointment, and three rows that were drawn wrong.**
+**2026-08-25, last: the mark on a found appointment, and a shortcut that costs nothing.**
+
+- **A found entry is lit, not outlined.** The mark was `box-shadow: 0 0 0 2px var(--ring)`, which on
+  an appointment _with a duration_ — a filled near-black block in the week — was invisible at the
+  size a chip is drawn, and around an all-day chip in the month read as a text field somebody had
+  clicked into. It is `box-shadow: inset 0 0 0 100vmax` of the brand at 45% now: an inset shadow
+  paints over the chip's own background and under its text, so one rule lights a bar that has a
+  colour and one that has none. Same idea as the wash a chat message gets on arrival.
+- **Every chip had square corners**, marked or not. `chipClass` built them as `rounded-l-${RADIUS}`
+  and Tailwind scans source text rather than running the file, so the rule was never emitted and the
+  template asked for a class that did not exist. Both corners are written out; the marked-chip rule
+  no longer forces `border-radius: inherit` either, which had squared off whatever it marked.
+  `packages/plugins/calendar/test/chip.test.ts` asserts the invariant — every utility `chipClass`
+  can return appears verbatim in the file that returns it — because nothing else can catch this.
+- **Double-tap Shift opens the palette** (IntelliJ's Search Everywhere; Note.md §6.1 updated).
+  `Mod+K` is unchanged and is still the chord the palette advertises. The tap was the agent's, and it
+  cannot be both — shell bindings beat every plugin's — so the agent is `Alt+A` now, with its corner
+  button untouched.
+
+Verified in a browser on the reporting instance, month and week, timed and all-day; the e2e reads the
+computed shadow inside one `evaluate`, because the mark is two seconds long and a locator assertion
+that catches it by luck is a flake either way.
+
+**2026-08-25: a result row for an appointment, and three rows that were drawn wrong.**
 
 Four reports against the rows ADR 0064 had just rebuilt, and the calendar was three of them.
 

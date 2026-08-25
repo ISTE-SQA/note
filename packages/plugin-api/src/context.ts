@@ -76,6 +76,18 @@ export interface ContainerApi {
      * instead. Ids the caller may not read are missing from the map rather than empty in it.
      */
     contents(ids: readonly string[]): Promise<Map<string, string>>;
+    /**
+     * The **containers** for a list of ids, in one request (ADR 0059).
+     *
+     * For a caller that holds ids and needs the rows behind them, which is what drawing a search
+     * result list is: a hit carries a title, a path and a snippet, and a plugin drawing its own row —
+     * a chat message as a face and a time, a mail as a sender and a date — needs the container. One
+     * `get` per row is a round trip per row for one screen.
+     *
+     * An id this user may not read is **missing from the map** rather than an error, exactly as it is
+     * missing from a listing of children.
+     */
+    many(ids: readonly string[]): Promise<Map<string, Container>>;
     create(
         request: Pick<CreateContainerRequest, "type" | "parentId"> & Partial<CreateContainerRequest>
     ): Promise<Container>;

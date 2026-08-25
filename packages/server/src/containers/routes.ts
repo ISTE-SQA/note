@@ -13,6 +13,7 @@ import {
     containerSearchResponseSchema,
     containerTextQuerySchema,
     containerTextSchema,
+    containersQuerySchema,
     contentsQuerySchema,
     CONTENTS_LIMIT,
     copyContainerRequestSchema,
@@ -21,6 +22,7 @@ import {
     embedCheckSchema,
     idSchema,
     moveContainerRequestSchema,
+    readContainersResponseSchema,
     readContentResponseSchema,
     readContentsResponseSchema,
     secretStatusSchema,
@@ -501,6 +503,36 @@ export async function registerContainerRoutes(app: FastifyInstance): Promise<voi
         async (request) => {
             const row = await containers.row(request.params.id);
             return { text: await app.contentWriter.read(actorOf(request), request.params.id, row.type) };
+        }
+    );
+
+    /**
+     * A page of **containers** by id, for a caller that has a list of ids and needs the rows.
+     *
+     * The counterpart of the batched body read below, and the same argument (ADR 0059): a search
+     * panel draws twenty rows, and a plugin drawing its own — a chat message as a face and a time —
+     * needs each hit's container. Twenty `get`s is twenty round trips to put one list up.
+     *
+     * Static path, before `:id`, for the reason `/roots` establishes. A container this caller may not
+     * read is **left out** rather than reported, which is the rule `children` follows: the answer must
+     * not disclose that an id exists.
+     */
+    routes.get(
+        "/api/containers/batch",
+        {
+            preHandler: app.requireUserOrService,
+            schema: {
+                tags: ["containers"],
+                querystring: containersQuerySchema,
+                response: { 200: readContainersResponseSchema, 400: apiErrorSchema }
+            }
+        },
+        async (request) => {
+            const ids = [...new Set(request.query.ids.split(",").filter(Boolean))].slice(0, CONTENTS_LIMIT);
+            const items = await Promise.all(
+                ids.map(async (id) => containers.get(actorOf(request), id).catch(() => undefined))
+            );
+            return { items: items.filter((item) => item !== undefined) };
         }
     );
 

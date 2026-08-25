@@ -253,3 +253,23 @@
 ::-webkit-scrollbar-thumb:hover {
     background-color: var(--muted-foreground);
 }
+
+/**
+ * The highlight in a search snippet (ADR 0059).
+ *
+ * Here rather than as Tailwind utilities on the component, because the component is drawn in **two
+ * kinds of root**: the shell's own list, and the shadow root of a plugin that draws its own hit rows.
+ * A plugin's sheet is compiled from that plugin's sources and knows nothing about a utility used only
+ * by `@note/ui`, so the classes simply were not in it and every marked word in a chat result fell back
+ * to the browser's own yellow — the same words, two colours, depending on which plugin drew the row.
+ *
+ * Scoped to `.note-snippet` rather than to `mark`: a wiki page or a document may contain a `<mark>`
+ * somebody wrote, and that one is the renderer's to style.
+ */
+
+.note-snippet mark {
+    background: color-mix(in oklab, var(--primary) 20%, transparent);
+    color: var(--foreground);
+    border-radius: calc(var(--radius) - 4px);
+    padding-inline: 0.125rem;
+}

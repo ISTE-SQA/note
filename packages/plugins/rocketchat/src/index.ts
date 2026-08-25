@@ -1,3 +1,4 @@
+import ChatHitRow from "./components/ChatHitRow.vue";
 import ChatView from "./views/ChatView.vue";
 import { isUpstream, revealUpstream, searchUpstream } from "./lib/upstream";
 import { navigatorFor } from "./lib/navigators";
@@ -195,6 +196,18 @@ const channel: ContainerTypeImpl = {
 
 const message: ContainerTypeImpl = {
     type: "rocketchat-message",
+
+    /**
+     * A search result for a message is drawn as a **message** (ADR 0059).
+     *
+     * On the type rather than on the room, because a row is drawn by whoever declared the hit's type:
+     * a search under a folder that happens to contain a chat returns mails, documents and messages at
+     * once, and this is the plugin that knows what a message looks like.
+     *
+     * The shell's own row would print the message twice — its title *is* its first line — and leave
+     * out who said it, which is what somebody scanning chat results is reading by.
+     */
+    renderHit: ChatHitRow,
     render(): Component {
         return MessageView;
     },

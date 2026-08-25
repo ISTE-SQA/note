@@ -389,6 +389,52 @@ describe("content written by a service", () => {
     });
 
     /**
+     * The bulk read a **search result list** draws from (ADR 0059).
+     *
+     * The same shape as the bodies above and the same silence: a plugin drawing its own rows — a chat
+     * message as a face and a time — needs the container behind each hit, and one request per row is a
+     * round trip per row to put one list up.
+     */
+    it("reads many containers at once, and leaves out the ones the caller may not read", async () => {
+        const { accountId } = await makeAccount();
+        const token = await serviceToken();
+        const ids: string[] = [];
+        for (const title of ["First", "Second"]) {
+            const message = await app.server.inject({
+                method: "POST",
+                url: "/api/containers",
+                headers: auth(token),
+                payload: { type: "acct-message", parentId: accountId, title }
+            });
+            ids.push(message.json().id as string);
+        }
+
+        const together = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/batch?ids=${ids.join(",")},${crypto.randomUUID()}`,
+            headers: auth(owner.token)
+        });
+
+        expect(together.statusCode).toBe(200);
+        // The id that does not exist is simply not in the answer — the same rule, so that "you may not
+        // read it" and "there is nothing there" are one response rather than two.
+        expect(
+            together
+                .json()
+                .items.map((item: { title: string }) => item.title)
+                .sort()
+        ).toEqual(["First", "Second"]);
+
+        const refused = await app.server.inject({
+            method: "GET",
+            url: `/api/containers/batch?ids=${ids.join(",")}`,
+            headers: auth(stranger.token)
+        });
+        expect(refused.statusCode).toBe(200);
+        expect(refused.json().items).toEqual([]);
+    });
+
+    /**
      * The bulk read a transcript draws from. One request for a page of a room, rather than one per
      * line of it — and it has to keep the same silence about what the caller may not see.
      */

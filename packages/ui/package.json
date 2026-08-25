@@ -22,6 +22,10 @@
             "types": "./src/components/schema-form/index.ts",
             "import": "./src/components/schema-form/index.ts"
         },
+        "./snippet": {
+            "types": "./src/components/snippet/index.ts",
+            "import": "./src/components/snippet/index.ts"
+        },
         "./time": {
             "types": "./src/components/time/index.ts",
             "import": "./src/components/time/index.ts"

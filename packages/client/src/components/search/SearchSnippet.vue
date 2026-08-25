@@ -1,26 +1,17 @@
 <script setup lang="ts">
-import { parseSnippet } from "@/components/search/snippet";
-import { computed } from "vue";
+import { MarkedText } from "@note/ui/snippet";
 
 /**
  * A `ts_headline` snippet, rendered.
  *
- * Nothing here is ever handed to `v-html`: {@link parseSnippet} reduces the server's HTML to runs of
- * plain text, this template puts each run in a text node and rebuilds the `<mark>` elements itself.
- * See `snippet.ts` for which end owns the escaping and why both do.
+ * The component is `@note/ui`'s since ADR 0059's plugin rows needed the same one — a chat message's
+ * row is drawn inside a plugin bundle and must not hand a snippet to `v-html` either. This wrapper
+ * stays because the shell's call sites name it, and because the shell's snippets are the server's
+ * where a plugin's are its own: if the two ever need to differ, this is where that would be said.
  */
-const props = defineProps<{ text: string; class?: string }>();
-
-const segments = computed(() => parseSnippet(props.text));
+defineProps<{ text: string; class?: string }>();
 </script>
 
 <template>
-    <span :class="props.class" data-testid="search-snippet">
-        <template v-for="(segment, index) in segments" :key="index">
-            <mark v-if="segment.marked" class="rounded-sm bg-primary/20 px-0.5 text-foreground">{{
-                segment.text
-            }}</mark>
-            <template v-else>{{ segment.text }}</template>
-        </template>
-    </span>
+    <MarkedText :text="text" :class="$props.class" />
 </template>

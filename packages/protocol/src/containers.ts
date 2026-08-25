@@ -508,6 +508,35 @@ export const readContentsResponseSchema = z.object({
 
 export type ReadContentsResponse = z.infer<typeof readContentsResponseSchema>;
 
+/**
+ * The same **containers**, for many at once.
+ *
+ * The counterpart of {@link contentsQuerySchema}, added for the same reason and by the same argument
+ * (ADR 0059): a search result list draws twenty rows, and a plugin that draws its own rows — a chat
+ * message as a face and a time, a mail as a sender and a date — needs each hit's container to do it.
+ * One request per row is twenty round trips and twenty permission checks to put one list up, which is
+ * exactly what the batched body read was introduced to stop.
+ *
+ * The limit is the same number: what a caller may ask for should not depend on which of the two it is
+ * asking about.
+ */
+export const containersQuerySchema = z.object({
+    /** Comma-separated container ids, at most {@link CONTENTS_LIMIT} of them. */
+    ids: z.string().min(1)
+});
+
+/**
+ * The containers, in no promised order — read them by id.
+ *
+ * A container the caller may not read is **absent** rather than refused, exactly as it is absent from
+ * a listing of children: the answer must not disclose that an id exists.
+ */
+export const readContainersResponseSchema = z.object({
+    items: z.array(containerSchema)
+});
+
+export type ReadContainersResponse = z.infer<typeof readContainersResponseSchema>;
+
 // --- secrets (ADR 0010) ------------------------------------------------------------------------------
 
 /**

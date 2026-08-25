@@ -27,6 +27,17 @@ export interface UpstreamLocator {
         upstreamId: string;
         /** The room it was said in, for the breadcrumb. Not a container — see {@link toHit}. */
         room: string;
+        /**
+         * Who said it and when, for the row (ADR 0059).
+         *
+         * Carried here because there is nowhere else: a `ContainerSearchHit` has a title, a path and a
+         * snippet, and this message **has no container in this instance** for the row to read an
+         * author out of. Without them an upstream result drew an empty face and no name beside three
+         * local ones that had both — the same search, two shapes, for a reason nobody looking at it
+         * could see.
+         */
+        by?: string;
+        at?: string;
     };
 }
 
@@ -66,7 +77,13 @@ function toHit(
          */
         ...(name ? { path: [{ id: `upstream:${name}`, title: name, type: "rocketchat-channel" }] } : {}),
         locator: {
-            upstream: { locator: hit.locator, upstreamId: hit.id, room: name }
+            upstream: {
+                locator: hit.locator,
+                upstreamId: hit.id,
+                room: name,
+                ...(hit.by ? { by: hit.by } : {}),
+                ...(hit.at ? { at: hit.at } : {})
+            }
         } satisfies UpstreamLocator
     };
 }

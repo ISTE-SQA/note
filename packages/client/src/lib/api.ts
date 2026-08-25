@@ -36,6 +36,7 @@ import type {
     Plugin,
     PluginRuntime,
     ReadContentResponse,
+    ReadContainersResponse,
     ReadContentsResponse,
     SearchQuery,
     SearchResponse,
@@ -386,6 +387,25 @@ export class ApiClient {
      * forty round trips to put one screen up. Asked in chunks of {@link CONTENTS_LIMIT}, and an id the
      * server left out — one this user may not read — is simply missing from the map.
      */
+    /**
+     * A page of containers by id, for a caller holding a list of them (ADR 0059).
+     *
+     * The counterpart of {@link getContents}: a search panel drawing twenty plugin rows needs twenty
+     * containers, and one request each is twenty round trips to put one list up. An id the server left
+     * out — one this user may not read — is simply missing from the map.
+     */
+    async getContainers(ids: readonly string[]): Promise<Map<string, Container>> {
+        const found = new Map<string, Container>();
+        for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {
+            const query = new URLSearchParams({ ids: ids.slice(index, index + CONTENTS_LIMIT).join(",") });
+            const answer = await this.request<ReadContainersResponse>(`/api/containers/batch?${query.toString()}`);
+            for (const item of answer.items) {
+                found.set(item.id, item);
+            }
+        }
+        return found;
+    }
+
     async getContents(ids: readonly string[]): Promise<Map<string, string>> {
         const texts = new Map<string, string>();
         for (let index = 0; index < ids.length; index += CONTENTS_LIMIT) {

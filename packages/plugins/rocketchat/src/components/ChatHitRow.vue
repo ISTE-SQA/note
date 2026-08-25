@@ -1,0 +1,92 @@
+<script setup lang="ts">
+import { avatarColours, initialsOf } from "../lib/avatar";
+import { containerLoader, roomOfHit } from "../lib/hits";
+import { isUpstream } from "../lib/upstream";
+import { readMessage } from "../lib/config";
+import { MarkedText } from "@note/ui/snippet";
+import { RelativeTime } from "@note/ui/time";
+import type { ContainerContext, ContainerSearchHit } from "@note/plugin-api";
+import type { Container } from "@note/protocol";
+import { computed, shallowRef, watch } from "vue";
+
+/**
+ * One chat message, drawn as a chat message (ADR 0059).
+ *
+ * The shell's own row is a good answer for anything whose hit is a container with a name — a
+ * document, a folder, a wiki page. A chat message is not that: its "title" is its own first line, so
+ * the shell's row prints the message twice, once as a heading and once as a snippet, and leaves out
+ * the two things somebody scanning chat results is actually reading by. **Who said it, and when.**
+ *
+ * That is the whole of what this adds. The face is the same face the transcript draws — the mirror's
+ * copy where there is one, initials in the mirror's own colours where there is not — so a result list
+ * and the room it came from look like the same product.
+ *
+ * The container is fetched rather than carried on the hit, because the index has no idea what an
+ * author is. `containerLoader` makes that one request for the whole page; until it answers, the row
+ * draws what the hit has, which is the message and where it was said.
+ */
+const props = defineProps<{ hit: ContainerSearchHit; ctx: ContainerContext }>();
+
+const container = shallowRef<Container>();
+
+watch(
+    () => props.hit.containerId,
+    (id) => {
+        container.value = undefined;
+        // An upstream hit (ADR 0062) names the *searched* container, because the message it found has
+        // never been mirrored and has no id here. Asking for it would be asking about the server.
+        if (id && props.hit.type === "rocketchat-message") {
+            void containerLoader(props.ctx)(id).then((found) => {
+                if (props.hit.containerId === id && found?.type === "rocketchat-message") {
+                    container.value = found;
+                }
+            });
+        }
+    },
+    { immediate: true }
+);
+
+/**
+ * A hit from the chat server rather than from the index (ADR 0062) carries its own author and time,
+ * because the message it names has never been mirrored and has no container here to read them from.
+ */
+const upstream = computed(() => (isUpstream(props.hit.locator) ? props.hit.locator.upstream : undefined));
+
+const info = computed(() => (container.value ? readMessage(container.value) : undefined));
+const name = computed(() => info.value?.authorName || info.value?.username || upstream.value?.by || "");
+const when = computed(() => info.value?.at || upstream.value?.at || "");
+const colours = computed(() => avatarColours(info.value?.username ?? name.value, info.value?.authorName ?? ""));
+const avatarUrl = computed(() => {
+    const server = props.ctx.container.value;
+    const avatars = (server.config as { avatars?: Record<string, string> } | null)?.avatars ?? {};
+    const blobId = info.value ? avatars[info.value.username] : undefined;
+    // Only when the panel is attached to the server itself. A panel on a room has the room's config,
+    // which has no faces in it, and fetching the server per row to find one would undo the batching
+    // this row exists inside — initials are the documented fallback and are not a failure.
+    return blobId && server.type === "rocketchat-server" ? props.ctx.blobs.contentUrl(blobId, server.id) : "";
+});
+
+const room = computed(() => roomOfHit(props.hit));
+</script>
+
+<template>
+    <div class="chat-hit" data-testid="chat-hit">
+        <span
+            class="chat-hit-avatar"
+            :style="{ background: colours.background, color: colours.foreground }"
+            aria-hidden="true"
+        >
+            <img v-if="avatarUrl" :src="avatarUrl" alt="" />
+            <template v-else>{{ initialsOf(name, info?.username ?? "") }}</template>
+        </span>
+        <span class="chat-hit-body">
+            <span class="chat-hit-head">
+                <span v-if="name" class="chat-hit-name">{{ name }}</span>
+                <RelativeTime v-if="when" :value="when" class="chat-hit-when" />
+                <span v-if="room" class="chat-hit-room">#{{ room }}</span>
+            </span>
+            <MarkedText v-if="hit.snippet" :text="hit.snippet" class="chat-hit-text" />
+            <span v-else class="chat-hit-text">{{ hit.title }}</span>
+        </span>
+    </div>
+</template>

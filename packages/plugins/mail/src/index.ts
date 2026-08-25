@@ -1,4 +1,5 @@
 import MailAccount from "./views/MailAccount.vue";
+import MailHitRow from "./components/MailHitRow.vue";
 import MailBodyOnly from "./views/MailMessage.vue";
 import MailDraftView from "./views/MailDraftView.vue";
 import MailList from "./views/MailList.vue";
@@ -163,6 +164,16 @@ const thread: ContainerTypeImpl = {
 
 const message: ContainerTypeImpl = {
     type: "mail-message",
+
+    /**
+     * A search result for a mail is drawn as a **mail** (ADR 0059).
+     *
+     * On the type rather than on the account, because a row is drawn by whoever declared the hit's
+     * type: a search under a folder returns mails, drawings and documents at once, and this is the
+     * plugin that knows what a mail looks like. The shell's row would leave out the sender, which is
+     * very often the thing being searched for.
+     */
+    renderHit: MailHitRow,
     render(): Component {
         return MailBodyOnly;
     },

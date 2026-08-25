@@ -66,6 +66,24 @@ becomes somebody's only client.
   removed again.
 - Full gate: build, lint, format, 1533 unit tests in three groups, and the e2e suite.
 
+### The bug the green tests missed, found by looking
+
+The device list came back **empty** on the development admin — a person signed in on no devices, on
+the screen that says so — while 1,533 unit tests and 99 browser tests were green. `listSessions` read
+a page of `session` rows and grouped them in the process; that account has **8,032 rows and 4,242 live
+families**, so the oldest page held nothing live and the answer was `[]`. Every account in every test
+is minutes old, where one page holds everything.
+
+It is grouped in SQL now — `distinct on (family_id)` over a `having bool_or(live)` subquery, capped at
+50 most recently used — and there is a test that inserts 1,200 dead rows before signing in, which was
+watched failing against the old implementation before being kept. Those 8,032 rows are also a fact
+worth knowing on its own: `AuthService.pruneSessions` has had no caller since Milestone 4.
+
+Two smaller things the same look found: a `curl` session was labelled "Browser" (it says `curl` now),
+and the enrolment QR's matrix orientation was checked against `uqr`'s own renderer rather than trusted
+— a transposed matrix is a mirrored code that photographs perfectly and scans as nothing. Pin the mask
+on both sides when comparing, or two correct pictures disagree about every module.
+
 ### Three things that will catch the next person
 
 - **The passkey button broke every spec's `signIn`.** `getByRole("button", { name: "Sign in" })` now

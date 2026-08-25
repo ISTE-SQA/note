@@ -20,6 +20,12 @@ import { fakeVerify, hashPassword, needsRehash, verifyPassword } from "./passwor
 import { generateOpaqueToken, hashOpaqueToken, signAccessToken } from "./tokens.js";
 import { generateTotpSecret, totpEnrolmentUri, verifyTotp } from "./totp.js";
 
+/**
+ * How many devices the list will show. A cap rather than a page: past a few dozen the question has
+ * stopped being "which of my machines is this" and become "sign the others out", which is one button.
+ */
+const sessionListLimit = 50;
+
 export interface SessionMeta {
     userAgent?: string | undefined;
     ip?: string | undefined;
@@ -324,50 +330,60 @@ export class AuthService {
     // --- the devices you are signed in on ------------------------------------------------------------
 
     /**
-     * Every device with a live session, newest first.
+     * Every device with a live session, most recently used first.
      *
      * A *family* is a device: rotation replaces the token on every refresh, so the rows are links in a
      * chain and the chain is what somebody means by "my laptop". `startedAt` is therefore the oldest
      * link's, and the description is the newest link's — a family that moved between networks should
      * say where it is now, not where it began.
+     *
+     * **Grouped in SQL, and it has to be.** The first version of this read a page of rows and reduced
+     * them in the process, which is wrong twice over on a table nothing prunes: the development
+     * admin has 8,032 rows and 4,242 live families, so the *oldest* page held nothing live at all and
+     * the panel showed a person signed in on no devices while they were looking at it. Neither the
+     * unit tests nor the browser specs caught it — they run against accounts a few minutes old, where
+     * every row fits in one page. See `pruneSessions`, which has been waiting for a job since
+     * Milestone 4 and is what those 8,032 rows are.
      */
     async listSessions(userId: string, currentFamilyId: string): Promise<SessionSummary[]> {
-        const rows = await this.db
-            .select()
-            .from(sessions)
-            .where(eq(sessions.userId, userId))
-            .orderBy(sql`${sessions.issuedAt} asc`)
-            .limit(1000);
+        const rows = await this.db.execute<{
+            family_id: string;
+            user_agent: string | null;
+            ip: string | null;
+            started_at: Date;
+            last_used_at: Date;
+        }>(sql`
+            select distinct on (newest.family_id)
+                newest.family_id, newest.user_agent, newest.ip, live.started_at, live.last_used_at
+            from ${sessions} newest
+            join (
+                select family_id,
+                       min(issued_at) as started_at,
+                       max(coalesce(last_used_at, issued_at)) as last_used_at
+                from ${sessions}
+                where user_id = ${userId}
+                group by family_id
+                -- A family is live if *any* link of it is. Rotation revokes the presented token on
+                -- every refresh, so all but the newest row of a perfectly healthy device is revoked.
+                having bool_or(revoked_at is null and expires_at > now())
+            ) live on live.family_id = newest.family_id
+            where newest.user_id = ${userId}
+            -- distinct on keeps the first row of each group, and this order makes that the newest
+            -- link: a family that moved between networks says where it is now, not where it began.
+            order by newest.family_id, newest.issued_at desc
+        `);
 
-        const families = new Map<string, SessionSummary & { live: boolean }>();
-        const now = Date.now();
-        for (const row of rows) {
-            const live = !row.revokedAt && row.expiresAt.getTime() > now;
-            const seen = families.get(row.familyId);
-            if (!seen) {
-                families.set(row.familyId, {
-                    familyId: row.familyId,
-                    userAgent: row.userAgent,
-                    ip: row.ip,
-                    startedAt: row.issuedAt.toISOString(),
-                    lastUsedAt: (row.lastUsedAt ?? row.issuedAt).toISOString(),
-                    current: row.familyId === currentFamilyId,
-                    live
-                });
-                continue;
-            }
-            // Rows arrive oldest first, so every later one is a newer link: it describes where the
-            // family is now, and `live` is true if any link of it still is.
-            seen.userAgent = row.userAgent;
-            seen.ip = row.ip;
-            seen.lastUsedAt = (row.lastUsedAt ?? row.issuedAt).toISOString();
-            seen.live ||= live;
-        }
-
-        return [...families.values()]
-            .filter((family) => family.live)
-            .sort((left, right) => right.lastUsedAt!.localeCompare(left.lastUsedAt!))
-            .map(({ live: _live, ...family }) => family);
+        return rows
+            .map((row) => ({
+                familyId: row.family_id,
+                userAgent: row.user_agent,
+                ip: row.ip,
+                startedAt: new Date(row.started_at).toISOString(),
+                lastUsedAt: new Date(row.last_used_at).toISOString(),
+                current: row.family_id === currentFamilyId
+            }))
+            .sort((left, right) => right.lastUsedAt.localeCompare(left.lastUsedAt))
+            .slice(0, sessionListLimit);
     }
 
     /**

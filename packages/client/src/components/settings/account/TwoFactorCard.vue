@@ -25,6 +25,11 @@ import { toast } from "vue-sonner";
  * back finished markup, and nothing in this codebase hands anything to `v-html` — two components say
  * so in as many words. Encoding to a matrix and drawing the dark squares is the same picture with no
  * exception to make, and it lets the light modules be a real element the theme can see.
+ *
+ * `data[row][column]`, checked rather than assumed: a transposed matrix is a mirrored code that looks
+ * perfectly well-formed in a screenshot — three finder patterns, right size — and scans as nothing.
+ * Compared against `uqr`'s own renderer with the mask pinned on both sides (they choose different
+ * masks otherwise, and then two correct pictures disagree about every module).
  */
 
 type Stage = "idle" | "password" | "confirm";

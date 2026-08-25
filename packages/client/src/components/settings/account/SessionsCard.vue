@@ -58,7 +58,9 @@ function describe(session: SessionSummary): string {
               ? "Chrome"
               : /Safari\//.test(agent)
                 ? "Safari"
-                : "Browser";
+                : // The fallback is the agent's own leading product token — `curl/8.5.0` is a session
+                  // somebody really has, and "Browser" is a worse answer than the name it gave.
+                  (/^([A-Za-z][\w.-]*)\//.exec(agent)?.[1] ?? "Unknown device");
     const platform = /Windows/.test(agent)
         ? "Windows"
         : /Android/.test(agent)

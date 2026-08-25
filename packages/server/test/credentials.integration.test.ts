@@ -280,6 +280,43 @@ describe("the devices you are signed in on", () => {
         expect(alone.json()).toHaveLength(1);
         expect(alone.json()[0].current).toBe(true);
     });
+
+    /**
+     * The bug this is here for: the first version of `listSessions` read a page of rows and grouped
+     * them in the process, so on an account with more dead rows than the page held it answered with
+     * an empty list — a person signed in on no devices, while looking at the screen that said so.
+     * Nothing caught it, because every account in every other test is minutes old.
+     *
+     * `session` is pruned by nothing (`pruneSessions` has been waiting for a job since Milestone 4),
+     * and the development admin had 8,032 rows and 4,242 live families when this was found.
+     */
+    it("finds this device behind a thousand dead rows", async () => {
+        await db.delete(sessions).where(sql`${sessions.userId} = ${userId}`);
+        const long = new Date(Date.now() - 400 * 24 * 3600_000);
+        await db.insert(sessions).values(
+            Array.from({ length: 1200 }, () => {
+                const id = uuidv7();
+                return {
+                    id,
+                    userId,
+                    familyId: uuidv7(),
+                    tokenHash: `dead-${id}`,
+                    issuedAt: long,
+                    expiresAt: long,
+                    revokedAt: long
+                };
+            })
+        );
+
+        const token = await signIn();
+        const listed = await app.server.inject({ method: "GET", url: "/api/auth/sessions", headers: as(token) });
+        expect(listed.statusCode).toBe(200);
+        const rows = listed.json() as Array<{ current: boolean }>;
+        expect(rows).toHaveLength(1);
+        expect(rows[0]!.current).toBe(true);
+
+        await db.delete(sessions).where(sql`${sessions.userId} = ${userId}`);
+    });
 });
 
 describe("passkeys", () => {

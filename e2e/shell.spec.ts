@@ -794,6 +794,13 @@ test.describe("the shell", () => {
         await expect(hits).toHaveCount(3);
         await expect(panel.getByTestId("container-search-summary")).toHaveText("3 results");
 
+        // And **no row is headed** (ADR 0064). These used to be numbered "Match 1", "Match 2" — a
+        // heading whose content is that a list is a list, above the only thing on the row worth
+        // reading, in the one container whose name and path the reader can already see. Every one of
+        // them is in the document on screen, so the quoted line is the whole row.
+        await expect(hits.first()).not.toContainText("Match");
+        await expect(hits.first()).toContainText("zibblewhirl");
+
         const tabsBefore = await page.getByTestId("layout-tab").count();
         await hits.nth(2).click();
 
@@ -945,6 +952,47 @@ test.describe("the shell", () => {
         await hits.filter({ hasText: loose }).click();
         await expect(page.getByTestId("layout-tab")).toHaveCount(2);
         await expect(tab(page, loose)).toBeVisible();
+    });
+
+    /**
+     * **A row says where a hit is, and only as far as the reader cannot already see it** (ADR 0064).
+     *
+     * The same hit, in two lists, saying two different things — which is the whole claim, and which no
+     * screenshot of one list can distinguish from a breadcrumb that happens to be short. `probe-nest`
+     * is the fixture because it declares `searchCapture`, so a probe inside one is exactly the shape
+     * the rule was written for; the two types that make the claim in earnest need somebody else's mail
+     * or chat server to exist at all.
+     */
+    test("says where a hit is in the palette, and stops saying it inside the container", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const nestTitle = `Located nest ${stamp}`;
+        const word = `Zibblewhere${stamp}`;
+        const probeTitle = `${word} probe`;
+
+        const nest = await createContainer(admin, fixtureParent, "probe-nest", nestTitle);
+        const probeId = await createContainer(admin, nest, "probe", probeTitle);
+        await waitUntilFindable(admin, word, probeId);
+
+        await signIn(page);
+
+        // Standing nowhere: the row names the container a click would open, which is the nest.
+        await page.keyboard.press("Control+k");
+        await page.getByTestId("search-palette-input").fill(word);
+        await expect(page.getByTestId("probe-hit-title")).toHaveText(probeTitle, { timeout: 15_000 });
+        await expect(page.getByTestId("probe-hit-where")).toHaveText(nestTitle);
+
+        // Inside the nest, the same hit says nothing about where it is: the panel is attached to the
+        // thing the palette had to name, its title is on the tab, and twenty rows repeating it is the
+        // column spent on the one fact the reader is certain of.
+        await page.getByTestId("search-hit").first().click();
+        await expect(tab(page, nestTitle)).toBeVisible();
+        const live = page.locator("[data-testid=layout-instance][data-visible]");
+        await page.keyboard.press("Control+f");
+        const panel = live.getByTestId("container-search");
+        await panel.getByTestId("container-search-input").fill(word);
+        await expect(panel.getByTestId("probe-hit-title")).toHaveText(probeTitle, { timeout: 15_000 });
+        await expect(panel.getByTestId("probe-hit-where")).toHaveText("");
     });
 
     /**

@@ -227,33 +227,58 @@
     text-overflow: ellipsis;
 }
 
-.mail-hit-when,
-.mail-hit-folder {
-    color: var(--muted-foreground);
-    white-space: nowrap;
-    flex: none;
-}
+/*
+ * Which account and which mailbox, which is the line's first thing to go (ADR 0064): it is context
+ * beside a name that is the answer, so it ellipses rather than pushing the sender out of the panel.
+ */
 
-.mail-hit-subject {
-    font-size: 0.8125rem;
+.mail-hit-where {
+    color: var(--muted-foreground);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    min-width: 0;
+    flex: 0 9 auto;
+}
+
+.mail-hit-when {
+    color: var(--muted-foreground);
+    white-space: nowrap;
+    flex: none;
+    margin-left: auto;
+    padding-left: 0.4rem;
 }
 
 /*
- * Two lines of the body, and two rather than one because of where the match is. A `ts_headline`
- * snippet is built around the words that matched, not from the beginning of the mail, so one line
- * regularly cut the highlight off the end and left a row quoting the sentence *before* the reason it
- * is in the list.
+ * Subject then quote, on one line that wraps to two — and two rather than one because of where the
+ * match is. A `ts_headline` snippet is built around the words that matched, not from the beginning of
+ * the mail, so one line regularly cut the highlight off the end and left a row quoting the sentence
+ * *before* the reason it is in the list.
  */
 
-.mail-hit-text {
-    font-size: 0.75rem;
-    color: var(--muted-foreground);
+.mail-hit-line {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
     overflow-wrap: anywhere;
+    font-size: 0.8125rem;
+}
+
+.mail-hit-subject {
+    /* Not bold: the sender above it is what the eye lands on, and two weights in three lines is a
+     * row with no shape. */
+    color: var(--foreground);
+}
+
+.mail-hit-text {
+    font-size: 0.75rem;
+    color: var(--muted-foreground);
+}
+
+/* The gap between the subject and the quote, drawn rather than typed so that a mail with no snippet
+ * does not end in a dangling dash. */
+
+.mail-hit-text::before {
+    content: " — ";
 }

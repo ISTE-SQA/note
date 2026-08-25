@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
  * because it holds one row per container and can therefore only say *that* a document matched.
  */
 
-const container = { id: "01912f00-0000-7000-8000-0000000000a1", type: "document", title: "Notes" };
+const container = { id: "01912f00-0000-7000-8000-0000000000a1", type: "document" };
 
 function hits(source: string, query: string) {
     return [...findInSource(source, query, container)];
@@ -20,6 +20,13 @@ describe("finding in a document's source", () => {
             { from: 2, to: 5 },
             { from: 16, to: 19 }
         ]);
+    });
+
+    it("names no position, because there is no name for a character offset", () => {
+        // A row's first line is where the hit is, and every hit here is in the document already on
+        // screen (ADR 0064). These used to be headed "Match 1", "Match 2" — a heading that says a
+        // list is a list, above the one thing on the row worth reading.
+        expect(hits("a cat, a dog, a cat again", "cat").map((hit) => hit.title)).toEqual(["", ""]);
     });
 
     it("keys a hit on where it is, not on which number it is", () => {

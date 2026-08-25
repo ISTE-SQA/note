@@ -50,7 +50,7 @@ export function isUpstream(locator: unknown): locator is UpstreamLocator {
 /** One upstream answer, as a row the shell can draw. */
 function toHit(
     hit: { id: string; title: string; snippet: string; by?: string; at?: string; locator?: unknown },
-    containerId: string
+    searched: { id: string; type: string }
 ): ContainerSearchHit {
     // The room's name travels inside the locator, which is this plugin's to shape: the service put it
     // there so that a result list can say where something was said without a request per row.
@@ -67,17 +67,31 @@ function toHit(
          * the right fallback besides: a `reveal` that cannot mirror ends with the shell opening the
          * server or the room, which is where the message is.
          */
-        containerId,
+        containerId: searched.id,
         type: "rocketchat-message",
         title: hit.title,
         snippet: hit.snippet,
         /**
          * The room it is in **upstream**, drawn as a breadcrumb.
          *
-         * The `id` here is not a container id and is never used as one: `SearchHitRow` compares it
-         * against `relativeTo` to trim the shared prefix and otherwise renders titles.
+         * The `id` is only ever compared, never opened — the shell trims a hit's ancestry against
+         * what is being searched to work out how much of it still needs saying (ADR 0064). Which is
+         * why a search **in the room itself** puts the searched container's own id here: it is the
+         * same room, and a row that named it would repeat the panel's title on every line while the
+         * mirrored rows beside it said nothing. A synthetic id everywhere else, because the room is
+         * genuinely not a container here.
          */
-        ...(name ? { path: [{ id: `upstream:${name}`, title: name, type: "rocketchat-channel" }] } : {}),
+        ...(name
+            ? {
+                  path: [
+                      {
+                          id: searched.type === "rocketchat-channel" ? searched.id : `upstream:${name}`,
+                          title: name,
+                          type: "rocketchat-channel"
+                      }
+                  ]
+              }
+            : {}),
         locator: {
             upstream: {
                 locator: hit.locator,
@@ -144,7 +158,7 @@ export async function searchUpstream(
                 const id = ((hit.locator ?? {}) as { messageId?: unknown }).messageId;
                 return typeof id !== "string" || !mirrored.has(id);
             })
-            .map((hit) => toHit(hit, ctx.containerId)),
+            .map((hit) => toHit(hit, { id: ctx.containerId, type: ctx.container.value.type })),
         truncated: answer.truncated,
         // What the panel heads this half of the list with. The system's name rather than the host:
         // the reader is inside this account already and needs to know these results are somewhere

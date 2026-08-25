@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { avatarColours, initialsOf } from "../lib/avatar";
-import { containerLoader, roomOfHit } from "../lib/hits";
+import { containerLoader, placeOfHit } from "../lib/hits";
 import { isUpstream } from "../lib/upstream";
 import { readMessage } from "../lib/config";
 import { MarkedText } from "@note/ui/snippet";
 import { RelativeTime } from "@note/ui/time";
-import type { ContainerSearchHit, HitRowContext } from "@note/plugin-api";
+import type { ContainerSearchHit, HitLocation, HitRowContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
 import { computed, shallowRef, watch } from "vue";
 
@@ -17,15 +17,24 @@ import { computed, shallowRef, watch } from "vue";
  * the shell's row prints the message twice, once as a heading and once as a snippet, and leaves out
  * the two things somebody scanning chat results is actually reading by. **Who said it, and when.**
  *
- * That is the whole of what this adds. The face is the same face the transcript draws — the mirror's
- * copy where there is one, initials in the mirror's own colours where there is not — so a result list
- * and the room it came from look like the same product.
+ * That is the whole of what this adds, beside the line every row has: where the thing is, said only
+ * as far as the reader does not already know it (ADR 0064). The face is the same face the transcript
+ * draws — the mirror's copy where there is one, initials in the mirror's own colours where there is
+ * not — so a result list and the room it came from look like the same product.
  *
  * The container is fetched rather than carried on the hit, because the index has no idea what an
  * author is. `containerLoader` makes that one request for the whole page; until it answers, the row
  * draws what the hit has, which is the message and where it was said.
  */
-const props = defineProps<{ hit: ContainerSearchHit; ctx: HitRowContext }>();
+const props = defineProps<{
+    hit: ContainerSearchHit;
+    ctx: HitRowContext;
+    /**
+     * Where the message was said, already relative to where the reader is standing (ADR 0064). The
+     * shell works it out; this row picks the two levels of it a person would say out loud.
+     */
+    location: HitLocation;
+}>();
 
 const container = shallowRef<Container>();
 
@@ -75,7 +84,20 @@ const avatarUrl = computed(() => {
     return blobId ? props.ctx.blobs.contentUrl(blobId, server.id) : "";
 });
 
-const room = computed(() => roomOfHit(props.hit));
+/**
+ * The room this view is showing, which the shell cannot know (ADR 0064).
+ *
+ * A chat server is **one container** holding every room, so a panel attached to it is scoped to the
+ * whole server whether the reader is looking at `#backlog` or at the empty state. `selected` is the
+ * key `ChatView` keeps the open room under, and reading it here is reading the same ref: `view.ref` is
+ * memoised per view, and the `ctx` a panel hands its rows is the mounted instance's own.
+ *
+ * Absent in the palette and the start page, whose `ctx` is this plugin's rather than a container's —
+ * and correctly so, since neither of them is standing beside a conversation.
+ */
+const showing = "view" in props.ctx ? props.ctx.view.ref<string | undefined>("selected", undefined) : undefined;
+
+const place = computed(() => placeOfHit(props.location, showing?.value));
 </script>
 
 <template>
@@ -89,10 +111,16 @@ const room = computed(() => roomOfHit(props.hit));
             <template v-else>{{ initialsOf(name, info?.username ?? "") }}</template>
         </span>
         <span class="chat-hit-body">
+            <!--
+                Who, and where — and "where" shrinks to nothing as the reader gets closer to it
+                (ADR 0064), so the same row reads "Anna · Rocket.Chat / #backlog" in the palette and
+                "Anna" inside the room. The time goes to the far edge, where every chat client puts it
+                and where it stops sitting between the two things being read together.
+            -->
             <span class="chat-hit-head">
                 <span v-if="name" class="chat-hit-name">{{ name }}</span>
+                <span v-if="place" class="chat-hit-where">{{ place }}</span>
                 <RelativeTime v-if="when" :value="when" class="chat-hit-when" />
-                <span v-if="room" class="chat-hit-room">#{{ room }}</span>
             </span>
             <MarkedText v-if="hit.snippet" :text="hit.snippet" class="chat-hit-text" />
             <span v-else class="chat-hit-text">{{ hit.title }}</span>

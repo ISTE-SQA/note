@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ContainerSearchHit } from "@note/plugin-api";
+import type { ContainerSearchHit, HitLocation } from "@note/plugin-api";
 
 /**
  * **A test fixture, like the rest of this plugin.** It is the search panel's half of the isolation
@@ -20,12 +20,20 @@ import type { ContainerSearchHit } from "@note/plugin-api";
  * cheaper design ADR 0059 rejects — the first assertion still passes and the second fails, which is
  * exactly the failure that would otherwise be found by a user noticing that their mail turned red.
  */
-defineProps<{ hit: ContainerSearchHit }>();
+/**
+ * `location` is the second claim this fixture carries (ADR 0064): a row's first line is where the hit
+ * is, computed by the shell relative to what is being searched, and it is the shell's arithmetic that
+ * a browser test can otherwise only reach through somebody else's chat server. `probe-nest` declares
+ * `searchCapture`, so a probe inside one is exactly the shape the rule was written for — the nest is
+ * named in the palette and is not named in the nest's own panel.
+ */
+defineProps<{ hit: ContainerSearchHit; location: HitLocation }>();
 </script>
 
 <template>
     <div class="probe-hit" data-testid="probe-hit">
         <span class="probe-hit-title" data-testid="probe-hit-title">{{ hit.title || "Untitled" }}</span>
+        <span class="probe-hit-where" data-testid="probe-hit-where">{{ location.text }}</span>
         <span class="probe-result">isolation probe</span>
     </div>
 </template>

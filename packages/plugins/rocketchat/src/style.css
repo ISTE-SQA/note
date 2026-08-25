@@ -215,11 +215,30 @@
     text-overflow: ellipsis;
 }
 
-.chat-hit-when,
-.chat-hit-room {
+/*
+ * Where it was said, which is the line's first thing to go (ADR 0064). It is context beside a name
+ * that is the answer, so it gives up its width first and ellipses rather than pushing the speaker
+ * out of a 340px panel.
+ */
+
+.chat-hit-where {
+    color: var(--muted-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex: 0 9 auto;
+}
+
+/* At the far edge, where a chat client puts it and where it is out of the way of the two things
+ * being read together. */
+
+.chat-hit-when {
     color: var(--muted-foreground);
     white-space: nowrap;
     flex: none;
+    margin-left: auto;
+    padding-left: 0.4rem;
 }
 
 /*

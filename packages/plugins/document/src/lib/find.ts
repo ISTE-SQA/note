@@ -40,7 +40,7 @@ export function isSourceRange(locator: unknown): locator is SourceRange {
 export function* findInSource(
     source: string,
     query: string,
-    container: { id: string; type: string; title: string; icon?: string | null }
+    container: { id: string; type: string; icon?: string | null }
 ): Generator<ContainerSearchHit> {
     const needle = query.toLowerCase();
     if (needle === "") {
@@ -48,19 +48,29 @@ export function* findInSource(
     }
     const haystack = source.toLowerCase();
     let at = haystack.indexOf(needle);
-    let ordinal = 0;
     while (at !== -1) {
         const to = at + needle.length;
-        ordinal += 1;
         yield {
             // The offset, not the ordinal: a list keyed by "the third match" changes identity when
             // somebody types a word above it, and the row under the keyboard's cursor moves.
             id: `${container.id}#${at}`,
             containerId: container.id,
             type: container.type,
-            // A find-in-view hit is a place, so the row's heading is where it is rather than what the
-            // container is called — the container's name is in the tab strip, on screen, already.
-            title: `Match ${ordinal}`,
+            /**
+             * **Nothing** (ADR 0064).
+             *
+             * A row's first line is where the hit is, and the rows in this list are all in the
+             * document the reader is looking at — whose name is in the tab strip and whose path is the
+             * panel it is sitting in. There is nothing left to say, so no line is drawn and the row is
+             * the quoted text, which is the whole of what distinguishes one of these from another.
+             *
+             * It used to number them: "Match 1", "Match 2", "Match 3". That is a heading which tells
+             * the reader that a list is a list — the panel's own summary already says how many there
+             * are — while taking the space above the one thing on the row worth reading. A type that
+             * *can* name a position should: the PDF says "Page 4", and a character offset into
+             * markdown has no such name.
+             */
+            title: "",
             icon: container.icon ?? null,
             snippet: snippetAround(source, at, to),
             locator: { from: at, to } satisfies SourceRange
@@ -86,10 +96,11 @@ export async function* searchDocument(
         return;
     }
     const container = ctx.container.value;
+    // Not the title: these hits are all inside the container the panel is attached to, and a row here
+    // draws no name for it (ADR 0064).
     yield* findInSource(source, request.query, {
         id: ctx.containerId,
         type: container.type,
-        title: container.title,
         icon: container.icon
     });
 }

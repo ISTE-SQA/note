@@ -29,6 +29,19 @@ const containerId = defineModel<string | undefined>("containerId");
 const from = defineModel<string | undefined>("from");
 const to = defineModel<string | undefined>("to");
 
+/**
+ * Which pills to draw. All three, unless a surface has no use for one.
+ *
+ * The container search panel (ADR 0059) is the caller that asked: it is *already* scoped to the
+ * container it is attached to, so an "Inside" pill there would be a second answer to a question
+ * nobody asked twice — and one that could contradict the panel's own scope.
+ */
+const props = withDefaults(defineProps<{ pills?: ("type" | "changed" | "inside")[] }>(), {
+    pills: () => ["type", "changed", "inside"]
+});
+
+const shows = computed(() => new Set(props.pills));
+
 onMounted(() => {
     ensureIcons();
     void ensureContainerTypes();
@@ -138,7 +151,14 @@ function chooseSubtree(id: string): void {
 
 <template>
     <div class="flex flex-wrap items-center gap-1.5" data-testid="search-filters">
-        <FilterBadge label="Type" :chips="typeChips" menu-class="w-56 p-1" testid="filter-type" @clear="types = []">
+        <FilterBadge
+            v-if="shows.has('type')"
+            label="Type"
+            :chips="typeChips"
+            menu-class="w-56 p-1"
+            testid="filter-type"
+            @clear="types = []"
+        >
             <ScrollArea class="max-h-72">
                 <div class="flex flex-col">
                     <button
@@ -167,6 +187,7 @@ function chooseSubtree(id: string): void {
         </FilterBadge>
 
         <FilterBadge
+            v-if="shows.has('changed')"
             label="Changed"
             :chips="dateChips"
             menu-class="w-72 p-3"
@@ -216,6 +237,7 @@ function chooseSubtree(id: string): void {
 
         <!-- The subtree, picked out of the tree it lives in rather than named. -->
         <FilterBadge
+            v-if="shows.has('inside')"
             v-model:open="insideOpen"
             label="Inside"
             :chips="insideChips"

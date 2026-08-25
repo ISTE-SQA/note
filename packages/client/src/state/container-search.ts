@@ -6,7 +6,7 @@ import { toSearchQuery } from "@/state/search";
 import type { ContainerSearchHit } from "@note/plugin-api";
 import type { SearchHit } from "@note/protocol";
 import { useLocalStorage, type RemovableRef } from "@vueuse/core";
-import { ref, shallowReactive, shallowRef, watch, type Ref } from "vue";
+import { reactive, ref, shallowReactive, shallowRef, watch, type Ref } from "vue";
 
 /**
  * The state behind the container search panel — `Ctrl+F` inside whatever is open (ADR 0059).
@@ -68,6 +68,20 @@ const debounceMs = 180;
 
 export type ContainerSearchStatus = "idle" | "loading" | "ready" | "error";
 
+/**
+ * What a panel can narrow by, beside the container it is attached to.
+ *
+ * A subset of the palette's {@link import("./search").SearchFilters} rather than the whole of it, and
+ * the same shape so that one component draws both.
+ */
+export interface ContainerSearchFilters {
+    /** Container types to keep. Empty means every type beneath this container. */
+    types: string[];
+    /** `yyyy-mm-dd`, as the date inputs produce it. Widened to a whole day on the way out. */
+    from?: string;
+    to?: string;
+}
+
 /** Which of the two answered. The panel says so when it is the plugin, because the rules differ. */
 export type ContainerSearchSource = "platform" | "plugin";
 
@@ -77,6 +91,19 @@ export interface ContainerSearchPanel {
     readonly containerId: string;
     readonly open: Ref<boolean>;
     readonly term: Ref<string>;
+    /**
+     * The same filters the palette has, minus the one this panel *is* (ADR 0059).
+     *
+     * `containerId` is deliberately absent: the panel is already scoped to the container it is
+     * attached to, and a second "inside" would be a filter whose value is the answer to a question
+     * nobody asked twice. What is left is type and date, which narrow a big subtree — a mail account
+     * with four thousand mails under it, a folder with a year of everything in it — and which the
+     * platform's index answers for free.
+     *
+     * Reactive and mutated in place, as the palette's are, and watched: changing one re-runs the
+     * search through the same debounce as typing.
+     */
+    readonly filters: ContainerSearchFilters;
     readonly hits: Ref<ContainerSearchHit[]>;
     readonly status: Ref<ContainerSearchStatus>;
     readonly error: Ref<string | undefined>;
@@ -99,6 +126,13 @@ export interface ContainerSearchPanel {
      * missing the other half, and a reader who is not told that will read "nothing else matches".
      */
     readonly upstreamFailed: Ref<boolean>;
+    /**
+     * Whether the upstream was **not asked**, because a date filter is set (ADR 0062).
+     *
+     * Separate from `upstreamFailed` because it is not a failure and the reader needs a different
+     * sentence: nothing went wrong, the question simply does not travel.
+     */
+    readonly upstreamSkipped: Ref<boolean>;
     /** Which hit the keyboard is on; `-1` for none. Reset whenever the results are replaced. */
     readonly cursor: Ref<number>;
     /**
@@ -132,6 +166,7 @@ function fromIndex(hit: SearchHit): ContainerSearchHit {
 
 function create(viewKey: string, containerId: string): ContainerSearchPanel {
     const term = ref("");
+    const filters = reactive<ContainerSearchFilters>({ types: [] });
     const hits = shallowRef<ContainerSearchHit[]>([]);
     const status = ref<ContainerSearchStatus>("idle");
     const error = ref<string | undefined>(undefined);
@@ -151,6 +186,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
     const upstreamTruncated = ref(false);
     /** The upstream could not be reached. The local answer stands; the panel says the rest is missing. */
     const upstreamFailed = ref(false);
+    const upstreamSkipped = ref(false);
     const cursor = ref(-1);
     const focusRequest = ref(0);
 
@@ -221,9 +257,15 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         source.value = "platform";
         const query = toSearchQuery(
             request.query.trim(),
-            // The one filter, never cleared: the API answers it with a recursive walk of the subtree
-            // (`SearchService.subtreeFilter`), which is the whole of what makes this panel scoped.
-            { types: [], containerId },
+            {
+                // `containerId` is the filter that is never cleared: the API answers it with a
+                // recursive walk of the subtree (`SearchService.subtreeFilter`), which is the whole of
+                // what makes this panel scoped. The rest are the reader's.
+                containerId,
+                types: filters.types,
+                ...(filters.from ? { from: filters.from } : {}),
+                ...(filters.to ? { to: filters.to } : {})
+            },
             { limit: pageSize, offset: hits.value.length }
         );
         const response = await api.search(query, request.signal);
@@ -254,6 +296,19 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         if (!instance?.impl.searchUpstream) {
             return;
         }
+        /**
+         * A **date** filter is a statement about this instance, and the upstream cannot answer it.
+         *
+         * `from`/`to` narrow by a container's `updatedAt` — when the copy here last changed — and a
+         * mail on somebody's server has no copy here and no such date. Asking anyway and appending
+         * whatever came back would put rows in the list that the filter says should not be there,
+         * which is the failure a filter exists to prevent. So the server is not asked, and the panel
+         * says so rather than quietly returning less.
+         */
+        if (filters.from || filters.to) {
+            upstreamSkipped.value = true;
+            return;
+        }
         try {
             const answer = await instance.impl.searchUpstream(instance.ctx, {
                 query: request.query,
@@ -263,11 +318,22 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
             if (mine !== ticket) {
                 return;
             }
-            if (answer.hits.length > 0) {
+            /**
+             * The **type** filter, applied here rather than upstream.
+             *
+             * This one *can* be answered exactly: a hit declares its own type, so the same filter that
+             * narrowed the index's answer narrows this one, and the two halves of the list mean the
+             * same thing. Filtering after the fetch can leave the section shorter than the server
+             * would have made it — the bound is on what was asked for, not on what matched — which is
+             * the same shape as `truncated` and is why that note exists.
+             */
+            const kept =
+                filters.types.length > 0 ? answer.hits.filter((hit) => filters.types.includes(hit.type)) : answer.hits;
+            if (kept.length > 0) {
                 upstreamFrom.value = hits.value.length;
             }
-            hits.value = [...hits.value, ...answer.hits];
-            upstreamTruncated.value = answer.truncated === true;
+            hits.value = [...hits.value, ...kept];
+            upstreamTruncated.value = answer.truncated === true && kept.length > 0;
         } catch (thrown) {
             if (mine !== ticket || request.signal.aborted) {
                 return;
@@ -286,6 +352,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
             upstreamFrom.value = -1;
             upstreamTruncated.value = false;
             upstreamFailed.value = false;
+            upstreamSkipped.value = false;
         }
 
         const trimmed = term.value.trim();
@@ -344,7 +411,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         }
     }
 
-    const stop = watch(term, () => {
+    const stop = watch([term, filters], () => {
         cancelPending();
         /**
          * Scheduling is *all* this does. It used to abandon the run in flight as well, on the
@@ -375,6 +442,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         containerId,
         open: ref(false),
         term,
+        filters,
         hits,
         status,
         error,
@@ -384,6 +452,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         upstreamFrom,
         upstreamTruncated,
         upstreamFailed,
+        upstreamSkipped,
         cursor,
         focusRequest,
         runNow(): Promise<void> {

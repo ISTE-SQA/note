@@ -100,6 +100,110 @@ describe("a panel belongs to a view", () => {
     });
 });
 
+/**
+ * The panel's filters (ADR 0059).
+ *
+ * Type and date, and not "inside" — the panel *is* the inside. What is worth asserting is the part
+ * that is not obvious: the same filter has to mean the same thing on both halves of a list whose
+ * second half comes from somebody else's server (ADR 0062), and where it cannot, the server is not
+ * asked at all.
+ */
+describe("narrowing a panel's search", () => {
+    function upstreamInstance(hits: ContainerSearchHit[]): void {
+        mountInstance("tab:1", alpha, {
+            async searchUpstream(): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean }> {
+                return { hits, truncated: true };
+            }
+        });
+    }
+
+    it("passes the type and the dates to the index, with the container's scope untouched", async () => {
+        const search = vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "invoices";
+        panel.filters.types = ["mail-message"];
+        panel.filters.from = "2026-08-01";
+        await panel.runNow();
+
+        const query = search.mock.calls.at(-1)![0] as SearchQuery;
+        expect(query.container).toBe(alpha);
+        expect(query.type).toEqual(["mail-message"]);
+        // Widened to the whole day on the way out, which is `toSearchQuery`'s rule and not this one's.
+        expect(query.from).toBe("2026-08-01T00:00:00.000Z");
+    });
+
+    it("narrows the upstream half by type as well, so the list means one thing", async () => {
+        vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
+        upstreamInstance([
+            { id: "u1", containerId: alpha, type: "mail-message", title: "a mail" },
+            { id: "u2", containerId: alpha, type: "mail-folder", title: "a folder" }
+        ]);
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "pipeline";
+        panel.filters.types = ["mail-message"];
+        await panel.runNow();
+
+        // The server was asked without the filter — it has its own idea of a type — and the answer is
+        // narrowed here, where a hit's own type is known exactly.
+        expect(panel.hits.value.map((hit) => hit.id)).toEqual(["u1"]);
+    });
+
+    it("does not ask the server at all when the filter is a date", async () => {
+        vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
+        let asked = 0;
+        mountInstance("tab:1", alpha, {
+            async searchUpstream(): Promise<{ hits: ContainerSearchHit[] }> {
+                asked += 1;
+                return { hits: [{ id: "u1", containerId: alpha, type: "mail-message", title: "a mail" }] };
+            }
+        });
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "pipeline";
+        panel.filters.to = "2026-08-20";
+        await panel.runNow();
+
+        // `from`/`to` narrow by when the copy *here* last changed, and a mail on somebody's server has
+        // no copy here. Asking anyway would put rows in the list the filter says should not be there.
+        expect(asked).toBe(0);
+        expect(panel.upstreamSkipped.value).toBe(true);
+        expect(panel.hits.value).toEqual([]);
+    });
+
+    it("says nothing about the server once the date filter is gone", async () => {
+        vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
+        upstreamInstance([{ id: "u1", containerId: alpha, type: "mail-message", title: "a mail" }]);
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "pipeline";
+        panel.filters.from = "2026-08-01";
+        await panel.runNow();
+        expect(panel.upstreamSkipped.value).toBe(true);
+
+        panel.filters.from = undefined;
+        await panel.runNow();
+
+        expect(panel.upstreamSkipped.value).toBe(false);
+        expect(panel.hits.value.map((hit) => hit.id)).toEqual(["u1"]);
+    });
+
+    it("does not claim there is more on the server when the filter removed all of it", async () => {
+        vi.spyOn(api, "search").mockResolvedValue({ hits: [], hasMore: false });
+        upstreamInstance([{ id: "u1", containerId: alpha, type: "mail-folder", title: "a folder" }]);
+        const panel = containerSearchPanel("tab:1", alpha);
+
+        panel.term.value = "pipeline";
+        panel.filters.types = ["mail-message"];
+        await panel.runNow();
+
+        // "There is more on the server" under an empty section is a sentence about nothing.
+        expect(panel.hits.value).toEqual([]);
+        expect(panel.upstreamTruncated.value).toBe(false);
+    });
+});
+
 describe("which source answers", () => {
     it("scopes the platform's search to the container, and asks for nothing else", async () => {
         const search = vi.spyOn(api, "search").mockResolvedValue({ hits: [indexHit(beta, "Beta")], hasMore: false });

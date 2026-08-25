@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { openSearchHit } from "@/components/search/navigate";
 import PluginHitRow from "@/components/search/PluginHitRow.vue";
+import SearchFilters from "@/components/search/SearchFilters.vue";
 import SearchHitRow from "@/components/search/SearchHitRow.vue";
 import { answeringOffline } from "@/lib/api";
 import { containerInstance } from "@/state/container-instances";
@@ -43,6 +44,7 @@ const loadingMore = computed(() => panel.value.loadingMore.value);
 const upstreamFrom = computed(() => panel.value.upstreamFrom.value);
 const upstreamTruncated = computed(() => panel.value.upstreamTruncated.value);
 const upstreamFailed = computed(() => panel.value.upstreamFailed.value);
+const upstreamSkipped = computed(() => panel.value.upstreamSkipped.value);
 
 const box = useTemplateRef<ComponentPublicInstance>("box");
 const resultsArea = useTemplateRef<ComponentPublicInstance>("resultsArea");
@@ -81,6 +83,20 @@ const emptyMessage = computed(() => {
     const provided = instance.value?.impl.emptyMessage?.(instance.value.ctx);
     return provided ?? "Nothing here matches.";
 });
+
+/**
+ * Whether the filters are worth drawing, which is the same question as "who is answering".
+ *
+ * A type with its own `search` (ADR 0059) is handed a query and a limit and nothing else — a
+ * document's find-in-view has no idea what a container type is, and no date to filter by. Drawing
+ * pills above it would be three controls that quietly do nothing, which is worse than not offering
+ * them: a filter that is ignored makes a result list look like a smaller answer rather than a
+ * different question.
+ *
+ * Asked of the mounted instance rather than of `panel.source`, so the pills do not appear for one
+ * frame before the first search says who answered.
+ */
+const canFilter = computed(() => instance.value?.impl.search === undefined);
 
 /** Whether this hit's own type draws its own row, or the shell draws it. Asked per hit, not per panel. */
 function drawnByPlugin(hit: ContainerSearchHit): boolean {
@@ -229,6 +245,20 @@ function onKeydown(event: KeyboardEvent): void {
             </Button>
         </div>
 
+        <!--
+            The filters, where they can mean something. Type and date narrow a subtree the platform's
+            index is walking; they are not offered where the container answers its own search, because
+            it is handed neither.
+        -->
+        <div v-if="canFilter" class="shrink-0 px-2 pb-1">
+            <SearchFilters
+                v-model:types="panel.filters.types"
+                v-model:from="panel.filters.from"
+                v-model:to="panel.filters.to"
+                :pills="['type', 'changed']"
+            />
+        </div>
+
         <div v-if="summary || searchingThisMachine" class="flex shrink-0 items-center gap-2 px-3 py-1.5 text-xs">
             <p v-if="summary" class="text-muted-foreground" data-testid="container-search-summary">{{ summary }}</p>
             <!--
@@ -307,6 +337,13 @@ function onKeydown(event: KeyboardEvent): void {
                     data-testid="container-search-upstream-more"
                 >
                     There is more on the server than fits here — narrow the search to see it.
+                </p>
+                <p
+                    v-else-if="upstreamSkipped"
+                    class="px-2 py-1 text-xs text-muted-foreground"
+                    data-testid="container-search-upstream-skipped"
+                >
+                    A date filter is about what is here, so the server was not asked.
                 </p>
 
                 <!-- The next page, asked for by arriving at it. `StartPage` explains the sentinel. -->

@@ -5,6 +5,8 @@
 - **Amends:** [ADR 0061](0061-the-local-copy-is-a-database.md) — which took prefix matching away from
   the offline index to make the two agree; they agree again, in the other direction
 - **Follows:** [ADR 0059](0059-search-is-a-question-a-container-answers.md)
+- **Amended by:** [ADR 0067](0067-a-typo-is-a-word-typed-wrong.md) — the second attempt below, where
+  every word became a prefix, is removed; trigram similarity against the title replaces it
 
 ## Context
 

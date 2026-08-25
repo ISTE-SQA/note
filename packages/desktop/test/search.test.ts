@@ -187,27 +187,30 @@ describe("searching with no server", () => {
     it("matches the word still being typed as a prefix, exactly as the server does", async () => {
         expect((await find("q=migration")).body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
         expect((await find("q=migra")).body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
-        /**
-         * The trailing space is not a way to force an exact-only answer, and it was never meant to be.
-         * It governs the **strict** pass, where a finished word is a whole word — and when that pass
-         * comes back empty the fallback prefixes everything anyway, because an empty list is a worse
-         * answer than a loose one. `migra ` therefore finds the same thing, by the longer road.
-         */
-        expect((await find("q=migra%20")).body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
     });
 
     /**
-     * The second attempt, which only happens when the first found nothing.
+     * The **spelling correction**, and the fact that it is here at all (ADR 0067).
      *
-     * `migration meet` is two words: strictly, `migration` has to match a whole token and `meet` is a
-     * prefix — and the container is called something else entirely, so the strict query is empty.
-     * Prefixing both finds it. The order matters and is the reason this is a separate test: where the
-     * strict query has anything at all, it is the whole answer.
+     * `pg_trgm` is compiled into PGlite at construction rather than created in SQL, so this test is
+     * also the one that proves the offline database has the extension: without it the query raises
+     * `function word_similarity does not exist` rather than returning nothing, and the test would say
+     * so loudly instead of quietly passing on an empty list.
      */
-    it("falls back to prefixing every word, but only when the strict answer is empty", async () => {
-        const strict = await find("q=migration");
-        expect(strict.body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
-        expect((await find("q=migrat%20meet")).body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
+    it("corrects a typo in a title, exactly as the server does", async () => {
+        // The **title**, and only the title: a trigram index over every body this machine holds would
+        // be a large index over text nobody is correcting the spelling of. `Tuesday meeting`.
+        expect((await find("q=meetnig")).body.hits.map((hit) => hit.containerId)).toEqual([meeting]);
+        // `migration` is in that document's body, so a typo of it is not something to correct — the
+        // body is matched by the text query or not at all.
+        expect((await find("q=migratoin")).body.hits).toHaveLength(0);
+    });
+
+    it("does not correct what it cannot correct", async () => {
+        // Nonsense is nonsense: the threshold is measured, not hopeful.
+        expect((await find("q=zzzzqqqq")).body.hits).toHaveLength(0);
+        // And a query too short to tell a typo from a prefix is not guessed at.
+        expect((await find("q=xqz")).body.hits).toHaveLength(0);
     });
 
     /**

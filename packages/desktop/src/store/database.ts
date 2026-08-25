@@ -1,7 +1,8 @@
 import { PGlite } from "@electric-sql/pglite";
+import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { searchVectorSql } from "@note/search-sql";
+import { fuzzyExtensionSql, fuzzyIndexSql, searchVectorSql } from "@note/search-sql";
 import type { Sealer } from "./crypto.js";
 import type { Logger } from "../logger.js";
 
@@ -50,7 +51,12 @@ import type { Logger } from "../logger.js";
  * cannot recreate; every row here can be harvested again from the response cache in the time it takes
  * to walk it, and a migration path for a cache is a second schema history to keep correct for no gain.
  */
-const schemaVersion = 3;
+/**
+ * Bumped to 4 by the trigram index (ADR 0067): a checkpoint written by version 3 has no `pg_trgm` in
+ * it, so the correction pass would raise rather than answer. A mismatch throws the dump away and
+ * rebuilds, which is what this number is for.
+ */
+const schemaVersion = 4;
 
 /**
  * The projection.
@@ -62,13 +68,17 @@ const schemaVersion = 3;
  *
  * `search_document` is what is searched. The `tsv` is a generated column built from
  * `@note/search-sql`, so the weighting is the platform's own and a container ranks the same whether
- * or not the network was up.
+ * or not the network was up. The trigram index beside it is the same one the platform's migration
+ * creates, out of the same helper, because a `gin_trgm_ops` index and a `gist_trgm_ops` one answer
+ * the same query at very different speeds and neither errors.
  *
  * No foreign key between them. A body can arrive from the CRDT peer for a container no listing has
  * mentioned yet, and a projection that rejected it would be enforcing a rule — which is the one thing
  * this database is not allowed to do.
  */
 const schema = `
+${fuzzyExtensionSql};
+
 create table if not exists container (
     id uuid primary key,
     parent_id uuid,
@@ -89,6 +99,7 @@ create table if not exists search_document (
     updated_at timestamptz not null default '-infinity'
 );
 create index if not exists search_document_tsv_idx on search_document using gin (tsv);
+${fuzzyIndexSql("search_document")};
 create index if not exists search_document_type_idx on search_document (type);
 create index if not exists search_document_updated_idx on search_document (updated_at);
 
@@ -133,7 +144,9 @@ export class LocalDatabase {
         const dump = this.readDump();
         if (dump) {
             try {
-                const db = new PGlite({ loadDataDir: new Blob([new Uint8Array(dump)]) });
+                // `extensions` at construction, not `create extension` in SQL: PGlite compiles each
+                // one in, so a database opened without it cannot gain it afterwards.
+                const db = new PGlite({ loadDataDir: new Blob([new Uint8Array(dump)]), extensions: { pg_trgm } });
                 await db.waitReady;
                 const version = await db
                     .query<{ value: string }>("select value from meta where key = 'schema'")
@@ -152,7 +165,7 @@ export class LocalDatabase {
             }
         }
 
-        const db = new PGlite();
+        const db = new PGlite({ extensions: { pg_trgm } });
         await db.waitReady;
         await db.exec(schema);
         await db.query(

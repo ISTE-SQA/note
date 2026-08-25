@@ -1,5 +1,8 @@
 import {
     escapeHtmlSql,
+    fuzzyCandidate,
+    fuzzyMatchSql,
+    fuzzyThreshold,
     parseSearchWords,
     rankSql,
     searchTextConfig,
@@ -92,14 +95,17 @@ export class LocalSearch {
         const parsed = parseSearchWords(words);
 
         /**
-         * One attempt: build the SQL, bind its own parameters, run it.
+         * One pass over the index: build the SQL, bind its own parameters, run it.
          *
-         * A closure rather than a single query because the search is allowed **two** attempts — the
-         * strict one, and, only if that answers nothing at all, the one where every word is a prefix
-         * (`SearchWords.relaxed`). The server does exactly this and for exactly this reason, and the
-         * two answering differently is what `@note/search-sql` exists to prevent.
+         * A closure rather than a single query because a search is allowed **two** — the text one,
+         * and, only if that answers nothing at all, the spelling correction. They differ in what they
+         * match on and what they rank by and in nothing else, so `fuzzy` is a parameter rather than a
+         * second copy of the query with the filters restated.
          */
-        const attempt = async (tsq: (bind: (value: unknown) => string) => string): Promise<HitRow[]> => {
+        const attempt = async (
+            tsq: (bind: (value: unknown) => string) => string,
+            fuzzy?: string
+        ): Promise<HitRow[]> => {
             const params: unknown[] = [];
             const bind = (value: unknown): string => {
                 params.push(value);
@@ -144,15 +150,23 @@ export class LocalSearch {
                 conditions.push(`sd.updated_at <= ${bind(query.to)}::timestamptz`);
             }
 
-            const matches = words === "" ? "true" : "sd.tsv @@ query.tsq";
+            // `word_similarity` is not symmetric, and the expression is `@note/search-sql`'s for
+            // exactly that reason: the two databases getting its arguments the wrong way round is a
+            // divergence no test would fail and every long title would feel.
+            const alike = fuzzy === undefined ? undefined : fuzzyMatchSql("sd.title", bind(fuzzy));
+            const matches = alike ? `${alike} >= ${fuzzyThreshold}` : words === "" ? "true" : "sd.tsv @@ query.tsq";
             // With no words there is nothing to rank by, so the only order that means anything is the
-            // most recently changed first — the server's rule, for the server's reason.
-            const ranking =
-                words === ""
-                    ? "sd.updated_at desc, sd.container_id desc"
-                    : `${rankSql("sd.tsv", "query.tsq")} desc, sd.updated_at desc, sd.container_id desc`;
-            const rank = words === "" ? "0" : rankSql("sd.tsv", "query.tsq");
-            const snippet = snippetSql(escapeHtmlSql("sd.body"), "query.tsq", words !== "");
+            // most recently changed first — the server's rule, for the server's reason. A correction
+            // ranks by how close the title is: nothing matched the text, so there is no cover density
+            // to measure and the whole claim being made is about the title.
+            const ranking = alike
+                ? `${alike} desc, sd.updated_at desc, sd.container_id desc`
+                : words === ""
+                  ? "sd.updated_at desc, sd.container_id desc"
+                  : `${rankSql("sd.tsv", "query.tsq")} desc, sd.updated_at desc, sd.container_id desc`;
+            const marked = words !== "" && alike === undefined;
+            const rank = marked ? rankSql("sd.tsv", "query.tsq") : "0";
+            const snippet = snippetSql(escapeHtmlSql("sd.body"), "query.tsq", marked);
 
             // One row past the page, which is the whole of how `hasMore` is answered. There is no
             // over-fetching to do: the server scans in rounds because its ACL filter removes rows
@@ -201,11 +215,17 @@ export class LocalSearch {
             return parts.combine === "or" ? `(${head} || ${prefixed()})` : `(${head} && ${prefixed()})`;
         };
 
+        /**
+         * The text answer, and — only when there is none at all — what the reader might have meant
+         * (ADR 0067). The server's order, for the server's reason: a correction is a guess about
+         * somebody's spelling, so it runs where the alternative is an empty list and nowhere else.
+         */
         let rows = await attempt(strict(parsed));
-        if (rows.length === 0 && parsed.relaxed.length > 0) {
-            rows = await attempt((bind) =>
-                parsed.relaxed.map((term) => `to_tsquery(${config}, quote_literal(${bind(term)}) || ':*')`).join(" && ")
-            );
+        const needle = fuzzyCandidate(words);
+        if (rows.length === 0 && needle !== "") {
+            // Whether the snippet is highlighted is decided inside the pass, where `fuzzy` is known —
+            // a corrected hit matched a title, so there is nothing in its body to mark.
+            rows = (await attempt(strict(parsed), needle)) || rows;
         }
 
         const hasMore = rows.length > query.limit;

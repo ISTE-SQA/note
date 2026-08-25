@@ -6,7 +6,16 @@ import type { TextProjectionService } from "../containers/text.js";
 import type { CrdtService } from "../crdt/service.js";
 import type { Database } from "../db/index.js";
 import { containers, searchDocuments } from "../db/schema.js";
-import { escapeHtmlSql, parseSearchWords, searchTextConfig, snippetSql, type SearchWords } from "@note/search-sql";
+import {
+    escapeHtmlSql,
+    fuzzyCandidate,
+    fuzzyMatchSql,
+    fuzzyThreshold,
+    parseSearchWords,
+    searchTextConfig,
+    snippetSql,
+    type SearchWords
+} from "@note/search-sql";
 import type { Jobs } from "../jobs/queue.js";
 import type { Logger } from "../logger.js";
 
@@ -86,12 +95,18 @@ function tsQueryFor(words: SearchWords): SQL {
     return words.combine === "or" ? sql`(${head} || ${prefixed})` : sql`(${head} && ${prefixed})`;
 }
 
-/** Every word as a prefix, `&&`ed — the second attempt. See `SearchWords.relaxed`. */
-function relaxedQueryFor(terms: readonly string[]): SQL {
-    return sql.join(
-        terms.map((term) => sql`to_tsquery(${textConfig}, quote_literal(${term}) || ':*')`),
-        sql` && `
-    );
+/**
+ * How alike a title is to what the reader typed, with the query bound rather than interpolated.
+ *
+ * The expression itself is `@note/search-sql`'s, because `word_similarity` is **not symmetric** and
+ * the two databases getting its arguments the wrong way round is a divergence no test would fail and
+ * every long title would feel. Drizzle binds values through its template, so the shared text is split
+ * on a sentinel and the parameter goes in the middle — which keeps the one thing that matters, the
+ * shape of the call, in the one place that owns it.
+ */
+function similarityTo(needle: string): SQL {
+    const [before, after] = fuzzyMatchSql("sd.title", "\u0000").split("\u0000");
+    return sql`${sql.raw(before ?? "")}${needle}${sql.raw(after ?? "")}`;
 }
 
 type CandidateRow = {
@@ -243,7 +258,14 @@ export class SearchService {
         const needed = offset + limit + 1;
         const batch = Math.min(Math.max(needed * 2, 64), maxScanBatch);
 
-        const scan = async (tsq: SQL): Promise<{ readableIds: string[]; exhausted: boolean }> => {
+        /**
+         * One pass over the index: either the text query, or the spelling correction (ADR 0067).
+         *
+         * They differ in what they match on and what they rank by and in nothing else — same filters,
+         * same ACL rounds, same trash rule — so they are one scan with two `where`s rather than two
+         * scans that have to be kept in step.
+         */
+        const scan = async (tsq: SQL, fuzzy?: string): Promise<{ readableIds: string[]; exhausted: boolean }> => {
             // `recursive` is a property of the WITH list, not of any one CTE, so the keyword is
             // harmless when the subtree walk is absent — which it is for a root scope and for none.
             const tsquery = sql`query as (select ${tsq} as tsq)`;
@@ -251,6 +273,11 @@ export class SearchService {
             const readableIds: string[] = [];
             let scanned = 0;
             let exhausted = false;
+            const alike = fuzzy === undefined ? undefined : similarityTo(fuzzy);
+            const where = alike ? sql`${alike} >= ${fuzzyThreshold}` : matches;
+            // Ranked by how close the title is, not by `ts_rank_cd`: nothing matched the text, so
+            // there is no cover density to measure and the whole claim being made is about the title.
+            const order = alike ? sql`${alike} desc, sd.updated_at desc, sd.container_id desc` : ranking;
 
             for (let round = 0; round < maxScanRounds && readableIds.length < needed && !exhausted; round += 1) {
                 const candidates = await this.db.execute<CandidateRow>(sql`
@@ -259,12 +286,12 @@ export class SearchService {
                     from ${searchDocuments} sd
                     join ${containers} c on c.id = sd.container_id
                     cross join query
-                    where ${matches}
+                    where ${where}
                         -- A container in the trash keeps its row until a sweep notices; hiding it here
                         -- as well means the trash never leaks into a result set even for that window.
                         and c.deleted_at is null
                         ${sql.join(filters, sql` `)}
-                    order by ${ranking}
+                    order by ${order}
                     limit ${batch} offset ${scanned}
                 `);
                 scanned += candidates.length;
@@ -286,25 +313,27 @@ export class SearchService {
         };
 
         /**
-         * Strict first, and relaxed **only when strict found nothing at all**.
+         * The text answer, and — **only when there is none at all** — what the reader might have meant.
          *
-         * The order is the decision. A word somebody finished typing is a word they meant, so
-         * answering `test` with `testament` above `test` would be a worse box than the strict one —
-         * but answering `mail arch` with nothing, when `Mailbox architecture` is sitting there, is
-         * worse than both. Falling back on empty gets the second without paying for it in the first:
-         * where the strict query has hits it is the whole answer, and the second query is not run.
+         * The order is the decision, not an optimisation. A correction is a guess about somebody's
+         * spelling, and a guess has no business displacing or diluting an answer: where the text query
+         * has hits it is the whole answer and the second query is never run. Where it has none, the
+         * alternative to the guess is an empty list.
          *
-         * The tsquery that *matched* is what the snippet and the rank are then built from, or the
-         * highlight would mark words the reader cannot see and the ranking would be of another query.
+         * `corrected` is carried out of here because the snippet depends on it. Nothing in a fuzzy
+         * hit's *body* matched, so `ts_headline` would have nothing to mark and would hand back the
+         * head of the body dressed as a match — which is the same problem a wordless search has, and
+         * gets the same answer.
          */
-        let tsq = tsQueryFor(parsed);
+        const tsq = tsQueryFor(parsed);
         let result = await scan(tsq);
-        if (result.readableIds.length === 0 && parsed.relaxed.length > 0) {
-            const relaxed = relaxedQueryFor(parsed.relaxed);
-            const second = await scan(relaxed);
+        let corrected = false;
+        const needle = fuzzyCandidate(words);
+        if (result.readableIds.length === 0 && needle !== "") {
+            const second = await scan(tsq, needle);
             if (second.readableIds.length > 0) {
-                tsq = relaxed;
                 result = second;
+                corrected = true;
             }
         }
         const { readableIds, exhausted } = result;
@@ -320,7 +349,7 @@ export class SearchService {
         }
 
         const [rows, paths] = await Promise.all([
-            this.hitRows(tsq, words !== "", pageIds),
+            this.hitRows(tsq, words !== "" && !corrected, pageIds),
             this.paths(userId, pageIds)
         ]);
         const byId = new Map(rows.map((row) => [row.container_id, row]));

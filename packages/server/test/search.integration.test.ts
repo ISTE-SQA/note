@@ -22,6 +22,15 @@ import { buildApp, type App } from "../src/http/app.js";
  */
 const prefix = `search-${Date.now()}`;
 const nonce = [...String(Date.now())].map((digit) => "abcdefghij"[Number(digit)]).join("");
+/**
+ * A second nonce, for the one test that is about **similarity** rather than about matching.
+ *
+ * It has to be unique in a database several suites share, and it must not resemble `nonce` — half the
+ * titles in this file contain that, and a trigram search for a typo of it would find all of them. The
+ * digits are mapped through a different alphabet, so the two strings share their length and nothing
+ * else.
+ */
+const spellNonce = [...String(Date.now())].map((digit) => "klmnopqrst"[Number(digit)]).join("");
 const password = "test-password-not-secret";
 
 let config: Config;
@@ -304,7 +313,20 @@ describe("indexing", () => {
 
         await db.execute(sql`update container set deleted_at = now() where id = ${containerId}::uuid`);
         await app.server.searchService.index(containerId);
-        expect((await search(owner.token, `q=${nonce}+marmoset`)).hits).toEqual([]);
+        /**
+         * Not `toEqual([])` any more, and the reason is worth writing down rather than editing away.
+         *
+         * With nothing left matching the text, the spelling correction runs (ADR 0067) — and this
+         * file's nonce is a thirteen-character string that other tests here put in *titles*, so
+         * `<nonce> marmoset` is genuinely similar to `Folder <nonce> coypu` and it is offered. That is
+         * the feature working: nothing matched, here is the closest thing.
+         *
+         * What this test is about is unchanged and is still asserted exactly: a container in the trash
+         * is not in the answer, by either route. The correction runs over the same rows with the same
+         * `deleted_at is null`, so it cannot be a way back in.
+         */
+        const after = await search(owner.token, `q=${nonce}+marmoset`);
+        expect(idsOf(after.hits)).not.toContain(containerId);
     });
 });
 
@@ -313,6 +335,7 @@ describe("querying", () => {
     let silver = "";
     let folder = "";
     let nested = "";
+    let misspelt = "";
 
     beforeAll(async () => {
         fox = await newContainer("document", "Fox");
@@ -320,6 +343,13 @@ describe("querying", () => {
 
         silver = await newContainer("document", "Silver");
         await writeDocument(silver, 412, `${nonce} brown paper wrapped around a silver fox`);
+
+        // A title nothing else in the database resembles, so a correction of it can only be this row.
+        // The suites share one Postgres and `Fox` or `Nested` would be a coin toss (`vitest.config.ts`).
+        misspelt = await newContainer("document", `Ravenous${spellNonce}`);
+        // Indexed explicitly: it has no body to write, and without a write there is no settle to
+        // schedule one — so whether it were findable at all would be up to the background sweep.
+        await app.server.searchService.index(misspelt);
 
         folder = await newContainer("directory", "Project folder");
         nested = await newContainer("document", "Nested", folder);
@@ -364,23 +394,36 @@ describe("querying", () => {
     });
 
     /**
-     * The **second attempt**: every word as a prefix, and only where the strict answer was empty.
+     * **The spelling correction** (ADR 0067): trigram similarity against the title, and only where the
+     * text query answered nothing at all.
      *
-     * `deepl nest` is nothing strictly — `deepl` has to match a whole token and no document contains
-     * one. Prefixing both finds the nested document. The order is the decision, not an optimisation:
-     * a word somebody finished typing is a word they meant, so this runs when the alternative is an
-     * empty list rather than instead of the exact answer.
+     * `Ravneous…` is a transposition of a title in this fixture and matches no text anywhere, so the
+     * strict pass is empty and the correction is the only thing that can produce this row.
      */
-    it("falls back to prefixing every word when nothing matches strictly", async () => {
-        const { hits } = await search(owner.token, `q=${encodeURIComponent("deepl nest")}`);
-        expect(idsOf(hits)).toEqual([nested]);
+    it("offers what the reader probably meant when nothing matches the text", async () => {
+        const typo = `Ravneous${spellNonce}`;
+        const { hits } = await search(owner.token, `q=${typo}`);
+        expect(idsOf(hits)).toEqual([misspelt]);
     });
 
-    it("does not let the fallback quietly undo an exclusion", async () => {
-        // A `-` anywhere disqualifies the relaxed attempt: dropping an exclusion to turn an empty
-        // answer into a full one is answering a different question, at the moment nobody would check.
-        // A query that contradicts itself, so the strict answer is empty and the fallback is tempted.
-        // Dropped `-`, it would be the nonce twice over — every document in this fixture.
+    it("does not correct a query that the text already answered", async () => {
+        // The whole order: where an exact answer exists it is the answer, and no guess is made or
+        // mixed in. `Ravenous…` spelled correctly matches the title exactly, and nothing else.
+        const { hits } = await search(owner.token, `q=Ravenous${spellNonce}`);
+        expect(idsOf(hits)).toEqual([misspelt]);
+    });
+
+    it("corrects nothing it cannot correct", async () => {
+        // The threshold was measured against ~8 800 real titles rather than guessed: nonsense stays
+        // nonsense, and a query too short to tell a typo from a prefix is not guessed at either.
+        expect((await search(owner.token, "q=zzzzqqqqwwww")).hits).toEqual([]);
+        expect((await search(owner.token, "q=xqz")).hits).toEqual([]);
+    });
+
+    it("does not let a correction quietly undo an exclusion", async () => {
+        // A query that contradicts itself, so the text answer is empty and the correction is tempted.
+        // Trigrams do not read `-`: they would compare it as a character and answer a different
+        // question, at the exact moment nobody is in a position to notice.
         const { hits } = await search(owner.token, `q=${encodeURIComponent(`${nonce} -${nonce}`)}`);
         expect(idsOf(hits)).toEqual([]);
     });

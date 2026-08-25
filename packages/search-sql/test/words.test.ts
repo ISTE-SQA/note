@@ -1,4 +1,4 @@
-import { parseSearchWords, prefixLexeme } from "../src/index.js";
+import { fuzzyCandidate, parseSearchWords, prefixLexeme } from "../src/index.js";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -10,16 +10,18 @@ import { describe, expect, it } from "vitest";
  */
 describe("splitting a search box's words", () => {
     it("prefixes the word the caret is in, and hands the rest to websearch", () => {
-        expect(parseSearchWords("mail arch")).toMatchObject({ head: "mail", prefix: "arch", combine: "and" });
+        expect(parseSearchWords("mail arch")).toEqual({ head: "mail", prefix: "arch", combine: "and" });
     });
 
     it("prefixes a lone word, with nothing for websearch to do", () => {
         expect(parseSearchWords("docum")).toMatchObject({ head: "", prefix: "docum" });
     });
 
-    it("leaves a finished word alone", () => {
-        // The space is the whole signal, and it is the one the reader gave.
-        expect(parseSearchWords("test ")).toMatchObject({ head: "test", prefix: "" });
+    it("prefixes the last word whether or not the box has trailing space in it", () => {
+        // Every caller trims before this is reached — the shell, the platform and the desktop index
+        // all do — so a trailing space is not a signal that can be read here, and is not read as one.
+        expect(parseSearchWords("test ")).toEqual(parseSearchWords("test"));
+        expect(parseSearchWords("  mail arch  ")).toMatchObject({ head: "mail", prefix: "arch" });
     });
 
     it("keeps a closed phrase whole when it is the last thing typed", () => {
@@ -66,21 +68,23 @@ describe("splitting a search box's words", () => {
     });
 });
 
-describe("the relaxed second attempt", () => {
-    it("offers every word as a prefix", () => {
-        expect(parseSearchWords("mail arch").relaxed).toEqual(["mail", "arch"]);
+describe("what may be offered to a spelling correction", () => {
+    it("takes an ordinary query", () => {
+        expect(fuzzyCandidate("documnet")).toBe("documnet");
+        expect(fuzzyCandidate("  team meetnig  ")).toBe("team meetnig");
     });
 
-    it("offers nothing where the reader used the syntax", () => {
-        // Flattening a phrase or dropping an exclusion answers a different question — and doing it
-        // only when the first answer was empty is exactly when nobody would notice.
-        expect(parseSearchWords('"annual report"').relaxed).toEqual([]);
-        expect(parseSearchWords("invoice -draft").relaxed).toEqual([]);
-        expect(parseSearchWords("mail or arch").relaxed).toEqual([]);
+    it("refuses a query too short to tell a typo from a prefix", () => {
+        // Three characters is one trigram, so `hte` is 0.50 similar to ten unrelated titles.
+        expect(fuzzyCandidate("hte")).toBe("");
+        expect(fuzzyCandidate("")).toBe("");
     });
 
-    it("offers nothing for an empty box", () => {
-        expect(parseSearchWords("").relaxed).toEqual([]);
-        expect(parseSearchWords("   ").relaxed).toEqual([]);
+    it("refuses a query whose syntax it would have to ignore", () => {
+        // Trigrams do not read `-` or quotes: they would be compared as characters, so an exclusion
+        // would quietly become part of the thing being matched.
+        expect(fuzzyCandidate('"annual report"')).toBe("");
+        expect(fuzzyCandidate("invoice -draft")).toBe("");
+        expect(fuzzyCandidate("mail or arch")).toBe("");
     });
 });

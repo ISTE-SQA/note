@@ -761,6 +761,44 @@ test.describe("the shell", () => {
         await page.keyboard.press("Escape");
     });
 
+    /**
+     * **A typo still finds the thing** (ADR 0067): trigram similarity against the title, and only
+     * where the text query answered nothing at all.
+     *
+     * Worth a browser rather than only a database, because the whole claim is about what the box does
+     * for somebody who mistyped — and the pieces it depends on span three of them: the extension in a
+     * migration, the index it needs, and a client that shows the second answer as an ordinary result.
+     */
+    test("finds what was meant when the word is typed wrong", async ({ page }) => {
+        await resetLayout(admin);
+        const stamp = Date.now();
+        const title = `Ravenous${stamp}`;
+        const doc = await createContainer(admin, fixtureParent, "document", title);
+        await waitUntilFindable(admin, title, doc);
+
+        await signIn(page);
+        await page.keyboard.press("Shift");
+        await page.keyboard.press("Shift");
+        const input = page.getByTestId("search-palette-input");
+        await expect(input).toBeVisible();
+
+        // One transposition, and nothing in the instance contains that string as text.
+        await input.fill(`Ravneous${stamp}`);
+        await expect(page.getByTestId("search-hit").filter({ hasText: title })).toHaveCount(1, { timeout: 15_000 });
+
+        /**
+         * Nonsense is still nonsense — the threshold is measured, not hopeful.
+         *
+         * Without the stamp on purpose. Trigram similarity does not know that a run of digits is an
+         * id: `Zzzzqqqq1787…` and `Ravenous1787…` share thirteen characters and score well above the
+         * threshold on those alone, which would make this assertion about the stamp rather than about
+         * the word.
+         */
+        await input.fill("Zzzzqqqqwwwwvvvv");
+        await expect(page.getByTestId("search-hit")).toHaveCount(0, { timeout: 15_000 });
+        await page.keyboard.press("Escape");
+    });
+
     test("opens the agent on Alt+A, and puts the cursor in it", async ({ page }) => {
         await signIn(page);
 

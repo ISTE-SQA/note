@@ -120,9 +120,13 @@ export function snippetSql(escapedBody: string, queryColumn: string, hasWords: b
  * they are what the empty search panel tells the reader they can use. The word after the last space
  * is the one the caret is in, and that is the one nobody has finished.
  *
+ * **The input arrives trimmed**, from every caller: the shell trims before it sends, the platform
+ * trims again, and the desktop's index trims too. So there is no "the reader typed a space, they must
+ * have finished that word" rule here — it was written, and it could never fire. A word is the last
+ * word or it is not.
+ *
  * It is **not** a prefix when:
  *
- * - the input ends in whitespace — a word followed by a space is a word somebody finished;
  * - the trailing token starts with `-` — an exclusion that is half typed would hide far more than it
  *   was ever going to, and it would do it while the reader was still typing the word;
  * - the quotes are unbalanced, which means the caret is inside a phrase and the phrase is websearch's;
@@ -132,6 +136,12 @@ export function snippetSql(escapedBody: string, queryColumn: string, hasWords: b
  * A trailing `or` is the one operator that has to be understood rather than avoided: `mail or arch`
  * splits into a head of `mail`, a prefix of `arch`, and a `combine` of `"or"`, because gluing them
  * back together with `&&` would answer a question nobody asked.
+ *
+ * What this deliberately does **not** do is prefix the words the reader finished. `mail arch` finds
+ * `Mailbox architecture` only if `mail` matches a whole token; where it does not, the answer is
+ * empty and {@link fuzzyCandidate} is what gets a second look at it. Prefixing everything was tried
+ * and is not wanted: it turns every finished word into a guess, and the box stops meaning what it
+ * says at the moment the reader has stopped typing and started reading.
  *
  * Shared because it decides **which words have to match exactly**, and two databases disagreeing about
  * that is precisely the silent divergence this module exists to prevent (ADR 0061). The SQL each side
@@ -144,20 +154,6 @@ export interface SearchWords {
     prefix: string;
     /** How to join the two. `"or"` only where the reader wrote a trailing `or`. */
     combine: "and" | "or";
-    /**
-     * Every word as a prefix, for the **second attempt** — see the callers.
-     *
-     * `mail arch` finds nothing strictly: `mail` has to match a whole token, and the container is
-     * called `Mailbox architecture`. Prefixing all of them finds it. This is deliberately not the
-     * first thing tried: a word somebody finished typing is a word they meant, and answering `test`
-     * with `testament` ahead of `test` would be a worse box than the strict one. So it is what the
-     * search falls back to when the strict answer is **empty**, where the alternative is nothing.
-     *
-     * Empty when the query has operators or quotes in it — a fallback that quietly drops a `-`
-     * exclusion or flattens a phrase is answering a different question, and doing that only when the
-     * first answer was empty makes it *harder* to notice, not easier.
-     */
-    relaxed: string[];
 }
 
 /**
@@ -176,21 +172,20 @@ export function prefixLexeme(word: string): string {
 const operators = new Set(["and", "or", "not"]);
 
 export function parseSearchWords(input: string): SearchWords {
-    const none: SearchWords = { head: input.trim(), prefix: "", combine: "and", relaxed: [] };
-    const relaxed = relaxedTerms(input);
+    const words = input.trim();
+    const none: SearchWords = { head: words, prefix: "", combine: "and" };
 
-    // A trailing space is the reader saying they are done with that word.
-    if (input === "" || /\s$/.test(input)) {
-        return { ...none, relaxed };
+    if (words === "") {
+        return none;
     }
     // An odd number of quotes means the caret is inside a phrase, and a phrase is websearch's.
-    if ((input.match(/"/g) ?? []).length % 2 === 1) {
-        return { ...none, relaxed };
+    if ((words.match(/"/g) ?? []).length % 2 === 1) {
+        return none;
     }
 
-    const at = input.trimEnd().lastIndexOf(" ");
-    const tail = at === -1 ? input.trim() : input.slice(at + 1);
-    let head = at === -1 ? "" : input.slice(0, at).trim();
+    const at = words.lastIndexOf(" ");
+    const tail = at === -1 ? words : words.slice(at + 1);
+    let head = at === -1 ? "" : words.slice(0, at).trim();
 
     /**
      * A token with a quote in it belongs to a phrase, whichever end of one it is.
@@ -202,11 +197,11 @@ export function parseSearchWords(input: string): SearchWords {
      * kind of thing that test is for.
      */
     if (tail.includes('"') || tail.startsWith("-") || operators.has(tail.toLowerCase())) {
-        return { ...none, relaxed };
+        return none;
     }
     const prefix = prefixLexeme(tail);
     if (prefix === "") {
-        return { ...none, relaxed };
+        return none;
     }
 
     // `mail or arch`: the operator belongs to the join, not to the head.
@@ -217,22 +212,83 @@ export function parseSearchWords(input: string): SearchWords {
         head = head.slice(0, head.length - headTail.length).trim();
     }
 
-    return { head, prefix, combine, relaxed };
+    return { head, prefix, combine };
 }
 
 /**
- * Every word of a plain query, as lexemes. Empty for anything websearch would read as more than words.
+ * How alike two strings have to be before one is offered as a correction of the other.
  *
- * See {@link SearchWords.relaxed} for why an operator anywhere disqualifies the whole fallback.
+ * Chosen by measurement rather than by taste, against a corpus of ~8 800 indexed titles: `documnet`
+ * scores 0.56 against the documents, `calender` 0.67 against the calendar, `quokak` 0.57, `notificaton`
+ * 0.75 — and `xylophone`, which is a real word that is simply not in the corpus, scores 0.20. Nothing
+ * nonsensical clears 0.45 and every ordinary typo does.
+ *
+ * Lowering it to 0.40 buys one more case — a transposition in the *middle* of a long word, like
+ * `attnetion`, which destroys four trigrams at once — and costs a fifteenfold increase in what
+ * `mailbnox` matches. Trigram similarity cannot see that kind of typo cheaply, and pretending
+ * otherwise by loosening the threshold makes every other query worse. It is a stated limit rather
+ * than a hidden one.
  */
-function relaxedTerms(input: string): string[] {
-    if (input.includes('"') || input.includes("-")) {
-        return [];
+export const fuzzyThreshold = 0.45;
+
+/**
+ * The shortest query worth correcting.
+ *
+ * Under four characters a typo and a prefix are the same string, and trigram similarity says so: `hte`
+ * scores 0.50 against ten unrelated titles because three characters is one trigram. There is also
+ * nothing to gain — a query that short is answered by the prefix pass or by nothing at all.
+ */
+export const fuzzyMinLength = 4;
+
+/**
+ * What to offer to `word_similarity`, or `""` for a query that must not be corrected.
+ *
+ * Trigram matching does not read syntax: it would compare the *characters* `report -draft` against a
+ * title, quietly turning an exclusion into part of the thing being matched. So a query holding a
+ * phrase, an exclusion or an operator is disqualified whole. That matters more here than it looks,
+ * because the correction only runs when the strict answer was **empty** — which is exactly the moment
+ * nobody is in a position to notice that the answer they got was to a different question.
+ */
+export function fuzzyCandidate(input: string): string {
+    const words = input.trim();
+    if (words.length < fuzzyMinLength) {
+        return "";
     }
-    const words = input.trim().split(/\s+/).filter(Boolean);
-    if (words.some((word) => operators.has(word.toLowerCase()))) {
-        return [];
+    if (words.includes('"') || words.includes("-")) {
+        return "";
     }
-    const terms = words.map(prefixLexeme).filter(Boolean);
-    return terms.length > 0 ? terms : [];
+    if (words.split(/\s+/).some((word) => operators.has(word.toLowerCase()))) {
+        return "";
+    }
+    return words;
+}
+
+/**
+ * How well a query matches **some run of words inside** a title, between 0 and 1.
+ *
+ * `word_similarity` rather than `similarity`: the latter compares whole strings, so a good match
+ * against a long title scores badly for the length of the rest of it — `documnet` against
+ * "on the root level, create a new document with the text Hello World" is 0.08 by `similarity` and
+ * 0.56 by this. The argument order is not symmetric and this one is the right way round: the query is
+ * the extent being looked for, the title is where it is looked for.
+ *
+ * The title only. A trigram index over every body in the instance is a large index over text nobody
+ * is correcting the spelling of — the case this exists for is "I know what it is called and I typed
+ * it wrong", and that is a title.
+ */
+export function fuzzyMatchSql(titleColumn: string, queryExpression: string): string {
+    return `word_similarity(${queryExpression}, ${titleColumn})`;
+}
+
+/**
+ * The trigram index the match above needs, and the extension it needs first.
+ *
+ * Written here so the platform's migration and the desktop's `create table` cannot disagree about
+ * which operator class the index uses — a `gin_trgm_ops` index and a `gist_trgm_ops` one answer the
+ * same query at very different speeds, and neither errors.
+ */
+export const fuzzyExtensionSql = "create extension if not exists pg_trgm";
+
+export function fuzzyIndexSql(table: string, titleColumn = "title"): string {
+    return `create index if not exists ${table}_title_trgm_idx on ${table} using gin (${titleColumn} gin_trgm_ops)`;
 }

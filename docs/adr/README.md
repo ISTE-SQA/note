@@ -105,3 +105,4 @@ Nothing outstanding.
 | [0064](0064-a-hit-row-says-what-the-reader-cannot-see.md)                  | A hit row says what the reader cannot already see                                   | accepted   |
 | [0065](0065-reaching-out-is-off-until-somebody-says-so.md)                 | Reaching out is off until somebody says so                                          | accepted   |
 | [0066](0066-the-word-you-are-still-typing.md)                              | The word you are still typing                                                       | accepted   |
+| [0067](0067-a-typo-is-a-word-typed-wrong.md)                               | A typo is a word typed wrong                                                        | accepted   |

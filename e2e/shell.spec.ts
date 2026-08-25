@@ -860,6 +860,28 @@ test.describe("the shell", () => {
         const shellRow = panel.getByTestId("container-search-hit").filter({ hasText: docTitle });
         await expect(shellRow).not.toHaveCSS("color", "rgb(255, 0, 0)");
         await expect(panel.getByTestId("container-search-summary")).not.toHaveCSS("color", "rgb(255, 0, 0)");
+
+        /**
+         * And the **same row in the palette**, which used to get the shell's.
+         *
+         * A plugin row is handed a `ctx`, and only this panel had one to hand — the mounted instance
+         * of the container being searched. The palette searches everything and stands in no
+         * container, so it fell back to the shell's row: the same chat message looked like a chat
+         * message here and like a document there, printed twice with the speaker left out. A row now
+         * gets the plugin's own context where there is no container's (`HitRowContext`).
+         */
+        await page.keyboard.press("Escape");
+        await page.keyboard.press("Control+k");
+        await page.getByTestId("search-palette-input").fill(shared);
+        const paletteRow = page.getByTestId("search-hit").filter({ hasText: probeTitle });
+        await expect(paletteRow.getByTestId("plugin-hit-row")).toHaveAttribute("data-container-type", "probe", {
+            timeout: 15_000
+        });
+        await expect(page.getByTestId("probe-hit-title").last()).toHaveText(probeTitle);
+        // The document beside it is still the shell's row: this is per type, not per list.
+        await expect(
+            page.getByTestId("search-hit").filter({ hasText: docTitle }).getByTestId("plugin-hit-row")
+        ).toHaveCount(0);
     });
 
     /**
@@ -1142,16 +1164,19 @@ test.describe("the shell", () => {
     });
 
     /**
-     * The two halves of a mirrored container's answer, and what they are called (ADR 0062).
+     * An upstream answer is one list with the duplicates taken out (ADR 0062).
      *
-     * The heading over the upstream half used to read "On the server", and the first person to meet
-     * it asked what it meant — fairly, because Note has a server, everything above the heading came
-     * from it, and nothing on screen said otherwise. So the heading names the *other* system, and the
-     * local half gets a heading of its own so that the pair reads as a comparison: these are here,
-     * those are not here yet. The wording is asserted rather than described because it is the whole
-     * of the fix.
+     * A mirror's upstream is asked a question about *its* world and answers about all of it: RocketChat
+     * has no idea which of the messages it returns Note holds a copy of, so the recent ones — the ones
+     * the mirror has, and the ones a newest-first search puts at the top — came back a second time as
+     * things to import. And went on coming back after being imported, because importing one changes
+     * nothing the next upstream search can see. There were headings over the two halves for a while,
+     * which made the duplication legible and the labels false: a row saying "only on the server" that
+     * opened instantly, because it was here all along.
+     *
+     * So: one list, `already` handed to the provider, and nothing in it twice.
      */
-    test("separates what is already in Note from what is only on the server it mirrors", async ({ page }) => {
+    test("does not offer to import what the index has already returned", async ({ page }) => {
         await resetLayout(admin);
         const stamp = Date.now();
         const nestTitle = `Upstream nest ${stamp}`;
@@ -1170,24 +1195,16 @@ test.describe("the shell", () => {
         const panel = live.getByTestId("container-search");
         await panel.getByTestId("container-search-input").fill(shared);
 
-        // One from the index, one the fixture says is still on its own server.
-        await expect(panel.getByTestId("container-search-hit")).toHaveCount(2, { timeout: 15_000 });
-
-        // Named, both of them. "On the server" said neither which server nor that the rows above it
-        // were the ones that had been copied in.
-        await expect(panel.getByTestId("container-search-local-heading")).toHaveText("In Note");
-        await expect(panel.getByTestId("container-search-upstream-heading")).toHaveText("Only on the probe's server");
-
-        // And the local heading exists only to contrast with the other one: a search that reaches no
-        // upstream is one list, and heading it "In Note" would be answering a question nobody asked.
-        await page.getByTestId("container-search-close").click();
-        await expandRow(page, nestTitle);
-        await row(page, `${shared} probe`).dblclick();
-        const inProbe = page.locator("[data-testid=layout-instance][data-visible]");
-        await page.keyboard.press("Control+f");
-        const probePanel = inProbe.getByTestId("container-search");
-        await probePanel.getByTestId("container-search-input").fill(shared);
-        await expect(probePanel.getByTestId("container-search-local-heading")).toHaveCount(0);
+        /**
+         * The fixture answers with two: one echoing the container the index just returned, one that is
+         * genuinely elsewhere. Two rows, not three — and no headings between them, because a reader
+         * cannot act on the difference and clicking either one opens the thing.
+         */
+        const hits = panel.getByTestId("container-search-hit");
+        await expect(hits).toHaveCount(2, { timeout: 15_000 });
+        await expect(hits.filter({ hasText: "again, from upstream" })).toHaveCount(0);
+        await expect(panel.getByTestId("container-search-upstream-heading")).toHaveCount(0);
+        await expect(panel.getByTestId("container-search-local-heading")).toHaveCount(0);
     });
 
     /**

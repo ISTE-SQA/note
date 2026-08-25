@@ -90,32 +90,62 @@ const nest: ContainerTypeImpl = {
     },
 
     /**
-     * The **upstream** half of a search panel (ADR 0062), fabricated.
+     * An **upstream** answer (ADR 0062), fabricated — including the part that has to be thrown away.
      *
      * The two types that answer this in earnest — a mail account and a RocketChat server — need
-     * somebody else's server to exist before they say anything at all, so the panel's second section
-     * had no browser test: not the heading over it, not the heading it puts over the local half in
-     * response, and not the note underneath. That section is also the one part of the search panel a
-     * reader asked us to explain, which is a good sign it is worth pinning the wording of.
+     * somebody else's server to exist before they say anything at all, so none of this had a browser
+     * test. What it is a fixture for is the rule that cost a reader an afternoon: an upstream is asked
+     * about *its* world and answers about all of it, so the things Note has already copied come back
+     * alongside the things it has not. Listing those again is how a message somebody had just
+     * imported went on being offered as an import for ever.
+     *
+     * So this returns two and expects one to survive: one naming a container the index has already
+     * returned, one that is genuinely elsewhere. `request.already` is what makes the difference
+     * tellable, and every real provider does the same comparison with its own notion of identity — a
+     * message id, a `Message-ID`, a page id.
      *
      * Fabricated **without a service**, unlike the real ones. A plugin's `searchUpstream` runs in the
      * client and is free to answer from anywhere; what is under test here is the panel, and a fixture
      * that needed a mirror running would test the mirror instead.
      */
     async searchUpstream(ctx, request) {
+        /**
+         * The echoed hit names a real child, found by looking rather than by reading `already`.
+         *
+         * That distinction is the whole test. A fixture that built its duplicate *out of* `already`
+         * would stop producing one the moment `already` stopped being passed — so the test would go on
+         * passing with the deduplication ripped out, which is exactly what it is there to catch.
+         */
+        const inside = await ctx.containers.children(ctx.containerId, { limit: 20 }).catch(() => ({ items: [] }));
+        const echo = inside.items.find((child) => child.type === "probe");
+        const here = new Set(request.already.map((hit) => hit.containerId));
+
+        const hits = [
+            ...(echo
+                ? [
+                      {
+                          id: `probe-upstream:echo:${request.query}`,
+                          containerId: echo.id,
+                          type: "probe",
+                          title: `${echo.title} (again, from upstream)`,
+                          snippet: "Not copied here yet.",
+                          locator: { probeUpstream: true }
+                      }
+                  ]
+                : []),
+            {
+                id: `probe-upstream:new:${request.query}`,
+                // Nothing else honest to put here: a hit that is genuinely upstream has no container
+                // in this instance, and the nest is what a click that cannot mirror opens.
+                containerId: ctx.containerId,
+                type: "probe-nest",
+                title: `${request.query} upstream`,
+                snippet: "Not copied here yet.",
+                locator: { probeUpstream: true }
+            }
+        ];
         return {
-            hits: [
-                {
-                    id: `probe-upstream:${request.query}`,
-                    // Nothing else honest to put here: this hit has no container in this instance.
-                    // It is also the right fallback, being what a click that cannot mirror opens.
-                    containerId: ctx.containerId,
-                    type: "probe-nest",
-                    title: `${request.query} upstream`,
-                    snippet: "Not copied here yet.",
-                    locator: { probeUpstream: true }
-                }
-            ],
+            hits: hits.filter((hit) => !here.has(hit.containerId)),
             truncated: false,
             source: "the probe's server"
         };

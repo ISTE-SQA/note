@@ -3,16 +3,16 @@ import { openSearchHit } from "@/components/search/navigate";
 import PluginHitRow from "@/components/search/PluginHitRow.vue";
 import SearchFilters from "@/components/search/SearchFilters.vue";
 import SearchHitRow from "@/components/search/SearchHitRow.vue";
+import { rowContextFor } from "@/components/search/rows";
 import { answeringOffline } from "@/lib/api";
 import { containerInstance } from "@/state/container-instances";
 import { closeContainerSearch, containerSearchPanel, searchPanelWidth } from "@/state/container-search";
-import { containerTypeFor } from "@/state/plugins";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
-import type { ContainerSearchHit } from "@note/plugin-api";
+import type { ContainerSearchHit, HitRowContext } from "@note/plugin-api";
 import { useIntersectionObserver } from "@vueuse/core";
-import { Check, Cloud, CloudOff, Loader2, Search, X } from "@lucide/vue";
+import { CloudOff, Loader2, Search, X } from "@lucide/vue";
 import { computed, nextTick, useTemplateRef, watch, type ComponentPublicInstance } from "vue";
 
 /**
@@ -41,18 +41,19 @@ const error = computed(() => panel.value.error.value);
 const hasMore = computed(() => panel.value.hasMore.value);
 const loadingMore = computed(() => panel.value.loadingMore.value);
 /** Two things the upstream half of a search can say beyond its hits — see `container-search.ts`. */
-const upstreamFrom = computed(() => panel.value.upstreamFrom.value);
 const upstreamTruncated = computed(() => panel.value.upstreamTruncated.value);
 const upstreamFailed = computed(() => panel.value.upstreamFailed.value);
 const upstreamSkipped = computed(() => panel.value.upstreamSkipped.value);
 
 /**
- * What the two halves of the list are called, when there are two.
+ * What to call the system this container mirrors, in the notes about what it could not answer.
  *
- * The upstream heading used to read "On the server", full stop, and it was read as a question rather
- * than as a label — Note has a server, everything above the heading came from it, so what is this?
- * Naming the *other* system answers it, and heading the local half as well is what makes it a
- * comparison rather than an announcement: these are here, those are not here yet.
+ * There is no longer a heading over its results, and there is no longer a second section for them to
+ * head. Two sections said something the code could not back up: the upstream is asked about *its*
+ * world and answers about all of it, mirrored or not, so a message that had already been copied here
+ * sat under "Only on Rocket.Chat" — and stayed there after being imported, because importing it
+ * changed nothing the next search could see. The results are one list, and `already` (ADR 0062) is
+ * what stops the same thing appearing in it twice.
  */
 const upstreamName = computed(() => panel.value.upstreamSource.value || "the server this mirrors");
 
@@ -108,9 +109,16 @@ const emptyMessage = computed(() => {
  */
 const canFilter = computed(() => instance.value?.impl.search === undefined);
 
-/** Whether this hit's own type draws its own row, or the shell draws it. Asked per hit, not per panel. */
-function drawnByPlugin(hit: ContainerSearchHit): boolean {
-    return containerTypeFor(hit.type)?.impl.renderHit !== undefined && instance.value !== undefined;
+/**
+ * The context this hit's own row should be drawn with, or nothing when the shell draws it.
+ *
+ * Shared with the palette and the start page (`rows.ts`), so one chat message looks like one chat
+ * message wherever it is listed. The panel passes the mounted instance's context when there is one —
+ * a row can then read the *searched* container, which is how a chat row finds the server holding the
+ * faces — and falls back to the plugin's own, which is all the other two lists ever have.
+ */
+function rowContext(hit: ContainerSearchHit): HitRowContext | undefined {
+    return rowContextFor(hit, instance.value?.ctx);
 }
 
 const scroller = computed(() => {
@@ -304,25 +312,6 @@ function onKeydown(event: KeyboardEvent): void {
                             there — and two identical rows with no heading between them read as a
                             duplicate rather than as two true statements.
                         -->
-                        <li
-                            v-if="upstreamFrom > 0 && index === 0"
-                            class="flex items-center gap-2 px-2 pb-1 text-[0.6875rem] tracking-wide text-muted-foreground uppercase"
-                            data-testid="container-search-local-heading"
-                        >
-                            <Check class="size-3" />
-                            <span>In Note</span>
-                            <span class="h-px flex-1 bg-border"></span>
-                        </li>
-                        <li
-                            v-if="index === upstreamFrom"
-                            class="mt-2 flex items-center gap-2 px-2 pt-2 text-[0.6875rem] tracking-wide text-muted-foreground uppercase"
-                            data-testid="container-search-upstream-heading"
-                            :title="`These have not been copied into Note. Opening one copies it in from ${upstreamName}.`"
-                        >
-                            <Cloud class="size-3" />
-                            <span>Only on {{ upstreamName }}</span>
-                            <span class="h-px flex-1 bg-border"></span>
-                        </li>
                         <li>
                             <button
                                 type="button"
@@ -332,7 +321,7 @@ function onKeydown(event: KeyboardEvent): void {
                                 @click="activate(index)"
                             >
                                 <!-- Drawn by whoever declared this hit's type, in a shadow root of its own. -->
-                                <PluginHitRow v-if="drawnByPlugin(hit)" :hit="hit" :ctx="instance!.ctx" />
+                                <PluginHitRow v-if="rowContext(hit)" :hit="hit" :ctx="rowContext(hit)!" />
                                 <SearchHitRow v-else :hit="hit" show-snippet stacked :relative-to="containerId" />
                             </button>
                         </li>

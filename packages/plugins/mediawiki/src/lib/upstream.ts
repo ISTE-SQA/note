@@ -1,4 +1,6 @@
 import type { ContainerContext, ContainerSearchHit, ContainerSearchRequest } from "@note/plugin-api";
+import type { Container } from "@note/protocol";
+import { readPage } from "./config";
 
 /**
  * Searching the wiki itself, past what has been mirrored (ADR 0062).
@@ -27,6 +29,29 @@ export function isUpstream(locator: unknown): locator is UpstreamLocator {
 }
 
 /**
+ * The page ids the index has **already** returned for this query.
+ *
+ * `list=search` answers about the wiki, not about Note, so the pages already mirrored here come back
+ * alongside the ones that are not — and went on coming back as things to import after they had been
+ * imported, because importing one changes nothing the next wiki search can see.
+ */
+async function alreadyMirrored(ctx: ContainerContext, request: ContainerSearchRequest): Promise<Set<number>> {
+    const ids = request.already.filter((hit) => hit.type === "mediawiki-page").map((hit) => hit.containerId);
+    if (ids.length === 0) {
+        return new Set();
+    }
+    const containers = await ctx.containers.many([...new Set(ids)]).catch(() => new Map<string, Container>());
+    const known = new Set<number>();
+    for (const container of containers.values()) {
+        const pageId = readPage(container).pageId;
+        if (pageId) {
+            known.add(pageId);
+        }
+    }
+    return known;
+}
+
+/**
  * Asks the wiki, and turns what it says into rows.
  *
  * The signal is passed on, which is not a nicety: the panel debounces and aborts, and without it a
@@ -36,12 +61,20 @@ export async function searchUpstream(
     ctx: ContainerContext,
     request: ContainerSearchRequest
 ): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean; source?: string }> {
-    const answer = await ctx.containers.searchUpstream(ctx.containerId, request.query, {
-        limit: request.limit,
-        signal: request.signal
-    });
+    const [answer, mirrored] = await Promise.all([
+        ctx.containers.searchUpstream(ctx.containerId, request.query, {
+            limit: request.limit,
+            signal: request.signal
+        }),
+        alreadyMirrored(ctx, request)
+    ]);
     return {
-        hits: answer.hits.map((hit) => ({
+        hits: answer.hits
+            .filter((hit) => {
+                const pageId = ((hit.locator ?? {}) as { pageId?: unknown }).pageId;
+                return typeof pageId !== "number" || !mirrored.has(pageId);
+            })
+            .map((hit) => ({
             // Prefixed, because this list also holds hits from the index and the two id spaces are
             // unrelated: a page id of `12` and a container of `12` must not collapse into one row.
             id: `upstream:${hit.id}`,

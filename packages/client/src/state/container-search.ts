@@ -3,8 +3,8 @@ import { logger } from "@/lib/logger";
 import { api } from "@/state/auth";
 import { containerInstance } from "@/state/container-instances";
 import { toSearchQuery } from "@/state/search";
-import type { ContainerSearchHit } from "@note/plugin-api";
 import type { SearchHit } from "@note/protocol";
+import type { ContainerSearchHit } from "@note/plugin-api";
 import { useLocalStorage, type RemovableRef } from "@vueuse/core";
 import { reactive, ref, shallowReactive, shallowRef, watch, type Ref } from "vue";
 
@@ -110,8 +110,6 @@ export interface ContainerSearchPanel {
     readonly hasMore: Ref<boolean>;
     readonly loadingMore: Ref<boolean>;
     readonly source: Ref<ContainerSearchSource>;
-    /** Where the upstream's hits begin in {@link hits}, or `-1` when there are none. */
-    readonly upstreamFrom: Ref<number>;
     /**
      * The upstream had more than it was asked for (ADR 0062).
      *
@@ -158,8 +156,16 @@ export interface ContainerSearchPanel {
     dispose(): void;
 }
 
-/** The platform's own hit, in the shape the panel holds. A whole container, so it is its own id. */
-function fromIndex(hit: SearchHit): ContainerSearchHit {
+/**
+ * The platform's own hit, in the shape a row is drawn from. A whole container, so it is its own id.
+ *
+ * Exported because all three result lists need it now: this panel held the only converted hits, so the
+ * palette and the start page had nothing a plugin row could be handed and fell back to the shell's —
+ * which is why the same chat message looked like two different things depending on which box you found
+ * it in. It stays *here*, rather than beside `rowContextFor`, because that module reaches the plugin
+ * registry and this one deliberately does not.
+ */
+export function fromIndex(hit: SearchHit): ContainerSearchHit {
     return {
         id: hit.containerId,
         containerId: hit.containerId,
@@ -180,21 +186,12 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
     const hasMore = ref(false);
     const loadingMore = ref(false);
     const source = ref<ContainerSearchSource>("platform");
-    /**
-     * Where the upstream's hits begin in {@link ContainerSearchPanel.hits}, or `-1` when there are none.
-     *
-     * The two halves are appended rather than merged (see `fromUpstream`), and a reader cannot be
-     * expected to work out which is which from the shape of a breadcrumb — the same mail can appear in
-     * both, once because it is here and once because it is on the server, and unlabelled that reads as
-     * a duplicate rather than as two true statements.
-     */
-    const upstreamFrom = ref(-1);
     /** The upstream had more than it was asked for — see `fromUpstream`. Reset with every query. */
     const upstreamTruncated = ref(false);
     /** The upstream could not be reached. The local answer stands; the panel says the rest is missing. */
     const upstreamFailed = ref(false);
     const upstreamSkipped = ref(false);
-    /** The upstream's own name, for the heading over its hits — see `fromUpstream`. */
+    /** The upstream's own name, for the notes about what it could not answer — see `fromUpstream`. */
     const upstreamSource = ref("");
     const cursor = ref(-1);
     const focusRequest = ref(0);
@@ -239,7 +236,7 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         }
         source.value = "plugin";
         pulling ??= instance.impl
-            .search(instance.ctx, { query: request.query, signal: request.signal, limit: pageSize })
+            .search(instance.ctx, { query: request.query, signal: request.signal, limit: pageSize, already: [] })
             [Symbol.asyncIterator]();
 
         let pulled = 0;
@@ -322,7 +319,12 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
             const answer = await instance.impl.searchUpstream(instance.ctx, {
                 query: request.query,
                 signal: request.signal,
-                limit: pageSize
+                limit: pageSize,
+                // What the index has already said, so the upstream does not say it again. See
+                // `ContainerSearchRequest.already`: without it a mirrored message is listed twice, and
+                // listed as un-imported for ever, because importing it changes nothing the next
+                // search can see.
+                already: hits.value
             });
             if (mine !== ticket) {
                 return;
@@ -331,16 +333,13 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
              * The **type** filter, applied here rather than upstream.
              *
              * This one *can* be answered exactly: a hit declares its own type, so the same filter that
-             * narrowed the index's answer narrows this one, and the two halves of the list mean the
-             * same thing. Filtering after the fetch can leave the section shorter than the server
-             * would have made it — the bound is on what was asked for, not on what matched — which is
-             * the same shape as `truncated` and is why that note exists.
+             * narrowed the index's answer narrows this one, and both ends of the list mean the same
+             * thing. Filtering after the fetch can leave it shorter than the server would have made it
+             * — the bound is on what was asked for, not on what matched — which is the same shape as
+             * `truncated` and is why that note exists.
              */
             const kept =
                 filters.types.length > 0 ? answer.hits.filter((hit) => filters.types.includes(hit.type)) : answer.hits;
-            if (kept.length > 0) {
-                upstreamFrom.value = hits.value.length;
-            }
             hits.value = [...hits.value, ...kept];
             upstreamTruncated.value = answer.truncated === true && kept.length > 0;
             upstreamSource.value = answer.source ?? "";
@@ -359,7 +358,6 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
             abandon();
             hits.value = [];
             // All three are statements about the answer being replaced, so they go with it.
-            upstreamFrom.value = -1;
             upstreamTruncated.value = false;
             upstreamFailed.value = false;
             upstreamSkipped.value = false;
@@ -460,7 +458,6 @@ function create(viewKey: string, containerId: string): ContainerSearchPanel {
         hasMore,
         loadingMore,
         source,
-        upstreamFrom,
         upstreamTruncated,
         upstreamFailed,
         upstreamSkipped,

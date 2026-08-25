@@ -439,7 +439,15 @@ const rpc = serveRpc({
                         snippet: markSubject(hit.subject, input.q),
                         by: hit.from,
                         at: hit.date,
-                        locator: { path: hit.path, uid: hit.uid }
+                        /**
+                         * The `Message-ID` rides along so the client can tell that one of these is a
+                         * mail it already holds (ADR 0062's `already`). It costs nothing — the
+                         * envelope this hit was built from carries it — and it is the only identifier
+                         * the two sides share: a mirrored mail's container knows its `Message-ID` and
+                         * does not know which mailbox it was found in. The mirror reads `path` and
+                         * `uid` and ignores this.
+                         */
+                        locator: { path: hit.path, uid: hit.uid, messageId: hit.messageId }
                     })),
                     // The walk stops when it has enough, so a full page always means "and probably
                     // more" rather than "that is all there is".

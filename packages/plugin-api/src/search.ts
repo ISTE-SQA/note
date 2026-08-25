@@ -27,7 +27,7 @@
  * and names another container; an in-view hit sets it and repeats the container being searched.
  */
 import type { Component } from "vue";
-import type { ContainerContext } from "./context.js";
+import type { ContainerContext, PluginContext } from "./context.js";
 
 /** One entry in the search panel's list. */
 export interface ContainerSearchHit {
@@ -71,6 +71,16 @@ export interface ContainerSearchHit {
     locator?: unknown;
 }
 
+/**
+ * What a {@link ContainerSearchProvider.renderHit} row is given as `ctx`.
+ *
+ * A container's context where the search is attached to a container, and the plugin's own where it is
+ * not — the global palette searches everything and is standing in no container. The union is the
+ * honest type: the shell cannot invent a container for a row to belong to, and a fabricated one would
+ * be a lie a row could read `title` off.
+ */
+export type HitRowContext = ContainerContext | PluginContext;
+
 export interface ContainerSearchRequest {
     /**
      * What the person typed, exactly. Not trimmed — a trailing space is a word boundary, and a
@@ -92,6 +102,22 @@ export interface ContainerSearchRequest {
      * work — `limit` on a query, a page size upstream — knows what to bound it to.
      */
     limit: number;
+    /**
+     * What the platform's index has **already answered**, for {@link ContainerSearchProvider.searchUpstream}
+     * only. Empty for {@link ContainerSearchProvider.search}, which is not a second opinion.
+     *
+     * A mirror's upstream is asked a question about *its* world and answers about all of it, mirrored
+     * or not: RocketChat's `chat.search` has no idea which of the messages it returns Note happens to
+     * hold a copy of. Without this the same message comes back twice — once as the container it
+     * already is, once as a thing to import — and it keeps coming back as a thing to import forever,
+     * because clicking it changes nothing that the next search can see.
+     *
+     * So the upstream half is handed the local half and told not to repeat it. The comparison lives
+     * in the plugin because only the plugin knows what makes two of these the same thing: a message
+     * id, a mailbox and a UID, a page title. The rows are containers, so a provider that needs their
+     * `config` reads them with `ctx.containers.many` — one request for the lot.
+     */
+    already: readonly ContainerSearchHit[];
 }
 
 /**
@@ -166,14 +192,22 @@ export interface ContainerSearchProvider {
      * the one that declared mail — never the one whose container the panel is attached to.
      *
      * Handed `{ hit, ctx }`, and mounted in a shadow root of its own with this plugin's stylesheets
-     * adopted, exactly as a container instance is. The `ctx` is the *searched* container's, so a row
-     * can reach `ui`, `containers` and the rest; it is not a context for the hit.
+     * adopted, exactly as a container instance is.
+     *
+     * **`ctx` is a {@link HitRowContext}, which is not always a container's.** In a container's search
+     * panel it is the *searched* container's — never the hit's — so a row can reach `ui`, `containers`
+     * and the rest. In the global palette there is no searched container at all, and the row is handed
+     * this plugin's own {@link PluginContext} instead. Everything a row normally needs is on both;
+     * narrow with `"container" in ctx` before reading the container, and have an answer for when it is
+     * not there. A row that simply required a container is why chat results in the palette used to be
+     * drawn by the shell — the wrong shape, with the message printed twice and the speaker left out.
      *
      * Omitted by nearly everything. The shell's row — icon, title, path, marked snippet — is a good
      * answer for anything whose hit is a container with a name, and a custom row is worth it where a
      * hit is not shaped like that: a chat message is a face, a person and a time.
      */
     renderHit?: Component;
+
     /**
      * Shows the place a hit names, inside the instance the panel is attached to.
      *

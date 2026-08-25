@@ -1,4 +1,6 @@
 import type { ContainerContext, ContainerSearchHit, ContainerSearchRequest } from "@note/plugin-api";
+import type { Container } from "@note/protocol";
+import { readMessage } from "./config";
 import type { ChatNavigator } from "./navigators";
 
 /**
@@ -89,6 +91,36 @@ function toHit(
 }
 
 /**
+ * The RocketChat message ids the index has **already** returned for this query.
+ *
+ * `chat.search` is a question about the *server's* world and it answers about all of it: it has no
+ * idea which of the messages it returns Note already holds a copy of. So the recent ones — the ones
+ * the mirror has, and the ones a search sorted newest-first puts at the top — came back a second time
+ * as things to import, and went on coming back after they *had* been imported, because importing a
+ * message changes nothing the next `chat.search` can see. That is the whole of the "it still lists it
+ * as remote" report.
+ *
+ * The comparison has to happen here because only this plugin knows that two of these are the same
+ * thing when their `messageId` matches. One batched read for the lot (ADR 0059's `many`), and an
+ * empty answer on failure: a dedupe that cannot be done is not a reason to drop the results.
+ */
+async function alreadyMirrored(ctx: ContainerContext, request: ContainerSearchRequest): Promise<Set<string>> {
+    const ids = request.already.filter((hit) => hit.type === "rocketchat-message").map((hit) => hit.containerId);
+    if (ids.length === 0) {
+        return new Set();
+    }
+    const containers = await ctx.containers.many([...new Set(ids)]).catch(() => new Map<string, Container>());
+    const known = new Set<string>();
+    for (const container of containers.values()) {
+        const messageId = readMessage(container).messageId;
+        if (messageId) {
+            known.add(messageId);
+        }
+    }
+    return known;
+}
+
+/**
  * Asks the account's own server, and turns what it says into rows.
  *
  * The signal is passed on, which is not a nicety: the panel debounces and aborts, and without it a
@@ -99,12 +131,20 @@ export async function searchUpstream(
     ctx: ContainerContext,
     request: ContainerSearchRequest
 ): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean; source?: string }> {
-    const answer = await ctx.containers.searchUpstream(ctx.containerId, request.query, {
-        limit: request.limit,
-        signal: request.signal
-    });
+    const [answer, mirrored] = await Promise.all([
+        ctx.containers.searchUpstream(ctx.containerId, request.query, {
+            limit: request.limit,
+            signal: request.signal
+        }),
+        alreadyMirrored(ctx, request)
+    ]);
     return {
-        hits: answer.hits.map((hit) => toHit(hit, ctx.containerId)),
+        hits: answer.hits
+            .filter((hit) => {
+                const id = ((hit.locator ?? {}) as { messageId?: unknown }).messageId;
+                return typeof id !== "string" || !mirrored.has(id);
+            })
+            .map((hit) => toHit(hit, ctx.containerId)),
         truncated: answer.truncated,
         // What the panel heads this half of the list with. The system's name rather than the host:
         // the reader is inside this account already and needs to know these results are somewhere

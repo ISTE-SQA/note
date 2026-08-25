@@ -1,5 +1,7 @@
 import type { ContainerContext, ContainerSearchHit, ContainerSearchRequest } from "@note/plugin-api";
 import { targetOf, type MailTarget } from "./navigators";
+import type { Container } from "@note/protocol";
+import { readMessage } from "./config";
 
 /**
  * Searching the mail server itself, past what has been mirrored (ADR 0062).
@@ -100,18 +102,54 @@ export async function searchUpstream(
     ctx: ContainerContext,
     request: ContainerSearchRequest
 ): Promise<{ hits: ContainerSearchHit[]; truncated?: boolean; source?: string }> {
-    const answer = await ctx.containers.searchUpstream(ctx.containerId, request.query, {
-        limit: request.limit,
-        signal: request.signal
-    });
+    const [answer, mirrored] = await Promise.all([
+        ctx.containers.searchUpstream(ctx.containerId, request.query, {
+            limit: request.limit,
+            signal: request.signal
+        }),
+        alreadyMirrored(ctx, request)
+    ]);
     return {
-        hits: answer.hits.map((hit) => toHit(hit, ctx.containerId)),
+        hits: answer.hits
+            .filter((hit) => {
+                const id = ((hit.locator ?? {}) as { messageId?: unknown }).messageId;
+                return typeof id !== "string" || !mirrored.has(id);
+            })
+            .map((hit) => toHit(hit, ctx.containerId)),
         truncated: answer.truncated,
-        // What the panel heads this half of the list with. The system's name rather than the host:
-        // the reader is inside this account already and needs to know these results are somewhere
-        // else, not what that somewhere is called in DNS.
+        // What the notes about this server call it. The system's name rather than the host: the
+        // reader is inside this account already and needs to know a result came from somewhere else,
+        // not what that somewhere is called in DNS.
         source: "the mail server"
     };
+}
+
+/**
+ * The `Message-ID`s the index has **already** returned for this query.
+ *
+ * An IMAP search answers about the mailbox, not about Note: the mail it finds includes everything the
+ * mirror has already copied here, which is most of what anybody searches for. Without this the same
+ * mail is listed twice, and stays listed as a thing to import after it has been imported — importing
+ * it changes nothing the next IMAP search can see.
+ *
+ * `Message-ID` rather than mailbox-and-uid, because it is the one identifier both sides have: a
+ * mirrored mail's container carries it, and does not carry the mailbox it was found in. Matching on
+ * the uid alone would be wrong across folders, where the same number means two different mails.
+ */
+async function alreadyMirrored(ctx: ContainerContext, request: ContainerSearchRequest): Promise<Set<string>> {
+    const ids = request.already.filter((hit) => hit.type === "mail-message").map((hit) => hit.containerId);
+    if (ids.length === 0) {
+        return new Set();
+    }
+    const containers = await ctx.containers.many([...new Set(ids)]).catch(() => new Map<string, Container>());
+    const known = new Set<string>();
+    for (const container of containers.values()) {
+        const messageId = readMessage(container).messageId;
+        if (messageId) {
+            known.add(messageId);
+        }
+    }
+    return known;
 }
 
 /**

@@ -27,6 +27,7 @@ import {
 import { fileFor, periodOf, refile } from "../lib/periods";
 import type { ContainerContext } from "@note/plugin-api";
 import { registerCalendar } from "../lib/reveal";
+import { flash, revealIn } from "@note/ui/lib/reveal";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 /**
@@ -85,19 +86,35 @@ onBeforeUnmount(() => clearInterval(clock));
 onBeforeUnmount(
     registerCalendar(props.ctx, {
         flash(containerId) {
-            void nextTick(() => {
-                void nextTick(() => {
-                    const chip = surface.value?.querySelector<HTMLElement>(`[data-entry="${containerId}"]`);
-                    if (!chip) {
-                        return;
-                    }
-                    chip.scrollIntoView({ block: "center", inline: "nearest" });
-                    chip.setAttribute("data-found", "");
-                    // Removed after the animation rather than left on: it is "you were sent here",
-                    // not a state, and a ring that stays makes the next reveal ambiguous.
-                    setTimeout(() => chip.removeAttribute("data-found"), 2000);
-                });
-            });
+            void (async () => {
+                await nextTick();
+                await nextTick();
+                const chipFor = (): HTMLElement | undefined =>
+                    surface.value?.querySelector<HTMLElement>(`[data-entry="${containerId}"]`) ?? undefined;
+                const chip = chipFor();
+                if (!chip) {
+                    return;
+                }
+                /**
+                 * The mark first, and through `flash`, which is what makes it re-triggerable.
+                 *
+                 * Setting the attribute by hand was not enough on its own: an attribute that is
+                 * already there does not start a CSS animation again, so clicking the same entry
+                 * twice marked it once. The old timer was not cancelled either, so the second mark
+                 * inherited what was left of the first one's two seconds and vanished early.
+                 * `flash` rewinds the animation and replaces the timer — see `@note/ui/lib/reveal`.
+                 *
+                 * Removed after the animation rather than left on: it is "you were sent here", not a
+                 * state, and a ring that stays makes the next reveal ambiguous.
+                 */
+                flash(chip, { ms: 2000 });
+                const viewport = chip.closest<HTMLElement>("[data-slot=scroll-area-viewport]");
+                if (viewport) {
+                    // Only this grid's scroller. `scrollIntoView` walked every scroller out to the
+                    // shell's panes, so landing on an appointment moved the page under the tab strip.
+                    await revealIn(viewport, chipFor);
+                }
+            })();
             // The day moved whatever the grid drew, which is most of the answer. Saying otherwise
             // would send the shell off to open a tab on top of a calendar that is already showing it.
             return true;

@@ -43,6 +43,7 @@
         "@note/editor-model": "^0.1.0",
         "@note/plugin-api": "^0.1.0",
         "@note/protocol": "^0.1.0",
+        "@note/ui": "^0.1.0",
         "@vue/tsconfig": "^0.9.1",
         "loro-codemirror": "^0.3.3",
         "loro-crdt": "^1.14.1",

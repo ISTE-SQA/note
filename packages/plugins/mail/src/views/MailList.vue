@@ -2,6 +2,7 @@
 import { Button } from "@note/ui/button";
 import { Input } from "@note/ui/input";
 import { ScrollArea } from "@note/ui/scroll-area";
+import { centreIn } from "@note/ui/lib/reveal";
 import MailAvatar from "../components/MailAvatar.vue";
 import { startMailDrag } from "../lib/drag";
 import { readDraft } from "../lib/draft";
@@ -364,6 +365,10 @@ async function showRevealed(): Promise<void> {
  * inside the shell's own panes, and the native call walks all of them — which moves the page under
  * the tab strip to bring a mail into view. Only the viewport this component owns is touched, and the
  * offset the view remembers is brought along so the next reload does not undo it.
+ *
+ * The arithmetic is `centreIn`, shared with everything else that has to do this (`@note/ui/lib/reveal`).
+ * A single correction rather than the settling loop its neighbours use: these rows are a fixed height
+ * and nothing in them loads late, so there is nothing here for a second pass to catch.
  */
 function scrollToRow(rowId: string): void {
     const viewport = listEl.value;
@@ -371,9 +376,7 @@ function scrollToRow(rowId: string): void {
     if (!viewport || !element) {
         return;
     }
-    const row = element.getBoundingClientRect();
-    const frame = viewport.getBoundingClientRect();
-    viewport.scrollTop += row.top - frame.top - (frame.height - row.height) / 2;
+    centreIn(viewport, element);
     scrollTop.value = viewport.scrollTop;
 }
 

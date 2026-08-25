@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import MailActions from "../components/MailActions.vue";
 import { ScrollArea } from "@note/ui/scroll-area";
+import { revealIn } from "@note/ui/lib/reveal";
 import { inReadingPane } from "../lib/host";
 import MailDraft from "../components/MailDraft.vue";
 import { containerFromDrag, isContainerDrag } from "@note/editor-document";
@@ -89,24 +90,23 @@ function show(messageId: string): boolean {
 }
 
 /**
- * Centres a message in the conversation.
+ * Centres a message in the conversation, and keeps it centred while the thread finishes drawing.
  *
  * By hand rather than `scrollIntoView`, which walks every scroller it can reach — through the shadow
  * root, through the folder's list beside this and out into the shell's own panes, so bringing a mail
- * into view moves the page under the tab strip. Only the viewport this component owns is touched.
+ * into view moves the page under the tab strip. Only the viewport this component owns is touched:
+ * that arithmetic is `centreIn`, and `revealIn` is it repeated for as long as the target keeps
+ * moving. A thread is full of things that arrive after the layout does — remote pictures, quoted
+ * mail expanding, a signature's logo — and every one of them above the target pushed it down after
+ * the single scroll this used to do.
  */
 async function scrollToMessage(messageId: string): Promise<void> {
     await nextTick();
     const viewport = scrollEl.value;
-    const element = viewport?.querySelector<HTMLElement>(`[data-container="${messageId}"]`);
-    if (!viewport || !element) {
+    if (!viewport) {
         return;
     }
-    const mail = element.getBoundingClientRect();
-    const frame = viewport.getBoundingClientRect();
-    // `max` rather than the raw offset: a mail taller than the pane is read from its top, and
-    // centring one would open it halfway down its own first paragraph.
-    viewport.scrollTop += mail.top - frame.top - Math.max(0, (frame.height - mail.height) / 2);
+    await revealIn(viewport, () => viewport.querySelector<HTMLElement>(`[data-container="${messageId}"]`));
 }
 
 /**

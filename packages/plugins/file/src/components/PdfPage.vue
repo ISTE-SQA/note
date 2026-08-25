@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { TextLayer, type PDFDocumentProxy, type PDFPageProxy, type PageViewport, type RenderTask } from "../lib/pdf";
 import { findMatches, joinTextItems, matchItemRanges } from "../lib/pdf-search";
+import { revealIn } from "@note/ui/lib/reveal";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 /**
@@ -240,6 +241,11 @@ function paint(): void {
             for (const rect of range.getClientRects()) {
                 const box = document.createElement("div");
                 box.className = active ? `${HIT} ${HIT_ACTIVE}` : HIT;
+                // Marked so the box can be found again after the layer is redrawn. `HIT_ACTIVE` is
+                // several utility classes and is not a selector.
+                if (active) {
+                    box.setAttribute("data-hit-active", "");
+                }
                 box.style.left = `${(rect.left - base.left) / stretch}px`;
                 box.style.top = `${(rect.top - base.top) / stretch}px`;
                 box.style.width = `${rect.width / stretch}px`;
@@ -248,8 +254,20 @@ function paint(): void {
                 first ??= box;
             }
         }
-        if (active) {
-            first?.scrollIntoView({ block: "center", behavior: "smooth" });
+        if (active && first) {
+            /**
+             * Only the viewer's own scroller, and held while the pages settle.
+             *
+             * `scrollIntoView` walked every scroller between this box and the document — out of the
+             * shadow root and into the shell's panes — so going to a match moved the page under the
+             * tab strip. And a match a hundred pages away is reached across pages that have not been
+             * rendered yet: each one that draws changes height, and the single scroll this used to do
+             * landed wherever that left it. `revealIn` re-centres until the box stops moving.
+             */
+            const viewport = first.closest<HTMLElement>("[data-slot=scroll-area-viewport]");
+            if (viewport) {
+                void revealIn(viewport, () => layerEl.querySelector<HTMLElement>("[data-hit-active]"));
+            }
         }
     });
 }

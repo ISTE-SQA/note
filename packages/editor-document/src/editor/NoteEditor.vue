@@ -5,6 +5,7 @@ import type { SlashCommand } from "./slash";
 import type { EmbedRenderer } from "./widgets";
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { revealIn } from "@note/ui/lib/reveal";
 import type { PresenceHandle } from "@note/plugin-api";
 import { loroCollab } from "./crdt";
 import type { LoroDoc } from "loro-crdt";
@@ -127,6 +128,24 @@ onBeforeUnmount(() => {
     view.value = undefined;
 });
 
+/**
+ * The element drawn for a position, for the settling scroll above.
+ *
+ * Asked of CodeMirror each time rather than captured, because it does not survive: the editor draws
+ * only what is near the viewport and re-renders as heights change underneath, so the node holding a
+ * line at one frame is routinely gone at the next. `domAtPos` throws outright for a position that is
+ * not currently drawn, which is a normal state to be in for a frame or two and not an error.
+ */
+function lineAt(editor: EditorView, position: number): HTMLElement | undefined {
+    try {
+        const { node } = editor.domAtPos(position);
+        const element = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
+        return element?.closest<HTMLElement>(".cm-line") ?? element ?? undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 defineExpose({
     focus: () => view.value?.focus(),
     /** The markdown source, for callers that need it without reading the CRDT. */
@@ -157,6 +176,22 @@ defineExpose({
             effects: EditorView.scrollIntoView(anchor, { y: "center" })
         });
         editor.focus();
+        /**
+         * And then held there while the document finishes arriving.
+         *
+         * The dispatch above scrolls to where the match is *now*, which in a document with embedded
+         * containers above it is not where the match ends up. An embed is a widget with a plugin
+         * mounted inside it — a table, a drawing, a whole other document — and it occupies almost no
+         * height until that mounts. Landing on a paragraph and then watching it slide off the bottom
+         * as six embeds above it inflate is the reported behaviour, and it is worst exactly where
+         * being taken somewhere matters most: a long document, a match near the end of it.
+         *
+         * `revealIn` re-centres on every frame in which the line moves and stops once it has held
+         * still — so the wait is over whatever this document actually has to load, rather than a
+         * guessed number of ticks. Not awaited: the selection is already correct and the caller's
+         * answer does not depend on the settling.
+         */
+        void revealIn(editor.scrollDOM, () => lineAt(editor, anchor));
         return true;
     }
 });

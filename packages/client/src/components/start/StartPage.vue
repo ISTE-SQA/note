@@ -3,6 +3,7 @@ import BrandMark from "@/components/BrandMark.vue";
 import { openContainer, openSearchHit } from "@/components/search/navigate";
 import SearchFilters from "@/components/search/SearchFilters.vue";
 import SearchHitRow from "@/components/search/SearchHitRow.vue";
+import { Input } from "@note/ui/input";
 import PluginHitRow from "@/components/search/PluginHitRow.vue";
 import { rowContextFor } from "@/components/search/rows";
 import { fromIndex } from "@/state/container-search";
@@ -222,21 +223,30 @@ function pathOf(containerId: string): string {
                 thing being focused is a child. It used to light up in a way of its own (a 40% brand
                 border, a shadow), which on a dark ground was very nearly nothing at all.
             -->
-            <div
-                class="flex items-center gap-3 rounded-xl border bg-card px-4 py-3.5 shadow-xs transition-[color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50"
-            >
-                <Search class="size-4 shrink-0 text-muted-foreground" />
-                <input
+            <!--
+                The shared field, sized up — not a bare `<input>` in a box that imitates one.
+                The box was a hand-rolled copy of `Input`'s border, shadow and focus ring, which is a
+                second answer to what a field looks like and drifts from the first the moment either
+                is touched. The icon and the spinner ride inside it.
+            -->
+            <div class="relative">
+                <Search
+                    class="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
                     ref="searchBox"
                     v-model="term"
                     type="text"
-                    class="min-w-0 flex-1 bg-transparent text-sm outline-hidden placeholder:text-muted-foreground"
+                    class="h-13 rounded-xl bg-card pr-11 pl-11 text-sm md:text-sm"
                     placeholder="Search everything you can read"
                     aria-label="Search everything you can read"
                     data-testid="start-search-input"
                     @keydown.enter.prevent="openFirstHit"
                 />
-                <Loader2 v-if="status === 'loading'" class="size-4 shrink-0 animate-spin text-muted-foreground" />
+                <Loader2
+                    v-if="status === 'loading'"
+                    class="absolute top-1/2 right-4 size-4 -translate-y-1/2 animate-spin text-muted-foreground"
+                />
             </div>
 
             <div class="flex min-h-8 flex-wrap items-center gap-2">

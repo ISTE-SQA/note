@@ -133,29 +133,48 @@
 /*
  * The entry somebody was sent to by a search (ADR 0059).
  *
- * A ring rather than a colour change: a chip's colour already means something here — which calendar
- * it is from, whether it is all day, whether it is in the past — and overriding it would say the
- * wrong thing about the appointment in order to say something about the search. The ring sits outside
- * the chip, so nothing inside it moves.
+ * **A wash over the chip, not a ring around it**, and the same wash whatever the chip is: an inset
+ * shadow flooded to the whole box paints over the background and under the text, so one rule reaches
+ * a bar that has a colour of its own and one that has none. That is what makes this work for a
+ * *timed* entry, which is the case that was reported broken — a two-hour block is a filled
+ * near-black rectangle, and a two-pixel blue ring on the outside of one is invisible at a glance,
+ * while the same ring around an all-day chip in the month read as a text field somebody had clicked
+ * into.
+ *
+ * The ring was chosen to avoid overriding a chip's colour, since that colour already means something
+ * — which calendar it is from, whether it is all day. The wash does not replace it either: it is
+ * translucent and sits *over* it, so a filled bar stays a filled bar with the light on it, and the
+ * brand is the colour of "this is the one", which is the same thing it means in the rail and on a
+ * focused field.
+ *
+ * `--brand` rather than `--ring` for that sentence's sake, although the two resolve to one value
+ * today: this is a surface being lit, not something being outlined, and `--brand-tint` — the 18%/30%
+ * wash the token file declares for exactly this — is too faint to survive being laid over a
+ * near-black block. So the mix is stated here, once, and the theme still decides the hue.
  *
  * It fades out by itself. This is "you were sent here", not a state the entry is in, and a mark that
- * stayed would make the next reveal ambiguous — two ringed chips and no way to tell which is the new
+ * stayed would make the next reveal ambiguous — two lit chips and no way to tell which is the new
  * one.
  */
 
 [data-entry][data-found] {
     animation: note-calendar-found 2s ease-out forwards;
-    border-radius: inherit;
 }
 
+/*
+ * `100vmax` of spread rather than a size: the flood has to cover a chip of any width without this
+ * rule knowing one, and an inset shadow is clipped to the border box — including its corners, which
+ * is why the radius is left to the chip and no longer overridden here. Overriding it is what squared
+ * off every marked chip for the length of the mark.
+ */
 @keyframes note-calendar-found {
     0%,
-    60% {
-        box-shadow: 0 0 0 2px var(--ring);
+    55% {
+        box-shadow: inset 0 0 0 100vmax color-mix(in oklch, var(--brand) 45%, transparent);
     }
 
     100% {
-        box-shadow: 0 0 0 2px transparent;
+        box-shadow: inset 0 0 0 100vmax transparent;
     }
 }
 
@@ -163,6 +182,6 @@
     /* The mark, held still and then gone — the fade is the part that is movement. */
     [data-entry][data-found] {
         animation: none;
-        box-shadow: 0 0 0 2px var(--ring);
+        box-shadow: inset 0 0 0 100vmax color-mix(in oklch, var(--brand) 45%, transparent);
     }
 }

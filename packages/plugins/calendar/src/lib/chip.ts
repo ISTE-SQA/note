@@ -13,8 +13,22 @@
  * shape, or the same event changes appearance when you switch view.
  */
 
-/** The plugin's chip radius, as an arbitrary value both corners can be given separately. */
-const RADIUS = "[calc(var(--radius)-4px)]";
+/**
+ * The plugin's chip radius, once per corner, **written out**.
+ *
+ * It used to be one `RADIUS` constant interpolated into a class name, and the corners that came out
+ * of that were square — in the month's lanes and in the week's all-day band, every chip, always.
+ * Tailwind reads *source text*: it never runs this file, so what it saw where the class should have
+ * been was a template placeholder, which is not a class, and it emitted no rule for the one that is.
+ * The template then asked for a class that did not exist and got the default.
+ *
+ * Nothing in the type system can catch that, and neither can a test that asserts on the class list —
+ * the string is right, and the stylesheet is what is missing. So the rule for this file is stronger
+ * than "decide each property once": **a utility is written as one literal, whole**, and a constant
+ * holds a finished class name rather than a fragment of one.
+ */
+const ROUND_LEFT = "rounded-l-[calc(var(--radius)-4px)]";
+const ROUND_RIGHT = "rounded-r-[calc(var(--radius)-4px)]";
 
 /**
  * `text-[0.75rem]` and not `text-xs`, here and everywhere in this plugin that a rule set a size and
@@ -52,10 +66,10 @@ export function chipClass(state: ChipState = {}): string {
          * the only thing on screen that says "this continues" — without it, Sunday and the following
          * Monday are two events with the same name.
          */
-        out.push(state.continuesBefore ? "ml-0 rounded-l-none" : `ml-[2px] rounded-l-${RADIUS}`);
-        out.push(state.continuesAfter ? "mr-0 rounded-r-none" : `mr-[2px] rounded-r-${RADIUS}`);
+        out.push(state.continuesBefore ? "ml-0 rounded-l-none" : `ml-[2px] ${ROUND_LEFT}`);
+        out.push(state.continuesAfter ? "mr-0 rounded-r-none" : `mr-[2px] ${ROUND_RIGHT}`);
     } else {
-        out.push(`w-full items-baseline rounded-l-${RADIUS} rounded-r-${RADIUS}`);
+        out.push(`w-full items-baseline ${ROUND_LEFT} ${ROUND_RIGHT}`);
     }
 
     if (state.pending) {

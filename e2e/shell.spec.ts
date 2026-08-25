@@ -1182,6 +1182,35 @@ test.describe("the shell", () => {
 
         await hits.first().click();
 
+        /**
+         * The chip is **lit**, as a surface rather than as an outline.
+         *
+         * Read inside one `evaluate` because the mark is a two-second animation and then it is gone:
+         * a locator assertion that misses the window is a flake, and one that catches it by luck is
+         * worse. The poll starts in the page the instant the click returns.
+         *
+         * `inset` is the whole of what is asserted, and it is the whole of the fix. The mark used to
+         * be a two-pixel ring, which on a filled block — an appointment with a duration is one — is
+         * invisible at the size a chip is drawn. An inset shadow flooded over the box is a wash over
+         * whatever colour the chip already has, and it is the one word that cannot survive a revert
+         * to `box-shadow: 0 0 0 2px`.
+         */
+        const lit = await live
+            .locator("[data-entry]")
+            .first()
+            .evaluate(async (element) => {
+                const surface = element.closest(".calendar-surface") ?? element.getRootNode();
+                for (let attempt = 0; attempt < 80; attempt += 1) {
+                    const marked = (surface as ParentNode).querySelector("[data-entry][data-found]");
+                    if (marked) {
+                        return getComputedStyle(marked).boxShadow;
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 50));
+                }
+                return "nothing was marked";
+            });
+        expect(lit).toContain("inset");
+
         // The chip is on screen, in the calendar that was already open — one tab, not two.
         await expect(page.getByTestId("layout-tab")).toHaveCount(1);
         await expect(live.getByText(entry).first()).toBeVisible({ timeout: 10_000 });

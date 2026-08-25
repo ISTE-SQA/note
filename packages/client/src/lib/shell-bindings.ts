@@ -70,9 +70,25 @@ interface ShellAction {
 
 const actions: ShellAction[] = [
     {
+        /**
+         * **Double-tap Shift as well as `Mod+K`** — the shortcut for "open something, now".
+         *
+         * It is IntelliJ's, and it is bound to IntelliJ's action: *Search Everywhere*, which is what
+         * this palette is. The chord costs nothing to reach for, and that is the point — a door you
+         * open twenty times an hour should not need a modifier held down.
+         *
+         * The tap used to open the **agent** (§6.1), and it cannot do both: the shell's bindings are
+         * matched before any plugin's, so registering it here would leave the chat plugin's
+         * registration alive and dead at the same time. The agent's chord moved to `Alt+A` rather
+         * than being left to lose silently. Its floating button is untouched, and that is still the
+         * door the spec cares about; the shortcut was only ever the quick way to the same place.
+         *
+         * `Mod+K` stays first, because the palette shows `keys[0]` and a hint has to be a chord that
+         * every reader can see written down. "Shift Shift" is in the keyboard settings beside it.
+         */
         id: "palette",
         label: "Search everything",
-        keys: ["Mod+K"],
+        keys: ["Mod+K", "Shift Shift"],
         run: () => {
             paletteOpen.value = !paletteOpen.value;
         }

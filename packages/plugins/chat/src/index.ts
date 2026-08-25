@@ -77,11 +77,23 @@ const plugin: NotePlugin = {
             onSelect: () => void openAgent()
         });
 
+        /**
+         * `Alt+A`, and it used to be a double-tap of Shift (§6.1).
+         *
+         * That tap is the shell's now: it opens the search palette, which is the action IntelliJ
+         * puts it on and the one a person reaches for twenty times an hour. A plugin cannot argue —
+         * shell bindings are matched first (`lib/keybindings.ts`), so leaving the old chord here
+         * would have left a registration that never fires and a settings row that lies about it.
+         *
+         * `Alt` because a browser claims nothing on it, which is the same reason the shell's own
+         * `Alt+T`/`Alt+B`/`Alt+N`/`Alt+W` live there; `A` for the agent. The corner button is
+         * unchanged and is still the door the spec describes.
+         */
         ctx.commands.register({
             id: "chat.open",
             label: "Agent",
             icon: "sparkles",
-            keys: ["Shift Shift"],
+            keys: ["Alt+A"],
             run: () => void openAgent()
         });
     }

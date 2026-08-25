@@ -132,57 +132,59 @@ describe("matchBinding", () => {
 });
 
 describe("double-tap Shift", () => {
-    const agent = binding({ id: "shell.agent", keys: "Shift Shift" });
+    // The palette's second chord (§6.1). It was the agent's until the palette took it, and the
+    // machine below is why the tap has a describe of its own: it is state, not a chord.
+    const palette = binding({ id: "shell.palette.1", keys: "Shift Shift" });
 
     it("fires on two taps inside the window", () => {
-        expect(matchBinding(press("Shift", { at: 0 }), [agent])).toBeUndefined();
-        expect(matchBinding(press("Shift", { at: 120 }), [agent])).toBe(agent);
+        expect(matchBinding(press("Shift", { at: 0 }), [palette])).toBeUndefined();
+        expect(matchBinding(press("Shift", { at: 120 }), [palette])).toBe(palette);
     });
 
     it("does not fire again on a third tap", () => {
-        matchBinding(press("Shift", { at: 0 }), [agent]);
-        expect(matchBinding(press("Shift", { at: 120 }), [agent])).toBe(agent);
+        matchBinding(press("Shift", { at: 0 }), [palette]);
+        expect(matchBinding(press("Shift", { at: 120 }), [palette])).toBe(palette);
         // The completed pair is consumed; the third tap starts a new pair.
-        expect(matchBinding(press("Shift", { at: 240 }), [agent])).toBeUndefined();
-        expect(matchBinding(press("Shift", { at: 360 }), [agent])).toBe(agent);
+        expect(matchBinding(press("Shift", { at: 240 }), [palette])).toBeUndefined();
+        expect(matchBinding(press("Shift", { at: 360 }), [palette])).toBe(palette);
     });
 
     it("does not fire when the taps are too far apart", () => {
-        matchBinding(press("Shift", { at: 0 }), [agent]);
-        expect(matchBinding(press("Shift", { at: doubleTapWindowMs + 1 }), [agent])).toBeUndefined();
+        matchBinding(press("Shift", { at: 0 }), [palette]);
+        expect(matchBinding(press("Shift", { at: doubleTapWindowMs + 1 }), [palette])).toBeUndefined();
     });
 
     it("does not fire when another key was pressed in between", () => {
         // Shift+A, then Shift: the A is what the user was doing, and its Shift is not a tap.
-        matchBinding(press("Shift", { at: 0 }), [agent]);
-        matchBinding(press("a", { shiftKey: true, at: 40 }), [agent]);
-        expect(matchBinding(press("Shift", { at: 80 }), [agent])).toBeUndefined();
+        matchBinding(press("Shift", { at: 0 }), [palette]);
+        matchBinding(press("a", { shiftKey: true, at: 40 }), [palette]);
+        expect(matchBinding(press("Shift", { at: 80 }), [palette])).toBeUndefined();
         // …and the tap that followed the A is a first tap, so the next one completes.
-        expect(matchBinding(press("Shift", { at: 160 }), [agent])).toBe(agent);
+        expect(matchBinding(press("Shift", { at: 160 }), [palette])).toBe(palette);
     });
 
     it("does not fire on auto-repeat of a held Shift", () => {
-        expect(matchBinding(press("Shift", { at: 0 }), [agent])).toBeUndefined();
-        expect(matchBinding(press("Shift", { repeat: true, at: 40 }), [agent])).toBeUndefined();
-        expect(matchBinding(press("Shift", { repeat: true, at: 80 }), [agent])).toBeUndefined();
+        expect(matchBinding(press("Shift", { at: 0 }), [palette])).toBeUndefined();
+        expect(matchBinding(press("Shift", { repeat: true, at: 40 }), [palette])).toBeUndefined();
+        expect(matchBinding(press("Shift", { repeat: true, at: 80 }), [palette])).toBeUndefined();
     });
 
     it("does not treat a modifier pressed on top of another one as a tap", () => {
         // Ctrl held, Shift pressed: a chord in progress, not the start of a double-tap.
-        matchBinding(press("Shift", { ctrlKey: true, at: 0 }), [agent]);
-        expect(matchBinding(press("Shift", { at: 60 }), [agent])).toBeUndefined();
+        matchBinding(press("Shift", { ctrlKey: true, at: 0 }), [palette]);
+        expect(matchBinding(press("Shift", { at: 60 }), [palette])).toBeUndefined();
     });
 
     it("is not confused by a tap of a different modifier", () => {
-        matchBinding(press("Shift", { at: 0 }), [agent]);
-        matchBinding(press("Alt", { shiftKey: false, altKey: true, at: 40 }), [agent]);
-        expect(matchBinding(press("Shift", { at: 80 }), [agent])).toBeUndefined();
+        matchBinding(press("Shift", { at: 0 }), [palette]);
+        matchBinding(press("Alt", { shiftKey: false, altKey: true, at: 40 }), [palette]);
+        expect(matchBinding(press("Shift", { at: 80 }), [palette])).toBeUndefined();
     });
 
     it("forgets a half-finished tap when the window loses focus", () => {
-        matchBinding(press("Shift", { at: 0 }), [agent]);
+        matchBinding(press("Shift", { at: 0 }), [palette]);
         resetKeybindingState();
-        expect(matchBinding(press("Shift", { at: 60 }), [agent])).toBeUndefined();
+        expect(matchBinding(press("Shift", { at: 60 }), [palette])).toBeUndefined();
     });
 });
 
@@ -198,16 +200,16 @@ describe("the registry", () => {
     });
 
     it("replaces a binding registered twice under the same id", () => {
-        registerBinding(binding({ id: "shell.agent", keys: "Shift Shift", label: "old" }));
-        registerBinding(binding({ id: "shell.agent", keys: "Shift Shift", label: "new" }));
+        registerBinding(binding({ id: "shell.palette.1", keys: "Shift Shift", label: "old" }));
+        registerBinding(binding({ id: "shell.palette.1", keys: "Shift Shift", label: "new" }));
 
         expect(bindings.value).toHaveLength(1);
         expect(bindings.value[0]!.label).toBe("new");
     });
 
     it("does not let a replaced binding's disposer drop the live one", () => {
-        const disposeOld = registerBinding(binding({ id: "shell.agent", keys: "Shift Shift", label: "old" }));
-        registerBinding(binding({ id: "shell.agent", keys: "Shift Shift", label: "new" }));
+        const disposeOld = registerBinding(binding({ id: "shell.palette.1", keys: "Shift Shift", label: "old" }));
+        registerBinding(binding({ id: "shell.palette.1", keys: "Shift Shift", label: "new" }));
 
         disposeOld();
         expect(bindings.value.map((entry) => entry.label)).toEqual(["new"]);
@@ -381,12 +383,12 @@ describe("installKeybindings", () => {
         const target = new FakeTarget();
         const uninstall = installKeybindings(target);
         const ran: string[] = [];
-        registerBinding(binding({ id: "shell.agent", keys: "Shift Shift", run: () => ran.push("agent") }));
+        registerBinding(binding({ id: "shell.palette.1", keys: "Shift Shift", run: () => ran.push("palette") }));
 
         expect(target.keydown(press("Shift", { at: 0 })).propagationStopped).toBe(false);
         const second = target.keydown(press("Shift", { at: 100 }));
 
-        expect(ran).toEqual(["agent"]);
+        expect(ran).toEqual(["palette"]);
         expect(second.defaultPrevented).toBe(true);
         expect(second.propagationStopped).toBe(true);
 

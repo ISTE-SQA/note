@@ -307,8 +307,7 @@ test.describe("the shell", () => {
         // a second or so after the shell. Its button in the corner is the visible half of the same
         // fact, and waiting for it is waiting for the right thing rather than for a duration.
         await expect(page.getByTestId("corner-agent")).toBeVisible();
-        await page.keyboard.press("Shift");
-        await page.keyboard.press("Shift");
+        await page.keyboard.press("Alt+a");
         await expect(page.getByTestId("layout-pane")).toHaveCount(2);
         const composer = page.getByTestId("agent-composer").locator(".cm-content");
         await expect(composer).toBeFocused();
@@ -604,14 +603,44 @@ test.describe("the shell", () => {
         await expect(editor).toContainText("shortcut probe");
     });
 
-    test("opens the agent on a double-tap of Shift, and puts the cursor in it", async ({ page }) => {
+    /**
+     * **Double-tap Shift opens the palette** (§6.1) — the quickest door to "open something".
+     *
+     * Worth a browser to assert, because the tap is not a chord and nothing about it is ordinary: it
+     * is a *state machine* over bare modifier presses (`lib/keybindings.ts`), it has a 400ms window,
+     * and it has to survive the shell's capture-phase listener and a plugin's editor holding focus.
+     * The unit tests cover the machine over synthetic events; this covers the two things they cannot
+     * — that a real `Shift` keydown arrives with `shiftKey` already set and still counts as a bare
+     * tap, and that typing a capital letter is not a first tap.
+     */
+    test("opens the palette on a double-tap of Shift", async ({ page }) => {
+        await signIn(page);
+
+        await page.keyboard.press("Shift");
+        await page.keyboard.press("Shift");
+        const input = page.getByTestId("search-palette-input");
+        await expect(input).toBeVisible();
+
+        // It is the palette, whole: typing into it searches, rather than the box being decoration.
+        await input.fill("a");
+        await expect(page.getByTestId("search-palette-list")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(input).toBeHidden();
+
+        // A held Shift is a chord in progress, not a tap. `Shift+A` then one tap must leave the
+        // palette shut — otherwise every capital letter in the app is half of a shortcut.
+        await page.keyboard.press("Shift+KeyA");
+        await page.keyboard.press("Shift");
+        await expect(input).toBeHidden();
+    });
+
+    test("opens the agent on Alt+A, and puts the cursor in it", async ({ page }) => {
         await signIn(page);
 
         // The binding is the chat plugin's (ADR 0052) and arrives with its bundle; the corner button
         // is the same arrival, visible.
         await expect(page.getByTestId("corner-agent")).toBeVisible();
-        await page.keyboard.press("Shift");
-        await page.keyboard.press("Shift");
+        await page.keyboard.press("Alt+a");
 
         // The shell captures the tap globally (§6.1) and a tab is what answers it (§8.1). Focus is
         // the other half: somebody who reaches for a shortcut wants to type, not to click into a box.

@@ -205,8 +205,19 @@
     min-width: 0;
 }
 
+/*
+ * **The body takes the rest of the row**, which is the whole of what makes the line above it work.
+ *
+ * Its default was `flex: 0 1 auto` — as wide as its content — so a short message left the column
+ * hugging the avatar in the left third of a 646px panel, and the `margin-left: auto` below pushed the
+ * time to the far edge of *that* rather than of the row. The two things the line does, ellipsing the
+ * location and parking the time on the right, are both statements about the width of the panel, and
+ * neither is true until the body is the width of the panel.
+ */
+
 .mail-hit-body {
     display: flex;
+    flex: 1 1 auto;
     flex-direction: column;
     gap: 0.05rem;
     min-width: 0;

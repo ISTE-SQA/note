@@ -14,6 +14,12 @@ import { computed } from "vue";
  * removes the question: the list's row grid puts it in the `avatar` area from its own scoped block,
  * and an entry simply does not.
  *
+ * **`shrink-0` is part of that appearance, not a caller's business.** A flex item's default is to
+ * give up width, and the search panel's row is a flex row: the circle came out 18px wide inside a
+ * 28px box — an ellipse with somebody's initials squeezed into it — the moment the mail beside it had
+ * a long enough subject. A circle that is not round is not a smaller circle; it is a broken one. In
+ * the list's grid it changes nothing, because a grid item is placed rather than flexed.
+ *
  * `null` info is a real state, not a missing prop — a row whose sender could not be read still needs a
  * circle, or the grid's first column collapses and every row below it is a different shape.
  */
@@ -24,7 +30,7 @@ const colours = computed(() => (props.info ? avatarColours(props.info) : null));
 
 <template>
     <span
-        class="mail-avatar grid size-7 place-items-center rounded-full text-[0.6875rem] leading-none font-semibold tracking-[0.02em] select-none"
+        class="mail-avatar grid size-7 shrink-0 place-items-center rounded-full text-[0.6875rem] leading-none font-semibold tracking-[0.02em] select-none"
         :class="!props.info && 'bg-muted'"
         :style="colours ? { background: colours.background, color: colours.foreground } : undefined"
         aria-hidden="true"

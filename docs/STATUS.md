@@ -2,6 +2,19 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-26 (last): one card is ringed on the page, and a rendered page fills its box** (ADR 0077).
+Reported from a screenshot with three highlights in it — "these are separate documents with no
+selection sync". They are: `embed-select.ts` keeps the selected card in a `StateField` per editor, and
+since ADR 0072 a page holds a dozen editors across shadow roots and bundles. They now settle it with a
+`note-embed-claim` event on `document`, dispatched on focus, carrying the claiming `contentDOM`;
+everyone else drops their ring. Focus rather than blur, because a card's ⋯ button and a confirm dialog
+both take focus and are things being done _to_ the selected card. `showSelected` also had to re-mark
+when the field alone changes — a claim carries no selection and no doc change, so the state was right
+and the ring stayed on screen. Second thing from the same screenshot: `.note-markdown`'s
+`margin-inline: auto` turns off the stretch a flex item would get, so a rendered document embedded in a
+cell was sized to its longest line of prose (132px inside 238px) — a card inside contributes nothing,
+being `contain: inline-size`. `width: 100%` restores the stretch and keeps the centring.
+
 **2026-08-26 (later still): a container can be dropped anywhere in a table cell** (ADR 0076). Reported
 by the user against the work below, and two separate things once looked at. An embedded card in a cell
 was 98px wide and 723px tall — `contain: inline-size` means nothing inside a card reaches the column,

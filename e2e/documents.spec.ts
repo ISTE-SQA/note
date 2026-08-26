@@ -630,6 +630,100 @@ test.describe("the document editor", () => {
         await expect(cell("1-0").locator(".cm-note-embed-block")).toHaveCount(1);
     });
 
+    /**
+     * **One ring on the page**, whichever editor holds it.
+     *
+     * A document used to be one editor and the selected card was that editor's business. Since a cell
+     * is an editor too (ADR 0072) a page routinely holds a dozen, each with its own idea of what is
+     * selected and none of them aware of the others — so a card ringed in the page stayed ringed while
+     * the caret moved into a cell, and selecting a card in that cell drew a second ring. Reported from
+     * a screenshot with three highlights in it.
+     *
+     * Asserted as a **count over the whole page** rather than on either card, because the failure is
+     * precisely that a second one exists somewhere else: an assertion scoped to one editor passes in
+     * both worlds.
+     */
+    test("rings one card on the page, whichever editor it is in", async ({ page }) => {
+        const stamp = Date.now();
+        const target = `One ring ${stamp}`;
+        await seedDirectory(target);
+        await signIn(page);
+        await createDocument(page, `Rings ${stamp}`);
+        await expect(row(page, target)).toBeVisible();
+
+        // A card in the page — the table itself — and a card in one of its cells.
+        await type(page, "Before the table\n/table");
+        const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+        await expect(command).toBeVisible({ timeout: 10_000 });
+        await command.click();
+        const cell = shown(page).locator('td[data-cell="1-1"]').first();
+        await expect(cell).toBeVisible({ timeout: 20_000 });
+
+        const box = (await cell.boundingBox())!;
+        await dragRowToPoint(page, target, box.x + box.width / 2, box.y + 8);
+        await expect(cell.locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
+
+        const rings = shown(page).locator(".cm-note-embed-block.cm-note-embed-selected");
+        // The card's own line is replaced by a block widget, so the one `.cm-line` left in the cell is
+        // the empty line under it — and an arrow key from there onto a block embed selects it (§7.1).
+        await cell.locator(".cm-line").last().click();
+        await page.keyboard.press("ArrowUp");
+        await expect(rings).toHaveCount(1, { timeout: 10_000 });
+        await expect(cell.locator(".cm-note-embed-block.cm-note-embed-selected")).toHaveCount(1);
+
+        // Back to the page's own text: the cell's ring goes, and no second one appears.
+        await content(page).locator(".cm-line").first().click();
+        await expect(rings).toHaveCount(0);
+
+        // And the other direction — the table's own card, selected from the page, is the only one.
+        await page.keyboard.press("ArrowDown");
+        await expect(rings).toHaveCount(1, { timeout: 10_000 });
+        await expect(cell.locator(".cm-note-embed-block.cm-note-embed-selected")).toHaveCount(0);
+    });
+
+    /**
+     * A **rendered** document embedded in a narrow box fills it.
+     *
+     * `.note-markdown` is centred with `margin-inline: auto`, and an auto cross margin on a flex item
+     * turns off the stretch it would otherwise get — so the box is sized to its content, and its
+     * content excludes the one thing that needs the room, because a card carries `contain: inline-size`
+     * and contributes no width at all. In a pane that is invisible. In a cell the box collapsed to the
+     * longest line of prose: 132px inside the 238px it had been given, with every word in the card
+     * inside it broken one letter to a line.
+     *
+     * Measured against the parent rather than against a number, because the number is whatever the
+     * column happened to give it.
+     */
+    test("fills the box it is given when a document is embedded in a cell", async ({ page }) => {
+        const stamp = Date.now();
+        const inner = `Embedded page ${stamp}`;
+        await signIn(page);
+        await createDocument(page, inner);
+        await type(page, "# Sync\nSome words here\n");
+
+        await createDocument(page, `Holder ${stamp}`);
+        await type(page, "/table");
+        const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+        await expect(command).toBeVisible({ timeout: 10_000 });
+        await command.click();
+        const cell = shown(page).locator('td[data-cell="1-1"]').first();
+        await expect(cell).toBeVisible({ timeout: 20_000 });
+
+        const box = (await cell.boundingBox())!;
+        await dragRowToPoint(page, inner, box.x + box.width / 2, box.y + 8);
+
+        const rendered = cell.locator(".note-markdown").first();
+        await expect(rendered).toBeVisible({ timeout: 20_000 });
+        const fills = await rendered.evaluate((element) => {
+            const parent = element.parentElement!;
+            const style = getComputedStyle(parent);
+            const available =
+                parent.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+            return { width: element.getBoundingClientRect().width, available };
+        });
+        expect(fills.width, "the rendered page takes the width it was given").toBeGreaterThan(fills.available - 2);
+    });
+
     test("references another container from the slash menu", async ({ page }) => {
         const stamp = Date.now();
         await seedDirectory(`Ref target ${stamp}`);

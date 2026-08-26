@@ -326,6 +326,68 @@ function typeOverEmbed(): Extension {
 }
 
 /**
+ * **At most one card is selected on the page**, across every editor on it.
+ *
+ * There used to be one editor to a document and the field above was the whole answer. Since ADR 0072
+ * there are many: every table cell is an editor, a document embedded in a cell is another, and a
+ * table in *that* is another again — each with its own `selectedEmbedField`, none of which has ever
+ * heard of the others. So a card ringed in the page stayed ringed while the caret moved into a cell,
+ * and selecting a card in that cell drew a second ring. Reported from a screenshot with three
+ * highlights in it, which is what "several documents with no selection sync" looks like.
+ *
+ * The ring means *this is the object you are acting on*, and there is only one of those. So an editor
+ * that takes focus says so, and every other editor drops its ring.
+ *
+ * ## Why an event on `document`, and why focus
+ *
+ * **On `document`**, because the editors are in different shadow roots *and different bundles*: a
+ * module-level variable in this file is a different variable in the table plugin's copy of it, and a
+ * bubbling event only reaches ancestors — the page editor is an ancestor of a cell's, but a cell's is
+ * a descendant of the page's, and both directions have to work. A listener on `document` is the one
+ * place all of them can meet, and the `detail` is the claiming `contentDOM`, which is identity enough
+ * without a registry to keep in step.
+ *
+ * **Focus rather than blur**, because "nothing has focus" is not "nothing is selected". A card's ⋯
+ * button, its resize grip and a confirmation dialog all take focus off the editor, and each of them
+ * is a thing being done *to the selected card*: clearing on blur would take the ring away exactly
+ * when the menu that acts on it opens. Nobody claims, so nobody clears.
+ *
+ * Containment is **not** the test, and it is the obvious wrong answer: a cell's editor is inside the
+ * page editor's `contentDOM`, so "is the focus still inside me" is true for the page while the caret
+ * is in a cell — which is the bug, phrased as a check.
+ */
+const CLAIM = "note-embed-claim";
+
+function onlySelectionOnThePage(): Extension {
+    return [
+        // The claim goes out on focus, from CodeMirror's own handler on `contentDOM` — `focus` does
+        // not bubble, so this fires for the editor that took it and for no ancestor of it.
+        EditorView.domEventHandlers({
+            focus: (_event, view) => {
+                document.dispatchEvent(new CustomEvent(CLAIM, { detail: view.contentDOM }));
+                return false;
+            }
+        }),
+        ViewPlugin.define((view) => {
+            const onClaim = (event: Event): void => {
+                if ((event as CustomEvent<unknown>).detail === view.contentDOM) {
+                    return;
+                }
+                if (view.state.field(selectedEmbedField) !== null) {
+                    view.dispatch({ effects: setSelected.of(null) });
+                }
+            };
+            document.addEventListener(CLAIM, onClaim);
+            return {
+                destroy(): void {
+                    document.removeEventListener(CLAIM, onClaim);
+                }
+            };
+        })
+    ];
+}
+
+/**
  * Marks the cards the selection covers, so the stylesheet can draw them as selected.
  *
  * A class on the mounted DOM rather than a decoration, because the decoration is a *replacement* and
@@ -344,7 +406,12 @@ const showSelected = ViewPlugin.fromClass(
         }
 
         update(update: ViewUpdate): void {
-            if (update.selectionSet || update.docChanged || update.viewportChanged) {
+            // The field is in the list because it can now change **on its own**: another editor takes
+            // focus, this one drops its ring (`onlySelectionOnThePage`), and that transaction carries
+            // no selection and no change. Without this the state was right and the ring stayed on
+            // screen, which is the same bug from one layer further in.
+            const claimed = update.startState.field(selectedEmbedField) !== update.state.field(selectedEmbedField);
+            if (claimed || update.selectionSet || update.docChanged || update.viewportChanged) {
                 this.mark();
             }
         }
@@ -409,6 +476,7 @@ export function embedSelection(): Extension {
         selectedEmbedField,
         showSelected,
         selectionClass(),
+        onlySelectionOnThePage(),
         typeOverEmbed(),
         // Above the default keymap, which would otherwise move the parked caret — clearing the
         // selection — or eat the line break above the card.

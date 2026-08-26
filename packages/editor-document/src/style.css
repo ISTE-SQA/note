@@ -157,7 +157,25 @@
     caret-color: var(--foreground, currentColor);
 }
 
+/*
+ * **The width is stated, not left to `auto`**, and the reason is the `margin-inline` on the next line.
+ *
+ * A rendered document is mounted inside a flex column — the plugin's own frame — and an `auto` cross
+ * margin on a flex item turns *off* the stretch it would otherwise get. The item is then sized to its
+ * content, and its content does not include the thing that most needs the room: a card carries
+ * `contain: inline-size`, so an embed inside contributes nothing at all to how wide this box wants to
+ * be. What is left is the longest line of prose.
+ *
+ * In a pane that is invisible, because a paragraph is wider than the frame either way. In a **narrow**
+ * one it collapses: an embedded document inside a table cell measured 132px inside the 238px it had
+ * been given, with the card inside it at 132 and every word of that card's text broken one letter to a
+ * line. Reported from a screenshot on 2026-08-26, and this is the whole of it.
+ *
+ * `100%` restores the stretch and keeps the centring: with a definite width the auto margins have only
+ * the space past `--note-measure` to divide, which is what they were put there for.
+ */
 .note-markdown {
+    width: 100%;
     max-width: var(--note-measure);
     margin-inline: auto;
 }

@@ -115,3 +115,4 @@ Nothing outstanding.
 | [0074](0074-a-settled-turn-says-what-it-did.md)                            | A settled turn says what it did                                                     | accepted   |
 | [0075](0075-a-new-subscriber-is-told-who-is-here.md)                       | A new subscriber is told who is already here                                        | accepted   |
 | [0076](0076-a-cell-is-a-box.md)                                            | A cell is a box, and a card in one needs a width                                    | accepted   |
+| [0077](0077-one-page-many-editors.md)                                      | One page, many editors, one selected card                                           | accepted   |

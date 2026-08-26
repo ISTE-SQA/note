@@ -155,11 +155,19 @@ async function dragRowIntoDocument(page: Page, title: string, options?: { shift?
  */
 async function dragRowToPoint(page: Page, title: string, x: number, y: number): Promise<void> {
     const source = (await row(page, title).boundingBox())!;
-    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+    await dragPointToPoint(page, { x: source.x + source.width / 2, y: source.y + source.height / 2 }, { x, y });
+}
+
+/** A drag between two points. Two moves: the first starts it, the second is the `dragover` the target sees. */
+async function dragPointToPoint(
+    page: Page,
+    from: { x: number; y: number },
+    to: { x: number; y: number }
+): Promise<void> {
+    await page.mouse.move(from.x, from.y);
     await page.mouse.down();
-    // Two moves: the first starts the drag, the second is the one the target sees as `dragover`.
-    await page.mouse.move(x, y, { steps: 8 });
-    await page.mouse.move(x, y, { steps: 2 });
+    await page.mouse.move(to.x, to.y, { steps: 10 });
+    await page.mouse.move(to.x, to.y, { steps: 3 });
     await page.mouse.up();
 }
 
@@ -722,6 +730,128 @@ test.describe("the document editor", () => {
             return { width: element.getBoundingClientRect().width, available };
         });
         expect(fills.width, "the rendered page takes the width it was given").toBeGreaterThan(fills.available - 2);
+    });
+
+    /**
+     * **A card dragged off the page and into a cell of the table on it.**
+     *
+     * Reported on 2026-08-26, after the cell became a drop target for the sidebar: "I can still not
+     * drag a block like an embed into a table". It did nothing at all, and the two reasons were both
+     * about a page being sure a drag inside it is its own.
+     *
+     * The page claims `dragover` and `drop` in the **capture** phase while one of its blocks is in the
+     * air — which is right over its own text, and wrong over an embedded container, which can take a
+     * container exactly as the page can. So the drop was reordered to where it already was, and the
+     * cell never saw it.
+     *
+     * And the drag was hijacked before that: `dragstart` was read off `event.target`, which is
+     * retargeted at every shadow boundary, so a drag starting anywhere inside the table arrived as a
+     * drag of the table itself. Dragged by the **caption** here on purpose — the strip the shell draws
+     * is the part of a card that is chrome, and `data-note-embed-grip` is what says so.
+     */
+    test("drops a card from the page into a cell of the table below it", async ({ page }) => {
+        const stamp = Date.now();
+        const dropped = `Into a cell ${stamp}`;
+        await seedDirectory(dropped);
+        await signIn(page);
+        await createDocument(page, `Into a cell ${stamp}`);
+        await expect(row(page, dropped)).toBeVisible();
+
+        // The card in the page. The middle of the view, deliberately: near a pane's edge the shell
+        // splits the layout and opens it there instead (§6.3).
+        await type(page, "Intro");
+        const view = (await shown(page).getByTestId("document-view").first().boundingBox())!;
+        await dragRowToPoint(page, dropped, view.x + view.width / 2, view.y + view.height / 2);
+        await expect(content(page).locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
+
+        // And the table under it.
+        await content(page).locator(".cm-line").last().click();
+        await page.keyboard.press("End");
+        await page.keyboard.type("/table");
+        const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+        await expect(command).toBeVisible({ timeout: 10_000 });
+        await command.click();
+        const cell = shown(page).locator('td[data-cell="1-1"]').first();
+        await expect(cell).toBeVisible({ timeout: 20_000 });
+
+        const caption = content(page).locator(".cm-note-embed-block [data-note-embed-grip]").first();
+        const from = (await caption.boundingBox())!;
+        const box = (await cell.boundingBox())!;
+        await dragPointToPoint(
+            page,
+            { x: from.x + from.width / 2, y: from.y + from.height / 2 },
+            { x: box.x + box.width / 2, y: box.y + 8 }
+        );
+
+        await expect(cell.locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
+        // One drag, one outcome: nothing opened a tab behind it. And the card is still on the page —
+        // a block dropped into another document is embedded there, never moved out of this one, which
+        // is the rule for every other page and a table cell is a page (ADR 0072).
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+        await expect(content(page).locator("> .cm-note-embed-block")).toHaveCount(2);
+    });
+
+    /**
+     * **Text dropped in the space under a cell's text**, which is most of a cell in a tall row.
+     *
+     * The other half of the same report: "I can drag text, but the target area is insufficient: the
+     * whole cell should act as target". The `<td>` took container drags over its whole box already
+     * (ADR 0076) and text nowhere, because the two are told apart differently — `contentDOM` is
+     * `contenteditable` and the browser takes a text drop on one natively, with nothing prevented for
+     * a `<td>` handler to stand back from.
+     *
+     * Both directions are here, because they differ: out of another cell it is a copy, which is what
+     * CodeMirror does between any two editors, and out of its **own** cell it is a move, which
+     * CodeMirror can only do when it is the view handling the drop — and this drop never reaches one.
+     */
+    test("takes a word dropped in the space under a cell's text", async ({ page }) => {
+        const stamp = Date.now();
+        const filler = `Tall row ${stamp}`;
+        await seedDirectory(filler);
+        await signIn(page);
+        await createDocument(page, `Word into a cell ${stamp}`);
+        await expect(row(page, filler)).toBeVisible();
+
+        await type(page, "/table");
+        const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+        await expect(command).toBeVisible({ timeout: 10_000 });
+        await command.click();
+        const cell = (index: string) => shown(page).locator(`td[data-cell="${index}"]`).first();
+        await expect(cell("1-0")).toBeVisible({ timeout: 20_000 });
+
+        // A word in the first cell, and a card in the third so that the row is tall enough to have a
+        // dead space at all.
+        await cell("1-0").locator(".cm-line").first().click();
+        await page.keyboard.type("Dragme");
+        const third = (await cell("1-2").boundingBox())!;
+        await dragRowToPoint(page, filler, third.x + third.width / 2, third.y + 8);
+        await expect(cell("1-2").locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
+
+        /**
+         * Pressing at the **left edge** of the word rather than in the middle of it. A synthesized
+         * press inside a selection re-anchors it where it lands, so a grab in the middle drags the
+         * back half of the word — "agme", measured — and the test would be about that instead.
+         */
+        const grab = async (index: string): Promise<{ x: number; y: number }> => {
+            const line = cell(index).locator(".cm-line").first();
+            await line.click();
+            await page.keyboard.press("Control+a");
+            const box = (await line.boundingBox())!;
+            return { x: box.x + 2, y: box.y + box.height / 2 };
+        };
+        const under = async (index: string): Promise<{ x: number; y: number }> => {
+            const box = (await cell(index).boundingBox())!;
+            return { x: box.x + box.width / 2, y: box.y + box.height - 20 };
+        };
+
+        // Out of one cell, into the empty space of the next.
+        await dragPointToPoint(page, await grab("1-0"), await under("1-1"));
+        await expect(cell("1-1").locator(".cm-line")).toHaveText(["Dragme"], { timeout: 10_000 });
+        await expect(cell("1-0").locator(".cm-line")).toHaveText(["Dragme"]);
+
+        // And out of a cell into its own space, which is a move: the word is there once, not twice.
+        await dragPointToPoint(page, await grab("1-1"), await under("1-1"));
+        await expect(cell("1-1").locator(".cm-line")).toHaveText(["Dragme"], { timeout: 10_000 });
     });
 
     test("references another container from the slash menu", async ({ page }) => {

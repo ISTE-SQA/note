@@ -109,7 +109,33 @@ const embed = (containerId: string, element: HTMLElement, options?: { mode?: Ren
     props.ctx.ui.embed(containerId, element, options);
 const here = { containerId: props.ctx.containerId };
 const cellCommands = [tableCommand(props.ctx, here), ...containerCommands(props.ctx, here)];
-const cellExtensions = [containerDrop(props.ctx, here), blockSource(props.ctx, { ...here, sections: false })];
+/** The text drag this table started, so that a drop back into its own cell moves rather than copies. */
+let textDrag: { view: EditorView; from: number; to: number } | null = null;
+
+/**
+ * Remembering what a cell's own text drag was, for the move `dropTextAtTheEnd` makes.
+ *
+ * A block drag starts the same way and is not this: the grips fill `dataTransfer` with a container
+ * before CodeMirror's handlers run, so by the time this one is reached the payload already says which
+ * of the two it is.
+ */
+const cellTextDrag = EditorView.domEventHandlers({
+    dragstart(event, view) {
+        const range = view.state.selection.main;
+        textDrag = range.empty || isContainerDrag(event) ? null : { view, from: range.from, to: range.to };
+        return false;
+    },
+    dragend() {
+        textDrag = null;
+        return false;
+    }
+});
+
+const cellExtensions = [
+    containerDrop(props.ctx, here),
+    blockSource(props.ctx, { ...here, sections: false }),
+    cellTextDrag
+];
 
 /** A size asked for at creation, clamped to something a person would want to look at. */
 function requestedSize(config: Record<string, unknown> | null): { rows: number; columns: number } | undefined {
@@ -217,28 +243,119 @@ function viewAt(rowIndex: number, columnIndex: number): EditorView | null {
  * `defaultPrevented` is how these stand back: over the text the editor's own handlers
  * (`containerDrop`) run first and take it, and one drop stays one embed.
  */
-function onCellDragOver(event: DragEvent): void {
-    if (event.defaultPrevented || !isContainerDrag(event) || !editable.value) {
+/**
+ * Whether the pointer has missed the editor — which is the whole of what "the dead space" means.
+ *
+ * A container drop does not need this, because the editor's own `dragover` prevents the default over
+ * the text and `defaultPrevented` says so. **Text does not work that way.** `contentDOM` is
+ * `contenteditable`, and the browser accepts a text drop on one natively, with no listener and
+ * therefore nothing prevented — so a `<td>` handler that took every text drag would take the ones
+ * aimed at a word in the middle of the cell as well, and land them at the end instead of where they
+ * were pointed. This is the test that keeps the two apart.
+ *
+ * `.cm-editor` also covers everything mounted inside an embed in this cell, which retargets to an
+ * element inside it on the way out of that container's shadow root. The resizer is the same exclusion
+ * `onCellPointerDown` makes, for the same reason.
+ */
+function missedTheEditor(event: DragEvent): boolean {
+    const target = event.target as HTMLElement | null;
+    return !!target && !target.closest(".cm-editor, .note-resizer");
+}
+
+/**
+ * What this cell would do with the drag, or nothing if the answer is nothing.
+ *
+ * Two kinds reach here and they are told apart by what the drag *carries*, not by where it came from:
+ * a container (the sidebar, a card's grip, a heading) is embedded at the end of the cell, and plain
+ * text is inserted there.
+ */
+function offeredToCell(rowIndex: number, columnIndex: number, event: DragEvent): "container" | "text" | null {
+    if (event.defaultPrevented || !editable.value) {
+        return null;
+    }
+    if (isContainerDrag(event)) {
+        return "container";
+    }
+    const carriesText = event.dataTransfer?.types.includes("text/plain") === true;
+    return carriesText && missedTheEditor(event) && viewAt(rowIndex, columnIndex) ? "text" : null;
+}
+
+function onCellDragOver(rowIndex: number, columnIndex: number, event: DragEvent): void {
+    const offered = offeredToCell(rowIndex, columnIndex, event);
+    if (!offered) {
         return;
     }
     event.preventDefault();
-    if (event.dataTransfer) {
+    if (!event.dataTransfer) {
+        return;
+    }
+    if (offered === "container") {
         // The same two effects the editor offers, so the pointer says the same thing over the whole
         // cell: shift is a reference, otherwise an embed.
         event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+    } else {
+        // And the truth about text: this is a move only when it is coming out of this same cell.
+        // Dropped from anywhere else it is a copy, which is what CodeMirror does between two editors
+        // as well — the view that lost the text is not the view handling the drop, so nobody deletes
+        // it (`dropText`, `@codemirror/view`).
+        event.dataTransfer.dropEffect = textDrag?.view === viewAt(rowIndex, columnIndex) ? "move" : "copy";
     }
 }
 
 async function onCellDrop(rowIndex: number, columnIndex: number, event: DragEvent): Promise<void> {
-    const dropped = containerFromDrag(event);
-    if (event.defaultPrevented || !dropped || !editable.value) {
+    const offered = offeredToCell(rowIndex, columnIndex, event);
+    const view = viewAt(rowIndex, columnIndex);
+    if (!offered || !view) {
+        return;
+    }
+    if (offered === "container") {
+        const dropped = containerFromDrag(event);
+        if (!dropped) {
+            return;
+        }
+        event.preventDefault();
+        await appendEmbedToEditor(props.ctx, view, dropped.containerId, dropped.mode, here);
+        return;
+    }
+    const text = event.dataTransfer?.getData("text/plain");
+    if (!text) {
         return;
     }
     event.preventDefault();
-    const view = viewAt(rowIndex, columnIndex);
-    if (view) {
-        await appendEmbedToEditor(props.ctx, view, dropped.containerId, dropped.mode, here);
-    }
+    dropTextAtTheEnd(view, text);
+}
+
+/**
+ * Text dropped below the text, put where the next thing typed would go.
+ *
+ * The end, for the reason the press and the container drop above give: outside the text there is no
+ * insertion point to speak of, and the three gestures agreeing is worth more than any of them being
+ * cleverer on its own.
+ *
+ * The deletion is the part that has to be here. A drag out of a cell and back into its own dead space
+ * is a **move**, and CodeMirror only makes it one when it is the view handling the drop —
+ * `inputState.draggedContent` is private to the view that started the drag, and this drop never
+ * reaches it. Without this the text would be in the cell twice, which is the one outcome nobody
+ * dragging something means.
+ */
+function dropTextAtTheEnd(view: EditorView, text: string): void {
+    const end = view.state.doc.length;
+    const move = textDrag?.view === view && textDrag.to <= end ? textDrag : null;
+    const changes = view.state.changes(
+        move
+            ? [
+                  { from: move.from, to: move.to },
+                  { from: end, insert: text }
+              ]
+            : { from: end, insert: text }
+    );
+    view.focus();
+    view.dispatch({
+        changes,
+        selection: { anchor: changes.mapPos(end, 1) },
+        scrollIntoView: true,
+        userEvent: move ? "move.drop" : "input.drop"
+    });
 }
 
 /**
@@ -752,7 +869,7 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                                     @mouseenter="hoverColumn = column.id"
                                     @mouseleave="hoverColumn = null"
                                     @mousedown="onCellPointerDown(rowIndex, columnIndex, $event)"
-                                    @dragover="onCellDragOver"
+                                    @dragover="onCellDragOver(rowIndex, columnIndex, $event)"
                                     @drop="onCellDrop(rowIndex, columnIndex, $event)"
                                 >
                                     <TableCell

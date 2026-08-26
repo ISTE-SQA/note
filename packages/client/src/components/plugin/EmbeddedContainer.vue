@@ -139,16 +139,24 @@ onMounted(async () => {
             It is also the embed's **grip**. An embed inside a document is a block like a heading or a
             table and moves like one, and the caption is the part of it that is unambiguously chrome —
             everything below belongs to the container inside, whose own drags are its business. The
-            `dragstart` is not handled here: it crosses the shadow boundary composed, is retargeted
-            onto the embed's host element on the way out, and the editor reads it there along with the
-            grips it draws itself (`block-drag.ts`). Which means this needs no idea of which document
-            it is in, and there is none to be had from inside a shadow root anyway.
+            `dragstart` is not handled here: it crosses the shadow boundary composed, and the editor
+            reads it off `composedPath()` along with the grips it draws itself (`block-drag.ts`).
+            Which means this needs no idea of which document it is in, and there is none to be had
+            from inside a shadow root anyway.
+
+            `data-note-embed-grip` is what says "this is the chrome" out loud. The editor used to
+            infer it — a `dragstart` from anywhere in here is retargeted onto the embed's host on its
+            way out, so *any* drag inside the container looked like a drag of the card, and dragging a
+            word between two cells of an embedded table filled the clipboard with the table's own id.
+            One more piece of `data-note-*` vocabulary between the shell and the editor, on the same
+            footing as `data-note-embed` itself.
         -->
         <button
             v-if="captioned"
             v-tooltip="`Open ${container!.title}`"
             type="button"
             draggable="true"
+            data-note-embed-grip
             class="note-embedded-head"
             @click="openContainer(containerId)"
         >

@@ -2,7 +2,24 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-26 (last): one card is ringed on the page, and a rendered page fills its box** (ADR 0077).
+**2026-08-26 (last): a drag that starts inside a card belongs to the card** (ADR 0078). Reported
+against the work below: "I can still not drag a block like an embed into a table", and "I can drag
+text, but the target area is insufficient". Dragging a card from a page into a cell of the table on it
+did nothing at all, for two reasons stacked on each other. `block-drag.ts` claims `dragover` and `drop`
+in the capture phase while a block is in the air and stops propagation, so the cell never saw the drop
+and the card was reordered to where it already was; over an embed it now stands back and decides on the
+bubble phase, on `defaultPrevented`, like everything else in the product. And `dragstart` was read off
+`event.target`, which is retargeted at every shadow boundary — so a _word_ dragged between two cells
+filled `dataTransfer` with the table's own id, and the drop was read as embedding the table in itself.
+It now reads `composedPath()`: the innermost `.cm-editor` must be this view's, and the drag must have
+started on a grip — the editor's own, or an embed's caption, which now says so with
+`data-note-embed-grip` instead of being inferred. The `<td>` also takes text now, not only containers:
+nothing prevents the default over `contenteditable`, so text needs the explicit "missed the editor"
+test that a container does not. Out of another cell that is a copy, as it is between any two
+CodeMirror editors; out of its own cell it is a move, which this code has to make itself. Two e2e
+tests, each checked by putting its bug back — all four, the copy-instead-of-move included.
+
+**2026-08-26 (later): one card is ringed on the page, and a rendered page fills its box** (ADR 0077).
 Reported from a screenshot with three highlights in it — "these are separate documents with no
 selection sync". They are: `embed-select.ts` keeps the selected card in a `StateField` per editor, and
 since ADR 0072 a page holds a dozen editors across shadow roots and bundles. They now settle it with a

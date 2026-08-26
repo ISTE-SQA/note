@@ -219,6 +219,78 @@ describe("a turn is durable", () => {
         expect((await transcript(chat.containerId)).content).toBe("the answer");
     });
 
+    it("ends a turn that changed something by saying what it changed", async () => {
+        // ADR 0074, and PLAN M10 item 8: the chat's own use of structured output. The ids are the
+        // platform's — what the turn actually created — and the sentence is the model's, under a
+        // schema, which is why the scripted answer here is JSON.
+        const chat = await chats.create(owner.id, {});
+        await chats.update(owner.id, chat.containerId, { mode: "auto" });
+        const provider = new ScriptedProvider([
+            {
+                calls: [
+                    {
+                        id: "call_settle",
+                        name: "create_container",
+                        arguments: JSON.stringify({ parentId: rootId, type: "directory", title: `${prefix} settled` })
+                    }
+                ]
+            },
+            { text: "made it" },
+            { text: JSON.stringify({ summary: "Made a folder.", left: "" }) }
+        ]);
+        const { turns, jobs } = instance(provider);
+
+        await turns.send({
+            userId: owner.id,
+            chatId: chat.containerId,
+            userNodeId: uuidv7(),
+            agentNodeId: uuidv7(),
+            parentId: null,
+            text: "make a folder",
+            context: []
+        });
+        await settled(jobs, chat.containerId);
+
+        const node = await transcript(chat.containerId);
+        const settlement = node.steps.find((step) => step.kind === "settled");
+        expect(settlement).toBeDefined();
+        if (settlement?.kind !== "settled") {
+            throw new Error("not a settlement");
+        }
+        expect(settlement.summary).toBe("Made a folder.");
+        const made = (await containers.children(owner.id, rootId, { limit: 200, includeDeleted: false })).items.find(
+            (child) => child.title === `${prefix} settled`
+        );
+        expect(settlement.touched).toEqual([{ containerId: made!.id, title: `${prefix} settled`, how: "created" }]);
+
+        // The call that produced it is the constrained one, and it offered no tools.
+        const asked = provider.seen.find((request) => request.responseFormat);
+        expect(asked?.responseFormat?.name).toBe("settlement");
+        expect(asked?.tools).toEqual([]);
+    });
+
+    it("says nothing at the end of a turn that only answered", async () => {
+        // A question answered has nothing to settle, and a model call per turn to say so would be a
+        // tax on every conversation.
+        const chat = await chats.create(owner.id, {});
+        const provider = new ScriptedProvider([{ text: "forty-two" }]);
+        const { turns, jobs } = instance(provider);
+
+        await turns.send({
+            userId: owner.id,
+            chatId: chat.containerId,
+            userNodeId: uuidv7(),
+            agentNodeId: uuidv7(),
+            parentId: null,
+            text: "what is six times seven",
+            context: []
+        });
+        await settled(jobs, chat.containerId);
+
+        expect((await transcript(chat.containerId)).steps.some((step) => step.kind === "settled")).toBe(false);
+        expect(provider.seen.filter((request) => request.responseFormat)).toHaveLength(0);
+    });
+
     it("finishes an interrupted round instead of starting it again", async () => {
         const chat = await chats.create(owner.id, {});
         await chats.update(owner.id, chat.containerId, { mode: "auto" });
@@ -259,9 +331,12 @@ describe("a turn is durable", () => {
 
         const children = await containers.children(owner.id, rootId, { limit: 200, includeDeleted: false });
         expect(children.items.filter((child) => child.title === `${prefix} once`)).toHaveLength(1);
-        // One model call, and it was given the tool's result — the round was finished, not repeated.
-        expect(provider.seen).toHaveLength(1);
-        expect(provider.seen[0]!.messages.some((message) => message.role === "tool")).toBe(true);
+        // One *conversation* call, and it was given the tool's result — the round was finished, not
+        // repeated. The settlement (ADR 0074) is a second call and is excluded by the thing that
+        // distinguishes it: it is constrained to a schema and offers no tools.
+        const rounds = provider.seen.filter((request) => !request.responseFormat);
+        expect(rounds).toHaveLength(1);
+        expect(rounds[0]!.messages.some((message) => message.role === "tool")).toBe(true);
     });
 
     it("does not run a tool whose result is already in the conversation", async () => {

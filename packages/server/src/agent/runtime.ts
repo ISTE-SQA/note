@@ -180,6 +180,60 @@ export interface RuntimeDeps extends OperationDeps {
     log: Logger;
 }
 
+/**
+ * What a settlement is allowed to be (ADR 0074).
+ *
+ * Two strings and nothing else. Everything factual — which containers, and what happened to each — is
+ * the platform's, so there is nothing here for a model to get wrong beyond its own prose.
+ * `additionalProperties: false` with both required is what `strict: true` means to LiteLLM.
+ */
+const settlementSchema: Record<string, unknown> = {
+    type: "object",
+    additionalProperties: false,
+    required: ["summary", "left"],
+    properties: {
+        summary: { type: "string", description: "One sentence, past tense, at most 140 characters." },
+        left: { type: "string", description: "What was started and not finished, or an empty string." }
+    }
+};
+
+/**
+ * What a turn touched, from the record rather than from the model (ADR 0074).
+ *
+ * Two sources, and both are facts this process holds: `state.created` is ADR 0035's `own` — the
+ * containers this turn made — and the tool steps carry the id each call was aimed at. A call that
+ * failed is left out; naming a container a turn tried and failed to change would be worse than saying
+ * nothing.
+ *
+ * How each one was touched is read off the operation's **name**, which is the one heuristic here and
+ * is safe because the vocabulary is ours: everything that reads is called `read_*`, `list_*`,
+ * `search_*` or `*_upstream`, and everything else that names a container changes it. A new operation
+ * that broke that rule would show as "changed", which is the cautious side.
+ */
+export function touchedIn(state: TurnState): { containerId: string; how: "created" | "changed" | "read" }[] {
+    const how = new Map<string, "created" | "changed" | "read">();
+    for (const step of state.steps) {
+        if (step.kind !== "tool" || step.state === "error" || step.state === "awaiting") {
+            continue;
+        }
+        const id = step.args.containerId ?? step.args.id;
+        if (typeof id !== "string" || !id) {
+            continue;
+        }
+        const reading = /^(read|list|search)_/.test(step.tool) || /_upstream$/.test(step.tool);
+        const current = how.get(id);
+        // "changed" outranks "read": a container that was read and then edited was edited.
+        if (!current || (current === "read" && !reading)) {
+            how.set(id, reading ? "read" : "changed");
+        }
+    }
+    // Last, so that a container this turn made is reported as made even though it was also written to.
+    for (const id of state.created) {
+        how.set(id, "created");
+    }
+    return [...how].map(([containerId, kind]) => ({ containerId, how: kind }));
+}
+
 export class AgentRuntime {
     constructor(private readonly deps: RuntimeDeps) {}
 
@@ -239,12 +293,113 @@ export class AgentRuntime {
         context: string[]
     ): Promise<TurnOutcome> {
         try {
-            return await this.converse(state, control, emit, save, context);
+            const outcome = await this.converse(state, control, emit, save, context);
+            if (outcome.state === "done") {
+                // The last thing a turn does, and only when it did something (ADR 0074).
+                await this.settlement(state, control, save);
+            }
+            return outcome;
         } catch (error) {
             const message = describe(error);
             this.deps.log.warn({ err: error, chatId: state.chatId }, "agent turn failed");
             return { state: "error", message };
         }
+    }
+
+    /**
+     * What this turn did, named — the chat's own use of structured output (ADR 0074, M10 item 8).
+     *
+     * **Only for a turn that changed something.** A question answered has nothing to settle, and a
+     * model call per turn to say "answered a question" would be a tax on every conversation. What
+     * decides that is the platform's own record — the containers the turn created (ADR 0035's `own`)
+     * and the ones its calls named — never the model's account of itself.
+     *
+     * The model's part is the two things only it can write: the sentence, and what it did not finish.
+     * Under a **JSON schema**, which is the point: a free-text ask for one sentence answers with three
+     * and an apology, and the schema is what makes the answer a value the timeline can draw rather
+     * than prose to be trimmed.
+     *
+     * A failure here is not a failed turn. The work is done and stored; a settlement that could not be
+     * written is one row missing from a timeline, so it is logged and swallowed — and the ids are
+     * still recorded, because those cost nothing and are the half that matters.
+     */
+    private async settlement(state: TurnState, control: TurnControl, save: TurnSave): Promise<void> {
+        const touched = touchedIn(state);
+        if (!touched.some((entry) => entry.how !== "read")) {
+            return;
+        }
+
+        const named = await this.titles(state.userId, touched);
+        let summary = "";
+        let left = "";
+        try {
+            const answer = await this.ask(state, control, {
+                name: "settlement",
+                schema: settlementSchema,
+                messages: [
+                    {
+                        role: "system",
+                        content:
+                            "You have just finished a turn in a chat. Say what you did, in one " +
+                            "sentence, in the past tense, at most 140 characters, naming things by " +
+                            "their titles rather than their ids. `left` is anything you started and " +
+                            "did not finish, or an empty string. No preamble, no apology."
+                    },
+                    {
+                        role: "user",
+                        content:
+                            `What you answered:\n${state.answer.slice(0, 4000)}\n\n` +
+                            `What you touched:\n${named
+                                .map((entry) => `- ${entry.how}: ${entry.title || entry.containerId}`)
+                                .join("\n")}`
+                    }
+                ]
+            });
+            const parsed = JSON.parse(answer) as { summary?: unknown; left?: unknown };
+            summary = typeof parsed.summary === "string" ? parsed.summary.trim().slice(0, 2000) : "";
+            left = typeof parsed.left === "string" ? parsed.left.trim().slice(0, 2000) : "";
+        } catch (error) {
+            this.deps.log.warn({ err: error, chatId: state.chatId }, "could not settle the turn");
+        }
+
+        state.steps.push({ kind: "settled", summary, left, touched: named });
+        await save(state);
+    }
+
+    /** The titles of what was touched, for the row — and dropping anything this user may not read. */
+    private async titles(
+        userId: string,
+        touched: { containerId: string; how: "created" | "changed" | "read" }[]
+    ): Promise<{ containerId: string; title: string; how: "created" | "changed" | "read" }[]> {
+        const named: { containerId: string; title: string; how: "created" | "changed" | "read" }[] = [];
+        for (const entry of touched) {
+            const container = await this.deps.containers.get(userId, entry.containerId).catch(() => undefined);
+            if (container) {
+                named.push({ ...entry, title: container.title });
+            }
+        }
+        return named;
+    }
+
+    /** One provider call with no tools, constrained to a schema. The whole of it, as text. */
+    private async ask(
+        state: TurnState,
+        control: TurnControl,
+        request: { name: string; schema: Record<string, unknown>; messages: LlmMessage[] }
+    ): Promise<string> {
+        let text = "";
+        for await (const event of this.deps.provider.stream({
+            model: state.model,
+            messages: request.messages,
+            tools: [],
+            responseFormat: { name: request.name, schema: request.schema },
+            signal: control.signal
+        })) {
+            if (event.type === "text") {
+                text += event.delta;
+            }
+        }
+        return text.trim();
     }
 
     /** The model/tool loop. */

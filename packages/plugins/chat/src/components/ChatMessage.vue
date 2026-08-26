@@ -62,7 +62,19 @@ const body = computed(() => messageBody(node.value.containerId) ?? node.value.co
 /** Both halves of a turn are markdown now: a prompt is written in the same editor (§8.1). */
 const answer = computed(() => body.value);
 
-const thinkingSteps = computed(() => node.value.steps);
+/**
+ * The timeline rows: everything except the settlement, which is drawn under the answer rather than
+ * above it (ADR 0074) — it is what the turn *did*, and it belongs after what it said.
+ */
+const thinkingSteps = computed(() => node.value.steps.filter((step) => step.kind !== "settled"));
+
+/** What this turn did, when it did anything. The last one wins; there is only ever one. */
+const settlement = computed(() => [...node.value.steps].reverse().find((step) => step.kind === "settled"));
+
+/** The chip's own word for what happened to that container. */
+function verb(how: "created" | "changed" | "read"): string {
+    return { created: "Made", changed: "Changed", read: "Read" }[how];
+}
 
 /** The trailing "working" row: a turn that has started but has produced nothing to show yet. */
 const working = computed(() => props.turn.streaming && node.value.steps.length === 0 && !answer.value);
@@ -284,6 +296,32 @@ const embed: EmbedRenderer = async (containerId, element, options) => {
              so attributes put on it do not reliably reach the element they are meant for. -->
         <div v-if="answer" class="text-sm" data-testid="chat-answer">
             <MarkdownView :source="answer" :embed="embed" />
+        </div>
+
+        <!--
+            What the turn did, and to what (ADR 0074). Under the answer, quietly: the sentence is the
+            model's, and every chip is a container the platform recorded the turn touching — so a row
+            here can always be opened, and never names something that was not involved.
+        -->
+        <div
+            v-if="settlement && (settlement.summary || settlement.touched.length)"
+            class="flex flex-col gap-1 border-t border-border pt-1.5 text-xs text-muted-foreground"
+            data-testid="chat-settlement"
+        >
+            <p v-if="settlement.summary" class="m-0">{{ settlement.summary }}</p>
+            <p v-if="settlement.left" class="m-0 italic">Left undone: {{ settlement.left }}</p>
+            <ul v-if="settlement.touched.length" class="m-0 flex list-none flex-wrap gap-1 p-0">
+                <li v-for="entry in settlement.touched" :key="entry.containerId">
+                    <button
+                        class="cursor-pointer rounded-full border border-border bg-background px-2 py-[0.0625rem] font-[inherit] text-xs hover:bg-accent hover:text-accent-foreground"
+                        type="button"
+                        :data-how="entry.how"
+                        @click="platform().ui.open(entry.containerId)"
+                    >
+                        {{ verb(entry.how) }} {{ entry.title || "a container" }}
+                    </button>
+                </li>
+            </ul>
         </div>
 
         <p v-if="node.status === 'error'" class="flex items-center gap-1.5 text-xs text-destructive">

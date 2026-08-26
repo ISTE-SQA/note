@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { describeFields, filterAgentFields } from "../src/agent/operations/fields.js";
 import { OperationRegistry, PullBudget, type Operation, type OperationContext } from "../src/agent/operations/index.js";
 import type { LlmMessage } from "../src/agent/provider.js";
-import { outgrown } from "../src/agent/runtime.js";
+import { outgrown, touchedIn } from "../src/agent/runtime.js";
 import { offeredCapabilities, pluginOperations } from "../src/agent/operations/plugins.js";
 import { upstreamOperations } from "../src/agent/operations/upstream.js";
 import type { OperationDeps } from "../src/agent/operations/registry.js";
@@ -480,5 +480,63 @@ describe("how large one turn may grow", () => {
             toolCalls: [{ id: "c", name: "write_workflow", arguments: "x".repeat(90_000) }]
         };
         expect(outgrown([graph])).toBe(true);
+    });
+});
+
+describe("what a turn touched", () => {
+    /**
+     * The factual half of a settlement (ADR 0074). It comes from the record — what the turn created,
+     * and what its calls named — so a settlement cannot name a container that was never involved,
+     * however the sentence beside it is worded.
+     */
+    const state = (steps: unknown[], created: string[] = []) =>
+        ({ steps, created }) as unknown as Parameters<typeof touchedIn>[0];
+
+    const call = (tool: string, containerId: string, extra: Record<string, unknown> = {}) => ({
+        kind: "tool",
+        callId: `c-${tool}-${containerId}`,
+        tool,
+        args: { containerId },
+        state: "done",
+        summary: "",
+        detail: "",
+        ...extra
+    });
+
+    it("reads how from the operation's name", () => {
+        const touched = touchedIn(state([call("read_container", "a"), call("edit_container", "b")]));
+        expect(touched).toEqual([
+            { containerId: "a", how: "read" },
+            { containerId: "b", how: "changed" }
+        ]);
+    });
+
+    it("lets changing outrank reading, whichever came first", () => {
+        // A container that was read and then edited was edited.
+        expect(touchedIn(state([call("read_container", "a"), call("edit_container", "a")]))).toEqual([
+            { containerId: "a", how: "changed" }
+        ]);
+        expect(touchedIn(state([call("edit_container", "a"), call("read_container", "a")]))).toEqual([
+            { containerId: "a", how: "changed" }
+        ]);
+    });
+
+    it("reports what the turn made as made, whatever else happened to it", () => {
+        // `create_container` names the *parent*, and the thing that was created is in `own`.
+        const touched = touchedIn(state([call("create_container", "parent"), call("write", "made")], ["made"]));
+        expect(touched).toContainEqual({ containerId: "made", how: "created" });
+        expect(touched).toContainEqual({ containerId: "parent", how: "changed" });
+    });
+
+    it("leaves out a call that failed or is still waiting", () => {
+        // Naming a container a turn tried and failed to change is worse than saying nothing.
+        const touched = touchedIn(
+            state([call("edit_container", "a", { state: "error" }), call("edit_container", "b", { state: "awaiting" })])
+        );
+        expect(touched).toEqual([]);
+    });
+
+    it("leaves out a call that names no container", () => {
+        expect(touchedIn(state([{ kind: "thinking", text: "hmm" }, call("search_containers", "")]))).toEqual([]);
     });
 });

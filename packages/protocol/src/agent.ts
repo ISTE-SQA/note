@@ -76,6 +76,35 @@ export const chatStepSchema = z.discriminatedUnion("kind", [
         /** The tool's own output, verbatim, for the expanded row. */
         detail: z.string().max(100_000).default(""),
         seconds: z.number().nonnegative().optional()
+    }),
+    /**
+     * The last row of a turn that did something: what it did, and to what (ADR 0074).
+     *
+     * A step rather than a field on the node, because that is what it is — the final row of the
+     * timeline, in the place the reader is already looking — and because a step needs no migration to
+     * carry a new shape.
+     *
+     * `touched` is the platform's answer, not the model's: the ids come from what the turn actually
+     * created and called, so a settlement cannot name a container that was never involved. The
+     * `summary` and `left` are the model's, produced under a JSON schema so that what comes back is a
+     * sentence rather than a paragraph with a preamble.
+     */
+    z.object({
+        kind: z.literal("settled"),
+        /** One sentence, past tense: "Filed the three invoices under Accounts and renamed two". */
+        summary: z.string().max(2000).default(""),
+        /** What the turn did not finish, in the model's own words, or empty. */
+        left: z.string().max(2000).default(""),
+        touched: z
+            .array(
+                z.object({
+                    containerId: idSchema,
+                    title: z.string().max(400).default(""),
+                    how: z.enum(["created", "changed", "read"])
+                })
+            )
+            .max(50)
+            .default([])
     })
 ]);
 

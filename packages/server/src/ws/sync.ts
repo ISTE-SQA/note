@@ -4,6 +4,7 @@ import {
     encodeBinaryFrame,
     encodeVersion,
     type DocKind,
+    type PresenceFrame,
     type PresenceUpdate,
     type SyncSubscribe,
     type SyncUnsubscribe
@@ -46,9 +47,38 @@ type DocKey = string;
 const docKey = (containerId: string, kind: DocKind): DocKey => `${containerId}|${kind}`;
 const containerOf = (key: DocKey): string => key.slice(0, key.lastIndexOf("|"));
 
+/**
+ * How long a retained presence state is worth handing to somebody who has just arrived (ADR 0075).
+ *
+ * A presence frame is published when a peer's cursor moves, so the last one may be old — and the
+ * thing it must never do is show a cursor for somebody who has gone. `left` covers a clean departure
+ * and the socket closing covers a crash on *this* instance; what this covers is the third case, an
+ * instance that vanished with its connections, whose peers can be announced by nobody. Five minutes
+ * is longer than a person is likely to sit still mid-edit and much shorter than a stale name is
+ * tolerable.
+ */
+const presenceTtlMs = 5 * 60 * 1000;
+
+/** And how many peers one container retains. A document nobody could read has no cursors worth keeping. */
+const maxRetainedPeers = 50;
+
 export class SyncHub {
     /** document → the connections on this instance watching it. */
     private readonly subscribers = new Map<DocKey, Set<Connection>>();
+    /**
+     * The last thing each peer said about itself, per container (ADR 0075).
+     *
+     * Presence was a pure relay: published to whoever was already subscribed, retained nowhere. So a
+     * peer who had opened a document and stopped moving was **invisible** to anybody who arrived
+     * afterwards — their cursor appeared the moment they next typed, and not before. Nobody notices
+     * that in a test, because a test always moves.
+     *
+     * Kept in memory on purpose, and per instance: it is a fact about who is looking *now*, it is
+     * worthless a minute after a restart, and putting it in Postgres would be a write per keystroke.
+     * The bus is what makes it complete across instances — every instance retains every frame it
+     * relays, whichever instance it came from.
+     */
+    private readonly presenceStates = new Map<string, Map<string, { frame: PresenceFrame; at: number }>>();
     private unsubscribeBus: (() => void) | undefined;
     /**
      * Called when another instance reports a registry change, so this one's caches (the container-type
@@ -99,6 +129,9 @@ export class SyncHub {
                 }
                 case topics.presence:
                 case topics.presenceLeft: {
+                    // Retained here as well as on the instance it came from, so that whichever
+                    // instance a new subscriber lands on can hand them the whole room (ADR 0075).
+                    this.retainPresence(message.header as PresenceFrame);
                     this.relayJson(containerId, message.header, undefined);
                     return;
                 }
@@ -208,6 +241,12 @@ export class SyncHub {
             permission,
             version: encodeVersion(version)
         });
+
+        // Who else is here (ADR 0075). After `subscribed`, so a client that keys its peer list by
+        // subscription has one to put them in.
+        if (message.kind === "content") {
+            this.sendPresenceSnapshot(message.containerId, connection);
+        }
     }
 
     unsubscribe(connection: Connection, message: SyncUnsubscribe): void {
@@ -315,8 +354,67 @@ export class SyncHub {
             displayName: connection.displayName,
             state: message.state
         };
+        this.retainPresence(frame);
         this.relayJson(message.containerId, frame, connection);
         this.bus.publish(topics.presence, frame);
+    }
+
+    /**
+     * Remembers what a peer last said, or forgets them when they leave (ADR 0075).
+     *
+     * Bounded by {@link maxRetainedPeers}: past that the oldest goes, which is the one a snapshot
+     * would have been most likely to drop as stale anyway.
+     */
+    private retainPresence(frame: PresenceFrame): void {
+        if (typeof frame?.containerId !== "string" || typeof frame.clientId !== "string") {
+            return;
+        }
+        const peers = this.presenceStates.get(frame.containerId);
+        if (frame.type === "left") {
+            peers?.delete(frame.clientId);
+            if (peers && peers.size === 0) {
+                this.presenceStates.delete(frame.containerId);
+            }
+            return;
+        }
+        const room = peers ?? new Map<string, { frame: PresenceFrame; at: number }>();
+        room.set(frame.clientId, { frame, at: Date.now() });
+        if (room.size > maxRetainedPeers) {
+            const oldest = [...room].sort((left, right) => left[1].at - right[1].at)[0];
+            if (oldest) {
+                room.delete(oldest[0]);
+            }
+        }
+        this.presenceStates.set(frame.containerId, room);
+    }
+
+    /**
+     * Everybody already in this document, sent to the one connection that has just arrived
+     * (ADR 0075).
+     *
+     * Only to them: the room already knows about itself. Anything older than {@link presenceTtlMs} is
+     * dropped rather than sent — and dropped from the map while we are here, which is the whole of the
+     * cleanup this needs.
+     */
+    private sendPresenceSnapshot(containerId: string, connection: Connection): void {
+        const peers = this.presenceStates.get(containerId);
+        if (!peers) {
+            return;
+        }
+        const now = Date.now();
+        for (const [clientId, entry] of [...peers]) {
+            if (now - entry.at > presenceTtlMs) {
+                peers.delete(clientId);
+                continue;
+            }
+            if (clientId === connection.clientId) {
+                continue;
+            }
+            connection.sendRaw(entry.frame);
+        }
+        if (peers.size === 0) {
+            this.presenceStates.delete(containerId);
+        }
     }
 
     /** Called when a socket closes, so the other editors' cursor lists do not fill with ghosts. */
@@ -545,6 +643,7 @@ export class SyncHub {
             containerId,
             clientId: connection.clientId
         };
+        this.retainPresence(frame);
         this.relayJson(containerId, frame, connection);
         this.bus.publish(topics.presenceLeft, frame);
     }

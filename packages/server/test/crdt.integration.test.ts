@@ -304,6 +304,81 @@ describe("live synchronisation", () => {
         }
     });
 
+    it("tells a new subscriber who is already in the document", async () => {
+        /**
+         * ADR 0075. Presence was a pure relay, so a peer who had opened a document and stopped moving
+         * was invisible to anybody who arrived afterwards — their cursor appeared the moment they next
+         * typed and not before. Nothing in a test noticed, because a test always moves.
+         */
+        const containerId = await newContainer("Who is here");
+        const early = await connect();
+        try {
+            early.socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId }));
+            await early.waitFor((frame) => frame.type === "subscribed", "subscribed");
+            early.socket.send(
+                // `awareness` is what a client sends; `state` is what the server relays.
+                JSON.stringify({
+                    channel: "presence",
+                    type: "awareness",
+                    containerId,
+                    state: { anchor: 3, head: 3 }
+                })
+            );
+            // Nothing observable follows a publish with nobody listening, so the only way to know it
+            // has been retained is to wait for it to have been handled at all.
+            await new Promise((resolve) => setTimeout(resolve, 100));
+
+            const late = await connect();
+            try {
+                late.socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId }));
+                const seen = await late.waitFor(
+                    (frame) => frame.channel === "presence" && frame.type === "state",
+                    "the peer who was already here"
+                );
+                expect(seen.containerId).toBe(containerId);
+                expect(seen.state).toEqual({ anchor: 3, head: 3 });
+                // After `subscribed`, so a client keying its peer list by subscription has one.
+                const order = late.frames.map((frame: any) => frame.type);
+                expect(order.indexOf("subscribed")).toBeLessThan(order.indexOf("state"));
+
+                // And nobody is told about themselves.
+                expect(seen.clientId).not.toBe(undefined);
+                const own = late.frames.filter(
+                    (frame: any) => frame.type === "state" && frame.clientId === seen.clientId
+                );
+                expect(own).toHaveLength(1);
+            } finally {
+                late.close();
+            }
+        } finally {
+            early.close();
+        }
+    });
+
+    it("forgets a peer who has left, rather than announcing a ghost", async () => {
+        const containerId = await newContainer("Nobody here");
+        const early = await connect();
+        early.socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId }));
+        await early.waitFor((frame) => frame.type === "subscribed", "subscribed");
+        early.socket.send(
+            JSON.stringify({ channel: "presence", type: "awareness", containerId, state: { anchor: 1 } })
+        );
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        early.close();
+        // The socket closing is what announces the departure; give it a moment to be noticed.
+        await new Promise((resolve) => setTimeout(resolve, 200));
+
+        const late = await connect();
+        try {
+            late.socket.send(JSON.stringify({ channel: "sync", type: "subscribe", containerId }));
+            await late.waitFor((frame) => frame.type === "subscribed", "subscribed");
+            await new Promise((resolve) => setTimeout(resolve, 150));
+            expect(late.frames.filter((frame: any) => frame.channel === "presence")).toEqual([]);
+        } finally {
+            late.close();
+        }
+    });
+
     it("refuses to subscribe to a container the user cannot see", async () => {
         const otherId = uuidv7();
         await db.insert(users).values({

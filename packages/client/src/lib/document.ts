@@ -369,6 +369,10 @@ export class DocumentStore {
                 entry.subscribed = true;
                 entry.synced = true;
                 entry.status.value = "open";
+                // The room is re-announced immediately afterwards (ADR 0075), so what is held now is
+                // a list from before whatever gap this subscribe is closing: a peer who left while
+                // the socket was down would otherwise keep a cursor here for ever.
+                entry.peers.value = [];
                 this.reconcile(entry, message.version);
                 this.resolve(entry);
                 return;

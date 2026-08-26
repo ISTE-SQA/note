@@ -118,4 +118,10 @@ export type SyncUnsubscribe = z.infer<typeof syncUnsubscribeSchema>;
 export type PresenceUpdate = z.infer<typeof presenceUpdateSchema>;
 export type SyncSubscribed = z.infer<typeof syncSubscribedSchema>;
 export type PresenceState = z.infer<typeof presenceStateSchema>;
+export type PresenceLeft = z.infer<typeof presenceLeftSchema>;
+/**
+ * Either half of the presence channel, which is what a relay and a retained snapshot both deal in
+ * (ADR 0075).
+ */
+export type PresenceFrame = PresenceState | PresenceLeft;
 export type ContainerChanged = z.infer<typeof containerChangedSchema>;

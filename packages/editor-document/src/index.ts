@@ -25,6 +25,7 @@ export { livePreview, type LivePreviewOptions } from "./editor/live-preview.js";
 export { clipboard } from "./editor/clipboard.js";
 export {
     appendEmbed,
+    appendEmbedToEditor,
     containerCommands,
     containerDrop,
     containerFromDrag,

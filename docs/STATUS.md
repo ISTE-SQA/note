@@ -2,6 +2,18 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-26 (later still): a container can be dropped anywhere in a table cell** (ADR 0076). Reported
+by the user against the work below, and two separate things once looked at. An embedded card in a cell
+was 98px wide and 723px tall — `contain: inline-size` means nothing inside a card reaches the column,
+so the column stayed as wide as its text; a `min-inline-size` of 17rem survives containment and asks
+for the room. And a row is as tall as its tallest cell, so once one cell held a page the rest of the
+row was `<td>` nobody was listening on: a drop aimed at the middle of a cell reached the shell's pane
+and opened the container in a tab, and a click there focused nothing. The `<td>` now takes `dragover`,
+`drop` and `mousedown`, standing back for `defaultPrevented`, for the editor, and for the column
+boundary. `appendEmbedToEditor` is the new export in `@note/editor-document`; `containerDrop`'s own
+insertion was refactored onto the same helper. One e2e test holds both halves and was checked by
+putting each bug back in turn.
+
 **2026-08-26 (later): eight of `PLAN.md` §13.2's "still left" are closed** — the user went through
 items 10–23 and answered each one, and this is what came of that pass. Six ADRs, 0069–0075, and each
 item's own entry in `PLAN.md` now carries the reasoning; what follows is the short version and the

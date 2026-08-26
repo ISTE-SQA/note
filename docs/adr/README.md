@@ -107,3 +107,11 @@ Nothing outstanding.
 | [0066](0066-the-word-you-are-still-typing.md)                              | The word you are still typing                                                       | accepted   |
 | [0067](0067-a-typo-is-a-word-typed-wrong.md)                               | A typo is a word typed wrong                                                        | accepted   |
 | [0068](0068-a-passkey-belongs-to-an-origin.md)                             | A passkey belongs to an origin, and the desktop app is not it                       | accepted   |
+| [0069](0069-a-socket-says-which-room-to-read.md)                           | A socket says which room to read                                                    | accepted   |
+| [0070](0070-a-mailbox-is-not-a-window.md)                                  | A mailbox is not a window                                                           | accepted   |
+| [0071](0071-an-appointment-repeats-and-answers-back.md)                    | An appointment repeats, and answers back                                            | accepted   |
+| [0072](0072-a-table-cell-is-a-page.md)                                     | A table cell is a page                                                              | accepted   |
+| [0073](0073-a-lookup-fills-the-gaps.md)                                    | A lookup fills the gaps, and a title is a question                                  | accepted   |
+| [0074](0074-a-settled-turn-says-what-it-did.md)                            | A settled turn says what it did                                                     | accepted   |
+| [0075](0075-a-new-subscriber-is-told-who-is-here.md)                       | A new subscriber is told who is already here                                        | accepted   |
+| [0076](0076-a-cell-is-a-box.md)                                            | A cell is a box, and a card in one needs a width                                    | accepted   |

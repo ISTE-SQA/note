@@ -23,7 +23,15 @@ import {
 import { registerGrid } from "../lib/grids";
 import { bindGrid } from "../lib/useGrid";
 import { embedExitEvent, type ContainerContext, type DocumentHandle } from "@note/plugin-api";
-import { blockSource, containerCommands, containerDrop, tableCommand } from "@note/editor-document";
+import {
+    appendEmbedToEditor,
+    blockSource,
+    containerCommands,
+    containerDrop,
+    containerFromDrag,
+    isContainerDrag,
+    tableCommand
+} from "@note/editor-document";
 import { EditorView } from "@codemirror/view";
 import type { RenderMode } from "@note/protocol";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watchEffect, type Directive, type Ref } from "vue";
@@ -153,10 +161,7 @@ onBeforeUnmount(() => release?.());
 onBeforeUnmount(
     registerGrid(props.ctx, {
         select(range) {
-            const host = root.value?.querySelector<HTMLElement>(
-                `[data-cell="${range.row}-${range.column}"] .cm-editor`
-            );
-            const view = host ? EditorView.findFromDOM(host) : null;
+            const view = viewAt(range.row, range.column);
             if (!view) {
                 // The row was deleted between the search and the click, or this is a rendering with
                 // no grid in it. The shell opens the table in a tab instead.
@@ -170,7 +175,7 @@ onBeforeUnmount(
             });
             // The cell into the middle of the pane, which the editor's own scroll does not do: it
             // keeps the caret visible inside its own scroller, and a one-line cell has none.
-            host?.scrollIntoView({ block: "center", inline: "nearest" });
+            view.dom.scrollIntoView({ block: "center", inline: "nearest" });
             return true;
         }
     })
@@ -178,6 +183,96 @@ onBeforeUnmount(
 
 function doc() {
     return handle.value!.doc;
+}
+
+/**
+ * The editor behind a cell, by grid position.
+ *
+ * A cell is an editor since ADR 0072, and `findFromDOM` is how CodeMirror hands back the view behind
+ * an element — the alternative being a ref per cell in a grid that is rebuilt whenever a row moves.
+ * Answers `null` for a row deleted between a gesture and its effect, and for a rendering with no grid
+ * in it.
+ */
+function viewAt(rowIndex: number, columnIndex: number): EditorView | null {
+    const host = root.value?.querySelector<HTMLElement>(`[data-cell="${rowIndex}-${columnIndex}"] .cm-editor`);
+    return host ? EditorView.findFromDOM(host) : null;
+}
+
+/**
+ * **A cell is a box, and all of it belongs to the cell** — the three handlers below are that one
+ * sentence, said to the pointer.
+ *
+ * A row is as tall as its tallest cell, and since ADR 0072 a cell can hold an embedded page. So a
+ * cell with one word in it, in a row with a directory in it, is thirty pixels of editor at the top of
+ * two hundred and fifty pixels of `<td>`. Everything below that line was **dead**: measured on
+ * 2026-08-26, a container dropped into the middle of such a cell embedded nothing and opened itself
+ * in a tab instead — the editor never saw the drag, so nothing called `preventDefault`, and the
+ * shell's pane took back the drop it had stood aside for (`EditorPane.onDragOverBubble`). A click
+ * there focused nothing at all.
+ *
+ * Neither is a table bug in the sense of a wrong rule; both are the same thing missing. The editor
+ * listens on the editor, which is the right target everywhere else in the product, because everywhere
+ * else the editor is what you can see.
+ *
+ * `defaultPrevented` is how these stand back: over the text the editor's own handlers
+ * (`containerDrop`) run first and take it, and one drop stays one embed.
+ */
+function onCellDragOver(event: DragEvent): void {
+    if (event.defaultPrevented || !isContainerDrag(event) || !editable.value) {
+        return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) {
+        // The same two effects the editor offers, so the pointer says the same thing over the whole
+        // cell: shift is a reference, otherwise an embed.
+        event.dataTransfer.dropEffect = event.shiftKey ? "link" : "copy";
+    }
+}
+
+async function onCellDrop(rowIndex: number, columnIndex: number, event: DragEvent): Promise<void> {
+    const dropped = containerFromDrag(event);
+    if (event.defaultPrevented || !dropped || !editable.value) {
+        return;
+    }
+    event.preventDefault();
+    const view = viewAt(rowIndex, columnIndex);
+    if (view) {
+        await appendEmbedToEditor(props.ctx, view, dropped.containerId, dropped.mode, here);
+    }
+}
+
+/**
+ * A press on the cell that missed the editor puts the caret at the end of it.
+ *
+ * The end rather than the nearest position, because the space being clicked is *below* the text: it
+ * is where the next thing typed would go, which is the same answer the drop above gives.
+ *
+ * `preventDefault` because the default action of a press on a `<td>` is to start a selection there and
+ * blur what was just focused — which is also why the two exclusions matter.
+ *
+ * **The editor** is the obvious one: its press is CodeMirror's to interpret, and that includes
+ * everything mounted inside an embed, which retargets to an element inside `.cm-editor` on its way
+ * out of the container's shadow root.
+ *
+ * **The column boundary** is the one worth writing down. `startColumnDrag` prevents the
+ * `pointerdown`, and a prevented `pointerdown` suppresses the compatibility `mousedown` — so this
+ * listener is never reached and the exclusion is belt and braces rather than a fix. It is here
+ * because that protection is *incidental*: nothing about "the boundary needs its own press" is said
+ * by a `preventDefault` whose job is to stop a text selection, and an edit that dropped it would
+ * break the resize from thirty lines away.
+ */
+function onCellPointerDown(rowIndex: number, columnIndex: number, event: MouseEvent): void {
+    const target = event.target as HTMLElement | null;
+    if (event.button !== 0 || !target || target.closest(".cm-editor, .note-resizer")) {
+        return;
+    }
+    const view = viewAt(rowIndex, columnIndex);
+    if (!view) {
+        return;
+    }
+    event.preventDefault();
+    view.focus();
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
 }
 
 function openMenu(kind: "row" | "column", id: string, index: number, event: MouseEvent): void {
@@ -476,11 +571,7 @@ function move(row: number, column: number, step: Step, column0: number, event: K
 async function focusCell(target: { row: number; column: number }, step: Step, column0: number): Promise<void> {
     // The row added by Tab does not exist in the DOM until Loro's change has been rendered.
     await nextTick();
-    // A cell is an editor since ADR 0072, and `findFromDOM` is how CodeMirror hands back the view
-    // behind an element — the alternative being a ref per cell in a grid that is rebuilt whenever a
-    // row moves.
-    const host = root.value?.querySelector<HTMLElement>(`[data-cell="${target.row}-${target.column}"] .cm-editor`);
-    const view = host ? EditorView.findFromDOM(host) : null;
+    const view = viewAt(target.row, target.column);
     if (!view) {
         return;
     }
@@ -660,6 +751,9 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                                     }"
                                     @mouseenter="hoverColumn = column.id"
                                     @mouseleave="hoverColumn = null"
+                                    @mousedown="onCellPointerDown(rowIndex, columnIndex, $event)"
+                                    @dragover="onCellDragOver"
+                                    @drop="onCellDrop(rowIndex, columnIndex, $event)"
                                 >
                                     <TableCell
                                         :doc="doc()"

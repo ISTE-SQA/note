@@ -148,6 +148,21 @@ async function dragRowIntoDocument(page: Page, title: string, options?: { shift?
     }
 }
 
+/**
+ * The same drag, aimed at an exact point rather than at the middle of the view.
+ *
+ * For the table below, where *which part of a cell* is the whole question.
+ */
+async function dragRowToPoint(page: Page, title: string, x: number, y: number): Promise<void> {
+    const source = (await row(page, title).boundingBox())!;
+    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+    await page.mouse.down();
+    // Two moves: the first starts the drag, the second is the one the target sees as `dragover`.
+    await page.mouse.move(x, y, { steps: 8 });
+    await page.mouse.move(x, y, { steps: 2 });
+    await page.mouse.up();
+}
+
 test.describe("the document editor", () => {
     test.beforeAll(async () => {
         const { api, token } = await adminApi();
@@ -560,6 +575,59 @@ test.describe("the document editor", () => {
         const columnCentre = await centre(column);
         const columnGrip = await centre(column.locator(".note-table-grip"));
         expect(Math.abs(columnGrip.x - columnCentre.x), "as the ⋯ does on its column's").toBeLessThan(1);
+    });
+
+    /**
+     * A container dropped **anywhere in a cell** goes into that cell, and the column makes room for it.
+     *
+     * Two failures, both found by hand on 2026-08-26 and neither visible to a test of the DOM alone:
+     *
+     * - A row is as tall as its tallest cell, so once one cell holds a page the rest of the row is
+     *   mostly empty `<td>`. Nothing was listening there, so a drop aimed at the middle of such a
+     *   cell — which is where anybody aims — reached the shell's pane instead and opened the
+     *   container in a tab. Hence the aim at the *bottom* of the second cell, and the tab count.
+     * - A card takes its width from the page it is on, and a cell is not a page: the embed was drawn
+     *   98px wide and 723px tall, one letter to a line, in a cell that had been 113 by 33. The same
+     *   card one paragraph above the table is 512 by 166.
+     *
+     * The width is asserted as a floor rather than a number because it is one: `--note-table-embed-min`
+     * is what the column is asked for, and automatic table layout gives it that or more.
+     */
+    test("takes a container dropped anywhere in a cell, and gives it room", async ({ page }) => {
+        const stamp = Date.now();
+        const first = `Cell drop A ${stamp}`;
+        const second = `Cell drop B ${stamp}`;
+        await seedDirectory(first);
+        await seedDirectory(second);
+        await signIn(page);
+        await createDocument(page, `Cell drops ${stamp}`);
+        await expect(row(page, second)).toBeVisible();
+
+        await type(page, "/table");
+        const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
+        await expect(command).toBeVisible({ timeout: 10_000 });
+        await command.click();
+        const cell = (index: string) => shown(page).locator(`td[data-cell="${index}"]`).first();
+        await expect(cell("1-0")).toBeVisible({ timeout: 20_000 });
+
+        const narrow = (await cell("1-0").boundingBox())!;
+        // Onto the cell's one line of text, which is the case that always worked.
+        await dragRowToPoint(page, first, narrow.x + narrow.width / 2, narrow.y + 8);
+        await expect(cell("1-0").locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
+
+        const card = (await cell("1-0").locator(".cm-note-embed").first().boundingBox())!;
+        expect(card.width, "the column made room for the card").toBeGreaterThan(250);
+        expect(card.height, "so it is not a column of syllables").toBeLessThan(card.width);
+
+        // And onto the dead space of the neighbour the tall row has just created.
+        const tall = (await cell("1-1").boundingBox())!;
+        expect(tall.height, "the row is now much taller than its text").toBeGreaterThan(100);
+        await dragRowToPoint(page, second, tall.x + tall.width / 2, tall.y + tall.height - 20);
+        await expect(cell("1-1").locator(".cm-note-embed-block")).toHaveCount(1, { timeout: 15_000 });
+
+        // One drop, one outcome: the pane did not also open what was dropped.
+        await expect(page.getByTestId("layout-tab")).toHaveCount(1);
+        await expect(cell("1-0").locator(".cm-note-embed-block")).toHaveCount(1);
     });
 
     test("references another container from the slash menu", async ({ page }) => {

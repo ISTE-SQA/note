@@ -188,6 +188,62 @@ async function insertRef(
     view.focus();
 }
 
+/**
+ * Writing the embed, once, for every way of arriving at a position.
+ *
+ * An embed is a **block**: it goes on a line of its own rather than into the middle of a sentence,
+ * which is also what makes the live-preview widget render full width. A reference is a word, and
+ * belongs in the sentence it was dropped into — so it takes the position exactly as given, with
+ * nothing but a space after it.
+ */
+async function placeEmbed(
+    ctx: ContainerContext,
+    into: string,
+    view: EditorView,
+    at: number,
+    containerId: string,
+    requested: EmbedMode
+): Promise<void> {
+    const mode = await resolveMode(ctx, into, containerId, requested);
+    const line = view.state.doc.lineAt(at);
+    const prefix = mode === "embed" && line.text.slice(0, at - line.from).trim() !== "" ? "\n" : "";
+    const suffix = mode === "embed" ? "\n" : " ";
+    const text = `${prefix}${encodeEmbed({ containerId, mode })}${suffix}`;
+    view.dispatch({
+        changes: { from: at, insert: text },
+        selection: { anchor: at + text.length },
+        scrollIntoView: true
+    });
+}
+
+/**
+ * A container dropped on a **box the host drew around an editor**, rather than on the text in it.
+ *
+ * {@link containerDrop} listens on the editor, which is the right target everywhere the editor is
+ * what you can see. A table cell is not: a row is as tall as its tallest cell, so a cell holding one
+ * word in a row holding an embedded page is thirty pixels of editor at the top of two hundred and
+ * fifty pixels of cell. Aiming at the middle of it — which is where anybody aims — landed on the
+ * `<td>`, where nothing was listening, and the shell's pane took the drag it had been given back and
+ * opened the container in a tab.
+ *
+ * The end of the text rather than the drop point, for the reason {@link appendEmbed} gives: outside
+ * the text there is no insertion point, and the end is where the next thing typed would go.
+ *
+ * Dispatched through the **view** and not written to the CRDT, which is the difference from
+ * `appendEmbed` and the reason both exist: an editor is on screen here, and a splice made behind one
+ * is a splice its binding treats as its own and never applies back (see `MailDraft.accept`).
+ */
+export async function appendEmbedToEditor(
+    ctx: ContainerContext,
+    view: EditorView,
+    containerId: string,
+    requested: EmbedMode,
+    options: ContainerCommandOptions = {}
+): Promise<void> {
+    await placeEmbed(ctx, options.containerId ?? ctx.containerId, view, view.state.doc.length, containerId, requested);
+    view.focus();
+}
+
 export interface ContainerDropOptions extends ContainerCommandOptions {
     /**
      * Refuses a drag this editor should handle itself. The document editor passes one: a block
@@ -243,23 +299,7 @@ export function containerDrop(ctx: ContainerContext, options: ContainerDropOptio
         const at = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
         const requested: EmbedMode = event.shiftKey ? "link" : "embed";
 
-        void (async () => {
-            const mode = await resolveMode(ctx, into, containerId, requested);
-            const line = view.state.doc.lineAt(at);
-            // An embed is a block: it goes on a line of its own rather than into the middle of a
-            // sentence, which is also what makes the live-preview widget render full width. A
-            // reference is a word, and belongs in the sentence it was dropped into — so it takes
-            // the drop point exactly as given, with nothing but a space after it.
-            const prefix = mode === "embed" && line.text.slice(0, at - line.from).trim() !== "" ? "\n" : "";
-            const suffix = mode === "embed" ? "\n" : " ";
-            const text = `${prefix}${encodeEmbed({ containerId, mode })}${suffix}`;
-
-            view.dispatch({
-                changes: { from: at, insert: text },
-                selection: { anchor: at + text.length },
-                scrollIntoView: true
-            });
-        })();
+        void placeEmbed(ctx, into, view, at, containerId, requested);
         return true;
     };
 

@@ -4,171 +4,140 @@ export type Step = "up" | "down" | "left" | "right" | "next" | "previous";
 </script>
 
 <script setup lang="ts">
-import { setCellText, type CellAlign, type CellBlock } from "../lib/model";
-import type { LoroDoc } from "loro-crdt";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { cellTextContainer, type CellAlign } from "../lib/model";
+import { NoteEditor, type EmbedRenderer } from "@note/editor-document";
+import type { SlashCommand } from "@note/editor-document";
+import { EditorView } from "@codemirror/view";
+import { Prec, type Extension } from "@codemirror/state";
+import type { LoroDoc, LoroText } from "loro-crdt";
+import { computed } from "vue";
 
 /**
- * One cell.
+ * One cell — **a document, in a box the width of a column** (ADR 0072).
  *
- * The text is a `<textarea>`, and that is the whole reason nothing here needs escaping: the browser
- * gives back exactly the characters typed, with no markup in between for anything to be ambiguous
- * about. A pipe is a pipe and a newline is a newline. It grows with its content, so a cell is as tall
- * as what is in it rather than clipping.
+ * It used to be a `<textarea>`, and the reasoning for that was sound: the browser gives back exactly
+ * the characters typed, so a pipe is a pipe and a newline is a newline with nothing escaped anywhere.
+ * What it cost was everything a cell could not then be. A caption above a diagram was the ceiling,
+ * because text was the only kind of thing a cell could hold.
  *
- * Editing is per cell by construction. A cell owns one field over one `LoroText`, so two people in
- * two cells of the same row never touch the same container — which is the thing a markdown table
- * cannot offer, because there both cells are spans of one line.
+ * So the cell is now the same editor the document plugin mounts, bound to the cell's own `LoroText`
+ * rather than to a container's `CONTENT`. Everything that can go into a document goes here:
+ * headings, lists, task lists, code blocks with highlighting, quotes, links — and a **container**,
+ * embedded, through the slash menu or a drag from the sidebar. None of it was built here; it is the
+ * editor, pointed somewhere else.
+ *
+ * Editing is still per cell by construction, and merges per character: the text is a `LoroText` of
+ * its own, so two people in two cells of the same row never touch the same container.
+ *
+ * **No presence.** The remote-cursor plugin publishes under one key per document, and a grid of
+ * cells would be a hundred publishers overwriting each other. A cell has no colleague's caret in it,
+ * which is what it had before as well.
  */
 const props = defineProps<{
     doc: LoroDoc;
     rowId: string;
     columnId: string;
-    blocks: CellBlock[];
     align?: CellAlign;
     header: boolean;
     editable: boolean;
+    /** How an embedded container is drawn — the host's `ctx.ui.embed`. */
+    embed?: EmbedRenderer;
+    /** The slash menu: `/table`, `/embed`, `/reference`, aimed at the table container. */
+    commands?: SlashCommand[];
+    /** The host's own extensions — the drop handler, the block grips. */
+    hostExtensions?: Extension[];
 }>();
 
-const textBlock = computed(() => props.blocks.find((block) => block.kind === "text"));
-const text = computed(() => textBlock.value?.text ?? "");
-
-const draft = ref(text.value);
-const field = ref<HTMLTextAreaElement>();
-const focused = ref(false);
+const emit = defineEmits<{ move: [step: Step, column: number, event: KeyboardEvent] }>();
 
 /**
- * While the field has focus the document must not write back into it: a colleague's keystroke would
- * otherwise reset the value and put the caret at the end mid-word. Loro has already merged the
- * change either way — this only decides when the merged text is safe to show.
+ * Which text this editor is over. A function rather than a value, because the binding wants to be
+ * able to re-read it, and because the container may not exist until the first time it is asked for.
  */
-watch(text, (value) => {
-    if (!focused.value && value !== draft.value) {
-        draft.value = value;
-        void nextTick(resize);
-    }
-});
-
-/**
- * How tall the field is: as tall as its text.
- *
- * `field-sizing: content` is on the element and does exactly this, in the browsers that have it —
- * which is Chromium and, at the time of writing, nowhere else. So the height is also measured here,
- * and the measurement wins where both are present. It is the same answer either way.
- *
- * **What it has to do, and did not, is re-measure when the column changes width.** It ran on mount and
- * on input and at no other moment, so narrowing a column left every cell at the height it needed when
- * the column was wide, with the lines that had appeared underneath clipped by `overflow: hidden`. From
- * outside that reads as text that refuses to wrap — which is how it was reported, the day columns
- * became draggable.
- *
- * Only the width is watched. Reacting to the height would be reacting to the change this makes itself.
- */
-function resize(): void {
-    const element = field.value;
-    if (element) {
-        element.style.height = "0";
-        element.style.height = `${element.scrollHeight}px`;
-    }
-}
-
-onMounted(() => {
-    resize();
-    const element = field.value;
-    if (!element) {
-        return;
-    }
-    let seen = element.getBoundingClientRect().width;
-    const observer = new ResizeObserver((entries) => {
-        const width = entries[0]?.contentRect.width ?? seen;
-        if (width === seen) {
-            return;
-        }
-        seen = width;
-        resize();
-    });
-    observer.observe(element);
-    onBeforeUnmount(() => observer.disconnect());
-});
-
-function commit(): void {
-    if (props.editable) {
-        setCellText(props.doc, props.rowId, props.columnId, textBlock.value?.id ?? null, draft.value);
-    }
-}
-
-function onInput(): void {
-    resize();
-    commit();
-}
+const textOf = (doc: LoroDoc): LoroText => cellTextContainer(doc, props.rowId, props.columnId);
 
 /**
  * Whether a keystroke means "move on", and in which direction.
  *
  * The cell answers this because only it knows where the caret is; the *grid* decides where the
- * movement lands, and whether there is anywhere to land at all — hence the event travelling with the
- * request instead of being consumed here. Nothing is prevented until something has actually moved, so
- * Shift-Tab in the first cell still leaves the table and Left at its start still does nothing visible.
+ * movement lands, and whether there is anywhere to land at all — so the event travels with the
+ * request rather than being consumed here, and the grid calls `preventDefault` only once something
+ * has actually moved. Shift-Tab in the first cell therefore still leaves the table.
  *
- * A cell is a `<textarea>` and may hold newlines, so up and down step out only from the first and last
- * line of the text — inside a multi-line cell they move through it like any other field. Lines are
- * counted by newline rather than by what wrapped on screen: a cell caps at 26rem and holds a value
- * rather than a paragraph, so the two agree in every case worth optimising for, and the caret's visual
- * position cannot be read out of a textarea without mirroring its content into a hidden element.
+ * **`defaultPrevented` is how the answer comes back.** Vue's emit is synchronous, so by the time it
+ * returns the grid has either moved and prevented the event or done neither — and this handler has
+ * to report that to CodeMirror, or Tab would move to the next cell *and* indent the one it left.
+ *
+ * Up and down step out only from the first and last line: inside a multi-line cell they move through
+ * it like any other editor. Lines are the document's, not what wrapped on screen, which is the same
+ * approximation the textarea made and is right for a cell that holds a value rather than an essay.
  */
-const emit = defineEmits<{ move: [step: Step, column: number, event: KeyboardEvent] }>();
-
-function onKeydown(event: KeyboardEvent): void {
-    const element = field.value;
-    if (!element || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) {
-        return;
+function onKeydown(event: KeyboardEvent, view: EditorView): boolean {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) {
+        return false;
     }
-    const start = element.selectionStart ?? 0;
-    const value = element.value;
-    // The column the caret sits at within its own line, so that moving up or down through the grid
-    // keeps its place the way moving through a paragraph does.
-    const column = start - (value.lastIndexOf("\n", start - 1) + 1);
+    const { state } = view;
+    const range = state.selection.main;
+    const line = state.doc.lineAt(range.head);
+    const column = range.head - line.from;
 
     if (event.key === "Tab") {
         emit("move", event.shiftKey ? "previous" : "next", column, event);
-        return;
+        return event.defaultPrevented;
     }
     // Shift means "select", not "navigate", and a selection being extended is not a caret at an edge.
-    if (event.shiftKey || start !== (element.selectionEnd ?? 0)) {
-        return;
+    if (event.shiftKey || !range.empty) {
+        return false;
     }
 
-    if (event.key === "ArrowLeft" && start === 0) {
-        emit("move", "left", column, event);
-    } else if (event.key === "ArrowRight" && start === value.length) {
-        emit("move", "right", column, event);
-    } else if (event.key === "ArrowUp" && !value.slice(0, start).includes("\n")) {
-        emit("move", "up", column, event);
-    } else if (event.key === "ArrowDown" && !value.slice(start).includes("\n")) {
-        emit("move", "down", column, event);
+    let step: Step | undefined;
+    if (event.key === "ArrowLeft" && range.head === 0) {
+        step = "left";
+    } else if (event.key === "ArrowRight" && range.head === state.doc.length) {
+        step = "right";
+    } else if (event.key === "ArrowUp" && line.number === 1) {
+        step = "up";
+    } else if (event.key === "ArrowDown" && line.number === state.doc.lines) {
+        step = "down";
     }
+    if (!step) {
+        return false;
+    }
+    emit("move", step, column, event);
+    return event.defaultPrevented;
 }
+
+const extensions = computed<Extension[]>(() => [
+    /**
+     * **Highest precedence**, or Tab never arrives.
+     *
+     * `editorSetup` ends with `keymap.of([...defaultKeymap, indentWithTab])`, and among handlers of
+     * equal precedence CodeMirror runs the earlier extension first — so Tab indented the cell and the
+     * grid never heard about it. At the top of the stack this sees every key first, and returns false
+     * for everything it does not act on, which is nearly all of them.
+     */
+    Prec.highest(EditorView.domEventHandlers({ keydown: onKeydown })),
+    // The cell is as tall as its content and no taller. In `style.css` rather than in a theme here:
+    // a CodeMirror theme is one class deep and loses the tie against `.cm-note-host .cm-content`,
+    // which is the rule that has to be beaten.
+    ...(props.hostExtensions ?? [])
+]);
 </script>
 
 <template>
-    <div class="flex max-w-[26rem] min-w-28 flex-col gap-[0.35rem] px-[0.45rem] py-[0.3rem]">
-        <textarea
-            ref="field"
-            v-model="draft"
-            class="note-table-field field-sizing-content min-h-[1.5em] w-full resize-none overflow-hidden border-none bg-transparent leading-[1.45] outline-none"
-            :class="header && 'font-semibold'"
-            rows="1"
-            spellcheck="false"
+    <div
+        class="note-table-cell flex max-w-[26rem] min-w-28 flex-col gap-[0.35rem] px-[0.45rem] py-[0.3rem]"
+        :class="header && 'font-semibold'"
+        :style="{ textAlign: align ?? 'left' }"
+    >
+        <NoteEditor
+            :doc="doc"
+            :text-of="textOf"
             :readonly="!editable"
-            :style="{ textAlign: align ?? 'left' }"
+            :embed="embed"
+            :commands="commands"
+            :extensions="extensions"
             :aria-label="header ? 'Column heading' : 'Cell'"
-            @input="onInput"
-            @keydown="onKeydown"
-            @focus="focused = true"
-            @blur="
-                focused = false;
-                commit();
-            "
-        ></textarea>
+        />
     </div>
 </template>

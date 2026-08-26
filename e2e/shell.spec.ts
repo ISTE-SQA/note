@@ -1276,7 +1276,7 @@ test.describe("the shell", () => {
 
         const live = page.locator("[data-testid=layout-instance][data-visible]");
         const cell = (rowIndex: number, column: number) =>
-            live.locator(`[data-cell="${rowIndex}-${column}"] .note-table-field`);
+            live.locator(`[data-cell="${rowIndex}-${column}"] .cm-content`);
         await expect(cell(0, 0)).toBeVisible({ timeout: 15_000 });
 
         // A header row and one data row under it, so the hit can be named by its column's heading.
@@ -1300,14 +1300,18 @@ test.describe("the shell", () => {
         await expect(page.getByTestId("layout-tab")).toHaveCount(1);
         await expect(async () => {
             const selected = await page.evaluate(() => {
-                // Down through the shadow roots: the cell is a `<textarea>` inside the plugin's root,
-                // and `document.activeElement` stops at the host that contains it.
+                // Down through the shadow roots: the cell is an editor inside the plugin's root, and
+                // `document.activeElement` stops at the host that contains it. What is selected is a
+                // DOM selection inside that root rather than a `<textarea>`'s range (ADR 0072), and
+                // a shadow root answers `getSelection` itself where the document cannot see in.
+                let root: DocumentOrShadowRoot = document;
                 let element: Element | null = document.activeElement;
                 while (element?.shadowRoot?.activeElement) {
+                    root = element.shadowRoot;
                     element = element.shadowRoot.activeElement;
                 }
-                const field = element as HTMLTextAreaElement | null;
-                return field?.value?.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0) ?? "";
+                const selection = (root as unknown as { getSelection?: () => Selection | null }).getSelection?.();
+                return selection?.toString() ?? "";
             });
             expect(selected).toBe(`zibbleowner${stamp}`);
         }).toPass({ timeout: 5000 });

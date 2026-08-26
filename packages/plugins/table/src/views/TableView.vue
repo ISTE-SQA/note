@@ -7,7 +7,6 @@ import TableCell, { type Step } from "../components/TableCell.vue";
 import {
     addColumn,
     addRow,
-    cellKey,
     clearColumnWidths,
     initialise,
     MIN_COLUMN_SHARE,
@@ -24,6 +23,9 @@ import {
 import { registerGrid } from "../lib/grids";
 import { bindGrid } from "../lib/useGrid";
 import { embedExitEvent, type ContainerContext, type DocumentHandle } from "@note/plugin-api";
+import { blockSource, containerCommands, containerDrop, tableCommand } from "@note/editor-document";
+import { EditorView } from "@codemirror/view";
+import type { RenderMode } from "@note/protocol";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watchEffect, type Directive, type Ref } from "vue";
 
 /**
@@ -84,6 +86,23 @@ const hotColumn = computed(() => (menu.value?.kind === "column" ? menu.value.id 
 
 const editable = computed(() => props.ctx.permission.value === "edit" || props.ctx.permission.value === "admin");
 
+/**
+ * What a cell's editor is given (ADR 0072) — built **once** for the grid rather than per cell.
+ *
+ * A table is a hundred editors on a bad day, and three arrays rebuilt for each of them is three
+ * hundred closures whose only difference is nothing. They are also identical by construction: every
+ * cell's gestures are aimed at the *table*, so a container made with `/embed` inside a cell is a
+ * child of the table and outlives nothing.
+ *
+ * `sections: false` on the grips for the same reason the mail composer sets it: they move a paragraph
+ * around inside a cell, and a heading typed into a cell is not something to drag into the sidebar.
+ */
+const embed = (containerId: string, element: HTMLElement, options?: { mode?: RenderMode; readonly?: boolean }) =>
+    props.ctx.ui.embed(containerId, element, options);
+const here = { containerId: props.ctx.containerId };
+const cellCommands = [tableCommand(props.ctx, here), ...containerCommands(props.ctx, here)];
+const cellExtensions = [containerDrop(props.ctx, here), blockSource(props.ctx, { ...here, sections: false })];
+
 /** A size asked for at creation, clamped to something a person would want to look at. */
 function requestedSize(config: Record<string, unknown> | null): { rows: number; columns: number } | undefined {
     const rows = Number(config?.rows);
@@ -123,26 +142,35 @@ onBeforeUnmount(() => release?.());
  * Showing a cell somebody found with `Ctrl+F` (ADR 0059).
  *
  * The caret goes **into** the cell with the matched words selected, rather than the cell being
- * outlined: a cell is a `<textarea>` either way — read-only when the table is — so a selection is
- * something the browser already knows how to draw, and it leaves the person in the place they were
- * sent to rather than beside it.
+ * outlined: it leaves the person in the place they were sent to rather than beside it, and a
+ * selection is something the editor already knows how to draw — including when the table is
+ * read-only, where CodeMirror still holds a selection it simply will not let you type over.
+ *
+ * The offsets are into the cell's text, which is the document the editor is over (ADR 0072), so they
+ * are positions in `view.state.doc` directly. They are clamped: a colleague may have shortened the
+ * cell between the search and the click, and a selection past the end throws.
  */
 onBeforeUnmount(
     registerGrid(props.ctx, {
         select(range) {
-            const field = root.value?.querySelector<HTMLTextAreaElement>(
-                `[data-cell="${range.row}-${range.column}"] .note-table-field`
+            const host = root.value?.querySelector<HTMLElement>(
+                `[data-cell="${range.row}-${range.column}"] .cm-editor`
             );
-            if (!field) {
+            const view = host ? EditorView.findFromDOM(host) : null;
+            if (!view) {
                 // The row was deleted between the search and the click, or this is a rendering with
                 // no grid in it. The shell opens the table in a tab instead.
                 return false;
             }
-            field.focus({ preventScroll: true });
-            field.setSelectionRange(range.from, range.to);
-            // After the focus, so the browser's own "keep the caret visible" scroll does not fight it
-            // and land the cell against the top edge of the pane.
-            field.scrollIntoView({ block: "center", inline: "nearest" });
+            const length = view.state.doc.length;
+            view.focus();
+            view.dispatch({
+                selection: { anchor: Math.min(range.from, length), head: Math.min(range.to, length) },
+                scrollIntoView: true
+            });
+            // The cell into the middle of the pane, which the editor's own scroll does not do: it
+            // keeps the caret visible inside its own scroller, and a one-line cell has none.
+            host?.scrollIntoView({ block: "center", inline: "nearest" });
             return true;
         }
     })
@@ -150,10 +178,6 @@ onBeforeUnmount(
 
 function doc() {
     return handle.value!.doc;
-}
-
-function blocks(rowId: string, columnId: string) {
-    return grid.value?.cells[cellKey(rowId, columnId)] ?? [];
 }
 
 function openMenu(kind: "row" | "column", id: string, index: number, event: MouseEvent): void {
@@ -452,36 +476,40 @@ function move(row: number, column: number, step: Step, column0: number, event: K
 async function focusCell(target: { row: number; column: number }, step: Step, column0: number): Promise<void> {
     // The row added by Tab does not exist in the DOM until Loro's change has been rendered.
     await nextTick();
-    const field = root.value?.querySelector<HTMLTextAreaElement>(
-        `[data-cell="${target.row}-${target.column}"] .note-table-field`
-    );
-    if (!field) {
+    // A cell is an editor since ADR 0072, and `findFromDOM` is how CodeMirror hands back the view
+    // behind an element — the alternative being a ref per cell in a grid that is rebuilt whenever a
+    // row moves.
+    const host = root.value?.querySelector<HTMLElement>(`[data-cell="${target.row}-${target.column}"] .cm-editor`);
+    const view = host ? EditorView.findFromDOM(host) : null;
+    if (!view) {
         return;
     }
-    const value = field.value;
+    const text = view.state.doc;
     let at: number;
     switch (step) {
         case "left":
         case "previous":
-            at = value.length;
+            at = text.length;
             break;
         case "right":
         case "next":
             at = 0;
             break;
         case "up": {
-            const lastLine = value.lastIndexOf("\n") + 1;
-            at = lastLine + Math.min(column0, value.length - lastLine);
+            // Into the last line at the column the caret was in, which is what moving up through a
+            // paragraph does and what moving up through a grid should do as well.
+            const last = text.line(text.lines);
+            at = last.from + Math.min(column0, last.length);
             break;
         }
         case "down": {
-            const firstBreak = value.indexOf("\n");
-            at = Math.min(column0, firstBreak === -1 ? value.length : firstBreak);
+            const first = text.line(1);
+            at = first.from + Math.min(column0, first.length);
             break;
         }
     }
-    field.focus();
-    field.setSelectionRange(at, at);
+    view.focus();
+    view.dispatch({ selection: { anchor: at } });
 }
 
 // --- the chrome ---------------------------------------------------------------------------------
@@ -637,10 +665,12 @@ const grip = `${control} note-table-grip opacity-0 transition-opacity duration-[
                                         :doc="doc()"
                                         :row-id="row.id"
                                         :column-id="column.id"
-                                        :blocks="blocks(row.id, column.id)"
                                         :align="column.align"
                                         :header="headerRow && rowIndex === 0"
                                         :editable="editable"
+                                        :embed="embed"
+                                        :commands="cellCommands"
+                                        :host-extensions="cellExtensions"
                                         @move="
                                             (step, column0, event) => move(rowIndex, columnIndex, step, column0, event)
                                         "

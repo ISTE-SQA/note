@@ -347,6 +347,31 @@ function textBlockAt(blocks: LoroMovableList, blockId: string | null): LoroText 
 }
 
 /**
+ * The cell's own `LoroText`, made if it is not there yet — what the editor binds to (ADR 0072).
+ *
+ * This is the whole of "a cell is a document": the same `NoteEditor` the document plugin mounts,
+ * pointed at this text instead of a container's `CONTENT`. Everything that follows from that —
+ * headings, lists, code blocks, an embedded container, live preview, the slash menu — is the editor's
+ * and had to be built nowhere.
+ *
+ * Created rather than returned empty, because CodeMirror binds to a container and cannot be handed
+ * one later. `getOrCreateContainer` on the cell key makes the *list* safe against two people opening
+ * the same empty cell at once; the text block inside it is the pre-existing race the file already
+ * has, and its cost is unchanged — two blocks, of which the first is shown.
+ */
+export function cellTextContainer(doc: LoroDoc, rowId: string, columnId: string): LoroText {
+    const blocks = blocksOf(doc, rowId, columnId);
+    const existing = textBlockAt(blocks, null);
+    if (existing) {
+        return existing;
+    }
+    const block = appendBlock(blocks);
+    const text = block.setContainer("text", new LoroText());
+    doc.commit();
+    return text;
+}
+
+/**
  * Writes a cell's text as the smallest edit that gets there.
  *
  * Replacing the whole `LoroText` on every keystroke would be correct for one person and wrong for

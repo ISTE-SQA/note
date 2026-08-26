@@ -2,6 +2,7 @@ import {
     addColumn,
     addRow,
     cellKey,
+    cellTextContainer,
     clearColumnWidths,
     clearGrid,
     fillFromCells,
@@ -275,5 +276,57 @@ describe("replacing a grid's contents", () => {
         // The replacement's one column, plus the one the other peer added while it was working.
         expect(grid.columns).toHaveLength(2);
         expect(value(server, 0, 0)).toBe("Country");
+    });
+});
+
+describe("a cell as a document", () => {
+    /**
+     * The editor binds to a *container*, so it has to be handed one before anything has been typed
+     * (ADR 0072) — which is what makes these two properties worth pinning rather than reading.
+     */
+    it("hands back the same text container every time", () => {
+        const doc = new LoroDoc();
+        initialise(doc, { rows: 1, columns: 1 });
+        const grid = readGrid(doc);
+        const row = grid.rows[0]!.id;
+        const column = grid.columns[0]!.id;
+
+        const first = cellTextContainer(doc, row, column);
+        first.insert(0, "# Heading");
+        doc.commit();
+        const second = cellTextContainer(doc, row, column);
+
+        expect(second.toString()).toBe("# Heading");
+        // The same container, not a second block beside it: a cell with two text blocks shows the
+        // first and loses whatever was typed into the other.
+        expect(readGrid(doc).cells[cellKey(row, column)]).toHaveLength(1);
+    });
+
+    it("is the same text `setCellText` writes and `readGrid` reads", () => {
+        // The import path and the editor path are two ways into one cell, and a table filled from a
+        // pasted markdown table has to be one the editor can then be opened on.
+        const doc = docWith([["Spain", "Madrid"]]);
+        const grid = readGrid(doc);
+        const row = grid.rows[0]!.id;
+        const column = grid.columns[0]!.id;
+
+        expect(cellTextContainer(doc, row, column).toString()).toBe("Spain");
+
+        cellTextContainer(doc, row, column).insert(5, ", the whole of it");
+        doc.commit();
+        expect(readGrid(doc).cells[cellKey(row, column)]![0]!.text).toBe("Spain, the whole of it");
+    });
+
+    it("keeps a cell's markdown exactly as it was typed", () => {
+        // The promise a table stops being markdown for: a pipe is a pipe, a newline is a newline, and
+        // now a heading is a heading — none of them escaped on the way in or out.
+        const doc = new LoroDoc();
+        initialise(doc, { rows: 1, columns: 1 });
+        const grid = readGrid(doc);
+        const written = "## Q3\n\n- one | two\n- three";
+        cellTextContainer(doc, grid.rows[0]!.id, grid.columns[0]!.id).insert(0, written);
+        doc.commit();
+
+        expect(readGrid(doc).cells[cellKey(grid.rows[0]!.id, grid.columns[0]!.id)]![0]!.text).toBe(written);
     });
 });

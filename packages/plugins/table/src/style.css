@@ -187,8 +187,93 @@
  * the cell simply stops highlighting. The token crosses the boundary by inheritance instead, which is
  * the whole theming contract with plugins.
  */
-.note-table td[data-cell]:has(.note-table-field:focus) {
+.note-table td[data-cell]:has(.cm-editor.cm-focused) {
     background: var(--brand-tint, color-mix(in oklch, var(--brand, currentColor) 18%, transparent));
+}
+
+/*
+ * A cell is the document editor (ADR 0072), and the editor arrives dressed for a page: its own
+ * background, a focus ring, a minimum height, a scroller. Inside a grid every one of those is wrong —
+ * the cell already draws the box, the row already decides the height, and a table of one-line cells
+ * must not become a grid of scrolling frames.
+ *
+ * The alignment is the column's, so it is inherited rather than restated: `text-align` on the cell
+ * reaches the lines because nothing in between sets one.
+ */
+.note-table .note-table-cell .cm-editor {
+    background: transparent;
+    font: inherit;
+    text-align: inherit;
+}
+
+.note-table .note-table-cell .cm-editor.cm-focused {
+    outline: none;
+}
+
+/*
+ * **The editor does not stretch to its cell.** `.cm-note-host` is `flex: 1 1 auto`, which is right in
+ * a pane — the document fills the space it is given — and wrong in a row: a table that is a pane is
+ * as tall as the pane, its rows divide that height between them, and a growing host then fills a
+ * third of the window with one empty cell. Measured at 446px for a cell holding three words.
+ *
+ * The old `<textarea>` never showed this because its height was written by hand, in pixels, from its
+ * own `scrollHeight`.
+ *
+ * **Only the host.** The editor inside it is an item of a *row*, where the same declaration would
+ * take its width to nothing and leave a cell that cannot be clicked into at all — which is exactly
+ * what the first attempt at this did.
+ */
+.note-table .note-table-cell .cm-note-host {
+    flex: 0 0 auto;
+}
+
+.note-table .note-table-cell .cm-scroller {
+    font: inherit;
+    text-align: inherit;
+    /* Nothing scrolls inside a cell: the row is as tall as the cell and the grid scrolls sideways. */
+    overflow: visible;
+}
+
+/*
+ * **The document's page furniture, taken off.**
+ *
+ * `.cm-note-host .cm-content` is dressed for a pane: a measure it centres itself in, a top inset, and
+ * `padding-bottom: 40vh` so the last line of a document can be scrolled to the middle of the screen.
+ * In a table that last one is 380 pixels of nothing under every cell — which is what an empty three
+ * by three grid measured at, 423px per row, before this rule existed. It is a good example of why a
+ * shared editor needs the host to say where it is: none of those three declarations is wrong, and all
+ * three are wrong here.
+ */
+.note-table .note-table-cell .cm-content {
+    max-width: 100%;
+    margin-inline: 0;
+    padding: 0;
+    /* The caret needs somewhere to stand in an empty cell, and one line is the height of a row. */
+    min-height: 1.45em;
+    text-align: inherit;
+}
+
+/*
+ * A heading typed into a cell is a heading, and it is *in a cell*: the document's own scale — 1.75em
+ * with most of a line above it — would make one row three times the height of its neighbours for a
+ * word somebody wanted in bold. The order survives (an h1 is still bigger than an h2), the extremes
+ * do not, and the space above a heading goes entirely: in a cell there is nothing above it.
+ *
+ * These are the *lines* rather than `h1`…`h6` elements, because live preview styles the source text
+ * where it stands and there is no element to select — which is exactly the mistake the first version
+ * of this rule made, and it did nothing at all.
+ */
+.note-table .note-table-cell .cm-line.cm-note-h1 {
+    font-size: 1.2em;
+    padding-top: 0;
+}
+.note-table .note-table-cell .cm-line.cm-note-h2 {
+    font-size: 1.12em;
+    padding-top: 0;
+}
+.note-table .note-table-cell .cm-line:is(.cm-note-h3, .cm-note-h4, .cm-note-h5, .cm-note-h6) {
+    font-size: 1.05em;
+    padding-top: 0;
 }
 
 /*

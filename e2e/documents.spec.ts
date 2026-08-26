@@ -429,18 +429,20 @@ test.describe("the document editor", () => {
         await expect(cells.first()).toBeVisible({ timeout: 20_000 });
 
         const cell = cells.nth(3);
-        const field = cell.locator(".note-table-field");
+        // A cell is the document editor since ADR 0072, so the thing that takes focus is its
+        // `.cm-content` and the thing that wears `.cm-focused` is the editor around it.
+        const field = cell.locator(".cm-content");
         // Before the caret is in it, the cell carries no fill of its own.
         const idle = await cell.evaluate((element) => getComputedStyle(element).backgroundColor);
         await field.click();
-        await expect(field).toBeFocused();
+        await expect(cell.locator(".cm-editor.cm-focused")).toHaveCount(1);
 
         const active = await cell.evaluate((element) => getComputedStyle(element).backgroundColor);
         expect(active, "the focused cell is filled").not.toEqual(idle);
         expect(active, "and the fill actually resolves to a colour").not.toMatch(/^rgba\(0, 0, 0, 0\)$/);
 
-        // And the field itself draws no ring: the fill replaced it, rather than joining it.
-        const outline = await field.evaluate((element) => getComputedStyle(element).outlineStyle);
+        // And the editor itself draws no ring: the fill replaced it, rather than joining it.
+        const outline = await cell.locator(".cm-editor").evaluate((element) => getComputedStyle(element).outlineStyle);
         expect(outline).toBe("none");
     });
 

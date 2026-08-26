@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CONTENT, bridgePresence, createEphemeralStore, documentText, peerColorClass } from "./collab";
+import { bridgePresence, createEphemeralStore, documentText, peerColorClass } from "./collab";
 import { editorSetup } from "./setup";
 import type { SlashCommand } from "./slash";
 import type { EmbedRenderer } from "./widgets";
@@ -8,7 +8,7 @@ import { EditorView } from "@codemirror/view";
 import { revealIn } from "@note/ui/lib/reveal";
 import type { PresenceHandle } from "@note/plugin-api";
 import { loroCollab } from "./crdt";
-import type { LoroDoc } from "loro-crdt";
+import type { LoroDoc, LoroText } from "loro-crdt";
 import { LoroEphemeralPlugin } from "loro-codemirror";
 import { onBeforeUnmount, onMounted, shallowRef, watch } from "vue";
 
@@ -40,6 +40,16 @@ const props = withDefaults(
         commands?: SlashCommand[];
         /** Host extensions — a drop handler, a keymap. Applied after everything this component adds. */
         extensions?: Extension[];
+        /**
+         * Which text inside `doc` this editor is over. The document's own `CONTENT` unless said
+         * otherwise (ADR 0072).
+         *
+         * A `document@1` container has one text and this is it. A **table cell** is a `LoroText`
+         * nested inside a grid, and binding the same editor to it is what makes a cell hold
+         * everything a document can — the alternative being a second editor that would have to grow
+         * live preview, slash commands and embeds all over again.
+         */
+        textOf?: (doc: LoroDoc) => LoroText;
     }>(),
     // Spelled out rather than left implicit: `vue/require-default-prop` is on, and "absent" is a
     // meaningful state for most of these — no `doc` means standalone, no `presence` means no cursors.
@@ -52,9 +62,13 @@ const props = withDefaults(
         placeholder: undefined,
         embed: undefined,
         commands: undefined,
-        extensions: undefined
+        extensions: undefined,
+        textOf: undefined
     }
 );
+
+/** The text this editor is bound to. `documentText` is the default and the overwhelming case. */
+const textOf = (doc: LoroDoc): LoroText => (props.textOf ?? documentText)(doc);
 
 const emit = defineEmits<{ "update:modelValue": [string] }>();
 
@@ -66,7 +80,7 @@ function collaborative(doc: LoroDoc): Extension[] {
     // Loro's undo manager, not CodeMirror's: it knows which operations were ours and leaves a
     // colleague's paragraph alone when we press Ctrl-Z. `crdt.ts` says why the binding is the
     // repository's own rather than `loro-codemirror`'s.
-    const extensions: Extension[] = [loroCollab(doc, documentText)];
+    const extensions: Extension[] = [loroCollab(doc, textOf)];
 
     if (props.presence && props.user) {
         const store = createEphemeralStore();
@@ -76,7 +90,7 @@ function collaborative(doc: LoroDoc): Extension[] {
                 doc,
                 store,
                 { name: props.user.name, colorClassName: peerColorClass(props.user.id) },
-                documentText
+                textOf
             )
         );
     }
@@ -97,7 +111,7 @@ onMounted(() => {
     const doc = props.doc;
     view.value = new EditorView({
         parent: host.value,
-        doc: doc ? doc.getText(CONTENT).toString() : props.modelValue,
+        doc: doc ? textOf(doc).toString() : props.modelValue,
         extensions: editorSetup({
             readonly: props.readonly,
             ...(props.placeholder ? { placeholder: props.placeholder } : {}),

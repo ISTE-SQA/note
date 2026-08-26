@@ -31,14 +31,26 @@ export const manifest = {
             // spreadsheet nobody named, and the tree fills up with them. An unsent mail and an
             // unsent chat message are pages too (`document@1`): "here are the numbers" is a table,
             // and it is made in the reply rather than somewhere else and dragged in.
-            creatableIn: ["document", "mail-draft", "rocketchat-draft"],
-            // Cells are content, not a place to hang containers.
-            contains: [],
+            //
+            // **And in a table**, since ADR 0072: a cell is a page too, and a comparison inside a
+            // cell of a comparison is a thing people write.
+            creatableIn: ["document", "mail-draft", "rocketchat-draft", "table"],
+            /**
+             * What a cell holds is what is embedded in it, and that is anything (ADR 0072).
+             *
+             * This used to be `[]`, under the sentence "cells are content, not a place to hang
+             * containers" — which was true of the `<textarea>` a cell used to be and is the whole of
+             * what changed. A cell is the document editor now, so `/table`, `/embed` and a drop from
+             * the sidebar all work in one, and what they make is filed under the table exactly as a
+             * document's embeds are filed under the document.
+             */
+            contains: ["*"],
             referencable: false,
             copyable: true,
             requiresConfiguration: false,
-            // A table is a thing, not a place. The containers it holds live in its cells,
-            // not as a tree hanging off it.
+            // A table is a thing, not a place: opening it shows the grid rather than a listing. It
+            // does have children now — whatever its cells embed — and they hang off it in the tree
+            // the way a document's do, which is how they are found when a cell is not on screen.
             structural: false,
             capabilities: [
                 {

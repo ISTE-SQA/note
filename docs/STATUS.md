@@ -2,6 +2,46 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
+**2026-08-26 (later): eight of `PLAN.md` §13.2's "still left" are closed** — the user went through
+items 10–23 and answered each one, and this is what came of that pass. Six ADRs, 0069–0075, and each
+item's own entry in `PLAN.md` now carries the reasoning; what follows is the short version and the
+things a next session needs to know.
+
+- **RocketChat is realtime** (ADR 0069). One DDP socket per server, the same three subscriptions the
+  official clients make, and an event names a _room_ rather than carrying a message — the mirror then
+  reads that one room through the writer it already had. 762 ms end to end against the dev stack. The
+  poll survives as the fallback and as a full pass every fifteen minutes.
+- **Mail imports the whole mailbox, and reads flags back** (ADR 0070). `SEARCH ALL` once per folder,
+  then twenty-five mails every two seconds, resumable and stoppable, **on by default per account**.
+  `\Seen` comes back through `CONDSTORE` where the server has it and a fingerprinted window of 200
+  uids where it does not — GreenMail is one of the latter, so that is the path the dev stack
+  exercises. The account index is lazy now: a pass over a quiet imported account lists no containers.
+- **The calendar repeats and answers back** (ADR 0071). `RRULE` kept verbatim and expanded per window;
+  `TZID` read through `Intl`; invitations answered yes/maybe/no, replies recorded against the invitee,
+  and a meeting of ours cancellable. A repeating event is filed **loose in its calendar**, because a
+  view reads only the months it shows.
+- **A table cell is a page** (ADR 0072). The document editor bound to the cell's own `LoroText`:
+  headings, lists, code blocks and an embedded container in a cell. `table.contains` is `["*"]`.
+- **Literature merges rather than replaces, and searches by title** (ADR 0073) — Crossref and PubMed,
+  and `pmid:` is an identifier now.
+- **The chat uses structured output on itself** (ADR 0074): a turn that changed something ends with a
+  row naming what it did. The ids are the platform's, the sentence is the model's.
+- **Presence has a snapshot on subscribe** (ADR 0075).
+
+Three things a next session should know, because they cost time here:
+
+1. **An orphaned plugin service holds its port and the watcher cannot rebind.** The literature service
+   was `EADDRINUSE` on 4314 through an entire generation of the dev stack, so every edit to
+   `service/*.ts` was rebuilt, reloaded and then died — and the browser kept getting the _old_
+   behaviour with no error anywhere. `ss -ltnp | grep 4314`, kill the pid, touch the file.
+2. **`npm run plugins:sync` must be run from the repo root.** Run from inside a plugin directory it
+   silently does not do what you think, and the next browser check fails with a 404 on the plugin's
+   bundle.
+3. **Everything that went wrong in the table work was invisible to the tests and obvious on screen**
+   — 40vh of page furniture under every cell, a flex rule right in one axis and wrong in the other, a
+   heading three times the height of its row. The rule in `note-verify-in-browser` earned its keep
+   again.
+
 **2026-08-26: the settings dialog stops saying "Milestone 5", and an account can hold a passkey**
 (ADR 0068). PLAN.md §13.2 item 9, and the passkeys the user asked for alongside it.
 

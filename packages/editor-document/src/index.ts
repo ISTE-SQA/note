@@ -23,6 +23,11 @@ export { highlightsSettled } from "./render/CodeBlock.vue";
 export { editorSetup, type EditorSetupOptions } from "./editor/setup.js";
 export { livePreview, type LivePreviewOptions } from "./editor/live-preview.js";
 export { clipboard } from "./editor/clipboard.js";
+/**
+ * A text drag is the editor's, wherever in the host's box it lands. A host that draws a box bigger
+ * than the editor in it — a table cell in a tall row — offers the box and takes the drop with these.
+ */
+export { endTextDrag, isTextDrag, offerTextDrag, takeTextDrag, textDrag } from "./editor/text-drag.js";
 export {
     appendEmbed,
     appendEmbedToEditor,

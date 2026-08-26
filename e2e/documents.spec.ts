@@ -792,19 +792,26 @@ test.describe("the document editor", () => {
     });
 
     /**
-     * **Text dropped in the space under a cell's text**, which is most of a cell in a tall row.
+     * **A word dragged between two of a page's editors, and the space it can be dropped in.**
      *
-     * The other half of the same report: "I can drag text, but the target area is insufficient: the
-     * whole cell should act as target". The `<td>` took container drags over its whole box already
-     * (ADR 0076) and text nowhere, because the two are told apart differently — `contentDOM` is
-     * `contenteditable` and the browser takes a text drop on one natively, with nothing prevented for
-     * a `<td>` handler to stand back from.
+     * Two reports, one gesture. "I can drag text, but the target area is insufficient: the whole cell
+     * should act as target" — a row is as tall as its tallest cell, so most of a cell is space below
+     * its text, and none of it reached the editor. Then, once it did: "it shows the cursor but not the
+     * blue line", and "moving it inside a table copies it there instead of moving, same for moving out
+     * of table".
      *
-     * Both directions are here, because they differ: out of another cell it is a copy, which is what
-     * CodeMirror does between any two editors, and out of its **own** cell it is a move, which
-     * CodeMirror can only do when it is the view handling the drop — and this drop never reaches one.
+     * The line and the position are one thing: the cell hands the drag to its own editor
+     * (`offerTextDrag`), so CodeMirror's `dropCursor` says where the text would land and its own
+     * `posAtCoords` puts it there — the whole box, one answer, no second implementation of "where".
+     *
+     * The move is the other. `inputState.draggedContent` is private to the view that started the drag,
+     * so between two views CodeMirror can only copy; ADR 0079 gives the drag an id and has the editor
+     * that takes it announce that id, so the one that lost the text deletes its range.
+     *
+     * Sampled **while the drag is in the air**, top to bottom of an empty cell, because the report was
+     * about a line that appeared and vanished again as the pointer moved.
      */
-    test("takes a word dropped in the space under a cell's text", async ({ page }) => {
+    test("moves a word into the space under another cell's text", async ({ page }) => {
         const stamp = Date.now();
         const filler = `Tall row ${stamp}`;
         await seedDirectory(filler);
@@ -812,7 +819,9 @@ test.describe("the document editor", () => {
         await createDocument(page, `Word into a cell ${stamp}`);
         await expect(row(page, filler)).toBeVisible();
 
-        await type(page, "/table");
+        // A line of prose above the table, because the last drag below lands on it: the page is the
+        // third editor in this test and a word can be dragged out to it.
+        await type(page, "Onpage\n/table");
         const command = page.locator(".cm-tooltip-autocomplete li", { hasText: "Table" }).first();
         await expect(command).toBeVisible({ timeout: 10_000 });
         await command.click();
@@ -844,14 +853,65 @@ test.describe("the document editor", () => {
             return { x: box.x + box.width / 2, y: box.y + box.height - 20 };
         };
 
-        // Out of one cell, into the empty space of the next.
-        await dragPointToPoint(page, await grab("1-0"), await under("1-1"));
-        await expect(cell("1-1").locator(".cm-line")).toHaveText(["Dragme"], { timeout: 10_000 });
-        await expect(cell("1-0").locator(".cm-line")).toHaveText(["Dragme"]);
+        // Out of one cell and down the empty one beside it, watching the line the whole way.
+        const box = (await cell("1-1").boundingBox())!;
+        const from = await grab("1-0");
+        await page.mouse.move(from.x, from.y);
+        await page.mouse.down();
+        // One long move first: it is what starts the drag, where a short one from the press is still
+        // read as extending the selection.
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.9, { steps: 10 });
+        for (const fraction of [0.9, 0.7, 0.5, 0.3, 0.15]) {
+            const y = box.y + box.height * fraction;
+            await page.mouse.move(box.x + box.width / 2, y, { steps: 4 });
+            await page.mouse.move(box.x + box.width / 2, y, { steps: 2 });
+            await expect(cell("1-1").locator(".cm-dropCursor")).toHaveCount(1);
+        }
+        await page.mouse.up();
 
-        // And out of a cell into its own space, which is a move: the word is there once, not twice.
+        // It landed, and it *left*: a drag between two editors of one page is a move like any other.
+        await expect(cell("1-1").locator(".cm-line")).toHaveText(["Dragme"], { timeout: 10_000 });
+        await expect(cell("1-0").locator(".cm-line")).toHaveText([""]);
+
+        // And out of a cell into its own space, which CodeMirror would call a move on its own: the
+        // word is there once, not twice.
         await dragPointToPoint(page, await grab("1-1"), await under("1-1"));
         await expect(cell("1-1").locator(".cm-line")).toHaveText(["Dragme"], { timeout: 10_000 });
+
+        // Out of the table altogether, onto the line of prose above it. The page is a third editor and
+        // the answer is the same one.
+        const target = (await content(page).locator(".cm-line").first().boundingBox())!;
+        await dragPointToPoint(page, await grab("1-1"), {
+            x: target.x + target.width - 4,
+            y: target.y + target.height / 2
+        });
+        await expect(content(page).locator(".cm-line").first()).toHaveText("OnpageDragme", { timeout: 10_000 });
+        await expect(cell("1-1").locator(".cm-line")).toHaveText([""]);
+
+        /**
+         * And back the other way, which is the direction that catches a drop being taken **twice**.
+         *
+         * The page offers the margin around its own content to a text drag as well, and an embedded
+         * container is not inside its host editor's `contentDOM` as far as `contains()` is concerned —
+         * so a drop into a cell reaches the page looking exactly like a drop in the margin beside the
+         * table. Measured before `marginText` learnt to check `defaultPrevented`: the word landed in
+         * the cell, the page deleted it from where it came from, and then the page put it back at
+         * whatever position the pointer mapped to out there.
+         *
+         * The line break travels with the line — `Shift+End` on a line followed by an embed selects
+         * through it, and Chromium's own `text/plain` for a whole line ends in one either way — so the
+         * cell gains an empty second line and only its first is asserted. The page is checked by what
+         * it no longer has, over its **own** lines: a locator sees into every shadow root on the way
+         * down, so an unscoped one would find the word again in the cell it just landed in.
+         */
+        const prose = content(page).locator(".cm-line").first();
+        await prose.click();
+        await page.keyboard.press("Home");
+        await page.keyboard.press("Shift+End");
+        const word = (await prose.boundingBox())!;
+        await dragPointToPoint(page, { x: word.x + 2, y: word.y + word.height / 2 }, await under("1-0"));
+        await expect(cell("1-0").locator(".cm-line").first()).toHaveText("OnpageDragme", { timeout: 10_000 });
+        await expect(content(page).locator("> .cm-line").filter({ hasText: "OnpageDragme" })).toHaveCount(0);
     });
 
     test("references another container from the slash menu", async ({ page }) => {

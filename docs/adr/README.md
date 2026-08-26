@@ -117,3 +117,4 @@ Nothing outstanding.
 | [0076](0076-a-cell-is-a-box.md)                                            | A cell is a box, and a card in one needs a width                                    | accepted   |
 | [0077](0077-one-page-many-editors.md)                                      | One page, many editors, one selected card                                           | accepted   |
 | [0078](0078-a-drag-inside-a-card-belongs-to-the-card.md)                   | A drag that starts inside a card belongs to the card                                | accepted   |
+| [0079](0079-a-text-drag-is-a-move-between-editors.md)                      | A text drag is a move, and the box around an editor is the editor's                 | accepted   |

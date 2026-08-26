@@ -28,6 +28,7 @@ import {
 import { noteMarkdownExtensions } from "@note/editor-model";
 import { markdownHighlight } from "./highlight.js";
 import { taskDrag } from "./task-drag.js";
+import { textDrag } from "./text-drag.js";
 import { toggleTask } from "./tasks.js";
 
 /**
@@ -111,6 +112,7 @@ export function editorSetup(options: EditorSetupOptions = {}): Extension[] {
         codeHover(),
         toggleTask(),
         taskDrag(),
+        textDrag(),
         closeBrackets(),
         keymap.of([...defaultKeymap, indentWithTab])
     ];

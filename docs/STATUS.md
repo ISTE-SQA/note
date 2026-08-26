@@ -2,7 +2,26 @@
 
 What actually exists, as opposed to what is planned. Update this at the end of every session.
 
-**2026-08-26 (last): a drag that starts inside a card belongs to the card** (ADR 0078). Reported
+**2026-08-26 (last): a text drag is a move, and the box around an editor is the editor's** (ADR 0079).
+The third round of the same report: "it shows the cursor but not the blue line", "moving it inside a
+table copies it there instead of moving, same for moving out of table", and "moving in empty cells is
+still very weird". Two causes. CodeMirror keeps the dragged range in `inputState.draggedContent`,
+which is **private to the view that started the drag**, so between two views it can only copy — and
+since ADR 0072 a page is a dozen views. The drag now carries an id in `dataTransfer`; the editor that
+inserts the text announces that id on `document` and the one holding it deletes its range, which is
+ADR 0077's mechanism for the one thing that has to cross bundles. And text landed at the _end_ of a
+cell with no insertion line, because `dropCursor` moves its position from a `dragover` observer on the
+content and the dead space has none: the cell now hands the drag to its own editor
+(`offerTextDrag`/`takeTextDrag`), which re-dispatches a non-bubbling `dragover` on the content so
+CodeMirror draws the line and `posAtCoords` decides where the text goes. Found on the way: an
+embedded container is **not** inside its host editor's `contentDOM` as far as `contains()` is
+concerned, so a drop in a cell reaches the page looking like a drop in the margin beside the table —
+the margin handlers check `defaultPrevented` now, or the word is inserted twice. One e2e test, four
+assertions, each checked by putting its bug back. A page's own margin takes text as well now, which
+it did not before and which has no test of its own; and a move between two documents is two undo
+stacks, which nothing can change short of a cross-document history.
+
+**2026-08-26 (later): a drag that starts inside a card belongs to the card** (ADR 0078). Reported
 against the work below: "I can still not drag a block like an embed into a table", and "I can drag
 text, but the target area is insufficient". Dragging a card from a page into a cell of the table on it
 did nothing at all, for two reasons stacked on each other. `block-drag.ts` claims `dragover` and `drop`

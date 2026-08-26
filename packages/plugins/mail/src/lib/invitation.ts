@@ -27,6 +27,16 @@ export interface DetectedEvent {
     /** Whether this came from a real invitation or from a date spotted in the prose. */
     source: "invitation" | "text";
     /**
+     * What the sender is doing (ADR 0071): `REQUEST`, `REPLY`, `CANCEL`, or empty.
+     *
+     * Read by the calendar out of the message's own `METHOD` and passed straight through. Mail acts
+     * on it in exactly one way — a reply or a cancellation about an event this instance has is handed
+     * back to the calendar to record — and knows nothing else about what those words mean.
+     */
+    method: string;
+    /** The iCalendar bytes this was read from, kept so an answer can be recorded without re-reading. */
+    ics: string;
+    /**
      * The event this invitation *is*, when it is one that exists here and this reader may see it.
      *
      * Answered by the calendar (`UID` is the container id it wrote), never derived here: mail knows
@@ -38,7 +48,13 @@ export interface DetectedEvent {
 }
 
 interface ReadResult {
-    events: { title?: string; label?: string; fields?: Record<string, unknown>; containerId?: string }[];
+    events: {
+        title?: string;
+        label?: string;
+        fields?: Record<string, unknown>;
+        containerId?: string;
+        method?: string;
+    }[];
 }
 
 /** Attachments a mail carries that are calendar invitations rather than files to open. */
@@ -96,6 +112,8 @@ export async function detectEvent(
             label: first.label ?? "",
             fields: first.fields,
             source: ics ? "invitation" : "text",
+            method: (first.method ?? "").toUpperCase(),
+            ics,
             ...(first.containerId ? { containerId: first.containerId } : {})
         };
     } catch (error) {
@@ -152,6 +170,36 @@ export async function chooseCalendar(ctx: ContainerContext, account?: Container)
         }
     }
     return picked;
+}
+
+/**
+ * Hands a reply or a cancellation back to the calendar to record (ADR 0071).
+ *
+ * Mail's whole part in this is *carrying* it: the message arrived here, the calendar owns what it
+ * means. Nothing happens for an ordinary invitation, for a message about an event this instance does
+ * not have, or where there is no calendar plugin at all.
+ *
+ * Called on render, not from a button, and that is the one decision in it. "It offers, it does not
+ * act" is about a *guess* — a date in a newsletter is not an appointment — and this is not one: an
+ * attendee saying whether they are coming, or an organizer calling a meeting off, is a statement they
+ * are entitled to make about a meeting that already exists here. A button would mean a guest list
+ * that is right only for the replies somebody remembered to click.
+ */
+export async function applyResponse(ctx: ContainerContext, detected: DetectedEvent): Promise<string | undefined> {
+    if (detected.method !== "REPLY" && detected.method !== "CANCEL") {
+        return undefined;
+    }
+    const apply = await ctx.capabilities.get("calendar.applyResponse");
+    if (!apply) {
+        return undefined;
+    }
+    try {
+        const result = (await apply.invoke({ ics: detected.ics })) as { applied?: string; detail?: string };
+        return result?.applied && result.applied !== "nothing" ? (result.detail ?? "Recorded") : undefined;
+    } catch (error) {
+        ctx.log.warn("could not record what this message says about the event", { error: String(error) });
+        return undefined;
+    }
 }
 
 /**

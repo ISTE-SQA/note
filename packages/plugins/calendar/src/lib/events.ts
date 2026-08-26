@@ -1,4 +1,4 @@
-import { compareEvents, occursOn, readEvent, type EventFields } from "./model.js";
+import { compareEvents, occurrencesIn, occursOn, readEvent, type EventFields } from "./model.js";
 import { comparePeriods, periodType, readPeriod, type Period } from "./periods.js";
 import type { ContainerApi, ContainerContext } from "@note/plugin-api";
 import type { Container } from "@note/protocol";
@@ -21,6 +21,14 @@ export interface CalendarEntry {
     container: Container;
     title: string;
     fields: EventFields;
+    /**
+     * Which occurrence of a repeating event this row is — the occurrence's own start, as
+     * `occurrenceStamp` writes it — and absent for an event that happens once (ADR 0071).
+     *
+     * The container is the *series*, so this is what tells two chips on two Thursdays apart: it keys
+     * the render, and it is what "skip this one" writes into `EXDATE`.
+     */
+    occurrence?: string;
 }
 
 export interface CalendarEntries {
@@ -103,8 +111,35 @@ export async function loadEntries(
         }
     }
 
-    entries.sort(compareEvents);
-    return { entries, truncated };
+    const expanded = window ? expandEntries(entries, window) : entries;
+    expanded.sort(compareEvents);
+    return { entries: expanded, truncated };
+}
+
+/**
+ * Repeating entries, as one entry per occurrence in the window (ADR 0071).
+ *
+ * Done here, once, rather than in each of the three grids: everything below this line — the lanes,
+ * the placement, the ordering, `entriesOn` — works on an entry with a start and an end, and by
+ * expanding at the door none of it had to learn what a rule is.
+ *
+ * The window is widened by a month either side, for the same reason `monthsOf` widens the fetch: a
+ * view asks for what is on screen and the grids draw a few days beyond it.
+ */
+function expandEntries(entries: readonly CalendarEntry[], window: Window): CalendarEntry[] {
+    const from = new Date(window.from.getFullYear(), window.from.getMonth() - 1, 1);
+    const to = new Date(window.to.getFullYear(), window.to.getMonth() + 2, 1);
+    const out: CalendarEntry[] = [];
+    for (const entry of entries) {
+        if (!entry.fields.recurrence) {
+            out.push(entry);
+            continue;
+        }
+        for (const fields of occurrencesIn(entry.fields, from, to)) {
+            out.push({ ...entry, fields, occurrence: fields.start });
+        }
+    }
+    return out;
 }
 
 /** Every child of a container, however many pages it takes. */
@@ -136,6 +171,18 @@ function covers(wanted: { first: Period; last: Period }, month: Period): boolean
     return comparePeriods(month, wanted.first) >= 0 && comparePeriods(month, wanted.last) <= 0;
 }
 
+/**
+ * What Vue keys a chip by, and what tells two occurrences of one series apart (ADR 0071).
+ *
+ * Not `data-entry`, which stays the container id: that is what `reveal` looks a chip up by, and
+ * revealing "the meeting" means the first chip of it on screen. This is the render key, where two
+ * chips sharing one would make Vue reuse the wrong node — a daily standup is five chips in a week,
+ * all of them the same container.
+ */
+export function entryKey(entry: CalendarEntry): string {
+    return entry.occurrence ? `${entry.container.id}#${entry.occurrence}` : entry.container.id;
+}
+
 export function toEntry(container: Container): CalendarEntry {
     return {
         container,
@@ -163,13 +210,22 @@ export function calendarToText(
     now: Date,
     formatOne: (entry: CalendarEntry) => string
 ): string {
-    const from = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime();
-    const to = new Date(now.getFullYear(), now.getMonth() + 3, 1).getTime();
+    const from = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const to = new Date(now.getFullYear(), now.getMonth() + 3, 1);
     const lines = entries
+        // A repeating event is expanded here too, and for the same reason the grids expand it: "what
+        // is in my calendar" answered with one line for a standup that happens forty times in the
+        // window is the wrong half of the appointment (ADR 0071).
+        .flatMap((entry) =>
+            entry.fields.recurrence
+                ? occurrencesIn(entry.fields, from, to).map((fields) => ({ ...entry, fields }))
+                : [entry]
+        )
         .filter((entry) => {
             const at = new Date(entry.fields.start).getTime();
-            return Number.isFinite(at) ? at >= from && at < to : true;
+            return Number.isFinite(at) ? at >= from.getTime() && at < to.getTime() : true;
         })
+        .sort(compareEvents)
         .map(formatOne);
 
     return [`${title || "Calendar"} (${lines.length} entries between one month back and three months on)`, ...lines]

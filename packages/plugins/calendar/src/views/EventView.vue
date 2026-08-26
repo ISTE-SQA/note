@@ -8,7 +8,8 @@ import { Button } from "@note/ui/button";
 import DateField from "../components/DateField.vue";
 import TimeField from "../components/TimeField.vue";
 import Invitees from "../components/Invitees.vue";
-import { invitationFor, sendInvitation } from "../lib/invitations";
+import RepeatField from "../components/RepeatField.vue";
+import { invitationFor, replyFor, sendInvitation } from "../lib/invitations";
 import { weekStartsOn as weekStartFor } from "../lib/locale";
 import { refile } from "../lib/periods";
 import {
@@ -22,7 +23,8 @@ import {
     readEvent,
     startsAt,
     type EventFields,
-    type Invitee
+    type Invitee,
+    type Partstat
 } from "../lib/model";
 import { appendProse, createProse, type ContainerContext } from "@note/plugin-api";
 import { ProseField } from "@note/editor-document/prose";
@@ -307,6 +309,126 @@ function patchInvitee(
     });
 }
 
+// --- answering somebody else's invitation, and calling off one of ours (ADR 0071) -----------------
+
+/**
+ * Whether this event is somebody else's meeting.
+ *
+ * An event has an organizer only when it was made from an invitation, and then the question this
+ * screen has to answer is not "who is coming" but "are you". The two are the same appointment seen
+ * from opposite ends, and an event never has both.
+ */
+const invited = computed(() => Boolean(fields.value.organizer));
+const organizerName = computed(() => fields.value.organizer?.name || fields.value.organizer?.address || "");
+const cancelled = computed(() => fields.value.status === "CANCELLED");
+const answering = ref(false);
+
+/**
+ * Answers, and tells the organizer.
+ *
+ * Written down first and sent second, deliberately: the answer is a fact about this calendar the
+ * moment it is given, and an organizer's mail server being down must not mean the event stays
+ * unanswered here. A send that fails says so and leaves the answer standing.
+ */
+async function respond(partstat: Partstat): Promise<void> {
+    if (answering.value || !canEdit.value) {
+        return;
+    }
+    answering.value = true;
+    try {
+        fields.value.myPartstat = partstat;
+        await write();
+
+        const organizer = fields.value.organizer;
+        if (!organizer?.address) {
+            // An invitation with no organizer to answer — a bare `.ics` somebody attached. Recording
+            // it is the whole of what can be done, and it is worth doing.
+            return;
+        }
+        const reply = replyFor({
+            ctx: props.ctx,
+            title: title.value.trim() || "Untitled event",
+            fields: fields.value,
+            partstat,
+            now: new Date()
+        });
+        await sendInvitation(
+            props.ctx,
+            { channel: "mail", address: organizer.address, name: organizer.name, providerId: "" },
+            reply
+        );
+        props.ctx.ui.toast(`${organizerName.value || "The organizer"} has been told`, { kind: "success" });
+    } catch (error) {
+        props.ctx.ui.toast("Your answer is saved here, but could not be sent", {
+            kind: "error",
+            description: String(error)
+        });
+    } finally {
+        answering.value = false;
+    }
+}
+
+/**
+ * Calls off a meeting of ours: `METHOD:CANCEL` to everybody who was actually invited, and the event
+ * marked cancelled here.
+ *
+ * Only to the people an invitation went to. Somebody added to the list and never invited has nothing
+ * to be told about, and mailing them a cancellation for a meeting they never heard of is the sort of
+ * thing that makes people distrust a calendar.
+ *
+ * The event is **kept**, not deleted. A cancelled meeting is a thing that was in your week, and the
+ * record of it being called off is what makes the empty afternoon legible.
+ */
+async function cancelEvent(): Promise<void> {
+    if (sending.value || !canEdit.value) {
+        return;
+    }
+    const invited = fields.value.invitees.filter((invitee) => invitee.sentAt);
+    const confirmed = await props.ctx.ui.confirm("Cancel this event?", {
+        description:
+            invited.length > 0
+                ? `${invited.length} ${invited.length === 1 ? "person" : "people"} will be told it is off. ` +
+                  "The event stays here, marked cancelled."
+                : "Nobody was invited, so nothing is sent. The event stays here, marked cancelled.",
+        confirmLabel: "Cancel the event"
+    });
+    if (!confirmed) {
+        return;
+    }
+
+    sending.value = true;
+    try {
+        fields.value.status = "CANCELLED";
+        // A cancellation is an update to the event, and every client decides whether to believe it by
+        // comparing sequences. One that arrived below the last invitation's would be ignored.
+        fields.value.sequence += 1;
+        await write();
+
+        const cancellation = invitationFor({
+            ctx: props.ctx,
+            title: title.value.trim() || "Untitled event",
+            fields: fields.value,
+            invitees: fields.value.invitees,
+            now: new Date(),
+            method: "CANCEL"
+        });
+        let failed = 0;
+        for (const invitee of invited) {
+            try {
+                await sendInvitation(props.ctx, invitee, cancellation);
+            } catch {
+                failed += 1;
+            }
+        }
+        props.ctx.ui.toast(
+            failed === 0 ? "Cancelled, and everybody has been told" : `Cancelled — ${failed} could not be told`,
+            { kind: failed === 0 ? "success" : "warning" }
+        );
+    } finally {
+        sending.value = false;
+    }
+}
+
 const summary = computed(() => formatWhen(fields.value, locale));
 </script>
 
@@ -324,6 +446,38 @@ const summary = computed(() => formatWhen(fields.value, locale));
             />
 
             <p class="m-0 text-[0.8125rem] text-muted-foreground">{{ summary }}</p>
+
+            <!-- The event was called off. Said once, at the top, because everything below it is now a
+             description of something that is not happening. -->
+            <p
+                v-if="cancelled"
+                class="m-0 rounded-md bg-destructive/10 px-2.5 py-1.5 text-[0.8125rem] text-destructive"
+            >
+                This event has been cancelled.
+            </p>
+
+            <!-- Somebody else's meeting: the question is whether you are coming (ADR 0071). -->
+            <div v-if="invited && !cancelled" class="flex flex-wrap items-center gap-2">
+                <span class="text-[0.8125rem] text-muted-foreground">
+                    <template v-if="organizerName">Invited by {{ organizerName }}.</template>
+                    <template v-else>You were invited.</template>
+                </span>
+                <Button
+                    v-for="answer in [
+                        { value: 'ACCEPTED', label: 'Yes' },
+                        { value: 'TENTATIVE', label: 'Maybe' },
+                        { value: 'DECLINED', label: 'No' }
+                    ]"
+                    :key="answer.value"
+                    type="button"
+                    size="sm"
+                    :variant="fields.myPartstat === answer.value ? 'default' : 'outline'"
+                    :disabled="!canEdit || answering"
+                    @click="respond(answer.value as Partstat)"
+                >
+                    {{ answer.label }}
+                </Button>
+            </div>
 
             <div class="flex max-w-[32rem] flex-col gap-2.5">
                 <Label class="flex items-center gap-1.5 text-[0.8125rem] font-normal">
@@ -381,6 +535,22 @@ const summary = computed(() => formatWhen(fields.value, locale));
                     />
                 </div>
 
+                <!-- How often, which is a property of the event rather than of any one occurrence:
+                 editing this edits the series (ADR 0071). -->
+                <Field class="flex flex-col gap-1 text-[0.75rem]">
+                    <FieldLabel>Repeats</FieldLabel>
+                    <RepeatField
+                        v-model="fields.recurrence"
+                        :start="startsAt(fields)"
+                        :locale="locale"
+                        :all-day="fields.allDay"
+                        :week-starts-on="weekStartsOn"
+                        :today="today"
+                        :disabled="!canEdit"
+                        @update:model-value="schedule"
+                    />
+                </Field>
+
                 <Field class="flex flex-col gap-1 text-[0.75rem]">
                     <FieldLabel html-for="event-where">Where</FieldLabel>
                     <Input
@@ -424,6 +594,14 @@ const summary = computed(() => formatWhen(fields.value, locale));
                     />
                 </Field>
             </div>
+
+            <!-- Ours to call off, which is the other end of the same conversation. Only offered when
+             there is somebody to tell, because an event with no guests is deleted, not cancelled. -->
+            <p v-if="!invited && !cancelled && fields.invitees.length > 0" class="m-0">
+                <Button variant="outline" size="sm" type="button" :disabled="!canEdit || sending" @click="cancelEvent">
+                    Cancel this event
+                </Button>
+            </p>
 
             <p v-if="fields.source" class="m-0 flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
                 From

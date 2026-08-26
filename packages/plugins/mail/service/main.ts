@@ -74,6 +74,12 @@ if (!token) {
     process.exit(1);
 }
 
+/** The three iMIP methods this service will put on a part. Anything else is a request (ADR 0071). */
+function methodOf(value: unknown): "REQUEST" | "REPLY" | "CANCEL" {
+    const upper = typeof value === "string" ? value.toUpperCase() : "";
+    return upper === "REPLY" || upper === "CANCEL" ? upper : "REQUEST";
+}
+
 /** One mirror for the process: it holds the per-account lock that keeps two passes from overlapping. */
 let mirror: MailMirror | undefined;
 
@@ -558,7 +564,7 @@ const rpc = serveRpc({
 
         /**
          * An invitation, as iMIP (RFC 6047, §7.9): the same send, with the calendar's own iCalendar
-         * carried as `METHOD:REQUEST` beside the words.
+         * carried beside the words.
          *
          * A separate handler rather than a flag on `send`, because the two are different acts with
          * different rules — a mail is what a person wrote, an invitation is generated from an event
@@ -571,6 +577,7 @@ const rpc = serveRpc({
                 subject?: string;
                 markdown?: string;
                 ics?: string;
+                method?: string;
             };
             const account = await service.client.getContainer(envelope.containerId);
             if (account.type !== "mail-account") {
@@ -594,7 +601,10 @@ const rpc = serveRpc({
                     cc: [],
                     subject: payload.subject ?? "Invitation",
                     markdown: payload.markdown ?? "",
-                    invitation: { method: "REQUEST", ics: payload.ics }
+                    // The `method=` parameter of the `text/calendar` part, which is what tells the
+                    // far end's client whether this is a request, an answer to one, or a
+                    // cancellation (RFC 6047). It must match the `METHOD` inside the iCalendar.
+                    invitation: { method: methodOf(payload.method), ics: payload.ics }
                 });
             } finally {
                 await provider.close();

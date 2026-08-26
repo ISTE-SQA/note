@@ -1,4 +1,12 @@
-import { addDays, emptyFields, formatDay, isDateOnly, type EventFields } from "./model.js";
+import {
+    addDays,
+    emptyFields,
+    formatDay,
+    isDateOnly,
+    readPartstat,
+    type EventFields,
+    type Partstat
+} from "./model.js";
 
 /**
  * Reading an invitation: iCalendar text, and — when there is none — a date written in a sentence.
@@ -8,16 +16,33 @@ import { addDays, emptyFields, formatDay, isDateOnly, type EventFields } from ".
  * does not know what an event is, and because the next caller (a document, a chat message) will want
  * exactly the same reading of exactly the same formats.
  *
- * **What it deliberately does not do:** time zones. `DTSTART;TZID=Europe/Berlin:20260820T140000` is
- * read as 14:00 *local*, which is right for the overwhelmingly common case (the invitation and the
- * person reading it are in the same zone) and wrong by an hour or two when it is not. Doing better
- * means shipping a zone database into a plugin bundle, and the honest first version says so here and
- * shows the parsed time in the editor before anything is saved.
+ * **Time zones are read** (2026-08-26, ADR 0071). `DTSTART;TZID=Europe/Berlin:20260820T140000` used
+ * to be taken as 14:00 *local*, which is wrong by an hour or two whenever the invitation and the
+ * person reading it are not in the same zone. It said the fix meant shipping a zone database into a
+ * plugin bundle — and it does not: the runtime already has one, and `Intl.DateTimeFormat` will name
+ * the offset of any instant in any zone. `zonedToInstant` below is that, in twenty lines. A zone the
+ * runtime does not know still falls back to local, which is the old behaviour for the old reason.
+ *
+ * A `VTIMEZONE` block is deliberately ignored. It is a zone definition an invitation carries in case
+ * the reader has none, and this reader has a better one.
  */
 
 export interface ParsedEvent {
     title: string;
     fields: EventFields;
+    /**
+     * What the sender is *doing* — `REQUEST`, `REPLY`, `CANCEL` (RFC 5546) — from the calendar's own
+     * `METHOD`, upper-cased, or empty for a plain `.ics` file with no method in it.
+     *
+     * The whole of two-way invitations hangs off this (ADR 0071): a `REQUEST` is somebody asking, a
+     * `REPLY` is somebody answering one of ours, and a `CANCEL` is the organizer calling it off.
+     */
+    method: string;
+    /** The `UID`, verbatim. What matches a reply or a cancellation to the event it is about. */
+    uid: string;
+    sequence: number;
+    /** Everybody the invitation names, and what each of them has said. */
+    attendees: { name: string; address: string; partstat: Partstat | "" }[];
 }
 
 interface Line {
@@ -40,18 +65,50 @@ export function looksLikeIcs(text: string): boolean {
  */
 export function parseIcs(text: string): ParsedEvent[] {
     const events: ParsedEvent[] = [];
-    let current: Partial<ParsedEvent> & { fields: EventFields } = { fields: { ...emptyFields } };
+    const blank = (): ParsedEvent => ({
+        title: "",
+        fields: { ...emptyFields, invitees: [], exdates: [] },
+        method: "",
+        uid: "",
+        sequence: 0,
+        attendees: []
+    });
+    let current = blank();
     let inEvent = false;
+    /** `METHOD` is a property of the calendar, above the events, and applies to all of them. */
+    let method = "";
+    /** Inside a `VTIMEZONE`, whose `DTSTART` is a rule about a zone and not an appointment. */
+    let inZone = false;
 
     for (const line of unfold(text)) {
+        if (line.name === "BEGIN" && line.value.toUpperCase() === "VTIMEZONE") {
+            inZone = true;
+            continue;
+        }
+        if (line.name === "END" && line.value.toUpperCase() === "VTIMEZONE") {
+            inZone = false;
+            continue;
+        }
+        if (inZone) {
+            continue;
+        }
+        if (line.name === "METHOD" && !inEvent) {
+            method = line.value.trim().toUpperCase();
+            continue;
+        }
         if (line.name === "BEGIN" && line.value.toUpperCase() === "VEVENT") {
             inEvent = true;
-            current = { fields: { ...emptyFields } };
+            current = blank();
             continue;
         }
         if (line.name === "END" && line.value.toUpperCase() === "VEVENT") {
             if (inEvent && current.fields.start) {
-                events.push({ title: current.title?.trim() || "Event", fields: finish(current.fields) });
+                events.push({
+                    ...current,
+                    title: current.title.trim() || "Event",
+                    method,
+                    fields: finish(current.fields)
+                });
             }
             inEvent = false;
             continue;
@@ -88,6 +145,50 @@ export function parseIcs(text: string): ParsedEvent[] {
                 }
                 break;
             }
+            case "UID":
+                current.uid = line.value.trim();
+                current.fields.uid = current.uid;
+                break;
+            case "SEQUENCE": {
+                const sequence = Number.parseInt(line.value.trim(), 10);
+                current.sequence = Number.isFinite(sequence) && sequence >= 0 ? sequence : 0;
+                current.fields.sequence = current.sequence;
+                break;
+            }
+            case "STATUS":
+                current.fields.status = line.value.trim().toUpperCase() === "CANCELLED" ? "CANCELLED" : "";
+                break;
+            case "RRULE":
+                // Verbatim, whatever it says. `recurrence.ts` decides what it can expand, and what it
+                // cannot expand it still writes back out unchanged.
+                current.fields.recurrence = line.value.trim();
+                break;
+            case "EXDATE":
+                for (const entry of line.value.split(",")) {
+                    const parsed = parseStamp({ ...line, value: entry });
+                    if (parsed) {
+                        current.fields.exdates.push(parsed.value);
+                    }
+                }
+                break;
+            case "ORGANIZER": {
+                const address = mailtoOf(line.value);
+                if (address) {
+                    current.fields.organizer = { name: line.params.CN ?? "", address };
+                }
+                break;
+            }
+            case "ATTENDEE": {
+                const address = mailtoOf(line.value);
+                if (address) {
+                    current.attendees.push({
+                        name: line.params.CN ?? "",
+                        address,
+                        partstat: readPartstat(line.params.PARTSTAT)
+                    });
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -97,6 +198,12 @@ export function parseIcs(text: string): ParsedEvent[] {
 
 function finish(fields: EventFields): EventFields {
     return { ...fields, end: fields.end || fields.start };
+}
+
+/** `mailto:anna@example.org` → the address. Case-insensitive, because the scheme is. */
+function mailtoOf(value: string): string {
+    const trimmed = value.trim();
+    return /^mailto:/i.test(trimmed) ? trimmed.slice(7).trim() : trimmed.includes("@") ? trimmed : "";
 }
 
 /**
@@ -143,11 +250,74 @@ function parseStamp(line: Line): { value: string; dateOnly: boolean } | undefine
         return undefined;
     }
     const [, year, month, day, hour, minute, second, utc] = stamp;
+    const wall = { year: +year!, month: +month!, day: +day!, hour: +hour!, minute: +minute!, second: +second! };
     const instant = utc
-        ? new Date(Date.UTC(+year, +month - 1, +day, +hour, +minute, +second))
-        : // No TZID handling: a floating or zoned time is read as local. See the file comment.
-          new Date(+year, +month - 1, +day, +hour, +minute, +second);
+        ? new Date(Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second))
+        : // A zoned time is read in its zone; a floating one has no zone to read and is local, which
+          // is what RFC 5545 says it means.
+          zonedToInstant(wall, line.params.TZID);
     return Number.isNaN(instant.getTime()) ? undefined : { value: instant.toISOString(), dateOnly: false };
+}
+
+interface WallClock {
+    year: number;
+    month: number;
+    day: number;
+    hour: number;
+    minute: number;
+    second: number;
+}
+
+/**
+ * A wall-clock time in a named zone, as an instant (ADR 0071).
+ *
+ * No zone database is shipped: `Intl.DateTimeFormat` will format any instant in any IANA zone, and
+ * the offset at an instant is the difference between what it says and the same instant read as UTC.
+ * So — guess that the wall time is UTC, ask what the offset was *there* at that moment, subtract it,
+ * and ask once more, because subtracting an hour can cross a daylight-saving boundary and change the
+ * answer. Two lookups, exact everywhere except inside the hour that does not exist, where it lands on
+ * the hour that does.
+ *
+ * An unknown zone — a Windows name like `W. Europe Standard Time`, a typo, an old runtime — throws
+ * inside `Intl`, and the answer is local time: the previous behaviour, kept for the case it was
+ * always right for.
+ */
+export function zonedToInstant(wall: WallClock, zone: string | undefined): Date {
+    const local = (): Date => new Date(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second);
+    if (!zone || zone.toUpperCase() === "UTC") {
+        return zone ? new Date(Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second)) : local();
+    }
+    let format: Intl.DateTimeFormat;
+    try {
+        format = new Intl.DateTimeFormat("en-US", {
+            timeZone: zone,
+            hour12: false,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit"
+        });
+    } catch {
+        return local();
+    }
+    const guess = Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute, wall.second);
+    let instant = guess - offsetAt(format, guess);
+    instant = guess - offsetAt(format, instant);
+    return new Date(instant);
+}
+
+/** How far ahead of UTC the zone was at `instant`, in milliseconds. */
+function offsetAt(format: Intl.DateTimeFormat, instant: number): number {
+    const parts = new Map<string, string>(
+        format.formatToParts(new Date(instant)).map((part) => [String(part.type), part.value])
+    );
+    const number = (name: string): number => Number.parseInt(parts.get(name) ?? "0", 10);
+    // `24` is what some runtimes print for midnight under `hour12: false`.
+    const hour = number("hour") % 24;
+    const asUtc = Date.UTC(number("year"), number("month") - 1, number("day"), hour, number("minute"), number("second"));
+    return asUtc - instant;
 }
 
 function unescapeText(value: string): string {
@@ -327,22 +497,43 @@ export function writeIcs(input: {
     fields: EventFields;
     description?: string;
     organizer?: { name: string; address: string };
-    attendees?: { name: string; address: string }[];
+    attendees?: { name: string; address: string; partstat?: Partstat }[];
+    /**
+     * What this iCalendar is *doing* (RFC 5546). `REQUEST` unless said otherwise, which is what an
+     * invitation is; `REPLY` for an answer to somebody else's, `CANCEL` for calling one off.
+     */
+    method?: "REQUEST" | "REPLY" | "CANCEL";
+    /**
+     * How many times this event has been sent (ADR 0071).
+     *
+     * The one number that decides whether a client treats an arriving `REQUEST` as an update or as a
+     * duplicate to ignore, so a re-send after a change has to carry a higher one than the send before
+     * it. A `REPLY` quotes the sequence it is answering.
+     */
+    sequence?: number;
     /** Stamped by the caller, so this stays a pure function and a test can pin it. */
     now: Date;
 }): string {
     const { fields } = input;
+    const method = input.method ?? "REQUEST";
     const lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
         "PRODID:-//Note//Calendar//EN",
         "CALSCALE:GREGORIAN",
-        "METHOD:REQUEST",
+        `METHOD:${method}`,
         "BEGIN:VEVENT",
         `UID:${escapeText(input.uid)}`,
         `DTSTAMP:${stampUtc(input.now)}`,
+        `SEQUENCE:${Math.max(input.sequence ?? 0, 0)}`,
         `SUMMARY:${escapeText(input.title)}`
     ];
+    if (method === "CANCEL" || fields.status === "CANCELLED") {
+        // Both, because clients read one or the other: the method says what this message is, and
+        // `STATUS` says what the event has become for anybody who files the message rather than
+        // acting on it.
+        lines.push("STATUS:CANCELLED");
+    }
 
     if (fields.allDay || isDateOnly(fields.start)) {
         // `DTEND` is exclusive in iCalendar and inclusive in this plugin (see `EventFields.end`), so
@@ -354,6 +545,18 @@ export function writeIcs(input: {
         lines.push(`DTEND:${stampUtc(new Date(fields.end))}`);
     }
 
+    if (fields.recurrence) {
+        lines.push(`RRULE:${fields.recurrence}`);
+    }
+    for (const exdate of fields.exdates) {
+        // One line each rather than a comma-separated list: they may be of different kinds after a
+        // round trip through another client, and `VALUE=DATE` is a property of the whole line.
+        lines.push(
+            isDateOnly(exdate)
+                ? `EXDATE;VALUE=DATE:${compactDay(exdate)}`
+                : `EXDATE:${stampUtc(new Date(exdate))}`
+        );
+    }
     if (fields.location) {
         lines.push(`LOCATION:${escapeText(fields.location)}`);
     }
@@ -364,11 +567,18 @@ export function writeIcs(input: {
         lines.push(`ORGANIZER;CN=${escapeParam(input.organizer.name)}:mailto:${input.organizer.address}`);
     }
     for (const attendee of input.attendees ?? []) {
-        // `RSVP=TRUE` because this is a request and an answer is wanted; `NEEDS-ACTION` because
-        // nobody has answered yet and saying anything else here would be inventing a reply.
+        // What they have actually said, which since ADR 0071 is something this plugin knows: a reply
+        // that came back through the mirror is stored against the invitee, and an invitation re-sent
+        // after a change carries the guest list as it now stands rather than resetting everybody to
+        // "no answer". `NEEDS-ACTION` is still the default, because it is still the truth for
+        // somebody who has not answered.
+        //
+        // `RSVP=TRUE` only on a request: an answer is wanted for one of those, and asking for an
+        // answer to an answer is how two clients write to each other for ever.
+        const partstat = attendee.partstat ?? "NEEDS-ACTION";
         lines.push(
-            `ATTENDEE;CN=${escapeParam(attendee.name)};ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:` +
-                `mailto:${attendee.address}`
+            `ATTENDEE;CN=${escapeParam(attendee.name)};ROLE=REQ-PARTICIPANT;PARTSTAT=${partstat}` +
+                `${method === "REQUEST" ? ";RSVP=TRUE" : ""}:mailto:${attendee.address}`
         );
     }
     lines.push("END:VEVENT", "END:VCALENDAR");

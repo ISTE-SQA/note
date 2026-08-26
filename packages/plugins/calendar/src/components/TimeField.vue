@@ -239,23 +239,30 @@ watch(
          is given: without a floor the clock ends up a 0px sliver at the end of the line. -->
     <Popover :open="showing" @update:open="(value: boolean) => value || close()">
         <PopoverAnchor as-child>
-            <Input
-                ref="fieldRef"
-                v-model="typed"
-                :class="PICKER_FIELD"
-                :data-open="showing ? '' : undefined"
-                type="text"
-                inputmode="numeric"
-                autocomplete="off"
-                :disabled="disabled"
-                :aria-label="props.label"
-                aria-haspopup="listbox"
-                :aria-expanded="showing"
-                @focus="onFocus"
-                @click="open"
-                @input="onInput"
-                @keydown="onKey"
-            />
+            <!-- The floor is on a wrapper rather than on the field, because `PICKER_FIELD` already
+                 says `min-w-0` and two `min-width` utilities in one class list are resolved by the
+                 order Tailwind emits them in rather than the order they are written (`picker.ts`).
+                 It was lost when these popups were folded into one component, and the sliver the
+                 comment above describes came straight back. -->
+            <div class="flex min-w-28 flex-1">
+                <Input
+                    ref="fieldRef"
+                    v-model="typed"
+                    :class="PICKER_FIELD"
+                    :data-open="showing ? '' : undefined"
+                    type="text"
+                    inputmode="numeric"
+                    autocomplete="off"
+                    :disabled="disabled"
+                    :aria-label="props.label"
+                    aria-haspopup="listbox"
+                    :aria-expanded="showing"
+                    @focus="onFocus"
+                    @click="open"
+                    @input="onInput"
+                    @keydown="onKey"
+                />
+            </div>
         </PopoverAnchor>
 
         <!-- Focus stays in the box: this is a combobox, and the list is a suggestion beside what is

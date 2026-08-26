@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { entriesOn, type CalendarEntry } from "../lib/events";
+import { entriesOn, entryKey, type CalendarEntry } from "../lib/events";
 import { chipClass, CHIP_TITLE } from "../lib/chip";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { anchorOf, untitled, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
@@ -349,7 +349,7 @@ onMounted(() => {
             >
                 <button
                     v-for="entry in allDayOn(day)"
-                    :key="entry.container.id"
+                    :key="entryKey(entry)"
                     :data-entry="entry.container.id"
                     :class="chipClass({ filled: true })"
                     type="button"
@@ -404,7 +404,7 @@ onMounted(() => {
 
                     <button
                         v-for="entry in timedOn(day)"
-                        :key="entry.container.id"
+                        :key="entryKey(entry)"
                         :data-entry="entry.container.id"
                         :class="blockClass"
                         type="button"

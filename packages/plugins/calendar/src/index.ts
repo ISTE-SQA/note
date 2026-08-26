@@ -29,7 +29,7 @@ import {
     type EventFields
 } from "./lib/model.js";
 import "./style.css";
-import { createEventArgs, manifest, readInvitationArgs } from "../manifest.js";
+import { applyResponseArgs, createEventArgs, manifest, readInvitationArgs } from "../manifest.js";
 import { proseText, type ContainerContext, type ContainerTypeImpl, type NotePlugin } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
 import type { Component } from "vue";
@@ -200,7 +200,19 @@ const calendar: ContainerTypeImpl = {
                         source: typeof input.source === "string" ? input.source : null,
                         // Read through `readEvent`, which drops anything that could not be delivered
                         // to. A caller writing a guest list is not a caller sending to it (§7.9).
-                        invitees: Array.isArray(input.invitees) ? input.invitees : []
+                        invitees: Array.isArray(input.invitees) ? input.invitees : [],
+                        // What an invitation carries beyond the appointment (ADR 0071): the rule it
+                        // repeats by, the identity it keeps, and who called it. Without these an
+                        // event made from somebody else's `REQUEST` is a copy of the first
+                        // occurrence with nobody to answer — which is what it used to be.
+                        recurrence: typeof input.recurrence === "string" ? input.recurrence : "",
+                        exdates: Array.isArray(input.exdates) ? input.exdates : [],
+                        uid: typeof input.uid === "string" ? input.uid : "",
+                        organizer: input.organizer ?? null,
+                        sequence: typeof input.sequence === "number" ? input.sequence : 0,
+                        // An invitation this instance did not send is one somebody is waiting for an
+                        // answer to, and the event says so until they give one.
+                        myPartstat: input.organizer ? "NEEDS-ACTION" : ""
                     },
                     new Date()
                 );
@@ -222,6 +234,94 @@ const calendar: ContainerTypeImpl = {
                     config: eventConfig(fields)
                 });
                 return { containerId: container.id };
+            }
+        },
+        {
+            name: "calendar.applyResponse",
+            description:
+                "Records what an invitation message says about an event this instance already has: " +
+                "an attendee's answer, or the organizer calling it off. Creates nothing.",
+            argsSchema: applyResponseArgs,
+
+            /**
+             * The inbound half of two-way invitations (ADR 0071).
+             *
+             * A `METHOD:REPLY` is somebody answering an invitation *we* sent, and a `METHOD:CANCEL`
+             * is an organizer calling off one we accepted. Both name the event by `UID`, both are
+             * statements the sender is entitled to make about their own participation or their own
+             * meeting, and neither is a guess — which is why this one *does* write, where
+             * `readInvitation` deliberately does not. It is not the plugin deciding what a date in a
+             * newsletter means; it is a client recording an answer to a question it asked.
+             *
+             * **The `UID` is the permission check**, through `containers.get`: an event id nobody may
+             * edit answers nothing at all. A reply naming somebody else's event, or an event that has
+             * been deleted, is one row of nothing rather than an error — it is a mail arriving late.
+             *
+             * Idempotent. The same mail read twice writes the same thing, and a reply older than the
+             * one already recorded is ignored, which is what makes it safe to call on every render.
+             */
+            async invoke(args, ctx): Promise<{ applied: string; containerId?: string; detail?: string }> {
+                const input = (args ?? {}) as { ics?: unknown };
+                if (typeof input.ics !== "string" || !looksLikeIcs(input.ics)) {
+                    return { applied: "nothing" };
+                }
+                const parsed = parseIcs(input.ics)[0];
+                if (!parsed || (parsed.method !== "REPLY" && parsed.method !== "CANCEL")) {
+                    return { applied: "nothing" };
+                }
+
+                const event = await eventFor(ctx, parsed.uid);
+                if (!event || event.permission === "view") {
+                    return { applied: "nothing" };
+                }
+                const fields = readEvent(event.config);
+
+                if (parsed.method === "CANCEL") {
+                    if (fields.status === "CANCELLED") {
+                        return { applied: "cancelled", containerId: event.id };
+                    }
+                    // Believed on the organizer's word, which is what a cancellation is. A stale one —
+                    // a sequence below what we already have — is a mail arriving after an update, and
+                    // the update wins.
+                    if (parsed.sequence < fields.sequence) {
+                        return { applied: "nothing", containerId: event.id };
+                    }
+                    await ctx.containers.update(event.id, {
+                        config: eventConfig({ ...fields, status: "CANCELLED", sequence: parsed.sequence })
+                    });
+                    return { applied: "cancelled", containerId: event.id, detail: "This event has been cancelled." };
+                }
+
+                // A reply carries exactly one attendee that matters: the person answering.
+                const answers = parsed.attendees.filter((attendee) => attendee.partstat);
+                if (answers.length === 0) {
+                    return { applied: "nothing", containerId: event.id };
+                }
+                const answeredAt = new Date().toISOString();
+                let changed = false;
+                const invitees = fields.invitees.map((invitee) => {
+                    const answer = answers.find(
+                        (candidate) =>
+                            invitee.channel === "mail" &&
+                            candidate.address.toLowerCase() === invitee.address.toLowerCase()
+                    );
+                    if (!answer || !answer.partstat || invitee.partstat === answer.partstat) {
+                        return invitee;
+                    }
+                    changed = true;
+                    return { ...invitee, partstat: answer.partstat, answeredAt };
+                });
+                if (!changed) {
+                    return { applied: "nothing", containerId: event.id };
+                }
+                await ctx.containers.update(event.id, { config: eventConfig({ ...fields, invitees }) });
+                const said = { ACCEPTED: "accepted", DECLINED: "declined", TENTATIVE: "answered maybe" };
+                const first = answers[0]!;
+                return {
+                    applied: "answered",
+                    containerId: event.id,
+                    detail: `${first.name || first.address} ${said[first.partstat as keyof typeof said] ?? "answered"}.`
+                };
             }
         },
         {
@@ -251,7 +351,7 @@ const calendar: ContainerTypeImpl = {
                 if (events.length === 0 && typeof input.text === "string") {
                     const found = findEventInText(input.text);
                     if (found) {
-                        events.push({ title: "", fields: found });
+                        events.push({ title: "", fields: found, method: "", uid: "", sequence: 0, attendees: [] });
                     }
                 }
 
@@ -292,6 +392,26 @@ const calendar: ContainerTypeImpl = {
  * is not a readable `calendar-event` answers nothing at all, which is the right answer for an
  * invitation from a stranger's Outlook.
  */
+/**
+ * The event a `UID` names, when this reader may see it.
+ *
+ * `containers.get` is the platform's one ACL guard, so this is the permission check and the lookup at
+ * once — and it is why nothing here needs to know who is asking.
+ */
+async function eventFor(ctx: ContainerContext, uid: string): Promise<Container | undefined> {
+    if (!/^[0-9a-f-]{20,}$/i.test(uid)) {
+        // A `UID` this instance did not write. There is nothing to look up: an invitation from
+        // somebody else's Outlook names their event, not ours.
+        return undefined;
+    }
+    try {
+        const container = await ctx.containers.get(uid);
+        return container.type === eventType ? container : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 async function knownEvent(ctx: ContainerContext, ics: string): Promise<string | undefined> {
     // Unfolded first: a `UID` long enough to wrap is split across lines with a leading space (RFC
     // 5545 §3.1), and half a uuid resolves to nothing.

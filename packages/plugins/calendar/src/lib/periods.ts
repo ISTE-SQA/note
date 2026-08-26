@@ -180,7 +180,13 @@ export async function refile(
         // answer: filing it would move a container out of a place somebody chose.
         return;
     }
-    const target = await fileFor(containers, calendar.id, periodOf(fields), locale);
+    const target = fields.recurrence
+        ? // A repeating event is not an event in March (ADR 0071). It is filed loose in the calendar,
+          // which is also what makes it *findable*: `loadEntries` reads only the months a view asks
+          // for, and a weekly meeting filed under the month it began in would vanish from every month
+          // after that one.
+          calendar.id
+        : await fileFor(containers, calendar.id, periodOf(fields), locale);
     if (target !== event.parentId) {
         await containers.move(event.id, { parentId: target });
     }

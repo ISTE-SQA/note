@@ -131,6 +131,7 @@ describe("the first-party manifests", () => {
         );
         expect(table).toMatchInlineSnapshot(`
           {
+            "calendar:calendar.applyResponse": "write",
             "calendar:calendar.createEvent": "write",
             "calendar:calendar.readInvitation": "read",
             "file:file.create": "write",

@@ -261,6 +261,12 @@ function status(invitee: Invitee): string {
     if (invitee.error) {
         return invitee.error;
     }
+    // What they said, when they have said anything (ADR 0071). It outranks "invited at 09:12",
+    // because once somebody has answered, *when they were asked* is no longer the interesting half.
+    if (invitee.partstat && invitee.partstat !== "NEEDS-ACTION") {
+        const said = { ACCEPTED: "Accepted", DECLINED: "Declined", TENTATIVE: "Maybe" }[invitee.partstat];
+        return invitee.answeredAt ? `${said} ${sentLabel(invitee.answeredAt, locale)}` : said;
+    }
     return invitee.sentAt ? `Invited ${sentLabel(invitee.sentAt, locale)}` : "Not invited yet";
 }
 </script>

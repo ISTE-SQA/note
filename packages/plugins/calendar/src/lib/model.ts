@@ -1,9 +1,11 @@
+import { expand, parseRule } from "./recurrence.js";
+
 /**
  * Everything about an event that is not a component: what its fields are, how they are stored, and
  * the date arithmetic the three views are built out of.
  *
- * No imports, no framework, no `Date.now()` reached for implicitly — every function that needs "now"
- * or "today" is handed one. That is what makes the month grid and the overlap rules testable, and it
+ * One import — `recurrence.ts`, which is the same kind of file — no framework, and no `Date.now()`
+ * reached for implicitly: every function that needs "now" or "today" is handed one. That is what makes the month grid and the overlap rules testable, and it
  * is the only defence against the class of bug this file is made of: a calendar that is right in one
  * time zone, one locale, or one half of the year.
  */
@@ -42,6 +44,62 @@ export interface EventFields {
     source: string | null;
     /** Who is being asked, and how each of them will hear about it (§7.9). */
     invitees: Invitee[];
+    /**
+     * The `RRULE` value, verbatim — `FREQ=WEEKLY;BYDAY=TH` — or empty when this happens once
+     * (ADR 0071).
+     *
+     * Stored as the rule rather than as expanded occurrences, which is the whole difference between
+     * a calendar and a list of dates: a weekly meeting moved to Wednesdays is one edit, and an
+     * invitation that arrives with a rule leaves with the same one. `recurrence.ts` reads it, and
+     * keeps the parts it cannot expand so that a round trip loses nothing.
+     */
+    recurrence: string;
+    /**
+     * Occurrences of {@link recurrence} that do not happen — iCalendar's `EXDATE`.
+     *
+     * ISO instants, or `YYYY-MM-DD` for an all-day series. This is what "skip this one" writes, and
+     * what an incoming invitation's own exceptions are kept in.
+     */
+    exdates: string[];
+    /**
+     * The iCalendar `UID`, when this event came from somebody else's invitation.
+     *
+     * Empty for an event made here, whose `UID` is its container id (`ics.ts`). It matters for
+     * exactly one thing and matters completely for it: a reply, an update or a cancellation is
+     * matched by `UID`, so answering an invitation has to quote **theirs** (ADR 0071).
+     */
+    uid: string;
+    /** Who called the meeting, when that was not us. Read from `ORGANIZER`, never guessed. */
+    organizer: { name: string; address: string } | null;
+    /**
+     * Our own answer to an invitation: `ACCEPTED`, `DECLINED`, `TENTATIVE`, or empty for an event
+     * nobody invited us to.
+     *
+     * Separate from {@link invitees}, which is the guest list of an event *we* organise. An event has
+     * one of the two — a meeting somebody else called has an organizer and this, a meeting we called
+     * has a guest list — and both are the same fact seen from opposite ends.
+     */
+    myPartstat: Partstat | "";
+    /** `CANCELLED` once the organizer has called it off, and empty otherwise. */
+    status: "" | "CANCELLED";
+    /**
+     * iCalendar's `SEQUENCE`: how many times this event has been sent out.
+     *
+     * Incremented when an invitation is re-sent after a change, because that is how every other
+     * client tells an update from a duplicate — a `REQUEST` with the same sequence is ignored.
+     */
+    sequence: number;
+}
+
+/** What an attendee can say, in iCalendar's own words. */
+export type Partstat = "NEEDS-ACTION" | "ACCEPTED" | "DECLINED" | "TENTATIVE";
+
+/** The four, for a caller validating something that arrived from outside. */
+export const partstats: Partstat[] = ["NEEDS-ACTION", "ACCEPTED", "DECLINED", "TENTATIVE"];
+
+export function readPartstat(value: unknown): Partstat | "" {
+    const upper = typeof value === "string" ? value.toUpperCase() : "";
+    return (partstats as string[]).includes(upper) ? (upper as Partstat) : "";
 }
 
 /**
@@ -80,6 +138,16 @@ export interface Invitee {
     messageId?: string;
     /** What the channel said when it did not go. Cleared by a send that works. */
     error?: string;
+    /**
+     * What they answered, once they have (ADR 0071).
+     *
+     * Written by a `METHOD:REPLY` coming back through the mirror, never by us: an invitee whose
+     * client has said nothing is `NEEDS-ACTION`, and inventing anything else here would be a guest
+     * list that answers on their behalf.
+     */
+    partstat?: Partstat;
+    /** When that answer arrived, ISO — so the row can say "accepted on Tuesday" rather than asserting. */
+    answeredAt?: string;
 }
 
 export const emptyFields: EventFields = {
@@ -90,7 +158,14 @@ export const emptyFields: EventFields = {
     notes: "",
     notesId: null,
     source: null,
-    invitees: []
+    invitees: [],
+    recurrence: "",
+    exdates: [],
+    uid: "",
+    organizer: null,
+    myPartstat: "",
+    status: "",
+    sequence: 0
 };
 
 const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
@@ -128,8 +203,25 @@ export function readEvent(config: unknown, fallbackNow: Date = new Date()): Even
         notes: string(raw.notes),
         notesId: typeof raw.notesId === "string" && raw.notesId.length > 0 ? raw.notesId : null,
         source: typeof raw.source === "string" && raw.source.length > 0 ? raw.source : null,
-        invitees: readInvitees(raw.invitees)
+        invitees: readInvitees(raw.invitees),
+        recurrence: string(raw.recurrence),
+        exdates: Array.isArray(raw.exdates) ? raw.exdates.filter((entry): entry is string => typeof entry === "string") : [],
+        uid: string(raw.uid),
+        organizer: readOrganizer(raw.organizer),
+        myPartstat: readPartstat(raw.myPartstat),
+        status: string(raw.status).toUpperCase() === "CANCELLED" ? "CANCELLED" : "",
+        sequence: typeof raw.sequence === "number" && raw.sequence >= 0 ? Math.floor(raw.sequence) : 0
     };
+}
+
+/** `ORGANIZER`, as stored. Null unless there is an address to answer to, which is the only use for it. */
+function readOrganizer(value: unknown): { name: string; address: string } | null {
+    if (typeof value !== "object" || value === null) {
+        return null;
+    }
+    const raw = value as Record<string, unknown>;
+    const address = typeof raw.address === "string" ? raw.address : "";
+    return address ? { name: typeof raw.name === "string" ? raw.name : "", address } : null;
 }
 
 /**
@@ -191,7 +283,14 @@ export function eventConfig(fields: EventFields): Record<string, unknown> {
         notes: fields.notes,
         notesId: fields.notesId,
         source: fields.source,
-        invitees: fields.invitees
+        invitees: fields.invitees,
+        recurrence: fields.recurrence,
+        exdates: fields.exdates,
+        uid: fields.uid,
+        organizer: fields.organizer,
+        myPartstat: fields.myPartstat,
+        status: fields.status,
+        sequence: fields.sequence
     };
 }
 
@@ -336,10 +435,98 @@ export function monthGrid(anchor: Date, weekStartsOn: number): Date[][] {
     );
 }
 
+// --- repeating ------------------------------------------------------------------------------------
+
+/**
+ * The occurrences of an event that **begin** inside `[from, to)` — one entry for an event that does
+ * not repeat, and one per occurrence for one that does (ADR 0071).
+ *
+ * Each occurrence is a whole `EventFields` with its own `start` and `end`, so everything downstream —
+ * the grids, the placement, the ordering, the text — works on an occurrence exactly as it worked on
+ * an event, and none of it had to learn what a rule is. The duration is carried across rather than
+ * recomputed: an hour-long meeting is an hour long in every week, including the week the clocks go
+ * back.
+ *
+ * An occurrence named by `EXDATE` is not returned at all. A cancelled series returns nothing.
+ */
+export function occurrencesIn(fields: EventFields, from: Date, to: Date): EventFields[] {
+    if (!fields.recurrence) {
+        return startsAt(fields).getTime() < to.getTime() && endsAt(fields).getTime() > from.getTime() ? [fields] : [];
+    }
+    const rule = parseRule(fields.recurrence);
+    if (!rule) {
+        // A rule this does not understand still describes an event that happens at least once, and
+        // drawing the first occurrence is a better answer than drawing nothing.
+        return startsAt(fields).getTime() < to.getTime() && endsAt(fields).getTime() > from.getTime() ? [fields] : [];
+    }
+
+    const seed = startsAt(fields);
+    const span = Math.max(endsAt(fields).getTime() - seed.getTime(), 0);
+    // Widened by the event's own length: an occurrence that began before the window may still be
+    // running inside it, and a two-day event is not absent from its second day.
+    const reach = new Date(from.getTime() - span);
+    const skipped = new Set(fields.exdates.map((entry) => exdateKey(entry, fields.allDay)));
+
+    return expand(rule, seed, reach, to)
+        .filter((occurrence) => !skipped.has(exdateKey(occurrenceStamp(occurrence, fields.allDay), fields.allDay)))
+        .filter((occurrence) => occurrence.getTime() + span > from.getTime())
+        .map((occurrence) => occurrenceOf(fields, occurrence, span));
+}
+
+/**
+ * One occurrence, as fields of its own: the same event, moved to the day the rule put it on.
+ *
+ * **The rule is dropped.** An occurrence happens once — that is what it is — and leaving `recurrence`
+ * on it makes it a series in its own right, seeded at its own start. That is not a subtle bug: every
+ * function downstream that asks "does this happen on that day" would say yes for every later week, so
+ * the second Thursday drew two chips, the third drew three, and the month filled up in a triangle. It
+ * was invisible to every unit test and obvious in a browser within a second.
+ */
+export function occurrenceOf(fields: EventFields, start: Date, span: number): EventFields {
+    const once = { ...fields, recurrence: "", exdates: [] };
+    if (fields.allDay) {
+        const days = Math.max(Math.round(span / (24 * 60 * 60 * 1000)) - 1, 0);
+        return { ...once, start: formatDay(start), end: formatDay(addDays(start, days)) };
+    }
+    return { ...once, start: start.toISOString(), end: new Date(start.getTime() + span).toISOString() };
+}
+
+/** How one occurrence is named in `EXDATE` and in a URL: a day for an all-day series, else an instant. */
+export function occurrenceStamp(start: Date, allDay: boolean): string {
+    return allDay ? formatDay(start) : start.toISOString();
+}
+
+/**
+ * Compares exception dates loosely on purpose.
+ *
+ * Other clients write `EXDATE` in whatever form they wrote `DTSTART` — floating, zoned, UTC — and
+ * two of them for the same occurrence differ in the seconds field alone. Matching on the minute is
+ * what makes an exception from Outlook actually skip the meeting it names.
+ */
+function exdateKey(value: string, allDay: boolean): string {
+    if (allDay || isDateOnly(value)) {
+        return value.slice(0, 10);
+    }
+    const at = new Date(value);
+    return Number.isNaN(at.getTime()) ? value : at.toISOString().slice(0, 16);
+}
+
 // --- placing events on a grid -------------------------------------------------------------------
 
-/** Whether the event covers any part of `day`. Half-open on both ends: [start, end). */
+/**
+ * Whether the event covers any part of `day`. Half-open on both ends: [start, end).
+ *
+ * Recurrence-aware, so a caller holding an unexpanded series — the reveal path, a search hit — gets
+ * the right answer without having to expand it first.
+ */
 export function occursOn(fields: EventFields, day: Date): boolean {
+    if (fields.recurrence) {
+        return occurrencesIn(fields, startOfDay(day), addDays(startOfDay(day), 1)).length > 0;
+    }
+    return coversDay(fields, day);
+}
+
+function coversDay(fields: EventFields, day: Date): boolean {
     const from = startOfDay(day).getTime();
     const to = addDays(startOfDay(day), 1).getTime();
     const begins = startsAt(fields).getTime();

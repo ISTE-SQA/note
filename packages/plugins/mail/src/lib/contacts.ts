@@ -84,7 +84,7 @@ export const searchContacts: Capability = {
 
 export const sendInvitation: Capability = {
     name: "contacts.sendInvitation",
-    description: "Mails this invitation as iMIP — the appointment in words, with METHOD:REQUEST beside it.",
+    description: "Mails this invitation as iMIP — the appointment in words, with its iCalendar beside it.",
     humanOnly: true,
     argsSchema: {
         type: "object",
@@ -111,14 +111,24 @@ export const sendInvitation: Capability = {
             throw new Error("There is no mail account here to send from.");
         }
 
+        // What the far end's client will call this, and what a person reading the subject will
+        // (ADR 0071). A reply that arrives titled "Invitation:" reads as a second invitation.
+        const method = input.invitation.method ?? "REQUEST";
+        const subject = {
+            REQUEST: `Invitation: ${input.invitation.title}`,
+            REPLY: `Re: ${input.invitation.title}`,
+            CANCEL: `Cancelled: ${input.invitation.title}`
+        }[method];
+
         const filed = (await ctx.rpc({
             containerId: accountId,
             action: "sendInvitation",
             payload: {
                 to: [to.address],
-                subject: `Invitation: ${input.invitation.title}`,
+                subject,
                 markdown: input.invitation.text,
-                ics: input.invitation.ics
+                ics: input.invitation.ics,
+                method
             }
         })) as { containerId?: string };
 

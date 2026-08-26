@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { type CalendarEntry } from "../lib/events";
+import { entryKey, type CalendarEntry } from "../lib/events";
 import { chipClass, chipTimeClass, CHIP_TITLE } from "../lib/chip";
 import { ScrollArea } from "@note/ui/scroll-area";
 import { anchorOf, untitled, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
@@ -213,7 +213,10 @@ onBeforeUnmount(() => window.removeEventListener("pointerup", endDrag));
  * it — including that it will have to go under the conference already running through Wednesday.
  */
 interface Bar {
+    /** The container, which is what `data-entry` carries and what `reveal` looks a chip up by. */
     id: string;
+    /** The render key, which is per *occurrence*: a daily series is five of these in one week. */
+    key: string;
     title: string;
     fields: EventFields;
     /** The container it draws, or `null` while it is still only a draft. */
@@ -236,13 +239,20 @@ const preview = computed<Pending | null>(() => {
 const bars = computed<Bar[]>(() => {
     const list: Bar[] = props.entries.map((entry) => ({
         id: entry.container.id,
+        key: entryKey(entry),
         title: entry.title,
         fields: entry.fields,
         source: entry
     }));
     const drawn = preview.value;
     if (drawn) {
-        list.push({ id: "pending", title: drawn.title || untitled, fields: drawn.fields, source: null });
+        list.push({
+            id: "pending",
+            key: "pending",
+            title: drawn.title || untitled,
+            fields: drawn.fields,
+            source: null
+        });
     }
     return list;
 });
@@ -420,7 +430,7 @@ function openDayMenu(day: Date, event: MouseEvent): void {
                     >
                         <button
                             v-for="segment in visible(layouts[weekIndex])"
-                            :key="segment.entry.id"
+                            :key="segment.entry.key"
                             :data-entry="segment.entry.id"
                             class="group/chip"
                             :class="

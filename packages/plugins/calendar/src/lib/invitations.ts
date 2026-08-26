@@ -1,4 +1,4 @@
-import { formatWhen, type EventFields, type Invitee } from "./model.js";
+import { formatWhen, type EventFields, type Invitee, type Partstat } from "./model.js";
 import type {
     Contact,
     ContactInvitation,
@@ -115,10 +115,20 @@ export function typedContact(text: string): Contact | undefined {
  * an event *is* to every other system, and the copy that comes back through the mirror is drawn as the
  * event from that same file (`InvitationCard`, `MailBody`), with no URL needed to identify it.
  */
-function wordsFor(title: string, fields: EventFields, locale: string, organizer: string): string {
+function wordsFor(
+    title: string,
+    fields: EventFields,
+    locale: string,
+    organizer: string,
+    method: "REQUEST" | "CANCEL" = "REQUEST"
+): string {
     const lines = [`**${title}**`, formatWhen(fields, locale)];
     if (fields.location) {
         lines.push(fields.location);
+    }
+    if (method === "CANCEL") {
+        lines.push("", organizer ? `${organizer} has cancelled this.` : "This has been cancelled.");
+        return lines.join("\n");
     }
     lines.push("", organizer ? `Invited by ${organizer}.` : "You are invited.");
     return lines.join("\n");
@@ -131,11 +141,18 @@ export function invitationFor(input: {
     /** Everybody on the list, so each invitation names the whole party as an invitation should. */
     invitees: Invitee[];
     now: Date;
+    /**
+     * `REQUEST` unless this is calling the meeting off (ADR 0071). A `CANCEL` carries the same event
+     * to the same people, so it is the same builder with one word changed rather than a second one
+     * that will drift.
+     */
+    method?: "REQUEST" | "CANCEL";
 }): ContactInvitation {
     const { ctx, fields, invitees } = input;
     const user = ctx.platform.user;
     const organizer = { name: user.displayName, address: user.email };
     const title = input.title || "Untitled event";
+    const method = input.method ?? "REQUEST";
     return {
         containerId: ctx.containerId,
         title,
@@ -144,21 +161,86 @@ export function invitationFor(input: {
         allDay: fields.allDay,
         ...(fields.location ? { location: fields.location } : {}),
         organizer,
+        method,
         ics: writeIcs({
-            uid: ctx.containerId,
+            uid: uidOf(ctx, fields),
             title,
             fields,
             ...(fields.notes.trim() ? { description: fields.notes.trim() } : {}),
             organizer,
+            method,
+            sequence: fields.sequence,
             // Only the ones with a mail address: an `ATTENDEE` is a `mailto:` in iCalendar, and a chat
             // handle written into one would be an address that bounces at every client that reads it.
             attendees: invitees
                 .filter((invitee) => invitee.channel === "mail")
-                .map((invitee) => ({ name: invitee.name, address: invitee.address })),
+                .map((invitee) => ({
+                    name: invitee.name,
+                    address: invitee.address,
+                    ...(invitee.partstat ? { partstat: invitee.partstat } : {})
+                })),
             now: input.now
         }),
-        text: wordsFor(title, fields, ctx.platform.locale, organizer.name)
+        text: wordsFor(title, fields, ctx.platform.locale, organizer.name, method)
     };
+}
+
+/**
+ * Answering somebody else's invitation: `METHOD:REPLY`, one attendee, ours (ADR 0071).
+ *
+ * **The `UID` is theirs.** An invitation keeps its identity for its whole life, and a reply that
+ * minted a new one would be a message no client on earth could match to the meeting it is about —
+ * which is exactly what happens today, with no reply at all.
+ *
+ * The sequence is theirs too: a reply answers a particular version of an invitation, and quoting it
+ * is how an organizer knows the answer is about the time they last sent rather than about the one
+ * before it.
+ */
+export function replyFor(input: {
+    ctx: ContainerContext;
+    title: string;
+    fields: EventFields;
+    partstat: Partstat;
+    now: Date;
+}): ContactInvitation {
+    const { ctx, fields } = input;
+    const user = ctx.platform.user;
+    const me = { name: user.displayName, address: user.email };
+    const title = input.title || "Untitled event";
+    const said = { ACCEPTED: "accepted", DECLINED: "declined", TENTATIVE: "answered maybe to", "NEEDS-ACTION": "" }[
+        input.partstat
+    ];
+    return {
+        containerId: ctx.containerId,
+        title,
+        start: fields.start,
+        end: fields.end,
+        allDay: fields.allDay,
+        ...(fields.location ? { location: fields.location } : {}),
+        ...(fields.organizer ? { organizer: fields.organizer } : {}),
+        method: "REPLY",
+        ics: writeIcs({
+            uid: uidOf(ctx, fields),
+            title,
+            fields,
+            ...(fields.organizer ? { organizer: fields.organizer } : {}),
+            method: "REPLY",
+            sequence: fields.sequence,
+            attendees: [{ ...me, partstat: input.partstat }],
+            now: input.now
+        }),
+        text: [`**${title}**`, formatWhen(fields, ctx.platform.locale), "", `${me.name} ${said} this.`].join("\n")
+    };
+}
+
+/**
+ * The identity to quote: theirs when this event came from an invitation, ours when it did not.
+ *
+ * `writeIcs` used to always use the container id, which is right for an event this instance called
+ * and wrong for every reply to one it did not.
+ */
+function uidOf(ctx: ContainerContext, fields: EventFields): string {
+    return fields.uid || ctx.containerId;
 }
 
 /**

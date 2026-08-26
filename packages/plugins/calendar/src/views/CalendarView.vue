@@ -2,7 +2,7 @@
 import { Button } from "@note/ui/button";
 import CalendarMenu, { type MenuItem } from "../components/CalendarMenu.vue";
 import QuickCreate from "../components/QuickCreate.vue";
-import { loadEntries, type CalendarEntries, type CalendarEntry, type Window } from "../lib/events";
+import { entryKey, loadEntries, type CalendarEntries, type CalendarEntry, type Window } from "../lib/events";
 import { anchorOf, type Anchor, type Draft, type MenuRequest, type Pending } from "../lib/interaction";
 import { weekStartsOn as weekStartFor } from "../lib/locale";
 import MonthGrid from "../components/MonthGrid.vue";
@@ -19,6 +19,8 @@ import {
     monthGrid,
     movedToToday,
     startOfDay,
+    occurrenceStamp,
+    readEvent,
     startsAt,
     timedRange,
     weekDays,
@@ -415,6 +417,10 @@ function draftFromBar(event: MouseEvent): void {
  * legible; it is not a condition of being allowed to keep an appointment.
  */
 async function fileInto(fields: EventFields): Promise<string> {
+    if (fields.recurrence) {
+        // Loose in the calendar, like `refile`: a repeating event belongs to no one month (ADR 0071).
+        return props.ctx.containerId;
+    }
     try {
         return await fileFor(props.ctx.containers, props.ctx.containerId, periodOf(fields), locale);
     } catch (error) {
@@ -464,6 +470,19 @@ const menuItems = computed<MenuItem[]>(() => {
         return [];
     }
     if (request.target.kind === "event") {
+        // A chip for one occurrence of a repeating event is a chip for a *series* (ADR 0071), and
+        // three of these items would otherwise quietly mean something else: "delete" would take the
+        // whole series, "move to today" would move all of it, and "duplicate" would make a second
+        // series. So the series says so, and gains the one thing only an occurrence can be asked:
+        // not to happen.
+        if (request.target.entry.occurrence) {
+            return [
+                { id: "open", label: "Open the series" },
+                { id: "skip", label: "Skip this one", disabled: !canEdit.value },
+                { id: "duplicate", label: "Copy this one out", disabled: !canEdit.value },
+                { id: "delete", label: "Delete the series", danger: true, disabled: !canEdit.value }
+            ];
+        }
         return [
             { id: "open", label: "Open" },
             { id: "duplicate", label: "Duplicate", disabled: !canEdit.value },
@@ -497,12 +516,27 @@ async function act(id: string, request: MenuRequest): Promise<void> {
             const entry = target.entry;
             if (id === "open") {
                 props.ctx.ui.open(entry.container.id);
+            } else if (id === "skip") {
+                // The occurrence stops happening; the series is untouched. This is `EXDATE`, which is
+                // what every other client writes for the same gesture — so the meeting is missing
+                // from that Thursday in Outlook too, rather than only here.
+                const series = readEvent(entry.container.config);
+                const stamp = occurrenceStamp(startsAt(entry.fields), series.allDay);
+                if (!series.exdates.includes(stamp)) {
+                    await props.ctx.containers.update(entry.container.id, {
+                        config: eventConfig({ ...series, exdates: [...series.exdates, stamp] })
+                    });
+                }
+                await load();
             } else if (id === "duplicate") {
+                // A copy of *this* occurrence, and only of it: duplicating a series into a second
+                // series is not what anybody means by the word, and it is two standups for ever.
+                const copied = { ...entry.fields, recurrence: "", exdates: [] };
                 await props.ctx.containers.create({
                     type: "calendar-event",
-                    parentId: await fileInto(entry.fields),
+                    parentId: await fileInto(copied),
                     title: `${entry.title} (copy)`,
-                    config: eventConfig(entry.fields)
+                    config: eventConfig(copied)
                 });
                 await load();
             } else if (id === "today") {
@@ -613,7 +647,7 @@ function agendaDay(entry: CalendarEntry): string {
         >
             <template v-if="isEmbed">
                 <ul class="flex list-none flex-col p-1">
-                    <li v-for="entry in agenda" :key="entry.container.id" class="agenda-row">
+                    <li v-for="entry in agenda" :key="entryKey(entry)" class="agenda-row">
                         <button
                             class="agenda-button"
                             type="button"

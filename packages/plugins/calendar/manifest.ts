@@ -80,6 +80,21 @@ export const readInvitationArgs = {
     }
 } as const;
 
+/**
+ * `calendar.applyResponse` takes one thing: the iCalendar of a message that arrived (ADR 0071).
+ *
+ * Not the event id, deliberately — the `UID` inside the invitation is what names the event, and a
+ * caller that could pass an id of its own choosing would be a caller that could write an answer onto
+ * an event the message was never about.
+ */
+export const applyResponseArgs = {
+    type: "object",
+    required: ["ics"],
+    properties: {
+        ics: { type: "string", description: "The iCalendar text of a METHOD:REPLY or METHOD:CANCEL message." }
+    }
+} as const;
+
 export const manifest = {
     id: "dev.note.calendar",
     version: "0.1.0",
@@ -155,6 +170,20 @@ export const manifest = {
                         "Creates an event in a calendar. Names the calendar with `calendarId`, or runs " +
                         "against the calendar the call was made from.",
                     argsSchema: createEventArgs
+                },
+                {
+                    name: "calendar.applyResponse",
+                    /**
+                     * Writes, and only ever what the message says: an attendee's own answer, or an
+                     * organizer's own cancellation, onto an event this instance already has. It
+                     * reaches nothing outside and creates nothing — the `UID` in the message is both
+                     * the lookup and the permission check.
+                     */
+                    risk: "write",
+                    description:
+                        "Records what an invitation message says about an event this instance already " +
+                        "has: an attendee's answer, or the organizer calling it off. Creates nothing.",
+                    argsSchema: applyResponseArgs
                 },
                 {
                     name: "calendar.readInvitation",

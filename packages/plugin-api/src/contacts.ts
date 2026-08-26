@@ -68,8 +68,17 @@ export interface ContactInvitation {
     location?: string;
     /** Who is asking, as the far end should see it. */
     organizer?: { name: string; address: string };
-    /** The iCalendar text, `METHOD:REQUEST` (RFC 5546, RFC 6047). What makes a mail an invitation. */
+    /** The iCalendar text (RFC 5546, RFC 6047). What makes a mail an invitation. */
     ics: string;
+    /**
+     * What this message is, matching the `METHOD` inside {@link ics} (ADR 0071).
+     *
+     * `REQUEST` when absent, which is what an invitation is and what every caller sent before replies
+     * existed. A provider needs it for two things it cannot read out of the iCalendar without
+     * parsing it: the `method=` parameter on the `text/calendar` part, which is what makes the far
+     * end treat the mail as a reply rather than as a second invitation, and the subject line.
+     */
+    method?: "REQUEST" | "REPLY" | "CANCEL";
     /** The same appointment in words, for a channel with no iCalendar in it. */
     text: string;
 }

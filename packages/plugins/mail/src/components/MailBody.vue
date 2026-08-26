@@ -2,7 +2,13 @@
 import { Button } from "@note/ui/button";
 import MailHtmlView from "./MailHtmlView.vue";
 import { startMailDrag } from "../lib/drag";
-import { addToCalendar, detectEvent, invitationAttachments, type DetectedEvent } from "../lib/invitation";
+import {
+    addToCalendar,
+    applyResponse,
+    detectEvent,
+    invitationAttachments,
+    type DetectedEvent
+} from "../lib/invitation";
 import { text, type MessageInfo } from "../lib/config";
 import type { ContainerContext } from "@note/plugin-api";
 import type { Container, RenderMode } from "@note/protocol";
@@ -118,8 +124,21 @@ onBeforeUnmount(() => disposeEvent?.());
 async function detect(): Promise<void> {
     detected.value = undefined;
     added.value = undefined;
-    detected.value = await detectEvent(props.ctx, props.container, children.value, body.value);
+    recorded.value = "";
+    const found = await detectEvent(props.ctx, props.container, children.value, body.value);
+    detected.value = found;
+    if (found) {
+        // A reply or a cancellation is recorded rather than offered (ADR 0071): it is a statement the
+        // sender is entitled to make about an event that already exists here, not a guess about a
+        // date. Nothing happens for an ordinary invitation.
+        recorded.value = (await applyResponse(props.ctx, found)) ?? "";
+    }
 }
+
+/** What was written down because this message said it — one sentence, or nothing. */
+const recorded = ref("");
+/** A reply or a cancellation is not something to be offered a calendar button for. */
+const isResponse = computed(() => detected.value?.method === "REPLY" || detected.value?.method === "CANCEL");
 
 async function onAddToCalendar(): Promise<void> {
     if (!detected.value || adding.value) {
@@ -263,10 +282,19 @@ watch(
             class="mt-3 max-w-full overflow-hidden rounded-md border border-border data-[note-embed-size=natural]:w-fit"
         ></div>
 
+        <!-- What this message changed, when it was an answer to one of ours or a cancellation of one
+             we are going to. Written down already; this is the report, not an offer. -->
+        <p
+            v-if="recorded"
+            class="mt-3 rounded-md border border-border bg-[color-mix(in_oklch,var(--muted)_60%,transparent)] px-3 py-2 text-[0.8125rem]"
+        >
+            {{ recorded }}
+        </p>
+
         <!-- The offer, for a date this product does not already have: an invitation from somebody
              else's client, or a date noticed in the prose. Absent entirely with no calendar plugin. -->
         <div
-            v-if="detected && !detected.containerId"
+            v-if="detected && !detected.containerId && !isResponse"
             class="mt-3 flex items-center justify-between gap-3 rounded-md border border-border bg-[color-mix(in_oklch,var(--muted)_60%,transparent)] px-3 py-2"
         >
             <div class="[&_p]:m-0">

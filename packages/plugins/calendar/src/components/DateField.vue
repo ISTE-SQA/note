@@ -36,6 +36,14 @@ const props = defineProps<{
     locale: string;
     label: string;
     disabled?: boolean;
+    /**
+     * What to show when there is no date — "never", "no end".
+     *
+     * Without it an empty value reads as *a* date: the formatter has to print something, and what it
+     * prints is the 1st of January. A field that says "1 Jan 2026" beside the words "— forever" is a
+     * field contradicting itself, which is how the repeat control shipped for about ten minutes.
+     */
+    placeholder?: string;
 }>();
 
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
@@ -71,8 +79,12 @@ const value = computed(() => {
 /** The month on show, which the arrows move without changing the value. */
 const shown = ref(new Date(value.value.getFullYear(), value.value.getMonth(), 1));
 
+const empty = computed(() => !props.modelValue && Boolean(props.placeholder));
+
 const display = computed(() =>
-    new Intl.DateTimeFormat(props.locale, { day: "numeric", month: "short", year: "numeric" }).format(value.value)
+    empty.value
+        ? props.placeholder!
+        : new Intl.DateTimeFormat(props.locale, { day: "numeric", month: "short", year: "numeric" }).format(value.value)
 );
 
 const monthLabel = computed(() =>
@@ -154,7 +166,7 @@ watch(
             <Button
                 ref="fieldRef"
                 variant="outline"
-                :class="[PICKER_FIELD, 'justify-start font-normal']"
+                :class="[PICKER_FIELD, 'justify-start font-normal', empty && 'text-muted-foreground']"
                 :data-open="showing ? '' : undefined"
                 type="button"
                 :disabled="disabled"
